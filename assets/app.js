@@ -32,7 +32,7 @@
     authMode: 'login',
     authNotice: null,
     board: { q: '', assignee: 'all', priority: 'all' },
-    list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'due' }
+    list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' }
   };
 
   let fieldSeq = 0;
@@ -173,7 +173,7 @@
         '<ul class="auth-points">' +
           '<li><span class="auth-point-icon">' + icon('board', 18) + '</span>Tablero visual por estado</li>' +
           '<li><span class="auth-point-icon">' + icon('users', 18) + '</span>Tareas asignadas a cada persona</li>' +
-          '<li><span class="auth-point-icon">' + icon('calendar', 18) + '</span>Fechas límite y prioridades</li>' +
+          '<li><span class="auth-point-icon">' + icon('flag', 18) + '</span>Prioridades y seguimiento</li>' +
         '</ul>' +
       '</div>' +
       '<p class="auth-note">' + icon('shield', 15) + ' Tus tareas se sincronizan de forma segura en la nube.</p>' +
@@ -422,7 +422,7 @@
   function avatar(user, size) {
     const cls = 'avatar avatar-' + (size || 'md');
     if (!user) {
-      return '<span class="' + cls + ' avatar-none" title="Sin asignar">?</span>';
+      return '<span class="' + cls + ' team-avatar" title="Todo el equipo">' + icon('users', size === 'xs' ? 11 : 13) + '</span>';
     }
     return '<span class="' + cls + (user.active === false ? ' is-muted' : '') + '" style="background-color:' + user.color + '" title="' + esc(user.name) + '">' + esc(initials(user.name)) + '</span>';
   }
@@ -435,47 +435,6 @@
   function priorityBadge(priorityId) {
     const p = PRIORITY_MAP[priorityId] || PRIORITY_MAP.medium;
     return '<span class="badge prio-' + p.id + '"><span class="dot" style="background:' + p.color + '"></span>' + p.name + '</span>';
-  }
-
-  function dueInfo(task) {
-    if (!task.dueDate) return null;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const parts = task.dueDate.split('-').map(Number);
-    const due = new Date(parts[0], parts[1] - 1, parts[2]);
-    const diffDays = Math.round((due - today) / 86400000);
-    let label;
-    if (diffDays === 0) label = 'Hoy';
-    else if (diffDays === 1) label = 'Mañana';
-    else if (diffDays === -1) label = 'Ayer';
-    else label = due.toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '');
-    return {
-      diffDays: diffDays,
-      label: label,
-      overdue: task.status !== 'done' && diffDays < 0,
-      soon: task.status !== 'done' && diffDays >= 0 && diffDays <= 2,
-      done: task.status === 'done',
-      full: due.toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })
-    };
-  }
-
-  function dueChip(task) {
-    const info = dueInfo(task);
-    if (!info) return '';
-    let cls = 'chip-due';
-    if (info.overdue) cls += ' is-overdue';
-    else if (info.soon) cls += ' is-soon';
-    else if (info.done) cls += ' is-done';
-    let label = info.label;
-    if (info.overdue) {
-      label = info.diffDays === -1 ? 'Venció ayer' : 'Venció hace ' + Math.abs(info.diffDays) + ' d';
-    }
-    return '<span class="' + cls + '" title="' + esc(info.full) + '">' + icon('calendar', 13) + label + '</span>';
-  }
-
-  function isOverdue(task) {
-    const info = dueInfo(task);
-    return !!(info && info.overdue);
   }
 
   function userById(id) {
@@ -533,14 +492,8 @@
     return date >= start && date <= now;
   }
 
-  function sortByDue(tasks) {
+  function sortForView(tasks) {
     return tasks.slice().sort(function (a, b) {
-      const aDone = a.status === 'done' ? 1 : 0;
-      const bDone = b.status === 'done' ? 1 : 0;
-      if (aDone !== bDone) return aDone - bDone;
-      const aDue = a.dueDate || '9999-12-31';
-      const bDue = b.dueDate || '9999-12-31';
-      if (aDue !== bDue) return aDue < bDue ? -1 : 1;
       const weight = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
       if (weight) return weight;
       return String(b.createdAt).localeCompare(String(a.createdAt));
@@ -575,9 +528,9 @@
     const me = state.user;
     const all = DB.getTasks();
     const mine = all.filter(function (t) { return t.assigneeId === me.id; });
-    const openMine = sortByDue(mine.filter(function (t) { return t.status !== 'done'; }));
+    const openMine = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
     const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
-    const overdue = openMine.filter(isOverdue);
+    const review = mine.filter(function (t) { return t.status === 'review'; }).length;
     const doneWeek = mine.filter(function (t) {
       return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
     }).length;
@@ -588,7 +541,7 @@
       '<div class="stats-grid">' +
         statCard('inbox', 'indigo', openMine.length, 'Tareas abiertas', openMine.length ? 'A tu cargo' : 'Sin pendientes') +
         statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso') +
-        statCard('alert', 'red', overdue.length, 'Vencidas', overdue.length ? 'Requieren atención' : 'Todo al día') +
+        statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión') +
         statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana') +
       '</div>';
 
@@ -602,22 +555,21 @@
           action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
         });
 
-    const upcoming = sortByDue(all.filter(function (t) {
-      if (t.status === 'done' || !t.dueDate) return false;
-      const info = dueInfo(t);
-      return info && info.diffDays <= 7;
+    const teamTasks = sortForView(all.filter(function (t) {
+      return t.status !== 'done' && !t.assigneeId;
     })).slice(0, 5);
 
-    const upcomingHTML = upcoming.length
-      ? upcoming.map(function (t) {
-          const user = userById(t.assigneeId);
+    const teamTasksHTML = teamTasks.length
+      ? teamTasks.map(function (t) {
+          const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
+          const priority = PRIORITY_MAP[t.priority] || PRIORITY_MAP.medium;
           return '<a class="mini-row" href="#/tarea/' + t.id + '">' +
             '<span class="mini-row-main"><span class="mini-row-title">' + esc(t.title) + '</span>' +
-            '<span class="mini-row-sub">' + (user ? esc(user.name) : 'Sin asignar') + '</span></span>' +
-            dueChip(t) +
+            '<span class="mini-row-sub">' + status.name + ' · ' + priority.name + '</span></span>' +
+            avatar(null, 'sm') +
           '</a>';
         }).join('')
-      : '<p class="panel-empty">No hay tareas con fecha límite en los próximos días.</p>';
+      : '<p class="panel-empty">No hay tareas asignadas a todo el equipo.</p>';
 
     const activeUsers = DB.getUsers().filter(function (u) { return u.active; }).slice().sort(function (a, b) {
       return a.name.localeCompare(b.name, 'es');
@@ -695,8 +647,8 @@
       '</div>' +
       '<div class="stack">' +
         '<section class="card">' +
-          '<div class="card-head"><h2>Próximas a vencer</h2><span class="count-pill">' + upcoming.length + '</span></div>' +
-          '<div class="card-body">' + upcomingHTML + '</div>' +
+          '<div class="card-head"><h2>Tareas del equipo</h2><span class="count-pill">' + teamTasks.length + '</span></div>' +
+          '<div class="card-body">' + teamTasksHTML + '</div>' +
         '</section>' +
         '<section class="card">' +
           '<div class="card-head"><h2>Equipo</h2><a class="link" href="#/equipo">Ver equipo ' + icon('arrowRight', 14) + '</a></div>' +
@@ -723,7 +675,7 @@
       '<button type="button" class="check-round" data-action="quick-done" data-id="' + task.id + '" title="Marcar como completada" aria-label="Completar ' + esc(task.title) + '">' + icon('check', 13) + '</button>' +
       '<div class="mini-task-main">' +
         '<a class="mini-task-title" href="#/tarea/' + task.id + '">' + esc(task.title) + '</a>' +
-        '<div class="mini-task-meta">' + statusBadge(task.status) + dueChip(task) + '</div>' +
+        '<div class="mini-task-meta">' + statusBadge(task.status) + priorityBadge(task.priority) + '</div>' +
       '</div>' +
       avatar(user, 'xs') +
     '</div>';
@@ -749,7 +701,7 @@
         '<input type="search" data-search="board" value="' + esc(state.board.q) + '" placeholder="Buscar tareas..." aria-label="Buscar en el tablero">' +
       '</div>' +
       '<div class="toolbar-filters">' +
-        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, 'Todo el equipo') + '</select>' +
+        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, 'Todas las personas') + '</select>' +
         '<select data-filter="board-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.board.priority) + '</select>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-board-filters">Limpiar</button>' +
       '</div>' +
@@ -769,7 +721,7 @@
     const tasks = getBoardTasks();
     const hasFilters = !!(state.board.q.trim() || state.board.assignee !== 'all' || state.board.priority !== 'all');
     return '<div class="board">' + STATUSES.map(function (status) {
-      const column = sortByDue(tasks.filter(function (t) { return t.status === status.id; }));
+      const column = sortForView(tasks.filter(function (t) { return t.status === status.id; }));
       return '<section class="board-col" data-status="' + status.id + '">' +
         '<header class="board-col-head">' +
           '<span class="status-dot" style="background:' + status.color + '"></span>' +
@@ -787,11 +739,11 @@
   function taskCardHTML(task) {
     const user = userById(task.assigneeId);
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
-      '<div class="task-card-top">' + priorityBadge(task.priority) + dueChip(task) + '</div>' +
+      '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
       '<div class="task-card-foot">' +
-        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(firstName(user.name)) + '</span>' : '<span class="muted">Sin asignar</span>') + '</span>' +
+        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(firstName(user.name)) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
       '</div>' +
     '</article>';
@@ -834,10 +786,9 @@
         '<select data-filter="list-status" aria-label="Filtrar por estado"><option value="all">Todos los estados</option>' +
           STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (state.list.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
         '</select>' +
-        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, 'Todo el equipo') + '</select>' +
+        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, 'Todas las personas') + '</select>' +
         '<select data-filter="list-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.list.priority) + '</select>' +
         '<select data-filter="list-sort" aria-label="Ordenar tareas">' +
-          '<option value="due"' + (state.list.sort === 'due' ? ' selected' : '') + '>Vencen antes</option>' +
           '<option value="newest"' + (state.list.sort === 'newest' ? ' selected' : '') + '>Más recientes</option>' +
           '<option value="priority"' + (state.list.sort === 'priority' ? ' selected' : '') + '>Prioridad</option>' +
           '<option value="title"' + (state.list.sort === 'title' ? ' selected' : '') + '>Título A–Z</option>' +
@@ -873,7 +824,7 @@
     return '<p class="results-hint">' + tasks.length + ' de ' + all.length + ' ' + plural(all.length, 'tarea', 'tareas') + '</p>' +
       '<div class="card table-card">' +
         '<div class="task-row task-row-head">' +
-          '<span>Tarea</span><span>Estado</span><span>Prioridad</span><span>Responsable</span><span>Vence</span><span class="head-comments" title="Comentarios">' + icon('message', 13) + '</span>' +
+          '<span>Tarea</span><span>Estado</span><span>Prioridad</span><span>Responsable</span><span class="head-comments" title="Comentarios">' + icon('message', 13) + '</span>' +
         '</div>' +
         tasks.map(function (t) {
           const user = userById(t.assigneeId);
@@ -887,8 +838,7 @@
             '</span>' +
             '<span class="cell">' + statusBadge(t.status) + '</span>' +
             '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
-            '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : '<span class="muted">Sin asignar</span>') + '</span>' +
-            '<span class="cell">' + (dueChip(t) || '<span class="muted">—</span>') + '</span>' +
+            '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
             '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
           '</a>';
         }).join('') +
@@ -905,17 +855,15 @@
     });
 
     const sorted = tasks.slice();
-    if (state.list.sort === 'newest') {
-      sorted.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
-    } else if (state.list.sort === 'priority') {
+    if (state.list.sort === 'priority') {
       sorted.sort(function (a, b) {
         return (PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]) ||
-          String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'));
+          String(b.createdAt).localeCompare(String(a.createdAt));
       });
     } else if (state.list.sort === 'title') {
       sorted.sort(function (a, b) { return a.title.localeCompare(b.title, 'es'); });
     } else {
-      return sortByDue(sorted);
+      sorted.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
     }
     return sorted;
   }
@@ -973,7 +921,7 @@
         }).join('')
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
 
-    const assigneeOptionsHTML = '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Sin asignar</option>' +
+    const assigneeOptionsHTML = '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' +
       DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); }).map(function (u) {
         return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
       }).join('');
@@ -981,7 +929,7 @@
     return '<a class="back-link" href="#/tareas">' + icon('arrowLeft', 16) + ' Volver a tareas</a>' +
       '<div class="detail-head">' +
         '<div class="detail-head-main">' +
-          '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + dueChip(task) + '</div>' +
+          '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + '</div>' +
           '<h1 class="detail-title">' + esc(task.title) + '</h1>' +
           '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + formatDateShort(task.createdAt) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
         '</div>' +
@@ -1020,14 +968,13 @@
               '<div class="side-field"><label for="detail-priority">Prioridad</label><div class="select-wrap"><select id="detail-priority" data-task-field="priority" data-task-id="' + task.id + '">' +
                 PRIORITIES.map(function (p) { return '<option value="' + p.id + '"' + (task.priority === p.id ? ' selected' : '') + '>' + p.name + '</option>'; }).join('') +
               '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
-              '<div class="side-field"><label for="detail-due">Fecha límite</label><input id="detail-due" type="date" data-task-field="dueDate" data-task-id="' + task.id + '" value="' + esc(task.dueDate) + '"></div>' +
             '</div>' +
             '<p class="side-hint">' + icon('check', 13) + ' Los cambios se guardan al instante.</p>' +
           '</section>' +
           '<section class="card side-card">' +
             '<div class="card-head"><h2>Información</h2></div>' +
             '<dl class="meta-list">' +
-              '<div><dt>Responsable</dt><dd>' + (assignee ? esc(assignee.name) : 'Sin asignar') + '</dd></div>' +
+              '<div><dt>Responsable</dt><dd>' + (assignee ? esc(assignee.name) : 'Todo el equipo') + '</dd></div>' +
               '<div><dt>Creada por</dt><dd>' + esc(creator ? creator.name : '—') + '</dd></div>' +
               '<div><dt>Fecha de creación</dt><dd>' + formatDateShort(task.createdAt) + '</dd></div>' +
               '<div><dt>Última actualización</dt><dd>' + timeAgo(task.updatedAt) + '</dd></div>' +
@@ -1218,8 +1165,8 @@
      ========================================================= */
 
   function assigneeOptions(selected, allLabel) {
-    let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todo el equipo') + '</option>' +
-      '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Sin asignar</option>';
+    let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todas las personas') + '</option>' +
+      '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Todo el equipo</option>';
     DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); }).forEach(function (u) {
       html += '<option value="' + u.id + '"' + (selected === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
     });
@@ -1333,9 +1280,9 @@
     const task = opts && opts.task ? opts.task : null;
     const status = task ? task.status : ((opts && opts.status) || 'todo');
     const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
-    const assigneeValue = task ? (task.assigneeId || '') : state.user.id;
+    const assigneeValue = task ? (task.assigneeId || '') : '';
 
-    const assigneeOptions = [{ value: '', label: 'Sin asignar' }].concat(users.map(function (u) {
+    const assigneeOptions = [{ value: '', label: 'Todo el equipo' }].concat(users.map(function (u) {
       return { value: u.id, label: u.name + (u.active ? '' : ' (inactivo)') };
     }));
 
@@ -1351,9 +1298,8 @@
           '<div class="form-grid">' +
             selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: STATUSES.map(function (s) { return { value: s.id, label: s.name }; }) }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
-            selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
-            fieldHTML({ label: 'Fecha límite', name: 'dueDate', type: 'date', value: task ? task.dueDate : '' }) +
           '</div>' +
+          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions, help: 'Puedes asignarla a una persona o dejarla para todo el equipo.' }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -1563,7 +1509,7 @@
         break;
 
       case 'go-user-tasks':
-        state.list = { q: '', status: 'all', assignee: target.dataset.id, priority: 'all', sort: 'due' };
+        state.list = { q: '', status: 'all', assignee: target.dataset.id, priority: 'all', sort: 'newest' };
         go('#/tareas');
         break;
 
@@ -1651,7 +1597,7 @@
         break;
 
       case 'clear-list-filters':
-        state.list = { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'due' };
+        state.list = { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' };
         render();
         break;
 
@@ -1806,8 +1752,7 @@
       description: String(data.get('description') || ''),
       status: String(data.get('status') || 'todo'),
       priority: String(data.get('priority') || 'medium'),
-      assigneeId: String(data.get('assigneeId') || '') || null,
-      dueDate: String(data.get('dueDate') || '')
+      assigneeId: String(data.get('assigneeId') || '') || null
     };
 
     try {

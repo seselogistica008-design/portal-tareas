@@ -1,6 +1,6 @@
 # Portal de Tareas · Sesé
 
-Portal web para organizar las tareas del equipo: cada tarea tiene un responsable, un estado, una prioridad, una fecha límite y comentarios.
+Portal web para organizar las tareas del equipo: cada tarea tiene un responsable (o se asigna a todo el equipo), un estado, una prioridad y comentarios.
 
 Esta es la **versión compartida**: la interfaz se publica como sitio estático (por ejemplo en GitHub Pages) y los datos se guardan en **Supabase**, así que todo el equipo ve las mismas tareas.
 
@@ -50,10 +50,10 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 
 ## Uso diario
 
-- **Resumen**: tareas abiertas, vencidas y completadas; actividad reciente y carga del equipo.
+- **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente y carga del equipo.
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
-- **Detalle**: comentarios, responsable, estado, prioridad y fecha límite; los cambios se guardan al instante.
+- **Detalle**: comentarios, responsable, estado y prioridad; los cambios se guardan al instante.
 - **Equipo**: carga de trabajo por persona.
 - **Administración**: activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.
 - **Perfil**: nombre, color de avatar y contraseña.
