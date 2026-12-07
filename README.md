@@ -62,7 +62,7 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
 - **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador.
 - **Detalle**: descripción, adjuntos, comentarios, historial de cambios, responsable, estado y prioridad; los cambios se guardan al instante.
-- **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado.
+- **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado, con **vista previa**, **arrastrar y soltar** y un **ID corto** (`ADJ-XXXXXX`) en lugar del nombre del archivo.
 - **Historial**: quién cambió el estado, la prioridad, el responsable o el título y cuándo.
 - **Equipo** (solo administradores): carga de trabajo por persona.
 - **Administración** (solo administradores): activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.

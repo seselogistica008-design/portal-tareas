@@ -973,16 +973,32 @@
     '</div>';
   }
 
+  function attachmentCode(entry) {
+    const clean = String(entry.id || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    return 'ADJ-' + (clean.slice(0, 6) || '000000');
+  }
+
+  function attachmentExtension(entry) {
+    const parts = String(entry.fileName || '').split('.');
+    return parts.length > 1 ? parts.pop().toUpperCase().slice(0, 5) : 'FILE';
+  }
+
   function attachmentRowHTML(entry, me) {
     const uploader = userById(entry.uploadedBy);
     const canDelete = me.role === 'admin' || entry.uploadedBy === me.id;
+    const isImage = entry.signedUrl && String(entry.mimeType || '').indexOf('image/') === 0;
+    const thumb = isImage
+      ? '<button type="button" class="attachment-thumb" data-action="preview-attachment" data-id="' + entry.id + '" title="Vista previa"><img src="' + esc(entry.signedUrl) + '" alt=""></button>'
+      : '<span class="attachment-icon">' + icon('fileText', 17) + '</span>';
+
     return '<div class="attachment-row">' +
-      '<span class="attachment-icon">' + icon('fileText', 17) + '</span>' +
+      thumb +
       '<div class="attachment-main">' +
-        '<button type="button" class="attachment-name" data-action="download-attachment" data-id="' + entry.id + '" title="Descargar ' + esc(entry.fileName) + '">' + esc(entry.fileName) + '</button>' +
-        '<span class="attachment-meta">' + formatBytes(entry.sizeBytes) + ' · ' + esc(uploader ? uploader.name : 'Alguien') + ' · ' + timeAgo(entry.createdAt) + '</span>' +
+        '<button type="button" class="attachment-name" data-action="preview-attachment" data-id="' + entry.id + '" title="Ver ' + esc(entry.fileName) + '">' + attachmentCode(entry) + '</button>' +
+        '<span class="attachment-meta">' + attachmentExtension(entry) + ' · ' + formatBytes(entry.sizeBytes) + ' · ' + esc(uploader ? uploader.name : 'Alguien') + ' · ' + timeAgo(entry.createdAt) + '</span>' +
       '</div>' +
       '<div class="attachment-actions">' +
+        '<button type="button" class="icon-btn" data-action="preview-attachment" data-id="' + entry.id + '" title="Vista previa" aria-label="Vista previa">' + icon('eye', 15) + '</button>' +
         '<button type="button" class="icon-btn" data-action="download-attachment" data-id="' + entry.id + '" title="Descargar" aria-label="Descargar adjunto">' + icon('download', 15) + '</button>' +
         (canDelete ? '<button type="button" class="icon-btn attachment-delete" data-action="delete-attachment" data-id="' + entry.id + '" data-name="' + esc(entry.fileName) + '" title="Eliminar adjunto" aria-label="Eliminar adjunto">' + icon('trash', 15) + '</button>' : '') +
       '</div>' +
@@ -993,10 +1009,59 @@
     return '<div class="attachment-upload-row">' +
       '<label class="btn btn-ghost btn-sm attachment-upload">' +
         icon('paperclip', 15) + ' Adjuntar archivo' +
-        '<input type="file" class="attachment-input" data-attachment-input data-task-id="' + task.id + '" accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv">' +
+        '<input type="file" class="attachment-input" data-attachment-input data-task-id="' + task.id + '" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv">' +
       '</label>' +
-      '<span class="attachment-hint">Máx. 10 MB · imágenes, PDF, Word, Excel o texto</span>' +
+      '<span class="attachment-hint">Arrastra archivos aquí o usa el botón · máx. 10 MB</span>' +
     '</div>';
+  }
+
+  async function openAttachmentPreview(id) {
+    const entry = DB.getAttachment(id);
+    if (!entry) {
+      toast('Adjunto no encontrado.', 'error');
+      return;
+    }
+
+    let signedUrl = entry.signedUrl;
+    try {
+      signedUrl = await DB.getAttachmentUrl(id);
+    } catch (error) {
+      if (!signedUrl) {
+        toast(error.message || 'No se pudo generar la vista previa.', 'error');
+        return;
+      }
+    }
+
+    const extension = attachmentExtension(entry);
+    const mime = String(entry.mimeType || '');
+    const isImage = mime.indexOf('image/') === 0;
+    const isPdf = mime === 'application/pdf';
+    const isText = mime.indexOf('text/') === 0;
+    let preview;
+
+    if (isImage) {
+      preview = '<img class="attachment-preview-image" src="' + esc(signedUrl) + '" alt="' + esc(entry.fileName) + '">';
+    } else if (isPdf || isText) {
+      preview = '<iframe class="attachment-preview-frame" src="' + esc(signedUrl) + '" title="' + esc(entry.fileName) + '"></iframe>';
+    } else {
+      preview = '<div class="attachment-preview-empty">' + icon('fileText', 26) +
+        '<p>No hay vista previa para este tipo de archivo.</p>' +
+        '<p class="field-help">Descárgalo para abrirlo con la aplicación correspondiente.</p></div>';
+    }
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + attachmentCode(entry) + ' · ' + esc(extension) + '</h2>' +
+        '<p class="modal-sub">' + esc(entry.fileName) + ' · ' + formatBytes(entry.sizeBytes) + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body attachment-preview-body">' + preview + '</div>' +
+      '<div class="modal-foot">' +
+        '<a class="btn btn-primary" href="' + esc(signedUrl) + '" download="' + esc(entry.fileName) + '" target="_blank" rel="noopener">' + icon('download', 15) + ' Descargar</a>' +
+        '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button>' +
+      '</div>',
+      { wide: true }
+    );
   }
 
   /* =========================================================
@@ -1068,7 +1133,7 @@
             '<div class="card-head"><h2>Descripción</h2></div>' +
             '<div class="detail-description">' + (task.description ? esc(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
           '</section>' +
-          '<section class="card detail-card">' +
+          '<section class="card detail-card attachment-card" data-attachment-drop="' + task.id + '">' +
             '<div class="card-head"><h2>Adjuntos</h2><span class="count-pill">' + files.length + '</span></div>' +
             '<div class="attachments">' + attachmentsHTML + '</div>' +
             attachmentUploadHTML(task) +
@@ -1261,19 +1326,32 @@
   }
 
   async function handleAttachmentUpload(input) {
-    const file = input.files && input.files[0];
+    const files = input.files;
     const taskId = input.dataset.taskId;
     input.value = '';
-    if (!file || !taskId) return;
+    await handleAttachmentFiles(taskId, files);
+  }
 
-    toast('Subiendo archivo...', 'info');
-    try {
-      await DB.uploadAttachment(taskId, file);
-      toast('Archivo adjuntado');
-      render();
-    } catch (err) {
-      toast(err.message || 'No se pudo subir el archivo.', 'error');
+  async function handleAttachmentFiles(taskId, files) {
+    const list = Array.from(files || []);
+    if (!taskId || !list.length) return;
+
+    toast('Subiendo ' + (list.length === 1 ? 'archivo' : 'archivos') + '...', 'info');
+    let uploaded = 0;
+    const errors = [];
+
+    for (const file of list) {
+      try {
+        await DB.uploadAttachment(taskId, file);
+        uploaded++;
+      } catch (err) {
+        errors.push(file.name + ': ' + (err.message || 'No se pudo subir'));
+      }
     }
+
+    if (uploaded) toast(uploaded === 1 ? 'Archivo adjuntado' : uploaded + ' archivos adjuntados');
+    if (errors.length) toast(errors.join(' · '), 'error');
+    if (uploaded) render();
   }
 
   function askDeleteAttachment(id, fileName) {
@@ -1850,6 +1928,10 @@
         break;
       }
 
+      case 'preview-attachment':
+        await openAttachmentPreview(target.dataset.id);
+        break;
+
       case 'download-attachment':
         try {
           const url = await DB.getAttachmentUrl(target.dataset.id);
@@ -2379,10 +2461,24 @@
     document.querySelectorAll('.board-col-body.drop-target').forEach(function (el) {
       el.classList.remove('drop-target');
     });
+    document.querySelectorAll('.attachment-card.is-drop-target').forEach(function (el) {
+      el.classList.remove('is-drop-target');
+    });
     suppressOpenUntil = Date.now() + 250;
   }
 
   function onDragOver(event) {
+    const dropZone = event.target.closest('[data-attachment-drop]');
+    if (dropZone) {
+      const types = Array.from((event.dataTransfer && event.dataTransfer.types) || []);
+      if (types.indexOf('Files') !== -1) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        dropZone.classList.add('is-drop-target');
+      }
+      return;
+    }
+
     const column = event.target.closest('.board-col-body');
     if (!column) return;
     event.preventDefault();
@@ -2394,6 +2490,13 @@
   }
 
   function onDragLeave(event) {
+    const dropZone = event.target.closest('[data-attachment-drop]');
+    if (dropZone) {
+      if (event.relatedTarget && dropZone.contains(event.relatedTarget)) return;
+      dropZone.classList.remove('is-drop-target');
+      return;
+    }
+
     const column = event.target.closest('.board-col-body');
     if (!column) return;
     if (event.relatedTarget && column.contains(event.relatedTarget)) return;
@@ -2401,6 +2504,17 @@
   }
 
   async function onDrop(event) {
+    const dropZone = event.target.closest('[data-attachment-drop]');
+    if (dropZone) {
+      event.preventDefault();
+      dropZone.classList.remove('is-drop-target');
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (files && files.length) {
+        await handleAttachmentFiles(dropZone.dataset.attachmentDrop, files);
+      }
+      return;
+    }
+
     const column = event.target.closest('.board-col-body');
     if (!column) return;
     event.preventDefault();

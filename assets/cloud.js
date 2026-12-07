@@ -276,6 +276,7 @@
     taskHistory = (results[4].data || []).map(mapHistory);
     attachments = (results[5].data || []).map(mapAttachment);
     rebuildComments();
+    await hydrateAttachmentUrls();
 
     if (profile) {
       const fresh = profiles.find(function (p) { return p.id === profile.id; });
@@ -285,6 +286,25 @@
     ready = true;
   }
 
+  async function hydrateAttachmentUrls() {
+    if (!attachments.length) return;
+    try {
+      const result = await client.storage
+        .from(ATTACHMENT_BUCKET)
+        .createSignedUrls(attachments.map(function (entry) { return entry.storagePath; }), 3600);
+      if (result.error) return;
+      const byPath = {};
+      (result.data || []).forEach(function (item) {
+        if (item && item.signedUrl) byPath[item.path] = item.signedUrl;
+      });
+      attachments.forEach(function (entry) {
+        if (byPath[entry.storagePath]) entry.signedUrl = byPath[entry.storagePath];
+      });
+    } catch (error) {
+      /* Si el bucket aún no existe, la app sigue funcionando sin miniaturas. */
+    }
+  }
+
   function signature() {
     return JSON.stringify({
       profiles: profiles,
@@ -292,7 +312,11 @@
       comments: comments,
       resources: resources,
       taskHistory: taskHistory,
-      attachments: attachments
+      attachments: attachments.map(function (entry) {
+        const copy = Object.assign({}, entry);
+        delete copy.signedUrl;
+        return copy;
+      })
     });
   }
 
@@ -673,6 +697,10 @@
       .sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
   }
 
+  function getAttachment(id) {
+    return attachments.find(function (entry) { return entry.id === id; }) || null;
+  }
+
   function newAttachmentId() {
     try { return crypto.randomUUID(); } catch (error) {
       return 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -746,6 +774,14 @@
 
     const attachment = mapAttachment(result.data);
     attachments.push(attachment);
+
+    try {
+      const signed = await client.storage.from(ATTACHMENT_BUCKET).createSignedUrl(storagePath, 3600);
+      if (!signed.error) attachment.signedUrl = signed.data.signedUrl;
+    } catch (error) {
+      /* La miniatura se puede regenerar después. */
+    }
+
     return attachment;
   }
 
@@ -767,6 +803,7 @@
     if (!attachment) throw new Error('Adjunto no encontrado.');
     const result = await client.storage.from(ATTACHMENT_BUCKET).createSignedUrl(attachment.storagePath, 3600);
     if (result.error) fail(result.error);
+    attachment.signedUrl = result.data.signedUrl;
     return result.data.signedUrl;
   }
 
@@ -784,7 +821,11 @@
       comments: comments,
       resources: resources,
       taskHistory: taskHistory,
-      attachments: attachments
+      attachments: attachments.map(function (entry) {
+        const copy = Object.assign({}, entry);
+        delete copy.signedUrl;
+        return copy;
+      })
     }, null, 2);
   }
 
@@ -812,6 +853,7 @@
     getResource: getResource,
     getTaskHistory: getTaskHistory,
     getAttachments: getAttachments,
+    getAttachment: getAttachment,
 
     createTask: createTask,
     updateTask: updateTask,
