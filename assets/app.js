@@ -1,0 +1,2078 @@
+/* Portal de tareas: interfaz, vistas y eventos. Sin frameworks ni dependencias. */
+(function () {
+  'use strict';
+
+  const DB = window.DB;
+  const icon = window.Icons.icon;
+  const brandLogo = window.Brand.logo;
+  const esc = DB.escapeHtml;
+
+  const STATUSES = DB.STATUSES;
+  const PRIORITIES = DB.PRIORITIES;
+  const AVATAR_COLORS = DB.AVATAR_COLORS;
+  const STATUS_MAP = {};
+  const PRIORITY_MAP = {};
+  STATUSES.forEach(function (s) { STATUS_MAP[s.id] = s; });
+  PRIORITIES.forEach(function (p) { PRIORITY_MAP[p.id] = p; });
+  const PRIORITY_WEIGHT = { low: 1, medium: 2, high: 3, urgent: 4 };
+  const COLOR_NAMES = {
+    '#0066f9': 'Azul Sesé',
+    '#0b4fa8': 'Azul marino',
+    '#0891b2': 'Turquesa',
+    '#0d9488': 'Verde azulado',
+    '#d97706': 'Naranja',
+    '#dc2626': 'Rojo',
+    '#7c3aed': 'Morado',
+    '#65a30d': 'Verde oliva'
+  };
+
+  const state = {
+    user: null,
+    currentTaskId: null,
+    authMode: 'login',
+    authNotice: null,
+    board: { q: '', assignee: 'all', priority: 'all' },
+    list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'due' }
+  };
+
+  let fieldSeq = 0;
+  let lastRenderedHash = null;
+  let suppressOpenUntil = 0;
+  let lastSyncAttempt = 0;
+
+  const appEl = document.getElementById('app');
+  const modalRoot = document.getElementById('modal-root');
+  const toastRoot = document.getElementById('toast-root');
+
+  /* =========================================================
+     Arranque y navegación
+     ========================================================= */
+
+  function init() {
+    window.addEventListener('hashchange', render);
+    document.addEventListener('click', onClick);
+    document.addEventListener('submit', onSubmit);
+    document.addEventListener('change', onChange);
+    document.addEventListener('input', onInput);
+    document.addEventListener('dragstart', onDragStart);
+    document.addEventListener('dragend', onDragEnd);
+    document.addEventListener('dragover', onDragOver);
+    document.addEventListener('dragleave', onDragLeave);
+    document.addEventListener('drop', onDrop);
+    document.addEventListener('keydown', onKeyDown);
+    setupSync();
+    bootApp();
+  }
+
+  async function bootApp() {
+    renderBoot();
+    const result = await DB.init();
+    if (result.status === 'ready') {
+      state.user = DB.getSessionUser();
+      render();
+    } else if (result.status === 'pending') {
+      state.user = DB.getSessionUser() || result.profile;
+      renderPending();
+    } else if (result.status === 'anon') {
+      state.user = null;
+      renderAuth();
+    } else {
+      state.user = null;
+      renderBootError(result.message || result.error);
+    }
+  }
+
+  function setupSync() {
+    setInterval(silentRefresh, 30000);
+    window.addEventListener('focus', silentRefresh);
+  }
+
+  async function silentRefresh() {
+    if (Date.now() - lastSyncAttempt < 4000) return;
+    lastSyncAttempt = Date.now();
+    if (!DB.isAuthenticated() || !DB.isReady() || document.hidden) return;
+    if (modalRoot.querySelector('.modal-backdrop')) return;
+    const active = document.activeElement;
+    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1) return;
+
+    const result = await DB.refreshData();
+    if (result.status === 'pending') {
+      state.user = DB.getSessionUser() || result.profile;
+      renderPending();
+    } else if (result.status === 'anon') {
+      state.user = null;
+      renderAuth();
+    } else if (result.status === 'ready' && result.changed) {
+      render();
+    }
+  }
+
+  function parseRoute() {
+    const raw = String(location.hash || '').replace(/^#\/?/, '');
+    const parts = raw.split('/').filter(Boolean);
+    if (!parts.length) return { name: 'dashboard' };
+    if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile' };
+    if (routes[parts[0]]) return { name: routes[parts[0]] };
+    return { name: 'dashboard' };
+  }
+
+  function go(hash) {
+    if (location.hash === hash) {
+      render();
+    } else {
+      location.hash = hash;
+    }
+  }
+
+  function render() {
+    state.user = DB.getSessionUser();
+
+    if (!state.user) {
+      if (DB.isAuthenticated()) {
+        renderBootError('No se pudo cargar tu perfil. Intenta de nuevo en unos segundos.');
+      } else {
+        renderAuth();
+      }
+      return;
+    }
+
+    if (!state.user.active) {
+      renderPending();
+      return;
+    }
+
+    const route = parseRoute();
+    if (route.name === 'admin' && state.user.role !== 'admin') {
+      location.hash = '#/';
+      return;
+    }
+
+    renderShell(route);
+
+    if (location.hash !== lastRenderedHash) {
+      lastRenderedHash = location.hash;
+      window.scrollTo(0, 0);
+    }
+  }
+
+  /* =========================================================
+     Autenticación
+     ========================================================= */
+
+  function authBrandHTML() {
+    return '<aside class="auth-brand">' +
+      '<div class="brand-lockup">' +
+        brandLogo({ width: 136, className: 'logo-auth' }) +
+        '<span class="brand-divider"></span>' +
+        '<span class="brand-product">Portal de tareas</span>' +
+      '</div>' +
+      '<div class="auth-pitch">' +
+        '<h1>Todo el trabajo del equipo,<br><strong>en un solo lugar.</strong></h1>' +
+        '<p>Asigna tareas, sigue el avance y mantén a todos en la misma página, sin hojas de cálculo ni mensajes perdidos.</p>' +
+        '<ul class="auth-points">' +
+          '<li><span class="auth-point-icon">' + icon('board', 18) + '</span>Tablero visual por estado</li>' +
+          '<li><span class="auth-point-icon">' + icon('users', 18) + '</span>Tareas asignadas a cada persona</li>' +
+          '<li><span class="auth-point-icon">' + icon('calendar', 18) + '</span>Fechas límite y prioridades</li>' +
+        '</ul>' +
+      '</div>' +
+      '<p class="auth-note">' + icon('shield', 15) + ' Tus tareas se sincronizan de forma segura en la nube.</p>' +
+    '</aside>';
+  }
+
+  function authLayout(cardHTML) {
+    return '<div class="auth">' +
+      authBrandHTML() +
+      '<main class="auth-panel">' +
+        '<div class="auth-mobile-brand">' + brandLogo({ width: 92 }) + '<span class="brand-product">Portal de tareas</span></div>' +
+        '<div class="auth-card">' + cardHTML + '</div>' +
+        '<p class="auth-copy">Sesé · Portal de tareas</p>' +
+      '</main>' +
+    '</div>';
+  }
+
+  function renderAuth() {
+    const mode = state.authMode || 'login';
+    document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Sesé';
+
+    let card;
+    if (state.authNotice) card = authNoticeHTML(state.authNotice);
+    else if (mode === 'signup') card = signupFormHTML();
+    else card = loginFormHTML();
+
+    appEl.innerHTML = authLayout(card);
+
+    const firstInput = appEl.querySelector('input:not([type="hidden"])');
+    if (firstInput) setTimeout(function () { firstInput.focus(); }, 60);
+  }
+
+  function authNoticeHTML(notice) {
+    return '<div class="auth-head">' +
+        '<p class="eyebrow">' + esc(notice.eyebrow || 'Un paso más') + '</p>' +
+        '<h2>' + esc(notice.title) + '</h2>' +
+      '</div>' +
+      '<div class="auth-message">' + icon(notice.icon || 'mail', 24) + '<p>' + notice.text + '</p></div>' +
+      '<button type="button" class="btn btn-primary btn-block" data-action="auth-back">Volver a iniciar sesión</button>';
+  }
+
+  function loginFormHTML() {
+    return (
+      '<div class="auth-head">' +
+        '<p class="eyebrow">Bienvenido</p>' +
+        '<h2>Hola de nuevo</h2>' +
+        '<p>Entra con tu correo para ver las tareas del equipo.</p>' +
+      '</div>' +
+      '<form data-form="login" novalidate>' +
+        '<div class="field">' +
+          '<label for="login-email">Correo electrónico</label>' +
+          '<div class="input-wrap has-icon">' +
+            '<span class="input-icon">' + icon('mail', 17) + '</span>' +
+            '<input id="login-email" name="email" type="email" autocomplete="email" placeholder="tu.correo@sese.com" required>' +
+          '</div>' +
+        '</div>' +
+        '<div class="field">' +
+          '<label for="login-password">Contraseña</label>' +
+          '<div class="input-wrap has-icon has-toggle">' +
+            '<span class="input-icon">' + icon('lock', 17) + '</span>' +
+            '<input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required>' +
+            '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<p class="form-error" data-error hidden></p>' +
+        '<button type="submit" class="btn btn-primary btn-block btn-lg">Iniciar sesión</button>' +
+      '</form>' +
+      '<p class="auth-switch">¿No tienes cuenta? <button type="button" class="link-button" data-action="show-signup">Crear una cuenta</button></p>' +
+      '<p class="auth-help">¿Olvidaste tu contraseña? Pídele al administrador que te ayude a restablecerla.</p>'
+    );
+  }
+
+  function signupFormHTML() {
+    return (
+      '<div class="auth-head">' +
+        '<p class="eyebrow">Únete al equipo</p>' +
+        '<h2>Crea tu cuenta</h2>' +
+        '<p>Usa tu correo de trabajo. Después el administrador activará tu acceso.</p>' +
+      '</div>' +
+      '<form data-form="signup" novalidate>' +
+        '<div class="field">' +
+          '<label for="signup-name">Nombre completo</label>' +
+          '<div class="input-wrap has-icon">' +
+            '<span class="input-icon">' + icon('user', 17) + '</span>' +
+            '<input id="signup-name" name="name" type="text" autocomplete="name" placeholder="Nombre y apellidos" required maxlength="80">' +
+          '</div>' +
+        '</div>' +
+        '<div class="field">' +
+          '<label for="signup-email">Correo electrónico</label>' +
+          '<div class="input-wrap has-icon">' +
+            '<span class="input-icon">' + icon('mail', 17) + '</span>' +
+            '<input id="signup-email" name="email" type="email" autocomplete="email" placeholder="tu.correo@sese.com" required>' +
+          '</div>' +
+        '</div>' +
+        '<div class="field">' +
+          '<label for="signup-password">Contraseña</label>' +
+          '<div class="input-wrap has-toggle">' +
+            '<input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres" required>' +
+            '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="field">' +
+          '<label for="signup-confirm">Confirmar contraseña</label>' +
+          '<div class="input-wrap has-toggle">' +
+            '<input id="signup-confirm" name="confirm" type="password" autocomplete="new-password" placeholder="Repite la contraseña" required>' +
+            '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<p class="form-error" data-error hidden></p>' +
+        '<button type="submit" class="btn btn-primary btn-block btn-lg">Crear cuenta</button>' +
+      '</form>' +
+      '<p class="auth-switch">¿Ya tienes cuenta? <button type="button" class="link-button" data-action="show-login">Inicia sesión</button></p>' +
+      '<p class="auth-help">La primera cuenta del portal queda como administrador. Las demás deben ser activadas desde Administración.</p>'
+    );
+  }
+
+  function renderPending() {
+    const me = state.user || DB.getSessionUser();
+    document.title = 'Cuenta pendiente · Sesé';
+    const name = me ? esc(me.name) : '';
+    const email = me && me.email ? esc(me.email) : '';
+
+    appEl.innerHTML = authLayout(
+      '<div class="auth-head">' +
+        '<p class="eyebrow">Acceso pendiente</p>' +
+        '<h2>Tu cuenta está pendiente</h2>' +
+        '<p>' + (name ? 'Hola, ' + name + '. ' : '') + 'Tu cuenta aún no está activa.</p>' +
+      '</div>' +
+      '<div class="auth-message auth-message-info">' + icon('clock', 24) +
+        '<p>Pide al administrador que active tu cuenta. Cuando lo haga, pulsa «Reintentar».</p>' +
+      '</div>' +
+      (email ? '<p class="pending-email">' + icon('mail', 15) + email + '</p>' : '') +
+      '<button type="button" class="btn btn-primary btn-block" data-action="retry-pending">Reintentar</button>' +
+      '<button type="button" class="btn btn-ghost btn-block" data-action="logout">Cerrar sesión</button>'
+    );
+  }
+
+  function renderBoot() {
+    document.title = 'Conectando · Sesé';
+    appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
+      brandLogo({ width: 126 }) +
+      '<span class="boot-spinner" aria-hidden="true"></span>' +
+      '<h1>Conectando con el equipo</h1>' +
+      '<p>Estamos cargando tus tareas...</p>' +
+    '</div></div>';
+  }
+
+  function renderBootError(message) {
+    document.title = 'Sin conexión · Sesé';
+    appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
+      '<span class="boot-error-icon">' + icon('alert', 24) + '</span>' +
+      '<h1>No se pudo conectar</h1>' +
+      '<p>' + esc(message || 'Revisa tu conexión e intenta de nuevo.') + '</p>' +
+      '<button type="button" class="btn btn-primary" data-action="retry-boot">Reintentar</button>' +
+    '</div></div>';
+  }
+
+  /* =========================================================
+     Estructura de la aplicación
+     ========================================================= */
+
+  function renderShell(route) {
+    const me = state.user;
+    const activeKey = route.name === 'task' ? 'tasks' : route.name;
+    const titles = {
+      dashboard: 'Resumen',
+      board: 'Tablero',
+      tasks: 'Tareas',
+      task: 'Tarea',
+      team: 'Equipo',
+      admin: 'Administración',
+      profile: 'Mi perfil'
+    };
+
+    const navItem = function (hash, label, iconName, key) {
+      return '<a class="nav-item' + (activeKey === key ? ' active' : '') + '" href="' + hash + '">' +
+        icon(iconName, 18) + '<span>' + label + '</span></a>';
+    };
+
+    const sidebar =
+      '<aside class="sidebar" id="sidebar">' +
+        '<a class="brand" href="#/">' +
+          '<span class="brand-logo-wrap">' + brandLogo({ width: 94 }) + '</span>' +
+          '<span class="brand-product">Portal de tareas</span>' +
+        '</a>' +
+        '<button type="button" class="btn btn-primary btn-block new-task-btn" data-action="new-task">' +
+          icon('plus', 18) + ' Nueva tarea' +
+        '</button>' +
+        '<nav class="nav">' +
+          '<p class="nav-label">Principal</p>' +
+          navItem('#/', 'Resumen', 'home', 'dashboard') +
+          navItem('#/tablero', 'Tablero', 'board', 'board') +
+          navItem('#/tareas', 'Tareas', 'list', 'tasks') +
+          '<p class="nav-label">Equipo</p>' +
+          navItem('#/equipo', 'Equipo', 'users', 'team') +
+          (me.role === 'admin' ? navItem('#/admin', 'Administración', 'sliders', 'admin') : '') +
+        '</nav>' +
+        '<div class="sidebar-foot">' +
+          '<a class="sidebar-user" href="#/perfil" title="Mi perfil">' +
+            avatar(me, 'sm') +
+            '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</span></span>' +
+          '</a>' +
+          '<button type="button" class="icon-btn sidebar-logout" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">' + icon('logout', 18) + '</button>' +
+        '</div>' +
+      '</aside>';
+
+    const mobileBar =
+      '<header class="mobile-bar">' +
+        '<button type="button" class="icon-btn" data-action="toggle-nav" aria-label="Abrir menú">' + icon('menu', 22) + '</button>' +
+        '<a class="mobile-brand" href="#/">' + brandLogo({ width: 70 }) + '<span class="mobile-product">Portal de tareas</span></a>' +
+        '<button type="button" class="btn btn-primary btn-icon" data-action="new-task" aria-label="Nueva tarea">' + icon('plus', 20) + '</button>' +
+      '</header>';
+
+    let content = '';
+    if (route.name === 'dashboard') content = viewDashboard();
+    else if (route.name === 'board') content = viewBoard();
+    else if (route.name === 'tasks') content = viewTasks();
+    else if (route.name === 'task') content = viewTaskDetail(route.id);
+    else if (route.name === 'team') content = viewTeam();
+    else if (route.name === 'admin') content = viewAdmin();
+    else if (route.name === 'profile') content = viewProfile();
+
+    appEl.innerHTML =
+      '<div class="app" id="app-shell">' +
+        sidebar +
+        '<div class="scrim" data-action="close-nav"></div>' +
+        '<div class="main-wrap">' +
+          mobileBar +
+          '<main class="content" id="content">' + content + '</main>' +
+        '</div>' +
+      '</div>';
+
+    document.title = (titles[route.name] || 'Tareas') + ' · Sesé';
+  }
+
+  /* =========================================================
+     Componentes reutilizables
+     ========================================================= */
+
+  function initials(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
+    const value = parts.map(function (part) { return part.charAt(0); }).join('');
+    return (value || '?').toUpperCase();
+  }
+
+  function avatar(user, size) {
+    const cls = 'avatar avatar-' + (size || 'md');
+    if (!user) {
+      return '<span class="' + cls + ' avatar-none" title="Sin asignar">?</span>';
+    }
+    return '<span class="' + cls + (user.active === false ? ' is-muted' : '') + '" style="background-color:' + user.color + '" title="' + esc(user.name) + '">' + esc(initials(user.name)) + '</span>';
+  }
+
+  function statusBadge(statusId) {
+    const s = STATUS_MAP[statusId] || STATUS_MAP.todo;
+    return '<span class="badge status-' + s.id + '"><span class="dot" style="background:' + s.color + '"></span>' + s.name + '</span>';
+  }
+
+  function priorityBadge(priorityId) {
+    const p = PRIORITY_MAP[priorityId] || PRIORITY_MAP.medium;
+    return '<span class="badge prio-' + p.id + '"><span class="dot" style="background:' + p.color + '"></span>' + p.name + '</span>';
+  }
+
+  function dueInfo(task) {
+    if (!task.dueDate) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const parts = task.dueDate.split('-').map(Number);
+    const due = new Date(parts[0], parts[1] - 1, parts[2]);
+    const diffDays = Math.round((due - today) / 86400000);
+    let label;
+    if (diffDays === 0) label = 'Hoy';
+    else if (diffDays === 1) label = 'Mañana';
+    else if (diffDays === -1) label = 'Ayer';
+    else label = due.toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '');
+    return {
+      diffDays: diffDays,
+      label: label,
+      overdue: task.status !== 'done' && diffDays < 0,
+      soon: task.status !== 'done' && diffDays >= 0 && diffDays <= 2,
+      done: task.status === 'done',
+      full: due.toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })
+    };
+  }
+
+  function dueChip(task) {
+    const info = dueInfo(task);
+    if (!info) return '';
+    let cls = 'chip-due';
+    if (info.overdue) cls += ' is-overdue';
+    else if (info.soon) cls += ' is-soon';
+    else if (info.done) cls += ' is-done';
+    let label = info.label;
+    if (info.overdue) {
+      label = info.diffDays === -1 ? 'Venció ayer' : 'Venció hace ' + Math.abs(info.diffDays) + ' d';
+    }
+    return '<span class="' + cls + '" title="' + esc(info.full) + '">' + icon('calendar', 13) + label + '</span>';
+  }
+
+  function isOverdue(task) {
+    const info = dueInfo(task);
+    return !!(info && info.overdue);
+  }
+
+  function userById(id) {
+    return DB.getUser(id);
+  }
+
+  function firstName(name) {
+    return String(name || '').trim().split(/\s+/)[0] || '';
+  }
+
+  function plural(n, one, many) {
+    return n === 1 ? one : many;
+  }
+
+  function truncate(text, max) {
+    const value = String(text || '').replace(/\s+/g, ' ').trim();
+    return value.length > max ? value.slice(0, max - 1).trimEnd() + '…' : value;
+  }
+
+  function formatLongDate() {
+    const text = new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' });
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function formatDateShort(iso) {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return '—';
+    return date.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
+  }
+
+  function timeAgo(iso) {
+    if (!iso) return '';
+    const diff = Date.now() - new Date(iso).getTime();
+    if (isNaN(diff)) return '';
+    const minutes = Math.floor(diff / 60000);
+    if (minutes < 1) return 'hace un momento';
+    if (minutes < 60) return 'hace ' + minutes + ' min';
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return 'hace ' + hours + ' h';
+    const days = Math.floor(hours / 24);
+    if (days === 1) return 'ayer';
+    if (days < 7) return 'hace ' + days + ' días';
+    return formatDateShort(iso);
+  }
+
+  function isThisWeek(iso) {
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return false;
+    const now = new Date();
+    const start = new Date(now);
+    const offset = (now.getDay() + 6) % 7;
+    start.setDate(now.getDate() - offset);
+    start.setHours(0, 0, 0, 0);
+    return date >= start && date <= now;
+  }
+
+  function sortByDue(tasks) {
+    return tasks.slice().sort(function (a, b) {
+      const aDone = a.status === 'done' ? 1 : 0;
+      const bDone = b.status === 'done' ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      const aDue = a.dueDate || '9999-12-31';
+      const bDue = b.dueDate || '9999-12-31';
+      if (aDue !== bDue) return aDue < bDue ? -1 : 1;
+      const weight = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+      if (weight) return weight;
+      return String(b.createdAt).localeCompare(String(a.createdAt));
+    });
+  }
+
+  function viewHead(opts) {
+    return '<div class="view-head">' +
+      '<div class="view-head-main">' +
+        (opts.eyebrow ? '<p class="eyebrow">' + opts.eyebrow + '</p>' : '') +
+        '<h1>' + opts.title + '</h1>' +
+        (opts.sub ? '<p class="sub">' + opts.sub + '</p>' : '') +
+      '</div>' +
+      (opts.actions ? '<div class="view-actions">' + opts.actions + '</div>' : '') +
+    '</div>';
+  }
+
+  function emptyState(opts) {
+    return '<div class="empty ' + (opts.compact ? 'empty-compact' : '') + '">' +
+      '<span class="empty-icon">' + icon(opts.iconName || 'sparkles', 22) + '</span>' +
+      '<h3>' + opts.title + '</h3>' +
+      (opts.text ? '<p>' + opts.text + '</p>' : '') +
+      (opts.action ? '<div class="empty-action">' + opts.action + '</div>' : '') +
+    '</div>';
+  }
+
+  /* =========================================================
+     Vista: Resumen
+     ========================================================= */
+
+  function viewDashboard() {
+    const me = state.user;
+    const all = DB.getTasks();
+    const mine = all.filter(function (t) { return t.assigneeId === me.id; });
+    const openMine = sortByDue(mine.filter(function (t) { return t.status !== 'done'; }));
+    const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
+    const overdue = openMine.filter(isOverdue);
+    const doneWeek = mine.filter(function (t) {
+      return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
+    }).length;
+
+    const newTaskButton = '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>';
+
+    const stats =
+      '<div class="stats-grid">' +
+        statCard('inbox', 'indigo', openMine.length, 'Tareas abiertas', openMine.length ? 'A tu cargo' : 'Sin pendientes') +
+        statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso') +
+        statCard('alert', 'red', overdue.length, 'Vencidas', overdue.length ? 'Requieren atención' : 'Todo al día') +
+        statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana') +
+      '</div>';
+
+    const myTasksHTML = openMine.length
+      ? openMine.slice(0, 6).map(miniTaskRow).join('')
+      : emptyState({
+          compact: true,
+          iconName: 'checkCircle',
+          title: 'Todo al día',
+          text: 'No tienes tareas abiertas asignadas.',
+          action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
+        });
+
+    const upcoming = sortByDue(all.filter(function (t) {
+      if (t.status === 'done' || !t.dueDate) return false;
+      const info = dueInfo(t);
+      return info && info.diffDays <= 7;
+    })).slice(0, 5);
+
+    const upcomingHTML = upcoming.length
+      ? upcoming.map(function (t) {
+          const user = userById(t.assigneeId);
+          return '<a class="mini-row" href="#/tarea/' + t.id + '">' +
+            '<span class="mini-row-main"><span class="mini-row-title">' + esc(t.title) + '</span>' +
+            '<span class="mini-row-sub">' + (user ? esc(user.name) : 'Sin asignar') + '</span></span>' +
+            dueChip(t) +
+          '</a>';
+        }).join('')
+      : '<p class="panel-empty">No hay tareas con fecha límite en los próximos días.</p>';
+
+    const activeUsers = DB.getUsers().filter(function (u) { return u.active; }).slice().sort(function (a, b) {
+      return a.name.localeCompare(b.name, 'es');
+    });
+    const teamCounts = activeUsers.map(function (u) {
+      return {
+        user: u,
+        open: all.filter(function (t) { return t.assigneeId === u.id && t.status !== 'done'; }).length
+      };
+    });
+    const maxOpen = Math.max.apply(null, [1].concat(teamCounts.map(function (c) { return c.open; })));
+
+    const teamHTML = teamCounts.length
+      ? teamCounts.map(function (item) {
+          const pct = Math.round((item.open / maxOpen) * 100);
+          return '<button type="button" class="team-mini" data-action="go-user-tasks" data-id="' + item.user.id + '">' +
+            avatar(item.user, 'sm') +
+            '<span class="team-mini-info">' +
+              '<span class="team-mini-line"><span class="team-mini-name">' + esc(item.user.name) + '</span><span class="team-mini-count">' + item.open + '</span></span>' +
+              '<span class="bar"><span style="width:' + pct + '%;background:' + item.user.color + '"></span></span>' +
+            '</span>' +
+          '</button>';
+        }).join('')
+      : '<p class="panel-empty">Todavía no hay personas en el equipo.</p>';
+
+    const events = [];
+    all.forEach(function (t) {
+      const creator = userById(t.createdBy);
+      events.push({ at: t.createdAt, kind: 'created', user: creator, task: t });
+      if (t.completedAt) {
+        events.push({ at: t.completedAt, kind: 'done', user: userById(t.assigneeId), task: t });
+      }
+      t.comments.forEach(function (c) {
+        events.push({ at: c.createdAt, kind: 'comment', user: userById(c.userId), task: t, body: c.body });
+      });
+    });
+    events.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+
+    const activityHTML = events.length
+      ? events.slice(0, 7).map(function (event) {
+          const name = event.user ? event.user.name : 'Alguien';
+          const taskLink = '<a class="inline-link" href="#/tarea/' + event.task.id + '">' + esc(truncate(event.task.title, 46)) + '</a>';
+          let sentence = '';
+          if (event.kind === 'created') sentence = '<strong>' + esc(name) + '</strong> creó ' + taskLink;
+          else if (event.kind === 'done') sentence = '<strong>' + esc(name) + '</strong> completó ' + taskLink;
+          else sentence = '<strong>' + esc(name) + '</strong> comentó en ' + taskLink;
+          return '<div class="activity-row">' +
+            avatar(event.user, 'sm') +
+            '<div class="activity-body">' +
+              '<p>' + sentence + '</p>' +
+              (event.kind === 'comment' ? '<p class="activity-snippet">“' + esc(truncate(event.body, 74)) + '”</p>' : '') +
+              '<span class="activity-time">' + timeAgo(event.at) + '</span>' +
+            '</div>' +
+          '</div>';
+        }).join('')
+      : '<p class="panel-empty">Aún no hay actividad. Crea la primera tarea para empezar.</p>';
+
+    return viewHead({
+      eyebrow: formatLongDate(),
+      title: 'Hola, ' + esc(firstName(me.name)),
+      sub: 'Este es el panorama del equipo hoy.',
+      actions: newTaskButton
+    }) +
+    stats +
+    '<div class="dash-grid">' +
+      '<div class="stack">' +
+        '<section class="card">' +
+          '<div class="card-head"><h2>Mis tareas</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
+          '<div class="card-body list-body">' + myTasksHTML + '</div>' +
+        '</section>' +
+        '<section class="card">' +
+          '<div class="card-head"><h2>Actividad reciente</h2></div>' +
+          '<div class="card-body">' + activityHTML + '</div>' +
+        '</section>' +
+      '</div>' +
+      '<div class="stack">' +
+        '<section class="card">' +
+          '<div class="card-head"><h2>Próximas a vencer</h2><span class="count-pill">' + upcoming.length + '</span></div>' +
+          '<div class="card-body">' + upcomingHTML + '</div>' +
+        '</section>' +
+        '<section class="card">' +
+          '<div class="card-head"><h2>Equipo</h2><a class="link" href="#/equipo">Ver equipo ' + icon('arrowRight', 14) + '</a></div>' +
+          '<div class="card-body">' + teamHTML + '</div>' +
+        '</section>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function statCard(iconName, tone, value, label, note) {
+    return '<div class="stat-card card">' +
+      '<div class="stat-top">' +
+        '<span class="stat-icon tone-' + tone + '">' + icon(iconName, 20) + '</span>' +
+        '<span class="stat-note">' + note + '</span>' +
+      '</div>' +
+      '<p class="stat-value">' + value + '</p>' +
+      '<p class="stat-label">' + label + '</p>' +
+    '</div>';
+  }
+
+  function miniTaskRow(task) {
+    const user = userById(task.assigneeId);
+    return '<div class="mini-task">' +
+      '<button type="button" class="check-round" data-action="quick-done" data-id="' + task.id + '" title="Marcar como completada" aria-label="Completar ' + esc(task.title) + '">' + icon('check', 13) + '</button>' +
+      '<div class="mini-task-main">' +
+        '<a class="mini-task-title" href="#/tarea/' + task.id + '">' + esc(task.title) + '</a>' +
+        '<div class="mini-task-meta">' + statusBadge(task.status) + dueChip(task) + '</div>' +
+      '</div>' +
+      avatar(user, 'xs') +
+    '</div>';
+  }
+
+  /* =========================================================
+     Vista: Tablero
+     ========================================================= */
+
+  function viewBoard() {
+    return viewHead({
+      title: 'Tablero',
+      sub: 'Mueve las tareas entre columnas para actualizar su estado.',
+      actions: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>'
+    }) +
+    boardToolbarHTML() +
+    '<div id="board-results">' + boardResultsHTML() + '</div>';
+  }
+
+  function boardToolbarHTML() {
+    return '<div class="toolbar card">' +
+      '<div class="search-box">' + icon('search', 17) +
+        '<input type="search" data-search="board" value="' + esc(state.board.q) + '" placeholder="Buscar tareas..." aria-label="Buscar en el tablero">' +
+      '</div>' +
+      '<div class="toolbar-filters">' +
+        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, 'Todo el equipo') + '</select>' +
+        '<select data-filter="board-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.board.priority) + '</select>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-board-filters">Limpiar</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function boardResultsHTML() {
+    const all = DB.getTasks();
+    if (!all.length) {
+      return emptyState({
+        iconName: 'board',
+        title: 'Tu tablero está vacío',
+        text: 'Crea la primera tarea y asígnala a alguien del equipo.',
+        action: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Crear primera tarea</button>'
+      });
+    }
+    const tasks = getBoardTasks();
+    const hasFilters = !!(state.board.q.trim() || state.board.assignee !== 'all' || state.board.priority !== 'all');
+    return '<div class="board">' + STATUSES.map(function (status) {
+      const column = sortByDue(tasks.filter(function (t) { return t.status === status.id; }));
+      return '<section class="board-col" data-status="' + status.id + '">' +
+        '<header class="board-col-head">' +
+          '<span class="status-dot" style="background:' + status.color + '"></span>' +
+          '<h2>' + status.name + '</h2>' +
+          '<span class="count-pill">' + column.length + '</span>' +
+          '<button type="button" class="icon-btn board-add" data-action="new-task" data-status="' + status.id + '" title="Nueva tarea en ' + status.name + '" aria-label="Nueva tarea en ' + status.name + '">' + icon('plus', 16) + '</button>' +
+        '</header>' +
+        '<div class="board-col-body" data-status="' + status.id + '">' +
+          (column.length ? column.map(taskCardHTML).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
+        '</div>' +
+      '</section>';
+    }).join('') + '</div>';
+  }
+
+  function taskCardHTML(task) {
+    const user = userById(task.assigneeId);
+    return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
+      '<div class="task-card-top">' + priorityBadge(task.priority) + dueChip(task) + '</div>' +
+      '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
+      (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
+      '<div class="task-card-foot">' +
+        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(firstName(user.name)) + '</span>' : '<span class="muted">Sin asignar</span>') + '</span>' +
+        (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
+      '</div>' +
+    '</article>';
+  }
+
+  function getBoardTasks() {
+    const q = state.board.q.trim().toLowerCase();
+    return DB.getTasks().filter(function (t) {
+      return matchesAssignee(t, state.board.assignee) &&
+        (state.board.priority === 'all' || t.priority === state.board.priority) &&
+        matchesQuery(t, q);
+    });
+  }
+
+  function refreshBoard() {
+    const el = document.getElementById('board-results');
+    if (el) el.innerHTML = boardResultsHTML();
+  }
+
+  /* =========================================================
+     Vista: Lista de tareas
+     ========================================================= */
+
+  function viewTasks() {
+    return viewHead({
+      title: 'Tareas',
+      sub: 'Todas las tareas del equipo, con su estado y responsable.',
+      actions: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>'
+    }) +
+    listToolbarHTML() +
+    '<div id="list-results">' + listResultsHTML() + '</div>';
+  }
+
+  function listToolbarHTML() {
+    return '<div class="toolbar card toolbar-wrap">' +
+      '<div class="search-box">' + icon('search', 17) +
+        '<input type="search" data-search="list" value="' + esc(state.list.q) + '" placeholder="Buscar por título o descripción..." aria-label="Buscar tareas">' +
+      '</div>' +
+      '<div class="toolbar-filters">' +
+        '<select data-filter="list-status" aria-label="Filtrar por estado"><option value="all">Todos los estados</option>' +
+          STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (state.list.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
+        '</select>' +
+        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, 'Todo el equipo') + '</select>' +
+        '<select data-filter="list-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.list.priority) + '</select>' +
+        '<select data-filter="list-sort" aria-label="Ordenar tareas">' +
+          '<option value="due"' + (state.list.sort === 'due' ? ' selected' : '') + '>Vencen antes</option>' +
+          '<option value="newest"' + (state.list.sort === 'newest' ? ' selected' : '') + '>Más recientes</option>' +
+          '<option value="priority"' + (state.list.sort === 'priority' ? ' selected' : '') + '>Prioridad</option>' +
+          '<option value="title"' + (state.list.sort === 'title' ? ' selected' : '') + '>Título A–Z</option>' +
+        '</select>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-list-filters">Limpiar</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function listResultsHTML() {
+    const all = DB.getTasks();
+    const tasks = getListTasks();
+
+    if (!all.length) {
+      return emptyState({
+        iconName: 'inbox',
+        title: 'Aún no hay tareas',
+        text: 'Crea la primera tarea del equipo y asigna un responsable.',
+        action: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Crear tarea</button>'
+      });
+    }
+
+    if (!tasks.length) {
+      return '<div class="card">' + emptyState({
+        compact: true,
+        iconName: 'search',
+        title: 'Sin resultados',
+        text: 'No hay tareas que coincidan con los filtros actuales.',
+        action: '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-list-filters">Limpiar filtros</button>'
+      }) + '</div>';
+    }
+
+    return '<p class="results-hint">' + tasks.length + ' de ' + all.length + ' ' + plural(all.length, 'tarea', 'tareas') + '</p>' +
+      '<div class="card table-card">' +
+        '<div class="task-row task-row-head">' +
+          '<span>Tarea</span><span>Estado</span><span>Prioridad</span><span>Responsable</span><span>Vence</span><span class="head-comments" title="Comentarios">' + icon('message', 13) + '</span>' +
+        '</div>' +
+        tasks.map(function (t) {
+          const user = userById(t.assigneeId);
+          const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
+          return '<a class="task-row" href="#/tarea/' + t.id + '">' +
+            '<span class="cell-title">' +
+              '<span class="status-marker" style="background:' + status.color + '"></span>' +
+              '<span class="cell-title-text"><span class="row-title">' + esc(t.title) + '</span>' +
+                (t.description ? '<span class="row-desc">' + esc(truncate(t.description, 90)) + '</span>' : '') +
+              '</span>' +
+            '</span>' +
+            '<span class="cell">' + statusBadge(t.status) + '</span>' +
+            '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
+            '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : '<span class="muted">Sin asignar</span>') + '</span>' +
+            '<span class="cell">' + (dueChip(t) || '<span class="muted">—</span>') + '</span>' +
+            '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
+          '</a>';
+        }).join('') +
+      '</div>';
+  }
+
+  function getListTasks() {
+    const q = state.list.q.trim().toLowerCase();
+    const tasks = DB.getTasks().filter(function (t) {
+      return matchesQuery(t, q) &&
+        (state.list.status === 'all' || t.status === state.list.status) &&
+        matchesAssignee(t, state.list.assignee) &&
+        (state.list.priority === 'all' || t.priority === state.list.priority);
+    });
+
+    const sorted = tasks.slice();
+    if (state.list.sort === 'newest') {
+      sorted.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+    } else if (state.list.sort === 'priority') {
+      sorted.sort(function (a, b) {
+        return (PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]) ||
+          String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'));
+      });
+    } else if (state.list.sort === 'title') {
+      sorted.sort(function (a, b) { return a.title.localeCompare(b.title, 'es'); });
+    } else {
+      return sortByDue(sorted);
+    }
+    return sorted;
+  }
+
+  function refreshList() {
+    const el = document.getElementById('list-results');
+    if (el) el.innerHTML = listResultsHTML();
+  }
+
+  function matchesAssignee(task, value) {
+    if (value === 'all') return true;
+    if (value === 'none') return !task.assigneeId;
+    return task.assigneeId === value;
+  }
+
+  function matchesQuery(task, query) {
+    if (!query) return true;
+    return (task.title + ' ' + task.description).toLowerCase().indexOf(query) !== -1;
+  }
+
+  /* =========================================================
+     Vista: Detalle de tarea
+     ========================================================= */
+
+  function viewTaskDetail(id) {
+    const task = DB.getTask(id);
+    if (!task) {
+      return '<div class="card">' + emptyState({
+        iconName: 'search',
+        title: 'No encontramos esa tarea',
+        text: 'Puede que se haya eliminado o que el enlace no sea correcto.',
+        action: '<a class="btn btn-primary" href="#/tareas">Volver a tareas</a>'
+      }) + '</div>';
+    }
+
+    state.currentTaskId = task.id;
+    const me = state.user;
+    const creator = userById(task.createdBy);
+    const assignee = userById(task.assigneeId);
+    const canDelete = me.role === 'admin' || task.createdBy === me.id;
+    const comments = task.comments.slice().sort(function (a, b) {
+      return String(a.createdAt).localeCompare(String(b.createdAt));
+    });
+
+    const commentsHTML = comments.length
+      ? comments.map(function (comment) {
+          const author = userById(comment.userId);
+          return '<div class="comment">' +
+            avatar(author, 'sm') +
+            '<div class="comment-body">' +
+              '<div class="comment-head"><strong>' + esc(author ? author.name : 'Usuario eliminado') + '</strong><span>' + timeAgo(comment.createdAt) + '</span></div>' +
+              '<p>' + esc(comment.body) + '</p>' +
+            '</div>' +
+          '</div>';
+        }).join('')
+      : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
+
+    const assigneeOptionsHTML = '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Sin asignar</option>' +
+      DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); }).map(function (u) {
+        return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
+      }).join('');
+
+    return '<a class="back-link" href="#/tareas">' + icon('arrowLeft', 16) + ' Volver a tareas</a>' +
+      '<div class="detail-head">' +
+        '<div class="detail-head-main">' +
+          '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + dueChip(task) + '</div>' +
+          '<h1 class="detail-title">' + esc(task.title) + '</h1>' +
+          '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + formatDateShort(task.createdAt) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
+        '</div>' +
+        '<div class="view-actions">' +
+          '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' +
+          (canDelete ? '<button type="button" class="btn btn-ghost btn-danger-text" data-action="delete-task" data-id="' + task.id + '">' + icon('trash', 16) + ' Eliminar</button>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="detail-grid">' +
+        '<div class="stack">' +
+          '<section class="card detail-card">' +
+            '<div class="card-head"><h2>Descripción</h2></div>' +
+            '<div class="detail-description">' + (task.description ? esc(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
+          '</section>' +
+          '<section class="card detail-card">' +
+            '<div class="card-head"><h2>Comentarios</h2><span class="count-pill">' + comments.length + '</span></div>' +
+            '<div class="comments">' + commentsHTML + '</div>' +
+            '<form class="comment-form" data-form="comment" data-id="' + task.id + '">' +
+              avatar(me, 'sm') +
+              '<div class="comment-entry">' +
+                '<div class="input-wrap"><textarea name="body" data-comment-input rows="2" placeholder="Escribe un comentario..." maxlength="3000" required></textarea></div>' +
+                '<div class="comment-actions"><span class="hint">Enter para enviar · Shift + Enter para nueva línea</span>' +
+                '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
+              '</div>' +
+            '</form>' +
+          '</section>' +
+        '</div>' +
+        '<div class="stack">' +
+          '<section class="card side-card">' +
+            '<div class="card-head"><h2>Detalles</h2></div>' +
+            '<div class="side-fields">' +
+              '<div class="side-field"><label for="detail-assignee">Responsable</label><div class="select-wrap"><select id="detail-assignee" data-task-field="assigneeId" data-task-id="' + task.id + '">' + assigneeOptionsHTML + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
+              '<div class="side-field"><label for="detail-status">Estado</label><div class="select-wrap"><select id="detail-status" data-task-field="status" data-task-id="' + task.id + '">' +
+                STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (task.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
+              '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
+              '<div class="side-field"><label for="detail-priority">Prioridad</label><div class="select-wrap"><select id="detail-priority" data-task-field="priority" data-task-id="' + task.id + '">' +
+                PRIORITIES.map(function (p) { return '<option value="' + p.id + '"' + (task.priority === p.id ? ' selected' : '') + '>' + p.name + '</option>'; }).join('') +
+              '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
+              '<div class="side-field"><label for="detail-due">Fecha límite</label><input id="detail-due" type="date" data-task-field="dueDate" data-task-id="' + task.id + '" value="' + esc(task.dueDate) + '"></div>' +
+            '</div>' +
+            '<p class="side-hint">' + icon('check', 13) + ' Los cambios se guardan al instante.</p>' +
+          '</section>' +
+          '<section class="card side-card">' +
+            '<div class="card-head"><h2>Información</h2></div>' +
+            '<dl class="meta-list">' +
+              '<div><dt>Responsable</dt><dd>' + (assignee ? esc(assignee.name) : 'Sin asignar') + '</dd></div>' +
+              '<div><dt>Creada por</dt><dd>' + esc(creator ? creator.name : '—') + '</dd></div>' +
+              '<div><dt>Fecha de creación</dt><dd>' + formatDateShort(task.createdAt) + '</dd></div>' +
+              '<div><dt>Última actualización</dt><dd>' + timeAgo(task.updatedAt) + '</dd></div>' +
+              '<div><dt>Comentarios</dt><dd>' + comments.length + '</dd></div>' +
+            '</dl>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* =========================================================
+     Vista: Equipo
+     ========================================================= */
+
+  function viewTeam() {
+    const tasks = DB.getTasks();
+    const users = DB.getUsers().slice().sort(function (a, b) {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return a.name.localeCompare(b.name, 'es');
+    });
+
+    const actions = state.user.role === 'admin'
+      ? '<button type="button" class="btn btn-primary" data-action="share-portal">' + icon('userPlus', 17) + ' Invitar al equipo</button>'
+      : '';
+
+    const cards = users.map(function (user) {
+      const own = tasks.filter(function (t) { return t.assigneeId === user.id; });
+      const open = own.filter(function (t) { return t.status !== 'done'; }).length;
+      const doing = own.filter(function (t) { return t.status === 'doing'; }).length;
+      const done = own.filter(function (t) { return t.status === 'done'; }).length;
+      return '<article class="card team-card' + (user.active ? '' : ' is-inactive') + '">' +
+        '<div class="team-card-head">' +
+          avatar(user, 'lg') +
+          '<div class="team-card-id"><h2>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</h2><p>' + esc(user.email) + '</p></div>' +
+          (user.active ? '' : '<span class="badge badge-muted">Inactivo</span>') +
+        '</div>' +
+        '<div class="team-stats">' +
+          '<div><strong>' + open + '</strong><span>Abiertas</span></div>' +
+          '<div><strong>' + doing + '</strong><span>En progreso</span></div>' +
+          '<div><strong>' + done + '</strong><span>Completadas</span></div>' +
+        '</div>' +
+        '<div class="team-card-foot">' +
+          '<span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? icon('shield', 13) + ' Administrador' : 'Miembro') + '</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="go-user-tasks" data-id="' + user.id + '">Ver tareas ' + icon('arrowRight', 14) + '</button>' +
+        '</div>' +
+      '</article>';
+    }).join('');
+
+    return viewHead({
+      title: 'Equipo',
+      sub: users.length + ' ' + plural(users.length, 'persona', 'personas') + ' con acceso al portal.',
+      actions: actions
+    }) +
+    '<div class="team-grid">' + cards + '</div>' +
+    (state.user.role !== 'admin' ? '<p class="hint">Solo un administrador puede activar nuevas cuentas.</p>' : '');
+  }
+
+  /* =========================================================
+     Vista: Administración
+     ========================================================= */
+
+  function viewAdmin() {
+    const users = DB.getUsers().slice().sort(function (a, b) {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return a.name.localeCompare(b.name, 'es');
+    });
+    const tasks = DB.getTasks();
+    const pending = users.filter(function (u) { return !u.active; });
+    const supabaseRef = String((window.APP_CONFIG && window.APP_CONFIG.supabaseUrl) || '').replace(/^https?:\/\//, '').split('.')[0];
+    const supabaseDashboard = 'https://supabase.com/dashboard/project/' + supabaseRef;
+
+    const pendingList = pending.map(function (user) {
+      return '<div class="pending-row">' + avatar(user, 'sm') +
+        '<div class="pending-user"><strong>' + esc(user.name) + '</strong><span>' + esc(user.email) + '</span></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm btn-success-text" data-action="approve-user" data-id="' + user.id + '">' + icon('check', 14) + ' Activar</button>' +
+      '</div>';
+    }).join('');
+
+    const pendingSection = pending.length
+      ? '<section class="card admin-section pending-section">' +
+          '<div class="card-head"><div><h2>Cuentas pendientes</h2><p class="card-sub">' + pending.length + ' ' + plural(pending.length, 'persona espera', 'personas esperan') + ' que las actives</p></div><span class="count-pill">' + pending.length + '</span></div>' +
+          '<div class="pending-list">' + pendingList + '</div>' +
+          '<p class="pending-help">Comparte el enlace del portal y activa aquí a cada persona. Mientras estén inactivas no podrán ver las tareas.</p>' +
+        '</section>'
+      : '';
+
+    const rows = users.map(function (user) {
+      const open = tasks.filter(function (t) { return t.assigneeId === user.id && t.status !== 'done'; }).length;
+      return '<div class="admin-row">' +
+        '<div class="admin-user">' + avatar(user, 'sm') +
+          '<div><strong>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
+        '</div>' +
+        '<div><span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? 'Administrador' : 'Miembro') + '</span></div>' +
+        '<div><span class="state-chip ' + (user.active ? 'active' : 'inactive') + '"><span class="state-dot"></span>' + (user.active ? 'Activo' : 'Inactivo') + '</span></div>' +
+        '<div class="admin-tasks">' + open + ' ' + plural(open, 'abierta', 'abiertas') + '</div>' +
+        '<div class="admin-actions">' +
+          '<button type="button" class="btn btn-ghost btn-xs" data-action="edit-user" data-id="' + user.id + '">' + icon('edit', 14) + ' Editar</button>' +
+          '<button type="button" class="btn btn-ghost btn-xs ' + (user.active ? 'btn-danger-text' : 'btn-success-text') + '" data-action="toggle-user-active" data-id="' + user.id + '" data-next="' + (user.active ? '0' : '1') + '">' +
+            icon('power', 14) + ' ' + (user.active ? 'Desactivar' : 'Activar') +
+          '</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    return viewHead({
+      title: 'Administración',
+      sub: 'Gestiona el acceso del equipo y los respaldos de información.',
+      actions: '<button type="button" class="btn btn-primary" data-action="share-portal">' + icon('link', 17) + ' Compartir portal</button>'
+    }) +
+    pendingSection +
+    '<section class="card admin-section">' +
+      '<div class="card-head"><div><h2>Usuarios</h2><p class="card-sub">' + users.length + ' ' + plural(users.length, 'cuenta', 'cuentas') + ' en este equipo</p></div></div>' +
+      '<div class="admin-table">' +
+        '<div class="admin-head"><span>Usuario</span><span>Rol</span><span>Estado</span><span>Tareas</span><span>Acciones</span></div>' +
+        rows +
+      '</div>' +
+    '</section>' +
+    '<div class="admin-grid">' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>Respaldo de datos</h2></div>' +
+        '<div class="card-body">' +
+          '<p class="muted-text">Descarga una copia de los usuarios, las tareas y los comentarios en un archivo JSON. Guárdala en un lugar seguro.</p>' +
+          '<div class="btn-row">' +
+            '<button type="button" class="btn btn-ghost" data-action="export-data">' + icon('download', 16) + ' Descargar respaldo</button>' +
+          '</div>' +
+          '<p class="field-help">Los respaldos automáticos de la base de datos se gestionan desde el panel de Supabase.</p>' +
+        '</div>' +
+      '</section>' +
+      '<section class="card">' +
+        '<div class="card-head"><h2>Base de datos</h2></div>' +
+        '<div class="card-body">' +
+          '<p class="cloud-state"><span class="cloud-dot"></span> Conectado a Supabase</p>' +
+          '<p class="muted-text">Las tareas, los usuarios y los comentarios se guardan en la nube y se comparten con todo el equipo.</p>' +
+          '<a class="btn btn-ghost" href="' + supabaseDashboard + '" target="_blank" rel="noopener">' + icon('database', 16) + ' Abrir Supabase</a>' +
+          '<p class="field-help">Desde Supabase se pueden revisar los usuarios de acceso y los respaldos automáticos.</p>' +
+        '</div>' +
+      '</section>' +
+    '</div>' +
+    '<p class="hint">' + icon('lock', 14) + ' Solo los administradores pueden activar cuentas y cambiar roles.</p>';
+  }
+
+  /* =========================================================
+     Vista: Perfil
+     ========================================================= */
+
+  function viewProfile() {
+    const me = DB.getUser(state.user.id) || state.user;
+    const colors = AVATAR_COLORS.map(function (color) {
+      return '<label class="color-swatch" style="--sw:' + color + '" title="' + esc(COLOR_NAMES[color] || 'Color') + '">' +
+        '<input type="radio" name="color" value="' + color + '" aria-label="' + esc(COLOR_NAMES[color] || 'Color de avatar') + '"' + (me.color === color ? ' checked' : '') + '>' +
+        '<span></span></label>';
+    }).join('');
+
+    return viewHead({
+      title: 'Mi perfil',
+      sub: 'Actualiza tus datos personales y tu contraseña.'
+    }) +
+    '<div class="profile-grid">' +
+      '<section class="card profile-section">' +
+        '<div class="profile-head">' + avatar(me, 'xl') +
+          '<div><h2>' + esc(me.name) + '</h2><p>' + esc(me.email) + ' · ' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</p></div>' +
+        '</div>' +
+        '<form data-form="profile">' +
+          '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
+          '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(me.email) + '" disabled></div>' +
+          '<div class="field"><label>Color de avatar</label><div class="color-row">' + colors + '</div></div>' +
+          '<p class="field-help">Tu correo se usa para iniciar sesión y se gestiona desde Supabase.</p>' +
+          '<p class="form-error" data-error hidden></p>' +
+          '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
+        '</form>' +
+      '</section>' +
+      '<section class="card profile-section">' +
+        '<div class="card-head"><h2>Cambiar contraseña</h2></div>' +
+        '<form data-form="profile-pass">' +
+          passwordFieldHTML('Contraseña actual', 'current', 'current-password') +
+          passwordFieldHTML('Nueva contraseña', 'password', 'new-password') +
+          passwordFieldHTML('Confirmar nueva contraseña', 'confirm', 'new-password') +
+          '<p class="form-error" data-error hidden></p>' +
+          '<button type="submit" class="btn btn-primary">Actualizar contraseña</button>' +
+        '</form>' +
+      '</section>' +
+    '</div>' +
+    '<p class="hint">Cuenta creada el ' + formatDateShort(me.createdAt) + '.</p>';
+  }
+
+  /* =========================================================
+     Selects y opciones
+     ========================================================= */
+
+  function assigneeOptions(selected, allLabel) {
+    let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todo el equipo') + '</option>' +
+      '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Sin asignar</option>';
+    DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); }).forEach(function (u) {
+      html += '<option value="' + u.id + '"' + (selected === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
+    });
+    return html;
+  }
+
+  function priorityOptions(selected) {
+    return '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>Todas las prioridades</option>' +
+      PRIORITIES.map(function (p) {
+        return '<option value="' + p.id + '"' + (selected === p.id ? ' selected' : '') + '>' + p.name + '</option>';
+      }).join('');
+  }
+
+  /* =========================================================
+     Formularios: campos y modales
+     ========================================================= */
+
+  function fieldHTML(opts) {
+    const id = 'fld-' + (++fieldSeq);
+    return '<div class="field">' +
+      '<label for="' + id + '">' + opts.label + '</label>' +
+      '<input id="' + id + '" name="' + opts.name + '" type="' + (opts.type || 'text') + '" value="' + esc(opts.value || '') + '"' +
+        (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') +
+        (opts.required ? ' required' : '') +
+        ' autocomplete="' + (opts.autocomplete || 'off') + '"' +
+        (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' +
+      (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
+    '</div>';
+  }
+
+  function textareaFieldHTML(opts) {
+    const id = 'fld-' + (++fieldSeq);
+    return '<div class="field">' +
+      '<label for="' + id + '">' + opts.label + '</label>' +
+      '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '" placeholder="' + esc(opts.placeholder || '') + '"' +
+        (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' + esc(opts.value || '') + '</textarea>' +
+    '</div>';
+  }
+
+  function selectFieldHTML(opts) {
+    const id = 'fld-' + (++fieldSeq);
+    const options = opts.options.map(function (option) {
+      return '<option value="' + esc(option.value) + '"' + (String(option.value) === String(opts.value) ? ' selected' : '') + '>' + esc(option.label) + '</option>';
+    }).join('');
+    return '<div class="field">' +
+      '<label for="' + id + '">' + opts.label + '</label>' +
+      '<div class="select-wrap"><select id="' + id + '" name="' + opts.name + '">' + options + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div>' +
+      (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
+    '</div>';
+  }
+
+  function passwordFieldHTML(label, name, autocomplete) {
+    const id = 'fld-' + (++fieldSeq);
+    return '<div class="field">' +
+      '<label for="' + id + '">' + label + '</label>' +
+      '<div class="input-wrap has-toggle">' +
+        '<input id="' + id + '" name="' + name + '" type="password" autocomplete="' + (autocomplete || 'new-password') + '" placeholder="••••••••" required>' +
+        '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function formErrorHTML() {
+    return '<p class="form-error" data-error hidden></p>';
+  }
+
+  function showFormError(form, message) {
+    const el = form.querySelector('[data-error]');
+    if (el) {
+      el.textContent = message;
+      el.hidden = false;
+    } else {
+      toast(message, 'error');
+    }
+  }
+
+  function clearFormError(form) {
+    const el = form.querySelector('[data-error]');
+    if (el) {
+      el.hidden = true;
+      el.textContent = '';
+    }
+  }
+
+  function setBusy(button, busy, label) {
+    if (!button) return;
+    if (busy) {
+      if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+      button.disabled = true;
+      button.textContent = label || 'Guardando...';
+    } else {
+      button.disabled = false;
+      if (button.dataset.originalHtml) button.innerHTML = button.dataset.originalHtml;
+    }
+  }
+
+  function openModal(html, opts) {
+    const wide = opts && opts.wide;
+    modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal' + (wide ? ' modal-wide' : '') + '" role="dialog" aria-modal="true">' + html + '</div></div>';
+    document.body.classList.add('modal-open');
+    const first = modalRoot.querySelector('input:not([type="hidden"]), textarea, select');
+    if (first) setTimeout(function () { first.focus(); }, 40);
+  }
+
+  function closeModal() {
+    modalRoot.innerHTML = '';
+    document.body.classList.remove('modal-open');
+  }
+
+  function openTaskModal(opts) {
+    const task = opts && opts.task ? opts.task : null;
+    const status = task ? task.status : ((opts && opts.status) || 'todo');
+    const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    const assigneeValue = task ? (task.assigneeId || '') : state.user.id;
+
+    const assigneeOptions = [{ value: '', label: 'Sin asignar' }].concat(users.map(function (u) {
+      return { value: u.id, label: u.name + (u.active ? '' : ' (inactivo)') };
+    }));
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + (task ? 'Editar tarea' : 'Nueva tarea') + '</h2><p class="modal-sub">' + (task ? 'Actualiza la información de la tarea.' : 'Describe qué hay que hacer y a quién le corresponde.') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="task" data-id="' + (task ? task.id : '') + '" novalidate>' +
+        '<div class="modal-body">' +
+          fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', placeholder: '¿Qué hay que hacer?', required: true, maxlength: 200 }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', placeholder: 'Agrega contexto, enlaces o criterios de aceptación...', rows: 4, maxlength: 8000 }) +
+          '<div class="form-grid">' +
+            selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: STATUSES.map(function (s) { return { value: s.id, label: s.name }; }) }) +
+            selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
+            selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
+            fieldHTML({ label: 'Fecha límite', name: 'dueDate', type: 'date', value: task ? task.dueDate : '' }) +
+          '</div>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">' + (task ? 'Guardar cambios' : 'Crear tarea') + '</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+  }
+
+  function openUserModal(user) {
+    if (!user) return;
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Editar usuario</h2><p class="modal-sub">Actualiza el nombre o el rol de esta persona.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="user" data-id="' + user.id + '" novalidate>' +
+        '<div class="modal-body">' +
+          fieldHTML({ label: 'Nombre completo', name: 'name', value: user.name, placeholder: 'Nombre de la persona', required: true, autocomplete: 'name', maxlength: 80 }) +
+          '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(user.email) + '" disabled></div>' +
+          selectFieldHTML({ label: 'Rol', name: 'role', value: user.role, options: [
+            { value: 'member', label: 'Miembro' },
+            { value: 'admin', label: 'Administrador' }
+          ], help: 'Los administradores pueden gestionar usuarios y respaldos.' }) +
+          '<p class="field-help field-help-top">La contraseña se cambia desde «Mi perfil». El correo se gestiona en Supabase.</p>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
+        '</div>' +
+      '</form>'
+    );
+  }
+
+  function openShareModal() {
+    const url = location.href.split('#')[0];
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Comparte el portal</h2><p class="modal-sub">Cada persona crea su cuenta y tú la activas.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<p class="confirm-copy">Envía este enlace a tu equipo. Cuando se registren, aparecerán en <strong>Cuentas pendientes</strong> para que las actives.</p>' +
+        '<div class="share-row">' +
+          '<input id="share-url" type="text" readonly value="' + esc(url) + '">' +
+          '<button type="button" class="btn btn-primary" data-action="copy-link">' + icon('copy', 16) + ' Copiar</button>' +
+        '</div>' +
+        '<p class="field-help">Si el portal aún no está publicado, el enlace será local y no funcionará en otros equipos.</p>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button>' +
+      '</div>'
+    );
+  }
+
+  function confirmDialog(opts) {
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + esc(opts.title) + '</h2></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body"><p class="confirm-copy">' + opts.message + '</p></div>' +
+      '<div class="modal-foot">' +
+        '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+        '<button type="button" class="btn ' + (opts.danger === false ? 'btn-primary' : 'btn-danger') + '" data-confirm>' + esc(opts.confirmLabel || 'Confirmar') + '</button>' +
+      '</div>'
+    );
+    const confirmButton = modalRoot.querySelector('[data-confirm]');
+    if (confirmButton) {
+      confirmButton.addEventListener('click', function () {
+        if (typeof opts.onConfirm === 'function') opts.onConfirm();
+      });
+    }
+  }
+
+  function askDeleteTask(task) {
+    confirmDialog({
+      title: 'Eliminar tarea',
+      message: 'Se eliminará <strong>«' + esc(task.title) + '»</strong> junto con sus comentarios. Esta acción no se puede deshacer.',
+      confirmLabel: 'Eliminar tarea',
+      onConfirm: async function () {
+        try {
+          await DB.deleteTask(task.id);
+          closeModal();
+          toast('Tarea eliminada', 'info');
+          go('#/tareas');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+  }
+
+  /* =========================================================
+     Toasts
+     ========================================================= */
+
+  function toast(message, type, action) {
+    const kinds = { success: 'checkCircle', error: 'alert', info: 'info' };
+    const kind = type || 'success';
+    const el = document.createElement('div');
+    el.className = 'toast toast-' + kind;
+    el.innerHTML =
+      '<span class="toast-icon">' + icon(kinds[kind] || 'info', 18) + '</span>' +
+      '<span class="toast-msg">' + esc(message) + '</span>' +
+      (action ? '<button type="button" class="toast-action" data-action="' + esc(action.action) + '" data-id="' + esc(action.id || '') + '" data-prev="' + esc(action.prev || '') + '">' + esc(action.label) + '</button>' : '');
+    toastRoot.appendChild(el);
+    setTimeout(function () {
+      el.classList.add('toast-out');
+      setTimeout(function () { el.remove(); }, 220);
+    }, action ? 6000 : 3800);
+  }
+
+  /* =========================================================
+     Eventos: clic
+     ========================================================= */
+
+  async function onClick(event) {
+    if (event.target.classList && event.target.classList.contains('modal-backdrop')) {
+      closeModal();
+      return;
+    }
+
+    const target = event.target.closest('[data-action]');
+    if (!target) return;
+    const action = target.dataset.action;
+
+    switch (action) {
+      case 'toggle-nav':
+        document.getElementById('app-shell').classList.toggle('nav-open');
+        break;
+
+      case 'close-nav':
+        document.getElementById('app-shell').classList.remove('nav-open');
+        break;
+
+      case 'close-modal':
+        closeModal();
+        break;
+
+      case 'toggle-pass':
+        togglePassword(target);
+        break;
+
+      case 'new-task':
+        openTaskModal({ status: target.dataset.status || 'todo' });
+        break;
+
+      case 'open-task':
+        if (Date.now() < suppressOpenUntil) break;
+        go('#/tarea/' + target.dataset.taskId);
+        break;
+
+      case 'edit-task': {
+        const task = DB.getTask(target.dataset.id);
+        if (task) openTaskModal({ task: task });
+        break;
+      }
+
+      case 'delete-task': {
+        const task = DB.getTask(target.dataset.id);
+        if (task) askDeleteTask(task);
+        break;
+      }
+
+      case 'quick-done': {
+        const task = DB.getTask(target.dataset.id);
+        if (!task) break;
+        const previousStatus = task.status;
+        try {
+          await DB.updateTask(task.id, { status: 'done' });
+          toast('Tarea completada', 'success', { label: 'Deshacer', action: 'undo-done', id: task.id, prev: previousStatus });
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        break;
+      }
+
+      case 'undo-done': {
+        try {
+          await DB.updateTask(target.dataset.id, { status: target.dataset.prev || 'todo' });
+          const el = target.closest('.toast');
+          if (el) el.remove();
+          toast('Cambio deshecho', 'info');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        break;
+      }
+
+      case 'logout':
+        await DB.logout();
+        state.user = null;
+        state.authMode = 'login';
+        state.authNotice = null;
+        closeModal();
+        try {
+          history.replaceState(null, '', location.pathname + location.search + '#/');
+        } catch (err) { location.hash = '#/'; }
+        renderAuth();
+        toast('Sesión cerrada', 'info');
+        break;
+
+      case 'go-user-tasks':
+        state.list = { q: '', status: 'all', assignee: target.dataset.id, priority: 'all', sort: 'due' };
+        go('#/tareas');
+        break;
+
+      case 'share-portal':
+        openShareModal();
+        break;
+
+      case 'copy-link': {
+        const input = document.getElementById('share-url');
+        const text = input ? input.value : location.href.split('#')[0];
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('Enlace copiado');
+        } catch (err) {
+          if (input) {
+            input.focus();
+            input.select();
+            try { document.execCommand('copy'); toast('Enlace copiado'); }
+            catch (copyErr) { toast('Copia el enlace manualmente.', 'info'); }
+          }
+        }
+        break;
+      }
+
+      case 'edit-user': {
+        const user = DB.getUser(target.dataset.id);
+        if (user) openUserModal(user);
+        break;
+      }
+
+      case 'approve-user':
+        try {
+          await DB.setUserActive(target.dataset.id, true);
+          toast('Cuenta activada');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        break;
+
+      case 'toggle-user-active':
+        try {
+          const activate = target.dataset.next === '1';
+          await DB.setUserActive(target.dataset.id, activate);
+          toast(activate ? 'Usuario activado' : 'Usuario desactivado');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        break;
+
+      case 'export-data':
+        downloadBackup();
+        break;
+
+      case 'retry-boot':
+        bootApp();
+        break;
+
+      case 'retry-pending':
+        await retryPending();
+        break;
+
+      case 'show-signup':
+        state.authMode = 'signup';
+        state.authNotice = null;
+        renderAuth();
+        break;
+
+      case 'show-login':
+        state.authMode = 'login';
+        state.authNotice = null;
+        renderAuth();
+        break;
+
+      case 'auth-back':
+        state.authNotice = null;
+        state.authMode = 'login';
+        renderAuth();
+        break;
+
+      case 'clear-board-filters':
+        state.board = { q: '', assignee: 'all', priority: 'all' };
+        render();
+        break;
+
+      case 'clear-list-filters':
+        state.list = { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'due' };
+        render();
+        break;
+
+      default:
+        break;
+    }
+  }
+
+  function togglePassword(button) {
+    const wrap = button.closest('.input-wrap');
+    const input = wrap ? wrap.querySelector('input') : null;
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.innerHTML = icon(show ? 'eyeOff' : 'eye', 18);
+    button.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+  }
+
+  /* =========================================================
+     Eventos: formularios
+     ========================================================= */
+
+  async function onSubmit(event) {
+    const form = event.target.closest('form[data-form]');
+    if (!form) return;
+    event.preventDefault();
+    clearFormError(form);
+
+    const kind = form.dataset.form;
+    if (kind === 'login') return handleLogin(form);
+    if (kind === 'signup') return handleSignup(form);
+    if (kind === 'task') return handleTaskForm(form);
+    if (kind === 'comment') return handleComment(form);
+    if (kind === 'user') return handleUserForm(form);
+    if (kind === 'profile') return handleProfile(form);
+    if (kind === 'profile-pass') return handleProfilePassword(form);
+  }
+
+  async function handleLogin(form) {
+    const data = new FormData(form);
+    const email = String(data.get('email') || '').trim();
+    const password = String(data.get('password') || '');
+    const button = form.querySelector('button[type="submit"]');
+
+    if (!email || !password) {
+      showFormError(form, 'Completa tu correo y tu contraseña.');
+      return;
+    }
+
+    setBusy(button, true, 'Entrando...');
+    const result = await DB.login(email, password);
+    setBusy(button, false);
+
+    if (result.status === 'error') {
+      showFormError(form, result.error || 'No se pudo iniciar sesión.');
+      const pass = form.querySelector('[name="password"]');
+      if (pass) pass.focus();
+      return;
+    }
+
+    state.user = DB.getSessionUser();
+    if (result.status === 'pending') {
+      state.authNotice = null;
+      renderPending();
+      toast('Tu cuenta está pendiente de aprobación', 'info');
+      return;
+    }
+
+    toast('Hola, ' + firstName(state.user.name));
+    go('#/');
+  }
+
+  async function handleSignup(form) {
+    const data = new FormData(form);
+    const name = String(data.get('name') || '').trim();
+    const email = String(data.get('email') || '').trim();
+    const password = String(data.get('password') || '');
+    const confirm = String(data.get('confirm') || '');
+    const button = form.querySelector('button[type="submit"]');
+
+    if (!name || !email || !password) {
+      showFormError(form, 'Completa todos los campos.');
+      return;
+    }
+    if (password !== confirm) {
+      showFormError(form, 'Las contraseñas no coinciden.');
+      return;
+    }
+
+    setBusy(button, true, 'Creando cuenta...');
+    const result = await DB.signup(name, email, password);
+    setBusy(button, false);
+
+    if (result.status === 'error') {
+      showFormError(form, result.error || 'No se pudo crear la cuenta.');
+      return;
+    }
+
+    if (result.status === 'confirm') {
+      state.authMode = 'login';
+      state.authNotice = {
+        eyebrow: 'Revisa tu correo',
+        title: 'Confirma tu cuenta',
+        icon: 'mail',
+        text: 'Te enviamos un enlace de confirmación a <strong>' + esc(result.email) + '</strong>.<br>Abre el enlace y después inicia sesión.'
+      };
+      renderAuth();
+      return;
+    }
+
+    state.user = DB.getSessionUser();
+    if (result.status === 'pending') {
+      renderPending();
+      toast('Tu cuenta quedó pendiente de aprobación', 'info');
+      return;
+    }
+
+    toast('Bienvenido, ' + firstName(state.user.name));
+    go('#/');
+  }
+
+  async function retryPending() {
+    const result = await DB.retryPending();
+    if (result.status === 'ready') {
+      state.user = DB.getSessionUser();
+      toast('Tu cuenta ya está activa');
+      go('#/');
+    } else if (result.status === 'pending') {
+      state.user = DB.getSessionUser() || result.profile;
+      renderPending();
+      toast('Aún está pendiente de aprobación', 'info');
+    } else if (result.status === 'anon') {
+      state.user = null;
+      renderAuth();
+    } else {
+      toast(result.error || 'No se pudo comprobar tu cuenta.', 'error');
+    }
+  }
+
+  async function handleTaskForm(form) {
+    const id = form.dataset.id;
+    const data = new FormData(form);
+    const title = String(data.get('title') || '').trim();
+
+    if (!title) {
+      showFormError(form, 'El título de la tarea es obligatorio.');
+      return;
+    }
+
+    const payload = {
+      title: title,
+      description: String(data.get('description') || ''),
+      status: String(data.get('status') || 'todo'),
+      priority: String(data.get('priority') || 'medium'),
+      assigneeId: String(data.get('assigneeId') || '') || null,
+      dueDate: String(data.get('dueDate') || '')
+    };
+
+    try {
+      if (id) {
+        await DB.updateTask(id, payload);
+        closeModal();
+        toast('Cambios guardados');
+        go('#/tarea/' + id);
+      } else {
+        const task = await DB.createTask(payload, state.user.id);
+        closeModal();
+        toast('Tarea creada');
+        go('#/tarea/' + task.id);
+      }
+    } catch (err) {
+      showFormError(form, err.message || 'No se pudo guardar la tarea.');
+    }
+  }
+
+  async function handleComment(form) {
+    const data = new FormData(form);
+    const body = String(data.get('body') || '').trim();
+    if (!body) {
+      const textarea = form.querySelector('textarea');
+      if (textarea) textarea.focus();
+      return;
+    }
+    try {
+      await DB.addComment(form.dataset.id, state.user.id, body);
+      form.reset();
+      render();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async function handleUserForm(form) {
+    const id = form.dataset.id;
+    const data = new FormData(form);
+    const name = String(data.get('name') || '').trim();
+    const role = String(data.get('role') || 'member');
+    const button = form.querySelector('button[type="submit"]');
+
+    if (!name) {
+      showFormError(form, 'Completa el nombre.');
+      return;
+    }
+
+    setBusy(button, true);
+    try {
+      await DB.updateUser(id, { name: name, role: role });
+      closeModal();
+      toast('Usuario actualizado');
+      state.user = DB.getUser(state.user.id) || state.user;
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo guardar el usuario.');
+    }
+  }
+
+  async function handleProfile(form) {
+    const data = new FormData(form);
+    const name = String(data.get('name') || '').trim();
+    const color = String(data.get('color') || '');
+    try {
+      await DB.updateUser(state.user.id, { name: name, color: color });
+      state.user = DB.getUser(state.user.id) || state.user;
+      toast('Perfil actualizado');
+      render();
+    } catch (err) {
+      showFormError(form, err.message || 'No se pudo guardar el perfil.');
+    }
+  }
+
+  async function handleProfilePassword(form) {
+    const data = new FormData(form);
+    const current = String(data.get('current') || '');
+    const password = String(data.get('password') || '');
+    const confirm = String(data.get('confirm') || '');
+    const button = form.querySelector('button[type="submit"]');
+
+    if (password !== confirm) {
+      showFormError(form, 'Las contraseñas nuevas no coinciden.');
+      return;
+    }
+
+    setBusy(button, true);
+    try {
+      await DB.changeOwnPassword(current, password);
+      form.reset();
+      setBusy(button, false);
+      toast('Contraseña actualizada');
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo actualizar la contraseña.');
+    }
+  }
+
+  /* =========================================================
+     Eventos: filtros, búsqueda y archivos
+     ========================================================= */
+
+  async function onChange(event) {
+    const el = event.target;
+
+    if (el.matches('[data-filter]')) {
+      applyFilter(el.dataset.filter, el.value);
+      return;
+    }
+
+    const field = el.closest('[data-task-field]');
+    if (field) {
+      const id = field.dataset.taskId;
+      const key = field.dataset.taskField;
+      let value = field.value;
+      if (key === 'assigneeId' && !value) value = null;
+      try {
+        await DB.updateTask(id, { [key]: value });
+        toast('Tarea actualizada');
+        render();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+  }
+
+  function onInput(event) {
+    const el = event.target;
+    if (el.matches('[data-search="board"]')) {
+      state.board.q = el.value;
+      refreshBoard();
+    } else if (el.matches('[data-search="list"]')) {
+      state.list.q = el.value;
+      refreshList();
+    }
+  }
+
+  function applyFilter(key, value) {
+    if (key === 'board-assignee') state.board.assignee = value;
+    else if (key === 'board-priority') state.board.priority = value;
+    else if (key === 'list-status') state.list.status = value;
+    else if (key === 'list-assignee') state.list.assignee = value;
+    else if (key === 'list-priority') state.list.priority = value;
+    else if (key === 'list-sort') state.list.sort = value;
+    else return;
+
+    if (key.indexOf('board-') === 0) refreshBoard();
+    else refreshList();
+  }
+
+  function downloadBackup() {
+    try {
+      const json = DB.exportData();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const today = new Date();
+      const stamp = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'tareas-respaldo-' + stamp + '.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast('Respaldo descargado');
+    } catch (err) {
+      toast('No se pudo generar el respaldo.', 'error');
+      console.error(err);
+    }
+  }
+
+  /* =========================================================
+     Eventos: arrastrar y soltar
+     ========================================================= */
+
+  function onDragStart(event) {
+    const card = event.target.closest('.task-card');
+    if (!card) return;
+    event.dataTransfer.setData('text/plain', card.dataset.taskId);
+    event.dataTransfer.effectAllowed = 'move';
+    card.classList.add('dragging');
+  }
+
+  function onDragEnd(event) {
+    const card = event.target.closest('.task-card');
+    if (card) card.classList.remove('dragging');
+    document.querySelectorAll('.board-col-body.drop-target').forEach(function (el) {
+      el.classList.remove('drop-target');
+    });
+    suppressOpenUntil = Date.now() + 250;
+  }
+
+  function onDragOver(event) {
+    const column = event.target.closest('.board-col-body');
+    if (!column) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.board-col-body.drop-target').forEach(function (el) {
+      if (el !== column) el.classList.remove('drop-target');
+    });
+    column.classList.add('drop-target');
+  }
+
+  function onDragLeave(event) {
+    const column = event.target.closest('.board-col-body');
+    if (!column) return;
+    if (event.relatedTarget && column.contains(event.relatedTarget)) return;
+    column.classList.remove('drop-target');
+  }
+
+  async function onDrop(event) {
+    const column = event.target.closest('.board-col-body');
+    if (!column) return;
+    event.preventDefault();
+    column.classList.remove('drop-target');
+    const id = event.dataTransfer.getData('text/plain');
+    const task = DB.getTask(id);
+    const status = column.dataset.status;
+    if (!task || !status || task.status === status) return;
+    try {
+      await DB.updateTask(task.id, { status: status });
+      toast('Tarea movida a «' + (STATUS_MAP[status] ? STATUS_MAP[status].name : status) + '»');
+      render();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  /* =========================================================
+     Eventos: teclado
+     ========================================================= */
+
+  function onKeyDown(event) {
+    if (event.key === 'Escape') {
+      if (modalRoot.querySelector('.modal-backdrop')) {
+        closeModal();
+        return;
+      }
+      const shell = document.getElementById('app-shell');
+      if (shell) shell.classList.remove('nav-open');
+      return;
+    }
+
+    const card = event.target.closest('.task-card');
+    if (card && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      go('#/tarea/' + card.dataset.taskId);
+      return;
+    }
+
+    if (event.target.matches('textarea[data-comment-input]') && event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      const form = event.target.closest('form');
+      if (form) form.requestSubmit();
+    }
+  }
+
+  /* =========================================================
+     Listo
+     ========================================================= */
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
