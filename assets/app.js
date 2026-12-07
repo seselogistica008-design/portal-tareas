@@ -31,6 +31,7 @@
     currentTaskId: null,
     authMode: 'login',
     authNotice: null,
+    dashboardScope: 'mine',
     board: { q: '', assignee: 'all', priority: 'all' },
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' }
   };
@@ -143,7 +144,7 @@
     }
 
     const route = parseRoute();
-    if (route.name === 'admin' && state.user.role !== 'admin') {
+    if ((route.name === 'admin' || route.name === 'team') && state.user.role !== 'admin') {
       location.hash = '#/';
       return;
     }
@@ -367,9 +368,11 @@
           navItem('#/', 'Resumen', 'home', 'dashboard') +
           navItem('#/tablero', 'Tablero', 'board', 'board') +
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
-          '<p class="nav-label">Equipo</p>' +
-          navItem('#/equipo', 'Equipo', 'users', 'team') +
-          (me.role === 'admin' ? navItem('#/admin', 'Administración', 'sliders', 'admin') : '') +
+          (me.role === 'admin'
+            ? '<p class="nav-label">Equipo</p>' +
+              navItem('#/equipo', 'Equipo', 'users', 'team') +
+              navItem('#/admin', 'Administración', 'sliders', 'admin')
+            : '') +
         '</nav>' +
         '<div class="sidebar-foot">' +
           '<a class="sidebar-user" href="#/perfil" title="Mi perfil">' +
@@ -526,32 +529,44 @@
 
   function viewDashboard() {
     const me = state.user;
+    const isAdmin = me.role === 'admin';
     const all = DB.getTasks();
     const mine = all.filter(function (t) { return t.assigneeId === me.id; });
-    const openMine = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
-    const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
-    const review = mine.filter(function (t) { return t.status === 'review'; }).length;
-    const doneWeek = mine.filter(function (t) {
+    const scopeAll = isAdmin && state.dashboardScope === 'all';
+    const scopeTasks = scopeAll ? all : mine;
+    const openTasks = sortForView(scopeTasks.filter(function (t) { return t.status !== 'done'; }));
+    const doing = scopeTasks.filter(function (t) { return t.status === 'doing'; }).length;
+    const review = scopeTasks.filter(function (t) { return t.status === 'review'; }).length;
+    const doneWeek = scopeTasks.filter(function (t) {
       return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
     }).length;
 
+    const scopeToggle = isAdmin
+      ? '<div class="segmented" role="group" aria-label="Alcance del resumen">' +
+          '<button type="button" class="segment' + (!scopeAll ? ' active' : '') + '" data-action="dashboard-scope" data-scope="mine" aria-pressed="' + (!scopeAll) + '">Mis tareas</button>' +
+          '<button type="button" class="segment' + (scopeAll ? ' active' : '') + '" data-action="dashboard-scope" data-scope="all" aria-pressed="' + scopeAll + '">Todo el equipo</button>' +
+        '</div>'
+      : '';
+
     const newTaskButton = '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>';
+    const actions = scopeToggle + newTaskButton;
 
     const stats =
       '<div class="stats-grid">' +
-        statCard('inbox', 'indigo', openMine.length, 'Tareas abiertas', openMine.length ? 'A tu cargo' : 'Sin pendientes') +
+        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', scopeAll ? 'En el equipo' : (openTasks.length ? 'A tu cargo' : 'Sin pendientes')) +
         statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso') +
         statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión') +
         statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana') +
       '</div>';
 
-    const myTasksHTML = openMine.length
-      ? openMine.slice(0, 6).map(miniTaskRow).join('')
+    const listTitle = scopeAll ? 'Todas las tareas' : 'Mis tareas';
+    const myTasksHTML = openTasks.length
+      ? openTasks.slice(0, 6).map(miniTaskRow).join('')
       : emptyState({
           compact: true,
           iconName: 'checkCircle',
-          title: 'Todo al día',
-          text: 'No tienes tareas abiertas asignadas.',
+          title: scopeAll ? 'Sin tareas abiertas' : 'Todo al día',
+          text: scopeAll ? 'No hay tareas abiertas en el equipo.' : 'No tienes tareas abiertas asignadas.',
           action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
         });
 
@@ -630,14 +645,14 @@
     return viewHead({
       eyebrow: formatLongDate(),
       title: 'Hola, ' + esc(firstName(me.name)),
-      sub: 'Este es el panorama del equipo hoy.',
-      actions: newTaskButton
+      sub: scopeAll ? 'Este es el panorama del equipo hoy.' : 'Este es tu panorama de hoy.',
+      actions: actions
     }) +
     stats +
     '<div class="dash-grid">' +
       '<div class="stack">' +
         '<section class="card">' +
-          '<div class="card-head"><h2>Mis tareas</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
+          '<div class="card-head"><h2>' + listTitle + '</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
           '<div class="card-body list-body">' + myTasksHTML + '</div>' +
         '</section>' +
         '<section class="card">' +
@@ -650,10 +665,12 @@
           '<div class="card-head"><h2>Tareas del equipo</h2><span class="count-pill">' + teamTasks.length + '</span></div>' +
           '<div class="card-body">' + teamTasksHTML + '</div>' +
         '</section>' +
-        '<section class="card">' +
-          '<div class="card-head"><h2>Equipo</h2><a class="link" href="#/equipo">Ver equipo ' + icon('arrowRight', 14) + '</a></div>' +
-          '<div class="card-body">' + teamHTML + '</div>' +
-        '</section>' +
+        (isAdmin
+          ? '<section class="card">' +
+              '<div class="card-head"><h2>Equipo</h2><a class="link" href="#/equipo">Ver equipo ' + icon('arrowRight', 14) + '</a></div>' +
+              '<div class="card-body">' + teamHTML + '</div>' +
+            '</section>'
+          : '') +
       '</div>' +
     '</div>';
   }
@@ -701,7 +718,7 @@
         '<input type="search" data-search="board" value="' + esc(state.board.q) + '" placeholder="Buscar tareas..." aria-label="Buscar en el tablero">' +
       '</div>' +
       '<div class="toolbar-filters">' +
-        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, 'Todas las personas') + '</select>' +
+        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, state.user.role === 'admin' ? 'Todas las personas' : 'Todas') + '</select>' +
         '<select data-filter="board-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.board.priority) + '</select>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-board-filters">Limpiar</button>' +
       '</div>' +
@@ -786,7 +803,7 @@
         '<select data-filter="list-status" aria-label="Filtrar por estado"><option value="all">Todos los estados</option>' +
           STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (state.list.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
         '</select>' +
-        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, 'Todas las personas') + '</select>' +
+        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, state.user.role === 'admin' ? 'Todas las personas' : 'Todas') + '</select>' +
         '<select data-filter="list-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.list.priority) + '</select>' +
         '<select data-filter="list-sort" aria-label="Ordenar tareas">' +
           '<option value="newest"' + (state.list.sort === 'newest' ? ' selected' : '') + '>Más recientes</option>' +
@@ -922,7 +939,7 @@
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
 
     const assigneeOptionsHTML = '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' +
-      DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); }).map(function (u) {
+      assignableUsers().map(function (u) {
         return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
       }).join('');
 
@@ -1164,10 +1181,16 @@
      Selects y opciones
      ========================================================= */
 
+  function assignableUsers() {
+    const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    if (!state.user || state.user.role === 'admin') return users;
+    return users.filter(function (u) { return u.id === state.user.id; });
+  }
+
   function assigneeOptions(selected, allLabel) {
     let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todas las personas') + '</option>' +
       '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Todo el equipo</option>';
-    DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); }).forEach(function (u) {
+    assignableUsers().forEach(function (u) {
       html += '<option value="' + u.id + '"' + (selected === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
     });
     return html;
@@ -1279,7 +1302,7 @@
   function openTaskModal(opts) {
     const task = opts && opts.task ? opts.task : null;
     const status = task ? task.status : ((opts && opts.status) || 'todo');
-    const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    const users = assignableUsers();
     const assigneeValue = task ? (task.assigneeId || '') : '';
 
     const assigneeOptions = [{ value: '', label: 'Todo el equipo' }].concat(users.map(function (u) {
@@ -1500,12 +1523,19 @@
         state.user = null;
         state.authMode = 'login';
         state.authNotice = null;
+        state.dashboardScope = 'mine';
         closeModal();
         try {
           history.replaceState(null, '', location.pathname + location.search + '#/');
         } catch (err) { location.hash = '#/'; }
         renderAuth();
         toast('Sesión cerrada', 'info');
+        break;
+
+      case 'dashboard-scope':
+        if (state.user.role !== 'admin') break;
+        state.dashboardScope = target.dataset.scope === 'all' ? 'all' : 'mine';
+        render();
         break;
 
       case 'go-user-tasks':

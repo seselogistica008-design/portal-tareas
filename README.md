@@ -23,10 +23,11 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
 
 1. Entra al proyecto en [supabase.com](https://supabase.com).
 2. Ve a **SQL Editor → New query**.
-3. Abre el archivo `supabase/schema.sql`, copia todo su contenido y pégalo en el editor.
-4. Pulsa **Run**.
-5. Ve a **Authentication → Providers → Email** y desactiva **Confirm email** mientras el equipo empieza a usar el portal. (Más adelante se puede activar con un SMTP propio).
-6. Comprueba que **Allow new users to sign up** esté activado.
+3. Si es una instalación nueva, abre `supabase/schema.sql`, copia todo su contenido y pégalo.
+4. Si **ya tenías la base de datos creada**, ejecuta en su lugar `supabase/actualizacion-visibilidad.sql` (solo los cambios de permisos).
+5. Pulsa **Run**.
+6. Ve a **Authentication → Providers → Email** y desactiva **Confirm email** mientras el equipo empieza a usar el portal. (Más adelante se puede activar con un SMTP propio).
+7. Comprueba que **Allow new users to sign up** esté activado.
 
 ### 2. Crear la cuenta de administrador
 
@@ -46,19 +47,27 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 3. Comparte el enlace con el equipo.
 4. Cada persona crea su cuenta con su correo.
 5. En **Administración → Cuentas pendientes**, pulsa **Activar** en cada persona.
-6. Ya pueden entrar y ver las tareas compartidas.
+6. Ya pueden entrar y ver sus tareas y las de **Todo el equipo**.
 
 ## Uso diario
 
-- **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente y carga del equipo.
+- **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente. Los administradores pueden alternar entre **Mis tareas** y **Todo el equipo**.
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
 - **Detalle**: comentarios, responsable, estado y prioridad; los cambios se guardan al instante.
-- **Equipo**: carga de trabajo por persona.
-- **Administración**: activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.
+- **Equipo** (solo administradores): carga de trabajo por persona.
+- **Administración** (solo administradores): activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.
 - **Perfil**: nombre, color de avatar y contraseña.
 
 La aplicación refresca los datos automáticamente cada 30 segundos y al volver a la pestaña.
+
+## Visibilidad por rol
+
+- **Administrador**: ve todas las tareas del equipo y puede alternar el resumen entre sus tareas y las de todo el equipo. Tiene acceso a **Equipo** y **Administración**.
+- **Miembro**: ve únicamente las tareas asignadas a su usuario y las que están en **Todo el equipo**. No ve las tareas de otras personas ni puede asignarlas a terceros.
+- Estas reglas se aplican también en la base de datos con **Row Level Security**: no basta con ocultarlas en la interfaz.
+
+La tarjeta **Completadas** del resumen es personal: cuenta solo las tareas completadas por ti (o por todo el equipo si eres administrador y seleccionas ese alcance).
 
 ## Publicar en GitHub Pages
 
@@ -83,7 +92,7 @@ Después de publicar:
 ## Estructura del proyecto
 
 ```
-Tareas/
+portal-tareas/
 ├─ index.html                 Página de entrada
 ├─ README.md
 ├─ assets/
@@ -97,7 +106,8 @@ Tareas/
 │  ├─ fonts/                  Tipografía Aspekta
 │  └─ brand/                  Fondo corporativo de Teams
 └─ supabase/
-   └─ schema.sql              Tablas, triggers y políticas RLS
+   ├─ schema.sql                    Esquema completo para instalaciones nuevas
+   └─ actualizacion-visibilidad.sql Cambios de permisos para bases existentes
 ```
 
 ## Seguridad y datos
