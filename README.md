@@ -24,7 +24,7 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
 1. Entra al proyecto en [supabase.com](https://supabase.com).
 2. Ve a **SQL Editor → New query**.
 3. Si es una instalación nueva, abre `supabase/schema.sql`, copia todo su contenido y pégalo.
-4. Si **ya tenías la base de datos creada**, ejecuta en su lugar `supabase/actualizacion-visibilidad.sql` (solo los cambios de permisos).
+4. Si **ya tenías la base de datos creada**, ejecuta las migraciones pendientes de `supabase/` (`actualizacion-visibilidad.sql` y `actualizacion-recursos.sql`) en lugar del esquema completo.
 5. Pulsa **Run**.
 6. Ve a **Authentication → Providers → Email** y desactiva **Confirm email** mientras el equipo empieza a usar el portal. (Más adelante se puede activar con un SMTP propio).
 7. Comprueba que **Allow new users to sign up** esté activado.
@@ -54,10 +54,11 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente. Los administradores pueden alternar entre **Mis tareas** y **Todo el equipo**.
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
+- **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador.
 - **Detalle**: comentarios, responsable, estado y prioridad; los cambios se guardan al instante.
 - **Equipo** (solo administradores): carga de trabajo por persona.
 - **Administración** (solo administradores): activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.
-- **Perfil**: nombre, color de avatar y contraseña.
+- **Perfil**: nombre, color de avatar, contraseña y **modo oscuro** desde la barra lateral.
 
 La aplicación refresca los datos automáticamente cada 30 segundos y al volver a la pestaña.
 
@@ -107,7 +108,8 @@ portal-tareas/
 │  └─ brand/                  Fondo corporativo de Teams
 └─ supabase/
    ├─ schema.sql                    Esquema completo para instalaciones nuevas
-   └─ actualizacion-visibilidad.sql Cambios de permisos para bases existentes
+   ├─ actualizacion-visibilidad.sql Cambios de permisos para bases existentes
+   └─ actualizacion-recursos.sql    Tabla de recursos para bases existentes
 ```
 
 ## Seguridad y datos

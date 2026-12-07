@@ -33,7 +33,8 @@
     authNotice: null,
     dashboardScope: 'mine',
     board: { q: '', assignee: 'all', priority: 'all' },
-    list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' }
+    list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
+    resources: { q: '', category: 'all' }
   };
 
   let fieldSeq = 0;
@@ -44,6 +45,15 @@
   const appEl = document.getElementById('app');
   const modalRoot = document.getElementById('modal-root');
   const toastRoot = document.getElementById('toast-root');
+
+  const THEME_KEY = 'tareas-theme-v1';
+  let currentTheme = 'light';
+  try {
+    currentTheme = localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+  } catch (error) {
+    currentTheme = 'light';
+  }
+  document.documentElement.setAttribute('data-theme', currentTheme);
 
   /* =========================================================
      Arranque y navegación
@@ -113,7 +123,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -346,7 +356,8 @@
       task: 'Tarea',
       team: 'Equipo',
       admin: 'Administración',
-      profile: 'Mi perfil'
+      profile: 'Mi perfil',
+      resources: 'Recursos'
     };
 
     const navItem = function (hash, label, iconName, key) {
@@ -368,6 +379,7 @@
           navItem('#/', 'Resumen', 'home', 'dashboard') +
           navItem('#/tablero', 'Tablero', 'board', 'board') +
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
+          navItem('#/recursos', 'Recursos', 'link', 'resources') +
           (me.role === 'admin'
             ? '<p class="nav-label">Equipo</p>' +
               navItem('#/equipo', 'Equipo', 'users', 'team') +
@@ -379,6 +391,7 @@
             avatar(me, 'sm') +
             '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</span></span>' +
           '</a>' +
+          '<button type="button" class="icon-btn sidebar-theme" data-action="toggle-theme" title="' + (currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro') + '" aria-label="' + (currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro') + '">' + icon(currentTheme === 'dark' ? 'sun' : 'moon', 18) + '</button>' +
           '<button type="button" class="icon-btn sidebar-logout" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">' + icon('logout', 18) + '</button>' +
         '</div>' +
       '</aside>';
@@ -398,6 +411,7 @@
     else if (route.name === 'team') content = viewTeam();
     else if (route.name === 'admin') content = viewAdmin();
     else if (route.name === 'profile') content = viewProfile();
+    else if (route.name === 'resources') content = viewResources();
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -1003,6 +1017,200 @@
   }
 
   /* =========================================================
+     Vista: Recursos / enlaces útiles
+     ========================================================= */
+
+  const RESOURCE_CATEGORIES = ['Sistemas', 'Documentación', 'Proveedores', 'Herramientas', 'General'];
+
+  function resourceHost(url) {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch (error) {
+      return url;
+    }
+  }
+
+  function resourceInitial(resource) {
+    return String(resource.title || '?').trim().charAt(0).toUpperCase() || '?';
+  }
+
+  function canManageResource(resource) {
+    return state.user.role === 'admin' || resource.createdBy === state.user.id;
+  }
+
+  function viewResources() {
+    const actions = '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>';
+    return viewHead({
+      title: 'Recursos',
+      sub: 'Enlaces útiles y páginas que usa el equipo.',
+      actions: actions
+    }) +
+    resourceToolbarHTML() +
+    '<div id="resources-results">' + resourceResultsHTML() + '</div>';
+  }
+
+  function resourceToolbarHTML() {
+    const categories = {};
+    DB.getResources().forEach(function (r) {
+      if (r.category) categories[r.category] = true;
+    });
+    const options = Object.keys(categories).sort(function (a, b) { return a.localeCompare(b, 'es'); });
+
+    return '<div class="toolbar card">' +
+      '<div class="search-box">' + icon('search', 17) +
+        '<input type="search" data-search="resources" value="' + esc(state.resources.q) + '" placeholder="Buscar recursos..." aria-label="Buscar recursos">' +
+      '</div>' +
+      '<div class="toolbar-filters">' +
+        '<select data-filter="resources-category" aria-label="Filtrar por categoría">' +
+          '<option value="all">Todas las categorías</option>' +
+          options.map(function (category) {
+            return '<option value="' + esc(category) + '"' + (state.resources.category === category ? ' selected' : '') + '>' + esc(category) + '</option>';
+          }).join('') +
+        '</select>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-resource-filters">Limpiar</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function resourceResultsHTML() {
+    const all = DB.getResources();
+    if (!all.length) {
+      return emptyState({
+        iconName: 'link',
+        title: 'Todavía no hay recursos',
+        text: 'Agrega la primera página útil para el equipo: sistemas, manuales, proveedores...',
+        action: '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>'
+      });
+    }
+
+    const query = state.resources.q.trim().toLowerCase();
+    const category = state.resources.category;
+    const list = all.filter(function (resource) {
+      const matchesQuery = !query || (resource.title + ' ' + resource.description + ' ' + resource.url).toLowerCase().indexOf(query) !== -1;
+      const matchesCategory = category === 'all' || resource.category === category;
+      return matchesQuery && matchesCategory;
+    });
+
+    if (!list.length) {
+      return '<div class="card">' + emptyState({
+        compact: true,
+        iconName: 'search',
+        title: 'Sin resultados',
+        text: 'No hay recursos que coincidan con los filtros.',
+        action: '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-resource-filters">Limpiar filtros</button>'
+      }) + '</div>';
+    }
+
+    return '<p class="results-hint">' + list.length + ' de ' + all.length + ' ' + plural(all.length, 'recurso', 'recursos') + '</p>' +
+      '<div class="resources-grid">' + list.map(function (resource) {
+        const creator = userById(resource.createdBy);
+        const manage = canManageResource(resource);
+        return '<article class="card resource-card">' +
+          '<div class="resource-head">' +
+            '<span class="resource-logo">' + esc(resourceInitial(resource)) + '</span>' +
+            '<div class="resource-id"><h2>' + esc(resource.title) + '</h2>' +
+              '<span class="resource-host">' + icon('link', 12) + ' ' + esc(resourceHost(resource.url)) + '</span></div>' +
+            '<span class="resource-category">' + esc(resource.category) + '</span>' +
+          '</div>' +
+          '<p class="resource-desc">' + (resource.description ? esc(resource.description) : '<span class="muted">Sin descripción.</span>') + '</p>' +
+          '<div class="resource-foot">' +
+            '<a class="btn btn-ghost btn-sm" href="' + esc(resource.url) + '" target="_blank" rel="noopener noreferrer">' + icon('arrowRight', 14) + ' Abrir enlace</a>' +
+            '<span class="resource-meta">' + (creator ? esc(creator.name) : 'Alguien') + ' · ' + timeAgo(resource.createdAt) + '</span>' +
+            (manage
+              ? '<span class="resource-actions">' +
+                  '<button type="button" class="icon-btn" data-action="edit-resource" data-id="' + resource.id + '" title="Editar enlace" aria-label="Editar enlace">' + icon('edit', 15) + '</button>' +
+                  '<button type="button" class="icon-btn" data-action="delete-resource" data-id="' + resource.id + '" title="Eliminar enlace" aria-label="Eliminar enlace">' + icon('trash', 15) + '</button>' +
+                '</span>'
+              : '') +
+          '</div>' +
+        '</article>';
+      }).join('') + '</div>';
+  }
+
+  function refreshResources() {
+    const el = document.getElementById('resources-results');
+    if (el) el.innerHTML = resourceResultsHTML();
+  }
+
+  function openResourceModal(resource) {
+    const editing = !!resource;
+    const categories = RESOURCE_CATEGORIES.slice();
+    if (resource && categories.indexOf(resource.category) === -1) categories.push(resource.category);
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + (editing ? 'Editar recurso' : 'Agregar recurso') + '</h2><p class="modal-sub">' + (editing ? 'Actualiza el enlace o su descripción.' : 'Guarda una página útil para todo el equipo.') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="resource" data-id="' + (editing ? resource.id : '') + '" novalidate>' +
+        '<div class="modal-body">' +
+          fieldHTML({ label: 'Título', name: 'title', value: editing ? resource.title : '', placeholder: 'Ej. Portal de Baan', required: true, maxlength: 120 }) +
+          fieldHTML({ label: 'URL', name: 'url', value: editing ? resource.url : '', placeholder: 'https://...', required: true, autocomplete: 'url', help: 'Debe empezar por https:// (o http://).' }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? resource.description : '', placeholder: '¿Para qué sirve este enlace?', rows: 3, maxlength: 500 }) +
+          selectFieldHTML({ label: 'Categoría', name: 'category', value: editing ? resource.category : 'General', options: categories.map(function (category) { return { value: category, label: category }; }) }) +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">' + (editing ? 'Guardar cambios' : 'Agregar enlace') + '</button>' +
+        '</div>' +
+      '</form>'
+    );
+  }
+
+  async function handleResourceForm(form) {
+    const id = form.dataset.id;
+    const data = new FormData(form);
+    const title = String(data.get('title') || '').trim();
+    const url = String(data.get('url') || '').trim();
+
+    if (!title || !url) {
+      showFormError(form, 'Completa el título y la URL.');
+      return;
+    }
+
+    const payload = {
+      title: title,
+      url: url,
+      description: String(data.get('description') || ''),
+      category: String(data.get('category') || 'General')
+    };
+
+    try {
+      if (id) {
+        await DB.updateResource(id, payload);
+        closeModal();
+        toast('Recurso actualizado');
+      } else {
+        await DB.createResource(payload);
+        closeModal();
+        toast('Recurso agregado');
+      }
+      render();
+    } catch (err) {
+      showFormError(form, err.message || 'No se pudo guardar el recurso.');
+    }
+  }
+
+  function askDeleteResource(resource) {
+    confirmDialog({
+      title: 'Eliminar recurso',
+      message: 'Se eliminará <strong>«' + esc(resource.title) + '»</strong> de los recursos del equipo.',
+      confirmLabel: 'Eliminar recurso',
+      onConfirm: async function () {
+        try {
+          await DB.deleteResource(resource.id);
+          closeModal();
+          toast('Recurso eliminado', 'info');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+  }
+
+  /* =========================================================
      Vista: Equipo
      ========================================================= */
 
@@ -1474,6 +1682,22 @@
         openTaskModal({ status: target.dataset.status || 'todo' });
         break;
 
+      case 'new-resource':
+        openResourceModal(null);
+        break;
+
+      case 'edit-resource': {
+        const resource = DB.getResource(target.dataset.id);
+        if (resource) openResourceModal(resource);
+        break;
+      }
+
+      case 'delete-resource': {
+        const resource = DB.getResource(target.dataset.id);
+        if (resource) askDeleteResource(resource);
+        break;
+      }
+
       case 'open-task':
         if (Date.now() < suppressOpenUntil) break;
         go('#/tarea/' + target.dataset.taskId);
@@ -1530,6 +1754,15 @@
         } catch (err) { location.hash = '#/'; }
         renderAuth();
         toast('Sesión cerrada', 'info');
+        break;
+
+      case 'toggle-theme':
+        currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem(THEME_KEY, currentTheme); } catch (error) { /* sin almacenamiento */ }
+        document.documentElement.setAttribute('data-theme', currentTheme);
+        target.innerHTML = icon(currentTheme === 'dark' ? 'sun' : 'moon', 18);
+        target.title = currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro';
+        target.setAttribute('aria-label', currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro');
         break;
 
       case 'dashboard-scope':
@@ -1621,6 +1854,11 @@
         renderAuth();
         break;
 
+      case 'clear-resource-filters':
+        state.resources = { q: '', category: 'all' };
+        render();
+        break;
+
       case 'clear-board-filters':
         state.board = { q: '', assignee: 'all', priority: 'all' };
         render();
@@ -1664,6 +1902,7 @@
     if (kind === 'user') return handleUserForm(form);
     if (kind === 'profile') return handleProfile(form);
     if (kind === 'profile-pass') return handleProfilePassword(form);
+    if (kind === 'resource') return handleResourceForm(form);
   }
 
   async function handleLogin(form) {
@@ -1918,10 +2157,18 @@
     } else if (el.matches('[data-search="list"]')) {
       state.list.q = el.value;
       refreshList();
+    } else if (el.matches('[data-search="resources"]')) {
+      state.resources.q = el.value;
+      refreshResources();
     }
   }
 
   function applyFilter(key, value) {
+    if (key === 'resources-category') {
+      state.resources.category = value;
+      refreshResources();
+      return;
+    }
     if (key === 'board-assignee') state.board.assignee = value;
     else if (key === 'board-priority') state.board.priority = value;
     else if (key === 'list-status') state.list.status = value;

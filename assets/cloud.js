@@ -37,6 +37,7 @@
   let profiles = [];
   let tasks = [];
   let comments = [];
+  let resources = [];
   let ready = false;
 
   function escapeHtml(value) {
@@ -114,6 +115,34 @@
     };
   }
 
+  function mapResource(row) {
+    return {
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      description: row.description || '',
+      category: row.category || 'General',
+      createdBy: row.created_by || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  function normalizeUrl(value) {
+    const raw = String(value || '').trim();
+    if (!/^https?:\/\//i.test(raw)) throw new Error('La URL debe empezar por http:// o https://');
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch (error) {
+      throw new Error('Escribe una URL válida.');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Solo se permiten enlaces http o https.');
+    }
+    return parsed.toString();
+  }
+
   function rebuildComments() {
     const byTask = {};
     comments.forEach(function (comment) {
@@ -167,16 +196,21 @@
     const results = await Promise.all([
       client.from('profiles').select('*').order('created_at', { ascending: true }),
       client.from('tasks').select('*').order('created_at', { ascending: true }),
-      client.from('comments').select('*').order('created_at', { ascending: true })
+      client.from('comments').select('*').order('created_at', { ascending: true }),
+      client.from('resources').select('*').order('created_at', { ascending: false })
     ]);
 
-    results.forEach(function (result) {
-      if (result.error) fail(result.error);
+    results.forEach(function (result, index) {
+      if (!result.error) return;
+      // Si aún no se ejecutó la migración de recursos, el resto del portal sigue funcionando.
+      if (index === 3 && result.error.code === 'PGRST205') return;
+      fail(result.error);
     });
 
     profiles = (results[0].data || []).map(mapProfile);
     tasks = (results[1].data || []).map(mapTask);
     comments = (results[2].data || []).map(mapComment);
+    resources = (results[3].data || []).map(mapResource);
     rebuildComments();
 
     if (profile) {
@@ -188,7 +222,7 @@
   }
 
   function signature() {
-    return JSON.stringify({ profiles: profiles, tasks: tasks, comments: comments });
+    return JSON.stringify({ profiles: profiles, tasks: tasks, comments: comments, resources: resources });
   }
 
   async function init() {
@@ -288,6 +322,7 @@
     profiles = [];
     tasks = [];
     comments = [];
+    resources = [];
     ready = false;
     return { ok: true };
   }
@@ -483,6 +518,65 @@
     return tasks;
   }
 
+  function getResources() {
+    return resources;
+  }
+
+  function getResource(id) {
+    return resources.find(function (r) { return r.id === id; }) || null;
+  }
+
+  async function createResource(fields) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const title = String(fields.title || '').trim();
+    if (!title) throw new Error('El título del recurso es obligatorio.');
+    const url = normalizeUrl(fields.url);
+    const description = String(fields.description || '').trim().slice(0, 500);
+    const category = (String(fields.category || '').trim() || 'General').slice(0, 40);
+
+    const result = await client
+      .from('resources')
+      .insert({ title: title.slice(0, 120), url: url, description: description, category: category, created_by: profile.id })
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const resource = mapResource(result.data);
+    resources.unshift(resource);
+    return resource;
+  }
+
+  async function updateResource(id, fields) {
+    const existing = getResource(id);
+    if (!existing) throw new Error('Recurso no encontrado.');
+
+    const payload = {};
+    if (fields.title !== undefined) {
+      const title = String(fields.title).trim();
+      if (!title) throw new Error('El título del recurso es obligatorio.');
+      payload.title = title.slice(0, 120);
+    }
+    if (fields.url !== undefined) payload.url = normalizeUrl(fields.url);
+    if (fields.description !== undefined) payload.description = String(fields.description || '').trim().slice(0, 500);
+    if (fields.category !== undefined) payload.category = (String(fields.category || '').trim() || 'General').slice(0, 40);
+
+    if (!Object.keys(payload).length) return existing;
+
+    const result = await client.from('resources').update(payload).eq('id', id).select().single();
+    if (result.error) fail(result.error);
+
+    const updated = mapResource(result.data);
+    const index = resources.findIndex(function (r) { return r.id === id; });
+    if (index !== -1) resources[index] = updated;
+    return updated;
+  }
+
+  async function deleteResource(id) {
+    const result = await client.from('resources').delete().eq('id', id);
+    if (result.error) fail(result.error);
+    resources = resources.filter(function (r) { return r.id !== id; });
+  }
+
   function exportData() {
     return JSON.stringify({
       app: 'tareas',
@@ -494,7 +588,8 @@
         delete copy.comments;
         return copy;
       }),
-      comments: comments
+      comments: comments,
+      resources: resources
     }, null, 2);
   }
 
@@ -518,6 +613,8 @@
     getUsers: getUsers,
     getTask: getTask,
     getTasks: getTasks,
+    getResources: getResources,
+    getResource: getResource,
 
     createTask: createTask,
     updateTask: updateTask,
@@ -527,6 +624,10 @@
     updateUser: updateUser,
     setUserActive: setUserActive,
     changeOwnPassword: changeOwnPassword,
+
+    createResource: createResource,
+    updateResource: updateResource,
+    deleteResource: deleteResource,
 
     exportData: exportData
   };

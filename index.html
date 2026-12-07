@@ -7,6 +7,13 @@
   <meta name="description" content="Portal local de Sesé para organizar, asignar y dar seguimiento a las tareas del equipo.">
   <meta name="theme-color" content="#171717">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>
+    try {
+      if (localStorage.getItem('tareas-theme-v1') === 'dark') {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    } catch (error) {}
+  </script>
   <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
