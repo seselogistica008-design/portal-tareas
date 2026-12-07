@@ -38,7 +38,25 @@
   let tasks = [];
   let comments = [];
   let resources = [];
+  let taskHistory = [];
+  let attachments = [];
   let ready = false;
+
+  const ATTACHMENT_BUCKET = 'task-attachments';
+  const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+  const ALLOWED_ATTACHMENT_TYPES = [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'text/plain',
+    'text/csv'
+  ];
 
   function escapeHtml(value) {
     return String(value === undefined || value === null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -68,6 +86,9 @@
     }
     if (lower.indexOf('duplicate key') !== -1) return 'Ese registro ya existe.';
     if (lower.indexOf('violates check constraint') !== -1) return 'Revisa los datos: hay un valor que no es válido.';
+    if (lower.indexOf('payload too large') !== -1 || lower.indexOf('maximum allowed size') !== -1) return 'El archivo supera el límite de 10 MB.';
+    if (lower.indexOf('mime type') !== -1 && lower.indexOf('not supported') !== -1) return 'Ese tipo de archivo no está permitido.';
+    if (lower.indexOf('bucket not found') !== -1) return 'Falta crear el bucket de adjuntos en Supabase.';
     if (lower.indexOf('no api key') !== -1) return 'La configuración de Supabase no es válida.';
     return message;
   }
@@ -125,6 +146,31 @@
       createdBy: row.created_by || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at
+    };
+  }
+
+  function mapHistory(row) {
+    return {
+      id: row.id,
+      taskId: row.task_id,
+      userId: row.user_id || null,
+      action: row.action,
+      oldValue: row.old_value,
+      newValue: row.new_value,
+      createdAt: row.created_at
+    };
+  }
+
+  function mapAttachment(row) {
+    return {
+      id: row.id,
+      taskId: row.task_id,
+      storagePath: row.storage_path,
+      fileName: row.file_name,
+      mimeType: row.mime_type || '',
+      sizeBytes: Number(row.size_bytes) || 0,
+      uploadedBy: row.uploaded_by || null,
+      createdAt: row.created_at
     };
   }
 
@@ -192,18 +238,34 @@
     return null;
   }
 
+  async function fetchTaskHistory(taskId) {
+    const result = await client
+      .from('task_history')
+      .select('*')
+      .eq('task_id', taskId)
+      .order('created_at', { ascending: true });
+    if (result.error) {
+      if (result.error.code === 'PGRST205') return;
+      fail(result.error);
+    }
+    const rows = (result.data || []).map(mapHistory);
+    taskHistory = taskHistory.filter(function (entry) { return entry.taskId !== taskId; }).concat(rows);
+  }
+
   async function loadData() {
     const results = await Promise.all([
       client.from('profiles').select('*').order('created_at', { ascending: true }),
       client.from('tasks').select('*').order('created_at', { ascending: true }),
       client.from('comments').select('*').order('created_at', { ascending: true }),
-      client.from('resources').select('*').order('created_at', { ascending: false })
+      client.from('resources').select('*').order('created_at', { ascending: false }),
+      client.from('task_history').select('*').order('created_at', { ascending: true }),
+      client.from('task_attachments').select('*').order('created_at', { ascending: true })
     ]);
 
     results.forEach(function (result, index) {
       if (!result.error) return;
-      // Si aún no se ejecutó la migración de recursos, el resto del portal sigue funcionando.
-      if (index === 3 && result.error.code === 'PGRST205') return;
+      // Las tablas nuevas pueden no existir hasta ejecutar sus migraciones.
+      if (index >= 3 && result.error.code === 'PGRST205') return;
       fail(result.error);
     });
 
@@ -211,6 +273,8 @@
     tasks = (results[1].data || []).map(mapTask);
     comments = (results[2].data || []).map(mapComment);
     resources = (results[3].data || []).map(mapResource);
+    taskHistory = (results[4].data || []).map(mapHistory);
+    attachments = (results[5].data || []).map(mapAttachment);
     rebuildComments();
 
     if (profile) {
@@ -222,7 +286,14 @@
   }
 
   function signature() {
-    return JSON.stringify({ profiles: profiles, tasks: tasks, comments: comments, resources: resources });
+    return JSON.stringify({
+      profiles: profiles,
+      tasks: tasks,
+      comments: comments,
+      resources: resources,
+      taskHistory: taskHistory,
+      attachments: attachments
+    });
   }
 
   async function init() {
@@ -323,6 +394,8 @@
     tasks = [];
     comments = [];
     resources = [];
+    taskHistory = [];
+    attachments = [];
     ready = false;
     return { ok: true };
   }
@@ -383,6 +456,7 @@
     const task = mapTask(result.data);
     task.comments = [];
     tasks.push(task);
+    await fetchTaskHistory(task.id);
     return task;
   }
 
@@ -414,14 +488,22 @@
     const updated = mapTask(result.data);
     updated.comments = existing.comments || [];
     replaceTask(updated);
+    await fetchTaskHistory(id);
     return updated;
   }
 
   async function deleteTask(id) {
+    const files = attachments.filter(function (entry) { return entry.taskId === id; });
+    for (const file of files) {
+      try { await client.storage.from(ATTACHMENT_BUCKET).remove([file.storagePath]); } catch (error) { /* archivo huérfano: se limpia en Supabase */ }
+    }
+
     const result = await client.from('tasks').delete().eq('id', id);
     if (result.error) fail(result.error);
     tasks = tasks.filter(function (t) { return t.id !== id; });
     comments = comments.filter(function (c) { return c.taskId !== id; });
+    taskHistory = taskHistory.filter(function (entry) { return entry.taskId !== id; });
+    attachments = attachments.filter(function (entry) { return entry.taskId !== id; });
   }
 
   async function addComment(taskId, userId, body) {
@@ -577,6 +659,117 @@
     resources = resources.filter(function (r) { return r.id !== id; });
   }
 
+  function getTaskHistory(taskId) {
+    return taskHistory
+      .filter(function (entry) { return entry.taskId === taskId; })
+      .slice()
+      .sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
+  }
+
+  function getAttachments(taskId) {
+    return attachments
+      .filter(function (entry) { return entry.taskId === taskId; })
+      .slice()
+      .sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+  }
+
+  function newAttachmentId() {
+    try { return crypto.randomUUID(); } catch (error) {
+      return 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  function safeFileName(name) {
+    const clean = String(name || 'archivo')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\w.\-]+/g, '_')
+      .slice(-80);
+    return clean || 'archivo';
+  }
+
+  function inferMimeType(file) {
+    if (file.type === 'image/jpg') return 'image/jpeg';
+    if (file.type && file.type !== 'application/octet-stream') return file.type;
+    const extension = String(file.name || '').split('.').pop().toLowerCase();
+    const map = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      pdf: 'application/pdf',
+      doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      txt: 'text/plain',
+      csv: 'text/csv'
+    };
+    return map[extension] || file.type || 'application/octet-stream';
+  }
+
+  async function uploadAttachment(taskId, file) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    if (!file) throw new Error('Selecciona un archivo.');
+    if (file.size > MAX_ATTACHMENT_SIZE) throw new Error('El archivo supera el límite de 10 MB.');
+    const mimeType = inferMimeType(file);
+    if (ALLOWED_ATTACHMENT_TYPES.indexOf(mimeType) === -1) {
+      throw new Error('Ese tipo de archivo no está permitido.');
+    }
+
+    const attachmentId = newAttachmentId();
+    const storagePath = taskId + '/' + attachmentId + '-' + safeFileName(file.name);
+
+    const upload = await client.storage
+      .from(ATTACHMENT_BUCKET)
+      .upload(storagePath, file, { contentType: mimeType, upsert: false });
+    if (upload.error) fail(upload.error);
+
+    const result = await client
+      .from('task_attachments')
+      .insert({
+        task_id: taskId,
+        storage_path: storagePath,
+        file_name: String(file.name || 'archivo').slice(0, 200),
+        mime_type: mimeType,
+        size_bytes: file.size,
+        uploaded_by: profile.id
+      })
+      .select()
+      .single();
+
+    if (result.error) {
+      try { await client.storage.from(ATTACHMENT_BUCKET).remove([storagePath]); } catch (error) { /* limpieza best effort */ }
+      fail(result.error);
+    }
+
+    const attachment = mapAttachment(result.data);
+    attachments.push(attachment);
+    return attachment;
+  }
+
+  async function deleteAttachment(id) {
+    const attachment = attachments.find(function (entry) { return entry.id === id; });
+    if (!attachment) throw new Error('Adjunto no encontrado.');
+
+    const remove = await client.storage.from(ATTACHMENT_BUCKET).remove([attachment.storagePath]);
+    if (remove.error) fail(remove.error);
+
+    const result = await client.from('task_attachments').delete().eq('id', id);
+    if (result.error) fail(result.error);
+
+    attachments = attachments.filter(function (entry) { return entry.id !== id; });
+  }
+
+  async function getAttachmentUrl(id) {
+    const attachment = attachments.find(function (entry) { return entry.id === id; });
+    if (!attachment) throw new Error('Adjunto no encontrado.');
+    const result = await client.storage.from(ATTACHMENT_BUCKET).createSignedUrl(attachment.storagePath, 3600);
+    if (result.error) fail(result.error);
+    return result.data.signedUrl;
+  }
+
   function exportData() {
     return JSON.stringify({
       app: 'tareas',
@@ -589,7 +782,9 @@
         return copy;
       }),
       comments: comments,
-      resources: resources
+      resources: resources,
+      taskHistory: taskHistory,
+      attachments: attachments
     }, null, 2);
   }
 
@@ -615,6 +810,8 @@
     getTasks: getTasks,
     getResources: getResources,
     getResource: getResource,
+    getTaskHistory: getTaskHistory,
+    getAttachments: getAttachments,
 
     createTask: createTask,
     updateTask: updateTask,
@@ -628,6 +825,10 @@
     createResource: createResource,
     updateResource: updateResource,
     deleteResource: deleteResource,
+
+    uploadAttachment: uploadAttachment,
+    deleteAttachment: deleteAttachment,
+    getAttachmentUrl: getAttachmentUrl,
 
     exportData: exportData
   };

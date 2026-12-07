@@ -1,0 +1,7 @@
+# Carpetas locales que no deben subirse al repositorio
+supabase/
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+*.log

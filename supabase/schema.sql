@@ -439,3 +439,195 @@ revoke execute on function public.can_view_task(uuid) from anon;
 grant execute on function public.is_active() to authenticated;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
+
+-- ============================================================
+-- 8. Historial de cambios
+-- ============================================================
+
+create table if not exists public.task_history (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  user_id uuid references public.profiles(id) on delete set null,
+  action text not null check (action in ('created', 'status', 'priority', 'assignee', 'title')),
+  old_value text,
+  new_value text,
+  created_at timestamptz not null default clock_timestamp()
+);
+
+create index if not exists task_history_task_idx
+  on public.task_history(task_id, created_at);
+
+alter table public.task_history enable row level security;
+
+drop policy if exists "task_history_select_visible" on public.task_history;
+create policy "task_history_select_visible"
+  on public.task_history
+  for select
+  to authenticated
+  using (
+    public.is_active()
+    and public.can_view_task(task_id)
+  );
+
+revoke all on public.task_history from anon;
+grant select on public.task_history to authenticated;
+
+create or replace function public.log_task_history()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    insert into public.task_history (task_id, user_id, action, old_value, new_value)
+    values (new.id, auth.uid(), 'created', null, new.title);
+    return new;
+  end if;
+
+  if new.status is distinct from old.status then
+    insert into public.task_history (task_id, user_id, action, old_value, new_value)
+    values (new.id, auth.uid(), 'status', old.status, new.status);
+  end if;
+
+  if new.priority is distinct from old.priority then
+    insert into public.task_history (task_id, user_id, action, old_value, new_value)
+    values (new.id, auth.uid(), 'priority', old.priority, new.priority);
+  end if;
+
+  if new.assignee_id is distinct from old.assignee_id then
+    insert into public.task_history (task_id, user_id, action, old_value, new_value)
+    values (new.id, auth.uid(), 'assignee', old.assignee_id::text, new.assignee_id::text);
+  end if;
+
+  if new.title is distinct from old.title then
+    insert into public.task_history (task_id, user_id, action, old_value, new_value)
+    values (new.id, auth.uid(), 'title', old.title, new.title);
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_history on public.tasks;
+create trigger tasks_history
+  after insert or update on public.tasks
+  for each row execute function public.log_task_history();
+
+-- ============================================================
+-- 9. Adjuntos (Storage)
+-- ============================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'task-attachments',
+  'task-attachments',
+  false,
+  10485760,
+  array[
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'text/plain',
+    'text/csv'
+  ]
+)
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+create table if not exists public.task_attachments (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  storage_path text not null unique,
+  file_name text not null check (char_length(file_name) between 1 and 200),
+  mime_type text not null default '',
+  size_bytes bigint not null default 0 check (size_bytes >= 0),
+  uploaded_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists task_attachments_task_idx
+  on public.task_attachments(task_id, created_at);
+
+alter table public.task_attachments enable row level security;
+
+drop policy if exists "task_attachments_select_visible" on public.task_attachments;
+create policy "task_attachments_select_visible"
+  on public.task_attachments
+  for select
+  to authenticated
+  using (
+    public.is_active()
+    and public.can_view_task(task_id)
+  );
+
+drop policy if exists "task_attachments_insert_visible" on public.task_attachments;
+create policy "task_attachments_insert_visible"
+  on public.task_attachments
+  for insert
+  to authenticated
+  with check (
+    public.is_active()
+    and uploaded_by = auth.uid()
+    and public.can_view_task(task_id)
+  );
+
+drop policy if exists "task_attachments_delete_own_or_admin" on public.task_attachments;
+create policy "task_attachments_delete_own_or_admin"
+  on public.task_attachments
+  for delete
+  to authenticated
+  using (
+    public.is_active()
+    and (public.is_admin() or uploaded_by = auth.uid())
+    and public.can_view_task(task_id)
+  );
+
+revoke all on public.task_attachments from anon;
+grant select, insert, delete on public.task_attachments to authenticated;
+
+drop policy if exists "task_attachments_storage_read" on storage.objects;
+create policy "task_attachments_storage_read"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'task-attachments'
+    and public.is_active()
+    and (storage.foldername(name))[1] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and public.can_view_task(((storage.foldername(name))[1])::uuid)
+  );
+
+drop policy if exists "task_attachments_storage_insert" on storage.objects;
+create policy "task_attachments_storage_insert"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (
+    bucket_id = 'task-attachments'
+    and public.is_active()
+    and (storage.foldername(name))[1] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and public.can_view_task(((storage.foldername(name))[1])::uuid)
+  );
+
+drop policy if exists "task_attachments_storage_delete" on storage.objects;
+create policy "task_attachments_storage_delete"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
+    bucket_id = 'task-attachments'
+    and public.is_active()
+    and (public.is_admin() or owner = auth.uid())
+    and (storage.foldername(name))[1] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and public.can_view_task(((storage.foldername(name))[1])::uuid)
+  );
+

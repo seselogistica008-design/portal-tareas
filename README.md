@@ -23,11 +23,17 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
 
 1. Entra al proyecto en [supabase.com](https://supabase.com).
 2. Ve a **SQL Editor → New query**.
-3. Si es una instalación nueva, abre `supabase/schema.sql`, copia todo su contenido y pégalo.
-4. Si **ya tenías la base de datos creada**, ejecuta las migraciones pendientes de `supabase/` (`actualizacion-visibilidad.sql` y `actualizacion-recursos.sql`) en lugar del esquema completo.
-5. Pulsa **Run**.
+3. Si es una instalación nueva, ejecuta `supabase/schema.sql` desde la copia local del administrador.
+4. Si **ya tenías la base de datos creada**, ejecuta las migraciones pendientes de la carpeta local `supabase/`, en este orden:
+   - `actualizacion-visibilidad.sql`
+   - `actualizacion-recursos.sql`
+   - `actualizacion-historial.sql`
+   - `actualizacion-adjuntos.sql`
+5. Pulsa **Run** después de cada archivo.
 6. Ve a **Authentication → Providers → Email** y desactiva **Confirm email** mientras el equipo empieza a usar el portal. (Más adelante se puede activar con un SMTP propio).
 7. Comprueba que **Allow new users to sign up** esté activado.
+
+> La carpeta `supabase/` está **excluida del repositorio** mediante `.gitignore`. Los SQL se conservan en la copia local del administrador y no se publican.
 
 ### 2. Crear la cuenta de administrador
 
@@ -55,7 +61,9 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
 - **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador.
-- **Detalle**: comentarios, responsable, estado y prioridad; los cambios se guardan al instante.
+- **Detalle**: descripción, adjuntos, comentarios, historial de cambios, responsable, estado y prioridad; los cambios se guardan al instante.
+- **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado.
+- **Historial**: quién cambió el estado, la prioridad, el responsable o el título y cuándo.
 - **Equipo** (solo administradores): carga de trabajo por persona.
 - **Administración** (solo administradores): activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.
 - **Perfil**: nombre, color de avatar, contraseña y **modo oscuro** desde la barra lateral.
@@ -76,8 +84,10 @@ La tarjeta **Completadas** del resumen es personal: cuenta solo las tareas compl
 2. Sube estos archivos manteniendo la estructura:
    - `index.html`
    - `README.md`
+   - `.gitignore`
    - la carpeta `assets/`
-   - la carpeta `supabase/`
+
+> La carpeta `supabase/` no se sube porque está en `.gitignore`. Si ya se había subido antes, quítala del repositorio con `git rm -r --cached supabase` y haz commit.
 3. Ve a **Settings → Pages**.
 4. En **Build and deployment**, elige **Deploy from a branch**.
 5. Selecciona la rama `main` y la carpeta `/ (root)`.
@@ -96,6 +106,7 @@ Después de publicar:
 portal-tareas/
 ├─ index.html                 Página de entrada
 ├─ README.md
+├─ .gitignore                 Excluye la carpeta local supabase/
 ├─ assets/
 │  ├─ config.js               URL y publishable key de Supabase
 │  ├─ supabase.js             Cliente oficial de Supabase (UMD, local)
@@ -106,10 +117,12 @@ portal-tareas/
 │  ├─ favicon.svg
 │  ├─ fonts/                  Tipografía Aspekta
 │  └─ brand/                  Fondo corporativo de Teams
-└─ supabase/
-   ├─ schema.sql                    Esquema completo para instalaciones nuevas
-   ├─ actualizacion-visibilidad.sql Cambios de permisos para bases existentes
-   └─ actualizacion-recursos.sql    Tabla de recursos para bases existentes
+└─ supabase/                  LOCAL · no se sube al repositorio
+   ├─ schema.sql                    Esquema completo
+   ├─ actualizacion-visibilidad.sql Permisos por rol
+   ├─ actualizacion-recursos.sql    Recursos
+   ├─ actualizacion-historial.sql   Historial de cambios
+   └─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
 ```
 
 ## Seguridad y datos
@@ -119,12 +132,15 @@ portal-tareas/
 - Los usuarios inactivos no pueden leer ni escribir tareas.
 - Solo los administradores pueden activar cuentas o cambiar roles.
 - Un usuario no puede ascenderse a administrador por su cuenta.
+- Los adjuntos están en un bucket privado: solo se pueden ver si se puede ver la tarea.
+- El historial y los comentarios siguen la misma visibilidad que la tarea.
 - Los correos de los miembros son visibles para el equipo activo.
 - El plan gratuito de Supabase puede **pausar el proyecto tras varios días sin actividad**. Si el portal se usa con frecuencia no pasa nada; si queda inactivo, se reactiva desde el panel de Supabase.
 
 ## Respaldos
 
-- **Administración → Descargar respaldo** genera un JSON con usuarios, tareas y comentarios.
+- **Administración → Descargar respaldo** genera un JSON con usuarios, tareas, comentarios, recursos, historial y metadatos de adjuntos.
+- Los archivos de los adjuntos viven en el bucket privado `task-attachments` de Supabase Storage; el JSON no contiene los archivos.
 - Los respaldos automáticos de la base de datos se gestionan en **Supabase → Database → Backups**.
 - No hay importación desde el portal en esta versión: la base de datos se administra desde Supabase.
 
@@ -140,3 +156,7 @@ portal-tareas/
 - **“Tu cuenta está pendiente”**: un administrador debe activarla desde **Administración**.
 - **“Confirma tu correo”**: desactiva la confirmación por correo en Supabase o revisa el enlace enviado.
 - **No aparecen las tareas**: verifica que el SQL se ejecutó completo y que el usuario está activo.
+- **No aparecen los recursos**: ejecuta `actualizacion-recursos.sql`.
+- **No funcionan los adjuntos**: ejecuta `actualizacion-adjuntos.sql`; revisa que el bucket `task-attachments` exista y que el archivo sea menor de 10 MB.
+- **El historial está vacío**: el registro empieza a funcionar después de ejecutar `actualizacion-historial.sql`; las tareas antiguas no tienen historial retroactivo.
+- **La carpeta `supabase/` aparece en GitHub**: ejecuta `git rm -r --cached supabase`, haz commit y push. Los archivos se quedan en tu equipo y `.gitignore` evita que vuelvan a subirse.

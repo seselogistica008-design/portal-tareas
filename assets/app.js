@@ -916,6 +916,90 @@
   }
 
   /* =========================================================
+     Utilidades de historial y adjuntos
+     ========================================================= */
+
+  function formatBytes(bytes) {
+    const value = Number(bytes) || 0;
+    if (value < 1024) return value + ' B';
+    if (value < 1024 * 1024) return (value / 1024).toFixed(1).replace('.0', '') + ' KB';
+    return (value / (1024 * 1024)).toFixed(1).replace('.0', '') + ' MB';
+  }
+
+  function historyValueLabel(action, value) {
+    if (value === null || value === undefined || value === '') {
+      return action === 'assignee' ? 'Todo el equipo' : '—';
+    }
+    if (action === 'status') {
+      const status = STATUS_MAP[value];
+      return status ? status.name : String(value);
+    }
+    if (action === 'priority') {
+      const priority = PRIORITY_MAP[value];
+      return priority ? priority.name : String(value);
+    }
+    if (action === 'assignee') {
+      const user = userById(value);
+      return user ? user.name : 'Usuario eliminado';
+    }
+    return String(value);
+  }
+
+  function historyDescription(entry) {
+    if (entry.action === 'created') return 'creó la tarea';
+    if (entry.action === 'status') {
+      return 'cambió el estado de ' + statusBadge(entry.oldValue || 'todo') + ' a ' + statusBadge(entry.newValue || 'todo');
+    }
+    if (entry.action === 'priority') {
+      return 'cambió la prioridad de ' + priorityBadge(entry.oldValue || 'medium') + ' a ' + priorityBadge(entry.newValue || 'medium');
+    }
+    if (entry.action === 'assignee') {
+      return 'cambió el responsable de <strong>' + esc(historyValueLabel('assignee', entry.oldValue)) + '</strong> a <strong>' + esc(historyValueLabel('assignee', entry.newValue)) + '</strong>';
+    }
+    if (entry.action === 'title') {
+      return 'cambió el título de «' + esc(truncate(entry.oldValue, 42)) + '» a «' + esc(truncate(entry.newValue, 42)) + '»';
+    }
+    return 'actualizó la tarea';
+  }
+
+  function historyRowHTML(entry) {
+    const actor = userById(entry.userId);
+    return '<div class="history-row">' +
+      avatar(actor, 'sm') +
+      '<div class="history-body">' +
+        '<p><strong>' + esc(actor ? actor.name : 'Alguien') + '</strong> ' + historyDescription(entry) + '</p>' +
+        '<span class="history-time">' + timeAgo(entry.createdAt) + '</span>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function attachmentRowHTML(entry, me) {
+    const uploader = userById(entry.uploadedBy);
+    const canDelete = me.role === 'admin' || entry.uploadedBy === me.id;
+    return '<div class="attachment-row">' +
+      '<span class="attachment-icon">' + icon('fileText', 17) + '</span>' +
+      '<div class="attachment-main">' +
+        '<button type="button" class="attachment-name" data-action="download-attachment" data-id="' + entry.id + '" title="Descargar ' + esc(entry.fileName) + '">' + esc(entry.fileName) + '</button>' +
+        '<span class="attachment-meta">' + formatBytes(entry.sizeBytes) + ' · ' + esc(uploader ? uploader.name : 'Alguien') + ' · ' + timeAgo(entry.createdAt) + '</span>' +
+      '</div>' +
+      '<div class="attachment-actions">' +
+        '<button type="button" class="icon-btn" data-action="download-attachment" data-id="' + entry.id + '" title="Descargar" aria-label="Descargar adjunto">' + icon('download', 15) + '</button>' +
+        (canDelete ? '<button type="button" class="icon-btn attachment-delete" data-action="delete-attachment" data-id="' + entry.id + '" data-name="' + esc(entry.fileName) + '" title="Eliminar adjunto" aria-label="Eliminar adjunto">' + icon('trash', 15) + '</button>' : '') +
+      '</div>' +
+    '</div>';
+  }
+
+  function attachmentUploadHTML(task) {
+    return '<div class="attachment-upload-row">' +
+      '<label class="btn btn-ghost btn-sm attachment-upload">' +
+        icon('paperclip', 15) + ' Adjuntar archivo' +
+        '<input type="file" class="attachment-input" data-attachment-input data-task-id="' + task.id + '" accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv">' +
+      '</label>' +
+      '<span class="attachment-hint">Máx. 10 MB · imágenes, PDF, Word, Excel o texto</span>' +
+    '</div>';
+  }
+
+  /* =========================================================
      Vista: Detalle de tarea
      ========================================================= */
 
@@ -957,6 +1041,15 @@
         return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
       }).join('');
 
+    const history = DB.getTaskHistory(task.id);
+    const files = DB.getAttachments(task.id);
+    const historyHTML = history.length
+      ? history.slice().reverse().slice(0, 40).map(historyRowHTML).join('')
+      : '<p class="comments-empty">Todavía no hay cambios registrados.</p>';
+    const attachmentsHTML = files.length
+      ? files.map(function (entry) { return attachmentRowHTML(entry, me); }).join('')
+      : '<p class="comments-empty">Sin adjuntos.</p>';
+
     return '<a class="back-link" href="#/tareas">' + icon('arrowLeft', 16) + ' Volver a tareas</a>' +
       '<div class="detail-head">' +
         '<div class="detail-head-main">' +
@@ -976,6 +1069,11 @@
             '<div class="detail-description">' + (task.description ? esc(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
           '</section>' +
           '<section class="card detail-card">' +
+            '<div class="card-head"><h2>Adjuntos</h2><span class="count-pill">' + files.length + '</span></div>' +
+            '<div class="attachments">' + attachmentsHTML + '</div>' +
+            attachmentUploadHTML(task) +
+          '</section>' +
+          '<section class="card detail-card">' +
             '<div class="card-head"><h2>Comentarios</h2><span class="count-pill">' + comments.length + '</span></div>' +
             '<div class="comments">' + commentsHTML + '</div>' +
             '<form class="comment-form" data-form="comment" data-id="' + task.id + '">' +
@@ -986,6 +1084,10 @@
                 '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
               '</div>' +
             '</form>' +
+          '</section>' +
+          '<section class="card detail-card">' +
+            '<div class="card-head"><h2>Historial de cambios</h2><span class="count-pill">' + history.length + '</span></div>' +
+            '<div class="history-list">' + historyHTML + '</div>' +
           '</section>' +
         '</div>' +
         '<div class="stack">' +
@@ -1158,8 +1260,41 @@
     );
   }
 
-  async function handleResourceForm(form) {
-    const id = form.dataset.id;
+  async function handleAttachmentUpload(input) {
+    const file = input.files && input.files[0];
+    const taskId = input.dataset.taskId;
+    input.value = '';
+    if (!file || !taskId) return;
+
+    toast('Subiendo archivo...', 'info');
+    try {
+      await DB.uploadAttachment(taskId, file);
+      toast('Archivo adjuntado');
+      render();
+    } catch (err) {
+      toast(err.message || 'No se pudo subir el archivo.', 'error');
+    }
+  }
+
+  function askDeleteAttachment(id, fileName) {
+    confirmDialog({
+      title: 'Eliminar adjunto',
+      message: 'Se eliminará <strong>«' + esc(fileName) + '»</strong> de esta tarea.',
+      confirmLabel: 'Eliminar adjunto',
+      onConfirm: async function () {
+        try {
+          await DB.deleteAttachment(id);
+          closeModal();
+          toast('Adjunto eliminado', 'info');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+  }
+
+  async function handleResourceForm(form) {    const id = form.dataset.id;
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     const url = String(data.get('url') || '').trim();
@@ -1715,6 +1850,25 @@
         break;
       }
 
+      case 'download-attachment':
+        try {
+          const url = await DB.getAttachmentUrl(target.dataset.id);
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        } catch (err) {
+          toast(err.message || 'No se pudo abrir el adjunto.', 'error');
+        }
+        break;
+
+      case 'delete-attachment':
+        askDeleteAttachment(target.dataset.id, target.dataset.name || 'archivo');
+        break;
+
       case 'quick-done': {
         const task = DB.getTask(target.dataset.id);
         if (!task) break;
@@ -2127,6 +2281,11 @@
 
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('[data-attachment-input]')) {
+      await handleAttachmentUpload(el);
+      return;
+    }
 
     if (el.matches('[data-filter]')) {
       applyFilter(el.dataset.filter, el.value);
