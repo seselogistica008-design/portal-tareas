@@ -1,8 +1,4 @@
-/* =========================================================
-   Portal de Tareas · Sesé
-   Identidad corporativa: azul Sesé, negro, blanco y Aspekta.
-   Diseño sin dependencias externas. Funciona offline.
-   ========================================================= */
+/* Estilos del Portal de Tareas. */
 
 @font-face {
   font-family: "Aspekta";
@@ -118,9 +114,7 @@ svg.icon { flex-shrink: 0; display: block; }
   color: #b91c1c;
 }
 
-/* =========================================================
-   Botones
-   ========================================================= */
+/* Botones */
 
 .btn {
   display: inline-flex;
@@ -191,9 +185,7 @@ svg.icon { flex-shrink: 0; display: block; }
 }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); }
 
-/* =========================================================
-   Logo / avatares / badges
-   ========================================================= */
+/* Logo / avatares / badges */
 
 .sese-wordmark { display: block; color: currentColor; flex-shrink: 0; }
 .brand-product {
@@ -324,9 +316,7 @@ svg.icon { flex-shrink: 0; display: block; }
 .state-chip.inactive { color: #94a3b8; }
 .state-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
-/* =========================================================
-   Tarjetas
-   ========================================================= */
+/* Tarjetas */
 
 .card {
   background: var(--surface);
@@ -359,9 +349,7 @@ svg.icon { flex-shrink: 0; display: block; }
 .link .icon { transition: transform 0.15s ease; }
 .link:hover .icon { transform: translateX(2px); }
 
-/* =========================================================
-   Autenticación
-   ========================================================= */
+/* Autenticación */
 
 .auth {
   display: grid;
@@ -532,9 +520,7 @@ svg.icon { flex-shrink: 0; display: block; }
   text-transform: uppercase;
 }
 
-/* =========================================================
-   Formularios
-   ========================================================= */
+/* Formularios */
 
 .field { margin-bottom: 14px; }
 .field label {
@@ -682,9 +668,7 @@ select {
   outline-offset: 3px;
 }
 
-/* =========================================================
-   Estructura principal
-   ========================================================= */
+/* Estructura principal */
 
 .app { display: flex; min-height: 100vh; }
 
@@ -798,9 +782,7 @@ select {
 .mobile-bar { display: none; }
 .scrim { display: none; }
 
-/* =========================================================
-   Cabecera de vista
-   ========================================================= */
+/* Cabecera de vista */
 
 .view-head {
   display: flex;
@@ -821,9 +803,7 @@ select {
 .view-head .sub { color: var(--muted); font-size: 13px; }
 .view-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 
-/* =========================================================
-   Resumen
-   ========================================================= */
+/* Resumen */
 
 .stats-grid {
   display: grid;
@@ -1101,9 +1081,7 @@ select {
 
 .panel-empty { padding: 7px 0 3px; color: var(--faint); font-size: 12px; }
 
-/* =========================================================
-   Barra de filtros
-   ========================================================= */
+/* Barra de filtros */
 
 .toolbar {
   display: flex;
@@ -1161,9 +1139,7 @@ select {
 
 .results-hint { margin: 0 0 8px 2px; color: var(--faint); font-size: 11.5px; }
 
-/* =========================================================
-   Tablero
-   ========================================================= */
+/* Tablero */
 
 .board {
   display: grid;
@@ -1274,9 +1250,7 @@ select {
 .task-assignee > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta-count { display: flex; align-items: center; gap: 3px; color: var(--faint); font-size: 10.5px; }
 
-/* =========================================================
-   Lista de tareas
-   ========================================================= */
+/* Lista de tareas */
 
 .table-card { overflow: hidden; padding: 0; }
 .task-row {
@@ -1343,9 +1317,7 @@ select {
 .cell-comments { justify-content: flex-end; color: var(--faint); font-size: 10.5px; }
 .head-comments { display: flex; align-items: center; justify-content: flex-end; color: var(--faint); }
 
-/* =========================================================
-   Detalle de tarea
-   ========================================================= */
+/* Detalle de tarea */
 
 .back-link {
   display: inline-flex;
@@ -1476,9 +1448,7 @@ select {
 .meta-list dt { color: var(--faint); font-size: 11px; }
 .meta-list dd { color: var(--text-2); font-size: 11.5px; font-weight: 600; text-align: right; max-width: 62%; overflow-wrap: anywhere; }
 
-/* =========================================================
-   Equipo
-   ========================================================= */
+/* Equipo */
 
 .team-grid {
   display: grid;
@@ -1511,9 +1481,7 @@ select {
   border-top: 1px solid var(--line-soft);
 }
 
-/* =========================================================
-   Administración
-   ========================================================= */
+/* Administración */
 
 .admin-section { margin-bottom: 18px; }
 .admin-table { overflow: hidden; }
@@ -1551,9 +1519,7 @@ select {
 .danger-card .card-head h2 { color: #b91c1c; }
 .admin-grid .field-help { margin: 0; }
 
-/* =========================================================
-   Perfil
-   ========================================================= */
+/* Perfil */
 
 .profile-grid {
   display: grid;
@@ -1568,9 +1534,7 @@ select {
 .profile-head p { margin-top: 2px; color: var(--muted); font-size: 11.5px; }
 .profile-section form .btn { margin-top: 2px; }
 
-/* =========================================================
-   Estados vacíos
-   ========================================================= */
+/* Estados vacíos */
 
 .empty { padding: 52px 24px; text-align: center; }
 .empty-compact { padding: 25px 16px 23px; }
@@ -1592,9 +1556,7 @@ select {
 .empty-compact p { font-size: 11.5px; }
 .empty-compact .empty-action { margin-top: 10px; }
 
-/* =========================================================
-   Modales
-   ========================================================= */
+/* Modales */
 
 .modal-backdrop {
   position: fixed;
@@ -1645,9 +1607,7 @@ select {
 .confirm-copy { margin-bottom: 10px; color: var(--text-2); font-size: 13px; line-height: 1.62; }
 .confirm-copy strong { color: var(--ink); font-weight: 650; }
 
-/* =========================================================
-   Toasts
-   ========================================================= */
+/* Toasts */
 
 .toast-stack {
   position: fixed;
@@ -1694,9 +1654,7 @@ select {
 }
 .toast-action:hover { text-decoration: underline; }
 
-/* =========================================================
-   Animaciones
-   ========================================================= */
+/* Animaciones */
 
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modal-in {
@@ -1712,9 +1670,7 @@ select {
   to { opacity: 0; transform: translateY(6px); }
 }
 
-/* =========================================================
-   Recursos / enlaces útiles
-   ========================================================= */
+/* Recursos / enlaces útiles */
 
 .resources-grid {
   display: grid;
@@ -1774,9 +1730,7 @@ select {
 .resource-actions { display: flex; align-items: center; gap: 2px; }
 .resource-actions .icon-btn { width: 30px; height: 30px; }
 
-/* =========================================================
-   Adjuntos e historial
-   ========================================================= */
+/* Adjuntos e historial */
 
 .attachments { padding: 6px 20px 2px; }
 .attachment-row {
@@ -1890,9 +1844,7 @@ select {
 .history-body p .badge { vertical-align: middle; }
 .history-time { display: block; margin-top: 2px; color: var(--faint); font-size: 10.5px; }
 
-/* =========================================================
-   Selector de alcance del resumen
-   ========================================================= */
+/* Selector de alcance del resumen */
 
 .segmented {
   display: inline-flex;
@@ -1925,9 +1877,7 @@ select {
   box-shadow: 0 1px 3px rgba(0, 102, 249, 0.3);
 }
 
-/* =========================================================
-   Portal conectado a Supabase
-   ========================================================= */
+/* Portal conectado a Supabase */
 
 .link-button {
   padding: 0;
@@ -2084,9 +2034,7 @@ select {
 .btn-block + .btn-block { margin-top: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* =========================================================
-   Responsive
-   ========================================================= */
+/* Responsive */
 
 @media (max-width: 1180px) {
   .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2251,9 +2199,7 @@ select {
   }
 }
 
-/* =========================================================
-   Modo oscuro
-   ========================================================= */
+/* Modo oscuro */
 
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -2534,10 +2480,7 @@ select {
 [data-theme="dark"] .muted-text { color: var(--muted); }
 
 
-/* =========================================================
-   Panel de Recursos Humanos
-   Identidad Sesé: azul #0066F9, negro #1E1E1E, lima #E7FF92
-   ========================================================= */
+/* Panel de Recursos Humanos */
 
 .hr-hero {
   position: relative;
@@ -2686,9 +2629,7 @@ select {
   .hr-hero h1 { font-size: 25px; }
 }
 
-/* =========================================================
-   QR a PDF · Solo Recursos Humanos
-   ========================================================= */
+/* QR a PDF · Solo Recursos Humanos */
 
 .qr-tool { display: flex; flex-direction: column; gap: 16px; }
 

@@ -196,8 +196,7 @@ portal-tareas/
    ├─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
    ├─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
    ├─ actualizacion-eliminar-usuarios.sql  Eliminación de usuarios desde Administración
-   ├─ functions/notify/index.ts      Variante avanzada (webhooks/correo)
-   └─ functions/notify-teams/index.ts  Edge Function simple para Teams
+   └─ functions/notify-teams/index.ts  Edge Function para avisos de Teams
 ```
 
 ## Seguridad y datos

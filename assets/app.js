@@ -28,10 +28,10 @@
 
   const state = {
     user: null,
-    currentTaskId: null,
     authMode: 'login',
     authNotice: null,
     dashboardScope: 'mine',
+    commentDrafts: {},
     board: { q: '', assignee: 'all', priority: 'all' },
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
     resources: { q: '', category: 'all' }
@@ -55,9 +55,7 @@
   }
   document.documentElement.setAttribute('data-theme', currentTheme);
 
-  /* =========================================================
-     Arranque y navegación
-     ========================================================= */
+  // Arranque y navegación
 
   function init() {
     window.addEventListener('hashchange', render);
@@ -171,9 +169,7 @@
     }
   }
 
-  /* =========================================================
-     Autenticación
-     ========================================================= */
+  // Autenticación
 
   function authBrandHTML() {
     return '<aside class="auth-brand">' +
@@ -346,9 +342,7 @@
     '</div></div>';
   }
 
-  /* =========================================================
-     Estructura de la aplicación
-     ========================================================= */
+  // Estructura de la aplicación
 
   function renderShell(route) {
     const me = state.user;
@@ -433,13 +427,11 @@
     document.title = (titles[route.name] || 'Tareas') + ' · Sesé';
 
     if (route.name === 'qr' && window.QRTool) {
-      window.QRTool.mount(document.getElementById('qr-tool-root'), { notify: toast });
+      window.QRTool.mount(document.getElementById('qr-tool-root'));
     }
   }
 
-  /* =========================================================
-     Componentes reutilizables
-     ========================================================= */
+  // Componentes reutilizables
 
   function initials(name) {
     const parts = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
@@ -548,9 +540,7 @@
     '</div>';
   }
 
-  /* =========================================================
-     Vista: Resumen
-     ========================================================= */
+  // Vista: Resumen
 
   function viewDashboard() {
     const me = state.user;
@@ -810,9 +800,10 @@
   function statusBarsHTML(tasks) {
     const total = tasks.length;
     if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    const counts = {};
+    tasks.forEach(function (task) { counts[task.status] = (counts[task.status] || 0) + 1; });
     const rows = STATUSES.map(function (status) {
-      const count = tasks.filter(function (task) { return task.status === status.id; }).length;
-      return { status: status, count: count };
+      return { status: status, count: counts[status.id] || 0 };
     }).filter(function (row) { return row.count > 0; });
     if (!rows.length) return '<p class="chart-empty">Sin tareas todavía.</p>';
     return '<div class="chart-bars">' +
@@ -831,14 +822,16 @@
   function priorityDonutHTML(tasks) {
     const total = tasks.length;
     if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    const counts = {};
+    tasks.forEach(function (task) { counts[task.priority] = (counts[task.priority] || 0) + 1; });
     const lastPriority = PRIORITIES.reduce(function (last, priority, index) {
-      return tasks.some(function (task) { return task.priority === priority.id; }) ? index : last;
+      return (counts[priority.id] || 0) > 0 ? index : last;
     }, -1);
     let cursor = 0;
     const stops = [];
     const legendRows = [];
     PRIORITIES.forEach(function (priority, index) {
-      const count = tasks.filter(function (task) { return task.priority === priority.id; }).length;
+      const count = counts[priority.id] || 0;
       if (count > 0) {
         const end = index === lastPriority ? 100 : cursor + (count / total) * 100;
         stops.push(priority.color + ' ' + cursor + '% ' + end + '%');
@@ -924,9 +917,7 @@
     '</div>';
   }
 
-  /* =========================================================
-     Vista: Tablero
-     ========================================================= */
+  // Vista: Tablero
 
   function viewBoard() {
     return viewHead({
@@ -1006,9 +997,7 @@
     if (el) el.innerHTML = boardResultsHTML();
   }
 
-  /* =========================================================
-     Vista: Lista de tareas
-     ========================================================= */
+  // Vista: Lista de tareas
 
   function viewTasks() {
     const hr = isHrUser(state.user) && state.user.role !== 'admin';
@@ -1134,9 +1123,7 @@
     return (task.title + ' ' + task.description).toLowerCase().indexOf(query) !== -1;
   }
 
-  /* =========================================================
-     Utilidades de historial y adjuntos
-     ========================================================= */
+  // Utilidades de historial y adjuntos
 
   function formatBytes(bytes) {
     const value = Number(bytes) || 0;
@@ -1283,9 +1270,7 @@
     );
   }
 
-  /* =========================================================
-     Vista: Detalle de tarea
-     ========================================================= */
+  // Vista: Detalle de tarea
 
   function viewTaskDetail(id) {
     const task = DB.getTask(id);
@@ -1298,7 +1283,6 @@
       }) + '</div>';
     }
 
-    state.currentTaskId = task.id;
     const me = state.user;
     const creator = userById(task.createdBy);
     const assignee = userById(task.assigneeId);
@@ -1364,7 +1348,7 @@
             '<form class="comment-form" data-form="comment" data-id="' + task.id + '">' +
               avatar(me, 'sm') +
               '<div class="comment-entry">' +
-                '<div class="input-wrap"><textarea name="body" data-comment-input rows="2" maxlength="3000" required></textarea></div>' +
+                '<div class="input-wrap"><textarea name="body" data-comment-input rows="2" maxlength="3000" required>' + esc(state.commentDrafts[task.id] || '') + '</textarea></div>' +
                 '<div class="comment-actions"><span class="hint">Enter para enviar · Shift + Enter para nueva línea</span>' +
                 '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
               '</div>' +
@@ -1403,9 +1387,7 @@
       '</div>';
   }
 
-  /* =========================================================
-     Vista: Recursos / enlaces útiles
-     ========================================================= */
+  // Vista: Recursos / enlaces útiles
 
   const RESOURCE_CATEGORIES = ['Sistemas', 'Documentación', 'Proveedores', 'Herramientas', 'General'];
 
@@ -1688,9 +1670,7 @@
     });
   }
 
-  /* =========================================================
-     Vista: Equipo
-     ========================================================= */
+  // Vista: Equipo
 
   function viewTeam() {
     const tasks = DB.getTasks();
@@ -1738,9 +1718,7 @@
     (state.user.role !== 'admin' ? '<p class="hint">Solo un administrador puede activar nuevas cuentas.</p>' : '');
   }
 
-  /* =========================================================
-     Vista: Administración
-     ========================================================= */
+  // Vista: Administración
 
   function viewAdmin() {
     const users = DB.getUsers().slice().sort(function (a, b) {
@@ -1823,9 +1801,7 @@
     '<p class="hint">' + icon('lock', 14) + ' Solo los administradores pueden activar cuentas y cambiar roles.</p>';
   }
 
-  /* =========================================================
-     Vista: Perfil
-     ========================================================= */
+  // Vista: Perfil
 
   function viewProfile() {
     const me = DB.getUser(state.user.id) || state.user;
@@ -1866,9 +1842,7 @@
     '<p class="hint">Cuenta creada el ' + formatDateShort(me.createdAt) + '.</p>';
   }
 
-  /* =========================================================
-     Selects y opciones
-     ========================================================= */
+  // Selects y opciones
 
   function assignableUsers() {
     const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
@@ -1895,9 +1869,7 @@
       }).join('');
   }
 
-  /* =========================================================
-     Formularios: campos y modales
-     ========================================================= */
+  // Formularios: campos y modales
 
   function fieldHTML(opts) {
     const id = 'fld-' + (++fieldSeq);
@@ -2135,9 +2107,7 @@
     });
   }
 
-  /* =========================================================
-     Toasts
-     ========================================================= */
+  // Toasts
 
   function toast(message, type, action) {
     const kinds = { success: 'checkCircle', error: 'alert', info: 'info' };
@@ -2155,9 +2125,7 @@
     }, action ? 6000 : 3800);
   }
 
-  /* =========================================================
-     Eventos: clic
-     ========================================================= */
+  // Eventos: clic
 
   async function onClick(event) {
     if (event.target.classList && event.target.classList.contains('modal-backdrop')) {
@@ -2425,9 +2393,7 @@
     button.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
   }
 
-  /* =========================================================
-     Eventos: formularios
-     ========================================================= */
+  // Eventos: formularios
 
   async function onSubmit(event) {
     const form = event.target.closest('form[data-form]');
@@ -2592,6 +2558,7 @@
     }
     try {
       await DB.addComment(form.dataset.id, state.user.id, body);
+      delete state.commentDrafts[form.dataset.id];
       form.reset();
       render();
     } catch (err) {
@@ -2663,9 +2630,7 @@
     }
   }
 
-  /* =========================================================
-     Eventos: filtros, búsqueda y archivos
-     ========================================================= */
+  // Eventos: filtros, búsqueda y archivos
 
   async function onChange(event) {
     const el = event.target;
@@ -2686,6 +2651,8 @@
       const key = field.dataset.taskField;
       let value = field.value;
       if (key === 'assigneeId' && !value) value = null;
+      const draft = document.querySelector('textarea[data-comment-input]');
+      if (draft) state.commentDrafts[id] = draft.value;
       try {
         await DB.updateTask(id, { [key]: value });
         toast('Tarea actualizada');
@@ -2698,6 +2665,11 @@
 
   function onInput(event) {
     const el = event.target;
+    if (el.matches('textarea[data-comment-input]')) {
+      const form = el.closest('form[data-form="comment"]');
+      if (form) state.commentDrafts[form.dataset.id] = el.value;
+      return;
+    }
     if (el.matches('[data-search="board"]')) {
       state.board.q = el.value;
       refreshBoard();
@@ -2749,9 +2721,7 @@
     }
   }
 
-  /* =========================================================
-     Eventos: arrastrar y soltar
-     ========================================================= */
+  // Eventos: arrastrar y soltar
 
   function onDragStart(event) {
     const card = event.target.closest('.task-card');
@@ -2838,9 +2808,7 @@
     }
   }
 
-  /* =========================================================
-     Eventos: teclado
-     ========================================================= */
+  // Eventos: teclado
 
   function onKeyDown(event) {
     if (event.key === 'Escape') {
@@ -2866,10 +2834,6 @@
       if (form) form.requestSubmit();
     }
   }
-
-  /* =========================================================
-     Listo
-     ========================================================= */
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

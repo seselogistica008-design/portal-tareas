@@ -12,7 +12,6 @@
 
   const state = {
     root: null,
-    notify: null,
     files: [],
     busy: false,
     status: '',
@@ -767,10 +766,9 @@
     }
   }
 
-  function mount(root, options) {
+  function mount(root) {
     if (!root) return;
     state.root = root;
-    state.notify = options && options.notify;
     root.innerHTML = template();
     bindEvents();
     renderList();

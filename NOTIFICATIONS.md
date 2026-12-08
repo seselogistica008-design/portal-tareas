@@ -73,4 +73,4 @@ Si no llega nada:
 
 ## Correo (opcional)
 
-Si más adelante quieres correo, se puede usar Resend o Brevo por API, sin montar un servidor SMTP. La carpeta `supabase/functions/notify` conserva una variante con correo y webhooks para cuando se necesite; la ruta simple de Teams es `notify-teams`.
+Si más adelante quieres correo, se puede usar Resend o Brevo por API, sin montar un servidor SMTP. Habría que añadir esa integración a `notify-teams`; por ahora la ruta activa es Teams.
