@@ -32,6 +32,7 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
    - `actualizacion-rh.sql`
    - `actualizacion-rh-visibilidad.sql`
    - `actualizacion-eliminar-usuarios.sql`
+   - `actualizacion-splan.sql`
 5. Pulsa **Run** después de cada archivo.
 6. En **Authentication → Providers → Email**, deja **Confirm email** activado para producción. Para pruebas internas se puede desactivar, pero ten en cuenta que entonces el correo no está verificado y no sirve como prueba de identidad.
 7. Comprueba que **Allow new users to sign up** esté activado.
@@ -123,6 +124,16 @@ La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Human
 
 Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el modelo de español desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
 
+## Visitas de Splan
+
+La integración está documentada en `SPLAN.md`. Resume:
+
+- Power Automate lee los correos de Splan desde una carpeta de Outlook.
+- La Edge Function `splan-intake` extrae el QR y los datos.
+- Las visitas se guardan en Supabase y se ven en la sección **Splan** del portal.
+- Solo RH y administradores pueden verlas.
+- No requiere API de Splan ni un buzón compartido para empezar.
+
 ## Notificaciones a Teams
 
 La integración está documentada en `NOTIFICATIONS.md`. Es la ruta simple:
@@ -170,7 +181,8 @@ portal-tareas/
 ├─ offline.html               Página de sin conexión
 ├─ README.md
 ├─ SECURITY.md                Política y lista de comprobación
-├─ NOTIFICATIONS.md           Integración con Teams y correo
+├─ NOTIFICATIONS.md           Integración con Teams
+├─ SPLAN.md                   Integración de visitas de Splan
 ├─ .gitignore                 Excluye supabase/* (salvo functions/), .env y .vs/
 ├─ assets/
 │  ├─ config.js               URL y publishable key de Supabase
@@ -196,7 +208,9 @@ portal-tareas/
    ├─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
    ├─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
    ├─ actualizacion-eliminar-usuarios.sql  Eliminación de usuarios desde Administración
-   └─ functions/notify-teams/index.ts  Edge Function para avisos de Teams
+   ├─ actualizacion-splan.sql       Visitas de Splan
+   ├─ functions/notify-teams/index.ts  Edge Function para avisos de Teams
+   └─ functions/splan-intake/index.ts  Recepción de visitas de Splan
 ```
 
 ## Seguridad y datos
