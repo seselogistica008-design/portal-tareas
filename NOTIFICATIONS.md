@@ -48,6 +48,8 @@ El código del portal ya llama a la función cuando:
 - cambia el responsable de una tarea,
 - se agrega un comentario.
 
+La tarjeta menciona al responsable con `@` usando el correo de su perfil, para que Teams le genere la notificación. La persona debe pertenecer al canal y su correo debe coincidir con su cuenta de Teams.
+
 Solo hace falta hacer commit y push de `assets/cloud.js`. No hay que crear webhooks.
 
 ## 4. Probar

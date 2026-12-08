@@ -17,6 +17,7 @@ type Task = { id: string; title: string; status: string; priority: string; assig
 type Comment = { id: string; task_id: string; user_id: string | null; body: string };
 type Profile = { id: string; name: string; email: string; role: string; active: boolean };
 type Fact = { title: string; value: string; color?: string };
+type Mention = { id: string; name: string };
 
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
@@ -130,37 +131,58 @@ async function getTask(taskId: string, authorization: string): Promise<Task | nu
   return rows[0] || null;
 }
 
-function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string): unknown {
+function mentionFor(profile: Profile | null): Mention | null {
+  if (!profile || !profile.email) return null;
+  const name = String(profile.name || '').replace(/[<>]/g, '').trim();
+  const email = String(profile.email || '').trim();
+  return name && email ? { id: email, name: name } : null;
+}
+
+function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string, mention?: Mention | null): unknown {
+  const content: Record<string, unknown> = {
+    $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+    type: 'AdaptiveCard',
+    version: '1.5',
+    body: [
+      { type: 'TextBlock', text: 'Sesé · Portal de Tareas', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
+      { type: 'TextBlock', text: title, size: 'Medium', weight: 'Bolder', wrap: true, spacing: 'Small' },
+      { type: 'TextBlock', text: text, wrap: true, spacing: 'Small' },
+      {
+        type: 'ColumnSet',
+        spacing: 'Medium',
+        columns: facts.map((fact) => ({
+          type: 'Column',
+          width: 'stretch',
+          items: [
+            { type: 'TextBlock', text: fact.title, size: 'Small', isSubtle: true, spacing: 'None' },
+            { type: 'TextBlock', text: fact.value, weight: 'Bolder', color: fact.color || 'Default', wrap: true, spacing: 'None' }
+          ]
+        }))
+      }
+    ],
+    actions: [
+      { type: 'Action.OpenUrl', title: 'Abrir tarea', url: taskUrl(taskId) }
+    ]
+  };
+
+  if (mention) {
+    content.msteams = {
+      entities: [
+        {
+          type: 'mention',
+          text: '<at>' + mention.name + '</at>',
+          mentioned: { id: mention.id, name: mention.name }
+        }
+      ]
+    };
+  }
+
   return {
     type: 'message',
     attachments: [
       {
         contentType: 'application/vnd.microsoft.card.adaptive',
-        content: {
-          $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
-          type: 'AdaptiveCard',
-          version: '1.5',
-          body: [
-            { type: 'TextBlock', text: 'Sesé · Portal de Tareas', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
-            { type: 'TextBlock', text: title, size: 'Medium', weight: 'Bolder', wrap: true, spacing: 'Small' },
-            { type: 'TextBlock', text: text, wrap: true, spacing: 'Small' },
-            {
-              type: 'ColumnSet',
-              spacing: 'Medium',
-              columns: facts.map((fact) => ({
-                type: 'Column',
-                width: 'stretch',
-                items: [
-                  { type: 'TextBlock', text: fact.title, size: 'Small', isSubtle: true, spacing: 'None' },
-                  { type: 'TextBlock', text: fact.value, weight: 'Bolder', color: fact.color || 'Default', wrap: true, spacing: 'None' }
-                ]
-              }))
-            }
-          ],
-          actions: [
-            { type: 'Action.OpenUrl', title: 'Abrir tarea', url: taskUrl(taskId) }
-          ]
-        }
+        content: content
       }
     ]
   };
@@ -209,9 +231,10 @@ Deno.serve(async (request) => {
       if (!canNotify) return json({ error: 'Sin permiso' }, 403);
 
       const assignee = await getProfile(task.assignee_id, authorization);
+      const mention = mentionFor(assignee);
       const card = adaptiveCard(
         'Nueva tarea asignada',
-        `${assignee?.name || 'Una persona'} recibió la tarea «${task.title}».`,
+        `${mention ? '<at>' + mention.name + '</at>' : (assignee?.name || 'Una persona')} recibió la tarea «${task.title}».`,
         [
           {
             title: 'Estado',
@@ -225,7 +248,8 @@ Deno.serve(async (request) => {
           },
           { title: 'Asignada a', value: assignee?.name || 'Todo el equipo' }
         ],
-        task.id
+        task.id,
+        mention
       );
       await sendTeams(card);
       return json({ ok: true });
@@ -244,9 +268,10 @@ Deno.serve(async (request) => {
       const task = await getTask(comment.task_id, authorization);
       if (!task) return new Response(null, { status: 204, headers: CORS });
       const assignee = task.assignee_id ? await getProfile(task.assignee_id, authorization) : null;
+      const mention = mentionFor(assignee);
       const card = adaptiveCard(
         'Nuevo comentario',
-        `${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,
+        `${mention ? '<at>' + mention.name + '</at>, ' : ''}${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,
         [
           { title: 'Tarea', value: task.title },
           { title: 'Responsable', value: assignee?.name || 'Todo el equipo' },
@@ -256,7 +281,8 @@ Deno.serve(async (request) => {
             color: STATUS_COLORS[task.status] || 'Default'
           }
         ],
-        task.id
+        task.id,
+        mention
       );
       await sendTeams(card);
       return json({ ok: true });
