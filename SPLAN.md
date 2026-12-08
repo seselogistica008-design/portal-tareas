@@ -33,19 +33,27 @@ El correo final **Visitor Registration** es el que trae el QR. El correo **Visit
 3. Configura:
    - Carpeta: **Splan**
    - From: `donot-reply@splan.com`
-   - Include Attachments: **Sí**
-4. Agrega la acción **Get attachments** usando el mensaje del trigger.
-5. Inicializa una variable de tipo Array llamada `attachments`.
-6. Agrega **Apply to each** sobre los adjuntos y dentro **Append to array variable**:
+   - Include Attachments: **No** (los descargamos dentro del bucle).
+4. Inicializa una variable de tipo Array llamada `attachments`.
+5. Agrega **Apply to each** sobre **Attachments** del trigger.
+6. Dentro del bucle, agrega **Get Attachment (V2)**:
+   - Message Id: `@triggerOutputs()?['body/messageId']`
+   - Attachment Id: `@items('Apply_to_each')?['id']`
+   - Si usas un buzón compartido, llena **Original Mailbox Address** con ese correo.
+   - Renombra la acción a `GetAttachment` para usar su contenido en el siguiente paso.
+7. Dentro del mismo bucle, agrega **Append to array variable**:
    ```json
    {
      "name": "@items('Apply_to_each')?['name']",
      "contentType": "@items('Apply_to_each')?['contentType']",
-     "contentBytes": "@items('Apply_to_each')?['contentBytes']",
-     "cid": "@items('Apply_to_each')?['cid']"
+     "contentBytes": "@body('GetAttachment')?['contentBytes']",
+     "cid": "@items('Apply_to_each')?['cid']",
+     "contentId": "@items('Apply_to_each')?['contentId']",
+     "isInline": "@items('Apply_to_each')?['isInline']"
    }
    ```
-7. Agrega **HTTP**:
+   La función usa `contentId`/`cid` para identificar el QR incrustado. Si tu trigger no muestra `contentId`, déjalo vacío: también busca por nombre y por tamaño cuadrado de la imagen.
+8. Agrega **HTTP**:
    - Método: `POST`
    - URL: `https://njuezoxdsiwweqcaurzy.supabase.co/functions/v1/splan-intake`
    - Cabecera: `x-splan-secret` con el valor de `SPLAN_INTAKE_SECRET`
@@ -62,7 +70,7 @@ El correo final **Visitor Registration** es el que trae el QR. El correo **Visit
      "attachments": "@variables('attachments')"
    }
    ```
-8. Guarda y prueba moviendo un correo de Splan a la carpeta.
+9. Guarda y prueba con un correo **nuevo** de Splan. Si mueves un correo viejo a la carpeta, el trigger podría no dispararse.
 
 ## 4. Ver en el portal
 
@@ -75,9 +83,20 @@ Los usuarios con **Área = Recursos Humanos** o rol **Administrador** verán la 
 - Estado: pre-registro o registrado.
 - Descarga del QR y PDF de todos los registros.
 
+## Si algo falla
+
+- **401**: el valor de `x-splan-secret` no coincide con `SPLAN_INTAKE_SECRET`.
+- **403**: el remitente no es de `@splan.com`; revisa el campo `from` del flujo.
+- **422**: no se encontró el saludo con el nombre del visitante; revisa la plantilla del correo.
+- **500**: revisa los logs de la Edge Function y confirma que la tabla y las columnas existen.
+- **`"qr": false`**: el correo llegó, pero no se encontró el PNG. Revisa que `Get attachments` esté devolviendo `contentBytes` y que el QR sea PNG.
+- **Pre-registro y registro separados**: borra las visitas de prueba y vuelve a probar; el emparejamiento usa nombre, anfitrión/ubicación y fecha.
+
 ## Notas
 
 - El QR se guarda como `data:` URL dentro de la tabla; no va a un bucket público.
 - RLS limita la tabla a RH y administradores.
+- La función guarda las fechas con offset `-06:00` (hora de Ciudad de México). Si la empresa usa otra zona, ajusta `toMeetingIso` en la Edge Function.
+- Usa un `SPLAN_INTAKE_SECRET` largo y aleatorio. No lo escribas en el repositorio ni en la documentación.
 - Si Splan cambia la plantilla del correo, habrá que ajustar los patrones de la Edge Function.
 - Si más adelante se crea un buzón compartido, solo cambia la carpeta/cuenta del trigger de Power Automate; el resto sigue igual.

@@ -203,6 +203,8 @@
   }
 
   function mapSplanVisit(row) {
+    const qrDataUrl = String(row.qr_data_url || '');
+    const formUrl = String(row.form_url || '');
     return {
       id: row.id,
       externalCode: row.external_code || '',
@@ -213,9 +215,9 @@
       location: row.location || '',
       meetingAt: row.meeting_at || '',
       meetingLabel: row.meeting_label || '',
-      formUrl: row.form_url || '',
+      formUrl: /^https:\/\/visitors\.splan\.com\//i.test(formUrl) ? formUrl : '',
       status: row.status === 'registered' ? 'registered' : 'initiated',
-      qrDataUrl: row.qr_data_url || '',
+      qrDataUrl: /^data:image\/png;base64,/i.test(qrDataUrl) ? qrDataUrl : '',
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };
@@ -307,7 +309,9 @@
       client.from('resources').select('*').order('created_at', { ascending: false }),
       client.from('task_history').select('*').order('created_at', { ascending: true }),
       client.from('task_attachments').select('*').order('created_at', { ascending: true }),
-      client.from('splan_visits').select('*').order('meeting_at', { ascending: false })
+      client.from('splan_visits').select('*')
+        .order('meeting_at', { ascending: false, nullsFirst: false })
+        .order('created_at', { ascending: false })
     ]);
 
     results.forEach(function (result, index) {
@@ -366,7 +370,17 @@
         delete copy.signedUrl;
         return copy;
       }),
-      splanVisits: splanVisits
+      splanVisits: splanVisits.map(function (visit) {
+        return {
+          id: visit.id,
+          status: visit.status,
+          externalCode: visit.externalCode,
+          visitorName: visit.visitorName,
+          meetingAt: visit.meetingAt,
+          updatedAt: visit.updatedAt,
+          hasQr: !!visit.qrDataUrl
+        };
+      })
     });
   }
 

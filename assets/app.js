@@ -1444,7 +1444,7 @@
     const statusLabel = registered ? 'Registrado' : 'Pre-registro';
     const dateLabel = visit.meetingLabel || (visit.meetingAt ? formatDateShort(visit.meetingAt) : '');
     const qr = visit.qrDataUrl
-      ? '<img class="splan-qr" src="' + esc(visit.qrDataUrl) + '" alt="QR de ' + esc(visit.visitorName) + '">'
+      ? '<img class="splan-qr" src="' + esc(visit.qrDataUrl) + '" alt="QR de ' + esc(visit.visitorName) + '" loading="lazy" decoding="async">'
       : '<span class="splan-qr splan-qr-empty">' + icon('qr', 28) + '</span>';
     const safeName = String(visit.visitorName || 'visita').replace(/[^\w\-]+/g, '-');
     return '<article class="card splan-card">' +
@@ -1526,10 +1526,15 @@
           'Ubicación: ' + (visit.location || '—'),
           'Código: ' + (visit.externalCode || '—')
         ];
-        doc.text(details, margin, 100);
+        const detailLines = [];
+        details.forEach(function (line) {
+          detailLines.push.apply(detailLines, doc.splitTextToSize(line, pageWidth - margin * 2));
+        });
+        doc.text(detailLines, margin, 100);
 
-        const qrSize = 200;
-        doc.addImage(visit.qrDataUrl, 'PNG', (pageWidth - qrSize) / 2, 160, qrSize, qrSize, undefined, 'FAST');
+        const qrTop = Math.max(160, 100 + detailLines.length * 13 + 20);
+        const qrSize = Math.max(90, Math.min(200, pageHeight - margin - qrTop));
+        doc.addImage(visit.qrDataUrl, 'PNG', (pageWidth - qrSize) / 2, qrTop, qrSize, qrSize, undefined, 'FAST');
       });
       doc.save('Splan_' + new Date().toISOString().slice(0, 10) + '.pdf');
       toast('PDF de Splan descargado');
