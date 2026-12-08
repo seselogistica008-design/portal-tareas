@@ -35,7 +35,7 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
 6. En **Authentication → Providers → Email**, deja **Confirm email** activado para producción. Para pruebas internas se puede desactivar, pero ten en cuenta que entonces el correo no está verificado y no sirve como prueba de identidad.
 7. Comprueba que **Allow new users to sign up** esté activado.
 
-> La carpeta `supabase/` está **excluida del repositorio** mediante `.gitignore`. Los SQL se conservan en la copia local del administrador y no se publican. Si alguno ya estaba versionado, quítalo del seguimiento con `git rm --cached <archivo>`; el historial anterior no se borra automáticamente.
+> La carpeta `supabase/` está **excluida del repositorio** mediante `.gitignore`, con excepción de `supabase/functions/` (el código de las Edge Functions no contiene secretos). Los SQL se conservan en la copia local del administrador y no se publican. Si alguno ya estaba versionado, quítalo del seguimiento con `git rm --cached <archivo>`; el historial anterior no se borra automáticamente.
 
 ### 2. Crear la cuenta de administrador
 
@@ -59,7 +59,7 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 
 ## Uso diario
 
-- **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente. Los administradores pueden alternar entre **Mis tareas** y **Todo el equipo**.
+- **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente; gráficas por estado y prioridad de tus tareas y, para administradores, del equipo. Los administradores pueden alternar entre **Mis tareas** y **Todo el equipo**.
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
 - **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador. Los administradores pueden marcar un recurso como **Solo Recursos Humanos**.
@@ -121,6 +121,17 @@ La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Human
 
 Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el modelo de español desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
 
+## Notificaciones a Teams y correo
+
+La integración está documentada en `NOTIFICATIONS.md`. En resumen:
+
+- Teams: workflow con webhook, sin servidor propio.
+- Correo: Resend o Brevo por API, sin montar SMTP.
+- Supabase Edge Function `notify` y Database Webhooks sobre `tasks` y `comments`.
+- El aviso se envía al asignar una tarea o al comentar en ella.
+
+Los secretos (`TEAMS_WEBHOOK_URL`, `WEBHOOK_SECRET`, `RESEND_API_KEY`) se guardan en Supabase, nunca en el repositorio.
+
 ## Publicar en GitHub Pages
 
 1. Crea un repositorio **público** en GitHub, por ejemplo `portal-tareas`.
@@ -157,7 +168,8 @@ portal-tareas/
 ├─ offline.html               Página de sin conexión
 ├─ README.md
 ├─ SECURITY.md                Política y lista de comprobación
-├─ .gitignore                 Excluye supabase/, .env y .vs/
+├─ NOTIFICATIONS.md           Integración con Teams y correo
+├─ .gitignore                 Excluye supabase/* (salvo functions/), .env y .vs/
 ├─ assets/
 │  ├─ config.js               URL y publishable key de Supabase
 │  ├─ supabase.js             Cliente oficial de Supabase (UMD, local)
@@ -173,14 +185,15 @@ portal-tareas/
 │  ├─ pwa/                    Iconos 192/512, maskable y Apple
 │  ├─ brand/                  Fondo corporativo de Teams
 │  └─ vendor/                 jsQR, jsPDF, JSZip y Tesseract locales
-└─ supabase/                  LOCAL · no se sube al repositorio
+└─ supabase/                  SQL local · functions/ versionado
    ├─ schema.sql                    Esquema completo
    ├─ actualizacion-visibilidad.sql Permisos por rol
    ├─ actualizacion-recursos.sql    Recursos
    ├─ actualizacion-historial.sql   Historial de cambios
    ├─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
    ├─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
-   └─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
+   ├─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
+   └─ functions/notify/index.ts      Edge Function de notificaciones
 ```
 
 ## Seguridad y datos

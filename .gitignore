@@ -1,5 +1,7 @@
 # Carpetas locales que no deben subirse al repositorio
-supabase/
+supabase/*
+!supabase/functions/
+!supabase/functions/**
 
 # Secretos y configuración local
 .env
