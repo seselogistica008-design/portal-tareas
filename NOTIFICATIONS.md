@@ -52,7 +52,13 @@ npx supabase functions deploy notify --no-verify-jwt
 
 ## 3. Crear los Database Webhooks
 
-En Supabase, ve a **Database → Webhooks** y crea:
+En Supabase, ve a **Integrations → Webhooks** (antes estaba en Database → Webhooks). Si es la primera vez, pulsa **Enable webhooks** o **Install integration**.
+
+También puedes abrir directamente:
+
+`https://supabase.com/dashboard/project/njuezoxdsiwweqcaurzy/integrations/webhooks/overview`
+
+Crea:
 
 ### Tareas
 
