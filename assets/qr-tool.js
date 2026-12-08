@@ -17,6 +17,8 @@
     busy: false,
     status: '',
     statusKind: 'info',
+    pdfNameMode: 'auto',
+    pdfName: '',
     loaded: {},
     loading: {},
     seq: 0
@@ -291,13 +293,16 @@
     if (!state.root) return;
     const summary = state.root.querySelector('[data-qr-summary]');
     if (!summary) return;
+    const nameCard = state.root.querySelector('[data-qr-name-card]');
     if (!state.files.length) {
       summary.hidden = true;
+      if (nameCard) nameCard.hidden = true;
       return;
     }
     const named = state.files.filter(function (item) { return !!cleanName(item.name); }).length;
     const missing = state.files.length - named;
     summary.hidden = false;
+    if (nameCard) nameCard.hidden = false;
     const count = summary.querySelector('[data-qr-count]');
     const countLabel = summary.querySelector('[data-qr-count-label]');
     const namedEl = summary.querySelector('[data-qr-named]');
@@ -331,6 +336,22 @@
     }
   }
 
+  function syncPdfNameControls() {
+    if (!state.root) return;
+    const manual = state.pdfNameMode === 'manual';
+    const wrap = state.root.querySelector('[data-qr-manual-name]');
+    const input = state.root.querySelector('[data-qr-pdf-name]');
+    if (wrap) wrap.hidden = !manual;
+    if (input) {
+      input.disabled = state.busy || !manual;
+      if (manual) input.value = state.pdfName;
+    }
+    state.root.querySelectorAll('[data-qr-name-mode]').forEach(function (radio) {
+      radio.disabled = state.busy;
+      radio.checked = radio.value === state.pdfNameMode;
+    });
+  }
+
   function updateControls() {
     if (!state.root) return;
     const summary = state.root.querySelector('[data-qr-summary]');
@@ -346,6 +367,7 @@
     state.root.querySelectorAll('[data-qr-name], [data-qr-action="remove"]').forEach(function (control) {
       control.disabled = state.busy;
     });
+    syncPdfNameControls();
     updateSummary();
   }
 
@@ -386,6 +408,17 @@
           '<button type="button" class="btn btn-ghost btn-sm" data-qr-action="ocr">' + icon('sparkles', 16) + ' Leer nombres de capturas</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-qr-action="clear">' + icon('trash', 15) + ' Quitar todo</button>' +
           '<button type="button" class="btn btn-primary" data-qr-action="generate">' + icon('download', 16) + ' Generar PDF</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card qr-name-card" data-qr-name-card hidden>' +
+        '<div class="qr-name-card-head"><h2>Nombre del PDF</h2></div>' +
+        '<div class="qr-name-options">' +
+          '<label class="qr-radio"><input type="radio" name="qr-pdf-name-mode" value="auto" data-qr-name-mode' + (state.pdfNameMode === 'auto' ? ' checked' : '') + '><span>Generar nombre en automático</span></label>' +
+          '<label class="qr-radio"><input type="radio" name="qr-pdf-name-mode" value="manual" data-qr-name-mode' + (state.pdfNameMode === 'manual' ? ' checked' : '') + '><span>Otro - Escribir nombre manualmente</span></label>' +
+        '</div>' +
+        '<div class="field qr-manual-name" data-qr-manual-name' + (state.pdfNameMode === 'manual' ? '' : ' hidden') + '>' +
+          '<label for="qr-pdf-name">Nombre del PDF</label>' +
+          '<input id="qr-pdf-name" type="text" data-qr-pdf-name value="' + esc(state.pdfName) + '" maxlength="120" autocomplete="off"' + (state.pdfNameMode === 'manual' ? '' : ' disabled') + '>' +
         '</div>' +
       '</div>' +
       '<div class="qr-list" data-qr-list></div>' +
@@ -435,7 +468,7 @@
       };
       setStatus('Cargando OCR…');
       try {
-        worker = await window.Tesseract.createWorker('eng', 1, {
+        worker = await window.Tesseract.createWorker('spa', 1, {
           workerPath: base + 'worker.min.js',
           corePath: base + 'tesseract-core-simd-lstm.wasm.js',
           langPath: base,
@@ -445,7 +478,7 @@
       } catch (localError) {
         /* Si el navegador no soporta el núcleo local, se intenta el CDN
            mientras haya conexión. Las imágenes siguen procesándose aquí. */
-        worker = await window.Tesseract.createWorker('eng', 1, { logger: logger });
+        worker = await window.Tesseract.createWorker('spa', 1, { logger: logger });
       }
       await worker.setParameters({ tessedit_pageseg_mode: '6' });
 
@@ -508,6 +541,25 @@
       if (first) first.focus();
       return;
     }
+
+    let filename = 'Codigos_QR_' + dateStamp() + '.pdf';
+    let documentTitle = 'Códigos QR · Sesé';
+    if (state.pdfNameMode === 'manual') {
+      const custom = String(state.pdfName || '')
+        .replace(/[\\/:*?"<>|]+/g, '-')
+        .replace(/\.pdf$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!custom) {
+        setStatus('Escribe el nombre que quieres para el PDF.', 'warn');
+        const input = state.root.querySelector('[data-qr-pdf-name]');
+        if (input) input.focus();
+        return;
+      }
+      filename = custom + '.pdf';
+      documentTitle = custom;
+    }
+
     if (state.busy) return;
 
     state.busy = true;
@@ -543,7 +595,7 @@
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(0, 102, 249);
-        doc.text('PORTAL DE TAREAS · SESÉ', margin, 42);
+        doc.text('HERRAMIENTA DE CÓDIGOS QR · SESÉ', margin, 42);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 116, 139);
         doc.text('Página ' + (i + 1) + ' de ' + total, pageWidth - margin, 42, { align: 'right' });
@@ -578,11 +630,11 @@
       }
 
       doc.setProperties({
-        title: 'Códigos QR · Sesé',
+        title: documentTitle,
         subject: 'Invitaciones QR',
-        creator: 'Portal de Tareas · Sesé'
+        creator: 'Herramienta de Códigos QR · Sesé'
       });
-      doc.save('Codigos_QR_' + dateStamp() + '.pdf');
+      doc.save(filename);
       setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.', 'ok');
     } catch (error) {
       setStatus(error.message || 'No se pudo generar el PDF.', 'error');
@@ -638,18 +690,32 @@
           updateItemState(item);
           updateSummary();
         }
+        return;
+      }
+      const modeRadio = event.target.closest('[data-qr-name-mode]');
+      if (modeRadio) {
+        state.pdfNameMode = modeRadio.value === 'manual' ? 'manual' : 'auto';
+        syncPdfNameControls();
+        if (state.pdfNameMode === 'manual') {
+          const input = root.querySelector('[data-qr-pdf-name]');
+          if (input) input.focus();
+        }
       }
     });
 
     root.addEventListener('input', function (event) {
       const input = event.target.closest('[data-qr-name]');
-      if (!input) return;
-      const row = input.closest('[data-qr-id]');
-      const item = state.files.find(function (entry) { return entry.id === (row && row.dataset.qrId); });
-      if (!item) return;
-      item.name = input.value;
-      updateItemState(item);
-      updateSummary();
+      if (input) {
+        const row = input.closest('[data-qr-id]');
+        const item = state.files.find(function (entry) { return entry.id === (row && row.dataset.qrId); });
+        if (!item) return;
+        item.name = input.value;
+        updateItemState(item);
+        updateSummary();
+        return;
+      }
+      const pdfName = event.target.closest('[data-qr-pdf-name]');
+      if (pdfName) state.pdfName = pdfName.value;
     });
 
     const drop = root.querySelector('[data-qr-drop]');

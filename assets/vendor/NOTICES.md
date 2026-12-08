@@ -9,6 +9,7 @@ Estas librerías se incluyen localmente para que la herramienta de QR funcione s
 | JSZip | 3.10.2 | MIT / GPL-3.0-or-later | Leer archivos `.zip` |
 | Tesseract.js | 7.0.0 | Apache-2.0 | OCR local para leer el nombre de las capturas |
 | tesseract.js-core | 7.0.0 | Apache-2.0 | Motor OCR WebAssembly |
+| Modelo `spa` de Tesseract | 4.0.0_fast | Apache-2.0 | Reconocimiento de nombres en español |
 
 Los textos completos de las licencias están en `licenses/`.
 

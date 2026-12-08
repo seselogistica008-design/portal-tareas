@@ -114,10 +114,11 @@ La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Human
 - Acepta una carpeta completa, varios PNG o un archivo `.zip`.
 - Lee el código QR de cada imagen. El QR contiene un código; el nombre no viaja dentro del QR.
 - Usa el nombre del archivo como nombre de la persona.
-- Para los archivos llamados `Screenshot...`, el OCR local se ejecuta automáticamente y lee el nombre del texto de la imagen (`Hi ...`). Si no se reconoce, se puede escribir a mano.
+- Para los archivos llamados `Screenshot...`, el OCR local se ejecuta automáticamente y lee el nombre del texto de la imagen (`Hi ...`). Usa el modelo de español para respetar la ñ y las tildes; si no se reconoce, se puede escribir a mano.
 - Genera un PDF tamaño Carta con una página por persona, encabezado con **Página X de N**, el nombre completo fuera del encabezado, la imagen completa y el código QR.
+- Permite dejar el nombre del PDF automático o escoger **Otro - Escribir nombre manualmente**.
 
-Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el diccionario de inglés desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
+Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el modelo de español desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
 
 ## Publicar en GitHub Pages
 
