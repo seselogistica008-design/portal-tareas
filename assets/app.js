@@ -854,8 +854,8 @@
 
     const resources = DB.getResources().filter(function (r) {
       return area === 'hr'
-        ? (r.audience === 'hr' || r.audience === 'both')
-        : r.audience === 'it';
+        ? (r.audience === 'hr' || r.audience === 'both' || r.audience === 'everyone')
+        : (r.audience === 'it' || r.audience === 'everyone');
     }).slice(0, 6);
     const resourcesHTML = resources.length
       ? resources.map(function (resource) {
@@ -1550,7 +1550,10 @@
         ? (resource.audience === 'hr' || resource.audience === 'both')
         : (isItUser(state.user) && resource.audience === 'it');
     }
-    return resource.createdBy === state.user.id;
+    if (resource.createdBy !== state.user.id) return false;
+    if (isHrUser(state.user)) return resource.audience === 'hr';
+    if (isItUser(state.user)) return resource.audience === 'it';
+    return resource.audience === 'all';
   }
 
   function viewQr() {
@@ -1565,12 +1568,12 @@
     const me = state.user;
     if (isSuperAdmin(me)) return DB.getResources();
     if (isHrWorkspace(me)) {
-      return DB.getResources().filter(function (resource) { return resource.audience === 'hr' || resource.audience === 'both'; });
+      return DB.getResources().filter(function (resource) { return resource.audience === 'hr' || resource.audience === 'both' || resource.audience === 'everyone'; });
     }
     if (isItWorkspace(me)) {
-      return DB.getResources().filter(function (resource) { return resource.audience === 'it'; });
+      return DB.getResources().filter(function (resource) { return resource.audience === 'it' || resource.audience === 'everyone'; });
     }
-    return DB.getResources().filter(function (resource) { return resource.audience === 'all' || resource.audience === 'both'; });
+    return DB.getResources().filter(function (resource) { return resource.audience === 'all' || resource.audience === 'both' || resource.audience === 'everyone'; });
   }
 
   function viewResources() {
@@ -1663,13 +1666,15 @@
               '<span class="resource-host">' + icon('link', 12) + ' ' + esc(resourceHost(resource.url)) + '</span></div>' +
             '<div class="resource-badges">' +
               '<span class="resource-category">' + esc(resource.category) + '</span>' +
-              (resource.audience === 'both'
-                ? '<span class="role-chip dept">General y RH</span>'
-                : resource.audience === 'hr'
-                  ? '<span class="role-chip dept">RH</span>'
-                  : resource.audience === 'it'
-                    ? '<span class="role-chip">IT</span>'
-                    : '') +
+              (resource.audience === 'everyone'
+                ? '<span class="role-chip dept">Todos</span>'
+                : resource.audience === 'both'
+                  ? '<span class="role-chip dept">General y RH</span>'
+                  : resource.audience === 'hr'
+                    ? '<span class="role-chip dept">RH</span>'
+                    : resource.audience === 'it'
+                      ? '<span class="role-chip">IT</span>'
+                      : '') +
             '</div>' +
           '</div>' +
           '<p class="resource-desc">' + (resource.description ? esc(resource.description) : '<span class="muted">Sin descripción.</span>') + '</p>' +
@@ -1709,10 +1714,11 @@
         name: 'audience',
         value: audienceValue,
         options: [
-          { value: 'all', label: 'Todo el equipo general' },
+          { value: 'all', label: 'Solo equipo general' },
           { value: 'hr', label: 'Solo Recursos Humanos' },
           { value: 'both', label: 'General y RH' },
-          { value: 'it', label: 'Solo Sistemas' }
+          { value: 'it', label: 'Solo Sistemas' },
+          { value: 'everyone', label: 'Todo el equipo (General, RH e IT)' }
         ]
       });
     } else if (isAreaAdmin(me)) {
@@ -1859,7 +1865,7 @@
     const requestedAudience = String(data.get('audience') || '');
     let audience;
     if (superAdmin) {
-      audience = requestedAudience === 'both' ? 'both' : requestedAudience === 'hr' ? 'hr' : requestedAudience === 'it' ? 'it' : 'all';
+      audience = requestedAudience === 'both' ? 'both' : requestedAudience === 'hr' ? 'hr' : requestedAudience === 'it' ? 'it' : requestedAudience === 'everyone' ? 'everyone' : 'all';
     } else if (isAreaAdmin(me)) {
       audience = hr ? (requestedAudience === 'both' ? 'both' : 'hr') : 'it';
     } else {

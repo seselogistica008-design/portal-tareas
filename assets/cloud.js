@@ -183,7 +183,7 @@
       url: row.url,
       description: row.description || '',
       category: row.category || 'General',
-      audience: row.audience === 'hr' ? 'hr' : row.audience === 'both' ? 'both' : row.audience === 'it' ? 'it' : 'all',
+      audience: row.audience === 'hr' ? 'hr' : row.audience === 'both' ? 'both' : row.audience === 'it' ? 'it' : row.audience === 'everyone' ? 'everyone' : 'all',
       createdBy: row.created_by || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -946,7 +946,7 @@
     if (duplicate) throw new Error('Ya existe un recurso con esa URL. Edita el recurso existente.');
     const description = String(fields.description || '').trim().slice(0, 500);
     const category = (String(fields.category || '').trim() || 'General').slice(0, 40);
-    const audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : fields.audience === 'it' ? 'it' : 'all';
+    const audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : fields.audience === 'it' ? 'it' : fields.audience === 'everyone' ? 'everyone' : 'all';
 
     const result = await client
       .from('resources')
@@ -978,7 +978,7 @@
     }
     if (fields.description !== undefined) payload.description = String(fields.description || '').trim().slice(0, 500);
     if (fields.category !== undefined) payload.category = (String(fields.category || '').trim() || 'General').slice(0, 40);
-    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : fields.audience === 'it' ? 'it' : 'all';
+    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : fields.audience === 'it' ? 'it' : fields.audience === 'everyone' ? 'everyone' : 'all';
 
     if (!Object.keys(payload).length) return existing;
 
