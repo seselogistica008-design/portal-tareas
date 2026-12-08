@@ -138,6 +138,7 @@
       teamsEmail: row.teams_email || '',
       avatarPath: row.avatar_path || '',
       avatarUrl: '',
+      preferences: row.preferences && typeof row.preferences === 'object' && !Array.isArray(row.preferences) ? row.preferences : {},
       role: row.role === 'admin' ? 'admin' : 'member',
       department: row.department === 'hr' ? 'hr' : 'general',
       active: row.active === true,
@@ -667,6 +668,38 @@
     return replaceProfile(mapProfile(result.data));
   }
 
+  async function updatePreferences(patch) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const current = profile.preferences && typeof profile.preferences === 'object' ? profile.preferences : {};
+    const next = Object.assign({}, current);
+
+    if (patch.theme !== undefined) {
+      if (['light', 'dark', 'system'].indexOf(patch.theme) === -1) throw new Error('Tema no válido.');
+      next.theme = patch.theme;
+    }
+    if (patch.density !== undefined) {
+      if (['comfortable', 'compact'].indexOf(patch.density) === -1) throw new Error('Densidad no válida.');
+      next.density = patch.density;
+    }
+    if (patch.sidebar !== undefined) {
+      if (['expanded', 'compact'].indexOf(patch.sidebar) === -1) throw new Error('Barra lateral no válida.');
+      next.sidebar = patch.sidebar;
+    }
+    if (patch.defaultView !== undefined) {
+      if (['dashboard', 'board', 'tasks', 'resources'].indexOf(patch.defaultView) === -1) throw new Error('Vista inicial no válida.');
+      next.defaultView = patch.defaultView;
+    }
+
+    const result = await client
+      .from('profiles')
+      .update({ preferences: next })
+      .eq('id', profile.id)
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+    return replaceProfile(mapProfile(result.data));
+  }
+
   async function setUserActive(id, active) {
     return updateUser(id, { active: !!active });
   }
@@ -1122,6 +1155,7 @@
     addComment: addComment,
 
     updateUser: updateUser,
+    updatePreferences: updatePreferences,
     setUserActive: setUserActive,
     deleteUser: deleteUser,
     changeOwnPassword: changeOwnPassword,

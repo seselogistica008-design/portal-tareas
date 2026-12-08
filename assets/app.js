@@ -34,7 +34,8 @@
     commentDrafts: {},
     board: { q: '', assignee: 'all', priority: 'all' },
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
-    resources: { q: '', category: 'all', favoritesOnly: false }
+    resources: { q: '', category: 'all', favoritesOnly: false },
+    preferences: {}
   };
 
   let fieldSeq = 0;
@@ -49,13 +50,85 @@
   const toastRoot = document.getElementById('toast-root');
 
   const THEME_KEY = 'tareas-theme-v1';
-  let currentTheme = 'light';
-  try {
-    currentTheme = localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
-  } catch (error) {
-    currentTheme = 'light';
+  const DEFAULT_VIEW_HASH = { dashboard: '#/', board: '#/tablero', tasks: '#/tareas', resources: '#/recursos' };
+  const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function systemTheme() {
+    return themeMedia && themeMedia.matches ? 'dark' : 'light';
   }
+
+  let themePreference = 'light';
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'light' || saved === 'dark' || saved === 'system') themePreference = saved;
+  } catch (error) {
+    themePreference = 'light';
+  }
+  let currentTheme = themePreference === 'system' ? systemTheme() : themePreference;
   document.documentElement.setAttribute('data-theme', currentTheme);
+
+  function themeButtonLabel() {
+    if (themePreference === 'system') {
+      return 'Tema automático (' + (currentTheme === 'dark' ? 'oscuro' : 'claro') + ')';
+    }
+    return currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro';
+  }
+
+  function updateThemeButton() {
+    const button = document.querySelector('.sidebar-theme');
+    if (!button) return;
+    button.innerHTML = icon(currentTheme === 'dark' ? 'sun' : 'moon', 18);
+    const label = themeButtonLabel();
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
+
+  function applyThemePreference(preference, persist) {
+    themePreference = ['light', 'dark', 'system'].indexOf(preference) !== -1 ? preference : 'light';
+    currentTheme = themePreference === 'system' ? systemTheme() : themePreference;
+    document.documentElement.setAttribute('data-theme', currentTheme);
+    if (persist !== false) {
+      try { localStorage.setItem(THEME_KEY, themePreference); } catch (error) { /* sin almacenamiento */ }
+    }
+    updateThemeButton();
+  }
+
+  function normalizePreferences(raw) {
+    const prefs = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    return {
+      theme: ['light', 'dark', 'system'].indexOf(prefs.theme) !== -1 ? prefs.theme : themePreference,
+      density: prefs.density === 'compact' ? 'compact' : 'comfortable',
+      sidebar: prefs.sidebar === 'compact' ? 'compact' : 'expanded',
+      defaultView: ['dashboard', 'board', 'tasks', 'resources'].indexOf(prefs.defaultView) !== -1
+        ? prefs.defaultView
+        : 'dashboard'
+    };
+  }
+
+  function applyUserPreferences(user) {
+    const prefs = normalizePreferences(user && user.preferences);
+    state.preferences = prefs;
+    applyThemePreference(prefs.theme, true);
+    document.documentElement.setAttribute('data-density', prefs.density);
+    document.documentElement.setAttribute('data-sidebar', prefs.sidebar);
+  }
+
+  function applyDefaultView() {
+    const prefs = state.preferences || normalizePreferences(state.user && state.user.preferences);
+    const hash = DEFAULT_VIEW_HASH[prefs.defaultView];
+    if (!hash || hash === '#/') return false;
+    if (!location.hash || location.hash === '#' || location.hash === '#/') {
+      location.hash = hash;
+      return true;
+    }
+    return false;
+  }
+
+  if (themeMedia) {
+    themeMedia.addEventListener('change', function () {
+      if (themePreference === 'system') applyThemePreference('system', false);
+    });
+  }
 
   // Arranque y navegación
 
@@ -80,6 +153,8 @@
     const result = await DB.init();
     if (result.status === 'ready') {
       state.user = DB.getSessionUser();
+      applyUserPreferences(state.user);
+      if (applyDefaultView()) return;
       render();
     } else if (result.status === 'pending') {
       state.user = DB.getSessionUser() || result.profile;
@@ -115,6 +190,7 @@
       renderAuth();
     } else if (result.status === 'ready') {
       state.user = DB.getSessionUser() || state.user;
+      applyUserPreferences(state.user);
       if (result.changed && parseRoute().name !== 'qr') render();
     }
   }
@@ -394,7 +470,7 @@
             avatar(me, 'sm') +
             '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + (isHrUser(me) ? ' · Recursos Humanos' : '') + '</span></span>' +
           '</a>' +
-          '<button type="button" class="icon-btn sidebar-theme" data-action="toggle-theme" title="' + (currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro') + '" aria-label="' + (currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro') + '">' + icon(currentTheme === 'dark' ? 'sun' : 'moon', 18) + '</button>' +
+          '<button type="button" class="icon-btn sidebar-theme" data-action="toggle-theme" title="' + themeButtonLabel() + '" aria-label="' + themeButtonLabel() + '">' + icon(currentTheme === 'dark' ? 'sun' : 'moon', 18) + '</button>' +
           '<button type="button" class="icon-btn sidebar-logout" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">' + icon('logout', 18) + '</button>' +
         '</div>' +
       '</aside>';
@@ -1875,10 +1951,11 @@
     const avatarHeader = me.avatarUrl
       ? '<button type="button" class="avatar-preview-trigger" data-action="preview-current-avatar" aria-label="Ver foto de perfil">' + avatar(me, 'xl') + '</button>'
       : avatar(me, 'xl');
+    const prefs = normalizePreferences(me.preferences);
 
     return viewHead({
       title: 'Mi perfil',
-      sub: 'Actualiza tus datos personales y tu contraseña.'
+      sub: 'Actualiza tus datos personales, tu contraseña y tu experiencia.'
     }) +
     '<div class="profile-grid">' +
       '<section class="card profile-section">' +
@@ -1910,6 +1987,36 @@
           passwordFieldHTML('Confirmar nueva contraseña', 'confirm', 'new-password') +
           '<p class="form-error" data-error hidden></p>' +
           '<button type="submit" class="btn btn-primary">Actualizar contraseña</button>' +
+        '</form>' +
+      '</section>' +
+      '<section class="card profile-section profile-preferences">' +
+        '<div class="card-head"><h2>Personalización</h2></div>' +
+        '<p class="muted-text">Estas preferencias son tuyas y se aplican en todos tus dispositivos.</p>' +
+        '<form data-form="preferences">' +
+          '<div class="preferences-grid">' +
+            selectFieldHTML({ label: 'Tema', name: 'theme', value: prefs.theme, options: [
+              { value: 'light', label: 'Claro' },
+              { value: 'dark', label: 'Oscuro' },
+              { value: 'system', label: 'Automático (sistema)' }
+            ] }) +
+            selectFieldHTML({ label: 'Densidad', name: 'density', value: prefs.density, options: [
+              { value: 'comfortable', label: 'Cómoda' },
+              { value: 'compact', label: 'Compacta' }
+            ] }) +
+            selectFieldHTML({ label: 'Barra lateral', name: 'sidebar', value: prefs.sidebar, options: [
+              { value: 'expanded', label: 'Expandida' },
+              { value: 'compact', label: 'Compacta' }
+            ] }) +
+            selectFieldHTML({ label: 'Página inicial', name: 'defaultView', value: prefs.defaultView, options: [
+              { value: 'dashboard', label: 'Resumen' },
+              { value: 'board', label: 'Tablero' },
+              { value: 'tasks', label: 'Tareas' },
+              { value: 'resources', label: 'Recursos' }
+            ] }) +
+          '</div>' +
+          '<p class="field-help">La página inicial se aplica al entrar o recargar el portal.</p>' +
+          formErrorHTML() +
+          '<button type="submit" class="btn btn-primary">Guardar preferencias</button>' +
         '</form>' +
       '</section>' +
     '</div>' +
@@ -2411,6 +2518,9 @@
         state.authMode = 'login';
         state.authNotice = null;
         state.dashboardScope = 'mine';
+        state.preferences = {};
+        document.documentElement.setAttribute('data-density', 'comfortable');
+        document.documentElement.setAttribute('data-sidebar', 'expanded');
         closeModal();
         try {
           history.replaceState(null, '', location.pathname + location.search + '#/');
@@ -2419,14 +2529,16 @@
         toast('Sesión cerrada', 'info');
         break;
 
-      case 'toggle-theme':
-        currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
-        try { localStorage.setItem(THEME_KEY, currentTheme); } catch (error) { /* sin almacenamiento */ }
-        document.documentElement.setAttribute('data-theme', currentTheme);
-        target.innerHTML = icon(currentTheme === 'dark' ? 'sun' : 'moon', 18);
-        target.title = currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro';
-        target.setAttribute('aria-label', currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro');
+      case 'toggle-theme': {
+        const nextTheme = themePreference === 'light' ? 'dark' : themePreference === 'dark' ? 'system' : 'light';
+        applyThemePreference(nextTheme, true);
+        try {
+          await DB.updatePreferences({ theme: nextTheme });
+        } catch (err) {
+          toast(err.message || 'No se pudo guardar el tema.', 'error');
+        }
         break;
+      }
 
       case 'dashboard-scope':
         if (state.user.role !== 'admin') break;
@@ -2563,6 +2675,7 @@
     if (kind === 'user') return handleUserForm(form);
     if (kind === 'profile') return handleProfile(form);
     if (kind === 'profile-pass') return handleProfilePassword(form);
+    if (kind === 'preferences') return handlePreferences(form);
     if (kind === 'resource') return handleResourceForm(form);
   }
 
@@ -2597,7 +2710,8 @@
     }
 
     toast('Hola, ' + state.user.name);
-    go('#/');
+    applyUserPreferences(state.user);
+    if (!applyDefaultView()) go('#/');
   }
 
   async function handleSignup(form) {
@@ -2646,15 +2760,17 @@
     }
 
     toast('Bienvenido, ' + state.user.name);
-    go('#/');
+    applyUserPreferences(state.user);
+    if (!applyDefaultView()) go('#/');
   }
 
   async function retryPending() {
     const result = await DB.retryPending();
     if (result.status === 'ready') {
       state.user = DB.getSessionUser();
+      applyUserPreferences(state.user);
       toast('Tu cuenta ya está activa');
-      go('#/');
+      if (!applyDefaultView()) go('#/');
     } else if (result.status === 'pending') {
       state.user = DB.getSessionUser() || result.profile;
       renderPending();
@@ -2759,6 +2875,27 @@
       render();
     } catch (err) {
       showFormError(form, err.message || 'No se pudo guardar el perfil.');
+    }
+  }
+
+  async function handlePreferences(form) {
+    const data = new FormData(form);
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true);
+    try {
+      await DB.updatePreferences({
+        theme: String(data.get('theme') || 'light'),
+        density: String(data.get('density') || 'comfortable'),
+        sidebar: String(data.get('sidebar') || 'expanded'),
+        defaultView: String(data.get('defaultView') || 'dashboard')
+      });
+      state.user = DB.getUser(state.user.id) || state.user;
+      applyUserPreferences(state.user);
+      toast('Preferencias guardadas');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudieron guardar las preferencias.');
     }
   }
 
