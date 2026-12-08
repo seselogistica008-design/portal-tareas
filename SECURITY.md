@@ -21,15 +21,15 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 
 - La interfaz solo oculta opciones; la autorización real está en **Row Level Security**.
 - Un usuario inactivo no puede leer ni escribir datos.
-- Un miembro solo ve sus tareas y las de “Todo el equipo”.
-- Solo los administradores activan cuentas y cambian roles.
+- Un miembro solo ve sus tareas y las de “Todo el equipo” de su área; RH miembro solo las suyas.
+- Solo el administrador general cambia roles y áreas; los administradores de área activan o desactivan a su propia gente.
 - Los adjuntos están en un bucket privado y se sirven con URLs firmadas temporales.
 - Las fotos de perfil están en el bucket privado `avatars`; solo el equipo activo puede verlas mediante URL firmada.
 - Los favoritos de recursos son personales y no cambian la audiencia del recurso.
-- El área (General / Recursos Humanos) se asigna manualmente desde Administración, no por el correo.
+- El área (General / Sistemas / Recursos Humanos) se asigna manualmente desde Administración, no por el correo.
 - Un usuario de RH con rol Miembro solo puede leer y modificar sus propias tareas; no ve las de “Todo el equipo” ni las de otras personas. Esta regla se aplica con RLS, no solo en la interfaz.
-- Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'all'` solo el equipo general; `audience = 'both'` ambos.
-- Un administrador conserva la visibilidad completa aunque tenga área de RH.
+- Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'it'` solo Sistemas; `audience = 'all'` solo el equipo general; `audience = 'both'` General y RH.
+- Un administrador de área solo ve usuarios, tareas y recursos de su área. El administrador general conserva la visibilidad completa.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
 
 ## Lista de comprobación

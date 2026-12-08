@@ -14,9 +14,9 @@
 // para poder responder también al preflight CORS del navegador.
 
 type AppUser = { id: string; email?: string };
-type Task = { id: string; title: string; status: string; priority: string; assignee_id: string | null; created_by: string | null };
+type Task = { id: string; title: string; status: string; priority: string; department: string; assignee_id: string | null; created_by: string | null };
 type Comment = { id: string; task_id: string; user_id: string | null; body: string };
-type Profile = { id: string; name: string; email: string; teams_email?: string; role: string; active: boolean };
+type Profile = { id: string; name: string; email: string; teams_email?: string; role: string; is_super_admin?: boolean; department?: string; active: boolean };
 type Fact = { title: string; value: string; color?: string };
 type Mention = { id: string; name: string };
 
@@ -117,7 +117,7 @@ async function getUser(authorization: string): Promise<AppUser | null> {
 async function getProfile(userId: string, authorization: string): Promise<Profile | null> {
   const rows = await selectAsUser<Profile>(
     'profiles',
-    `select=id,name,email,teams_email,role,active&id=eq.${encodeURIComponent(userId)}&limit=1`,
+    `select=id,name,email,teams_email,role,is_super_admin,department,active&id=eq.${encodeURIComponent(userId)}&limit=1`,
     authorization
   );
   return rows[0] || null;
@@ -126,7 +126,7 @@ async function getProfile(userId: string, authorization: string): Promise<Profil
 async function getTask(taskId: string, authorization: string): Promise<Task | null> {
   const rows = await selectAsUser<Task>(
     'tasks',
-    `select=id,title,status,priority,assignee_id,created_by&id=eq.${encodeURIComponent(taskId)}&limit=1`,
+    `select=id,title,status,priority,department,assignee_id,created_by&id=eq.${encodeURIComponent(taskId)}&limit=1`,
     authorization
   );
   return rows[0] || null;
@@ -226,7 +226,8 @@ Deno.serve(async (request) => {
       const task = await getTask(payload.taskId, authorization);
       if (!task || !task.assignee_id) return new Response(null, { status: 204, headers: CORS });
 
-      const canNotify = profile.role === 'admin' ||
+      const canNotify = profile.is_super_admin === true ||
+        (profile.role === 'admin' && profile.department === task.department) ||
         task.assignee_id === user.id ||
         task.created_by === user.id;
       if (!canNotify) return json({ error: 'Sin permiso' }, 403);

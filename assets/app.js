@@ -231,8 +231,12 @@
     }
 
     const route = parseRoute();
-    if ((route.name === 'admin' || route.name === 'team') && state.user.role !== 'admin') {
+    if (route.name === 'admin' && state.user.role !== 'admin') {
       location.hash = '#/';
+      return;
+    }
+    if (route.name === 'team' && !isSuperAdmin(state.user)) {
+      location.hash = state.user.role === 'admin' ? '#/admin' : '#/';
       return;
     }
     if (route.name === 'qr' && !isHrUser(state.user)) {
@@ -461,14 +465,14 @@
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           (me.role === 'admin'
             ? '<p class="nav-label">Equipo</p>' +
-              navItem('#/equipo', 'Equipo', 'users', 'team') +
-              navItem('#/admin', 'Administración', 'sliders', 'admin')
+              (isSuperAdmin(me) ? navItem('#/equipo', 'Equipo', 'users', 'team') : '') +
+              navItem('#/admin', isSuperAdmin(me) ? 'Administración' : 'Administración ' + (isHrUser(me) ? 'RH' : 'IT'), 'sliders', 'admin')
             : '') +
         '</nav>' +
         '<div class="sidebar-foot">' +
           '<a class="sidebar-user" href="#/perfil" title="Mi perfil">' +
             avatar(me, 'sm') +
-            '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + (isHrUser(me) ? ' · Recursos Humanos' : '') + '</span></span>' +
+            '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + roleLabel(me) + (me.department && !isSuperAdmin(me) ? ' · ' + departmentLabel(me) : '') + '</span></span>' +
           '</a>' +
           '<button type="button" class="icon-btn sidebar-theme" data-action="toggle-theme" title="' + themeButtonLabel() + '" aria-label="' + themeButtonLabel() + '">' + icon(currentTheme === 'dark' ? 'sun' : 'moon', 18) + '</button>' +
           '<button type="button" class="icon-btn sidebar-logout" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">' + icon('logout', 18) + '</button>' +
@@ -520,6 +524,38 @@
 
   function isHrUser(user) {
     return !!user && user.department === 'hr';
+  }
+
+  function isItUser(user) {
+    return !!user && user.department === 'it';
+  }
+
+  function isSuperAdmin(user) {
+    return !!user && user.role === 'admin' && user.isSuperAdmin === true;
+  }
+
+  function isAreaAdmin(user) {
+    return !!user && user.role === 'admin' && !isSuperAdmin(user);
+  }
+
+  function isHrWorkspace(user) {
+    return isHrUser(user) && !isSuperAdmin(user);
+  }
+
+  function isItWorkspace(user) {
+    return isItUser(user) && !isSuperAdmin(user);
+  }
+
+  function roleLabel(user) {
+    if (!user) return '';
+    if (isSuperAdmin(user)) return 'Administrador general';
+    if (isAreaAdmin(user)) return user.department === 'hr' ? 'Administrador RH' : user.department === 'it' ? 'Administrador IT' : 'Administrador';
+    return 'Miembro';
+  }
+
+  function departmentLabel(user) {
+    if (!user) return '';
+    return user.department === 'hr' ? 'Recursos Humanos' : user.department === 'it' ? 'Sistemas' : 'General';
   }
 
   function avatar(user, size) {
@@ -626,8 +662,9 @@
 
   function viewDashboard() {
     const me = state.user;
-    const isAdmin = me.role === 'admin';
-    if (isHrUser(me) && !isAdmin) return viewHrDashboard();
+    const isAdmin = isSuperAdmin(me);
+    if (isHrWorkspace(me)) return viewAreaDashboard('hr');
+    if (isItWorkspace(me)) return viewAreaDashboard('it');
     const all = DB.getTasks();
     const mine = all.filter(function (t) { return t.assigneeId === me.id; });
     const scopeAll = isAdmin && state.dashboardScope === 'all';
@@ -783,9 +820,13 @@
     '</div>';
   }
 
-  function viewHrDashboard() {
+  function viewAreaDashboard(area) {
     const me = state.user;
-    const mine = DB.getTasks().filter(function (t) { return t.assigneeId === me.id; });
+    const admin = isAreaAdmin(me) && me.department === area;
+    const areaLabel = area === 'hr' ? 'Recursos Humanos' : 'Sistemas';
+    const areaShort = area === 'hr' ? 'RH' : 'IT';
+    const areaTasks = DB.getTasks().filter(function (t) { return t.department === area; });
+    const mine = admin ? areaTasks : areaTasks.filter(function (t) { return t.assigneeId === me.id; });
     const openTasks = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
     const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
     const review = mine.filter(function (t) { return t.status === 'review'; }).length;
@@ -795,7 +836,7 @@
 
     const stats =
       '<div class="stats-grid">' +
-        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', openTasks.length ? 'A tu cargo' : 'Sin pendientes', 'open') +
+        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', openTasks.length ? (admin ? 'En el área' : 'A tu cargo') : 'Sin pendientes', 'open') +
         statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso', 'doing') +
         statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión', 'review') +
         statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana', 'doneWeek') +
@@ -806,12 +847,16 @@
       : emptyState({
           compact: true,
           iconName: 'checkCircle',
-          title: 'Todo al día',
-          text: 'No tienes tareas abiertas asignadas.',
+          title: admin ? 'Sin tareas abiertas en el área' : 'Todo al día',
+          text: admin ? 'No hay tareas abiertas en ' + areaLabel + '.' : 'No tienes tareas abiertas asignadas.',
           action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
         });
 
-    const resources = DB.getResources().filter(function (r) { return r.audience === 'hr' || r.audience === 'both'; }).slice(0, 6);
+    const resources = DB.getResources().filter(function (r) {
+      return area === 'hr'
+        ? (r.audience === 'hr' || r.audience === 'both')
+        : r.audience === 'it';
+    }).slice(0, 6);
     const resourcesHTML = resources.length
       ? resources.map(function (resource) {
           return '<a class="hr-resource" href="' + esc(resource.url) + '" target="_blank" rel="noopener noreferrer">' +
@@ -824,37 +869,39 @@
           compact: true,
           iconName: 'link',
           title: 'Sin recursos asignados',
-          text: 'Tu administrador todavía no ha asignado recursos a Recursos Humanos.'
+          text: 'Tu administrador todavía no ha asignado recursos a ' + areaLabel + '.'
         });
 
     return '<section class="hr-hero">' +
         '<div class="hr-hero-copy">' +
           '<p class="hr-hero-eyebrow">' + formatLongDate() + '</p>' +
           '<h1>Hola, ' + esc(me.name) + '</h1>' +
-          '<p class="hr-hero-sub">Tu espacio de <strong>Recursos Humanos</strong>.</p>' +
+          '<p class="hr-hero-sub">Tu espacio de <strong>' + areaLabel + '</strong>.</p>' +
           '<button type="button" class="btn hr-hero-btn" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>' +
         '</div>' +
         '<div class="hr-hero-brand">' +
           brandLogo({ width: 112 }) +
-          '<span class="hr-hero-tag">Recursos Humanos</span>' +
+          '<span class="hr-hero-tag">' + areaLabel + '</span>' +
         '</div>' +
       '</section>' +
       stats +
       '<div class="dashboard-charts">' +
-        chartCardHTML('Mis tareas', 'Por estado', statusBarsHTML(mine)) +
-        chartCardHTML('Mis prioridades', 'Por prioridad', priorityDonutHTML(mine)) +
+        chartCardHTML(admin ? 'Tareas del área' : 'Mis tareas', 'Por estado', statusBarsHTML(mine)) +
+        chartCardHTML(admin ? 'Prioridades del área' : 'Mis prioridades', 'Por prioridad', priorityDonutHTML(mine)) +
       '</div>' +
-      '<p class="hr-scope-note">' + icon('lock', 13) + ' Ves únicamente tus tareas y los recursos asignados a Recursos Humanos.</p>' +
+      '<p class="hr-scope-note">' + icon('lock', 13) + (admin
+        ? ' Ves las tareas y recursos de ' + areaLabel + '; no tienes acceso a otras áreas.'
+        : ' Ves únicamente tus tareas y los recursos asignados a ' + areaLabel + '.') + '</p>' +
       '<div class="dash-grid">' +
         '<div class="stack">' +
           '<section class="card">' +
-            '<div class="card-head"><h2>Mis tareas</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
+            '<div class="card-head"><h2>' + (admin ? 'Tareas del área' : 'Mis tareas') + '</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
             '<div class="card-body list-body">' + tasksHTML + '</div>' +
           '</section>' +
         '</div>' +
         '<div class="stack">' +
           '<section class="card">' +
-            '<div class="card-head"><h2>Recursos de RH</h2><a class="link" href="#/recursos">Ver todos ' + icon('arrowRight', 14) + '</a></div>' +
+            '<div class="card-head"><h2>Recursos de ' + areaShort + '</h2><a class="link" href="#/recursos">Ver todos ' + icon('arrowRight', 14) + '</a></div>' +
             '<div class="card-body hr-resources-body">' + resourcesHTML + '</div>' +
           '</section>' +
         '</div>' +
@@ -937,9 +984,13 @@
   function openStatTasksModal(kind, label) {
     const me = state.user;
     const all = DB.getTasks();
-    const hr = isHrUser(me) && me.role !== 'admin';
-    const scopeAll = !hr && me.role === 'admin' && state.dashboardScope === 'all';
-    const base = scopeAll ? all : all.filter(function (t) { return t.assigneeId === me.id; });
+    const areaAdmin = isAreaAdmin(me);
+    const scopeAll = isSuperAdmin(me) && state.dashboardScope === 'all';
+    const base = scopeAll
+      ? all
+      : areaAdmin
+        ? all.filter(function (t) { return t.department === me.department; })
+        : all.filter(function (t) { return t.assigneeId === me.id; });
     let tasks = [];
 
     if (kind === 'open') tasks = base.filter(function (t) { return t.status !== 'done'; });
@@ -1017,7 +1068,7 @@
         '<input type="search" data-search="board" value="' + esc(state.board.q) + '" placeholder="Buscar tareas..." aria-label="Buscar en el tablero">' +
       '</div>' +
       '<div class="toolbar-filters">' +
-        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, state.user.role === 'admin' ? 'Todas las personas' : 'Todas') + '</select>' +
+        '<select data-filter="board-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.board.assignee, (isSuperAdmin(state.user) || isAreaAdmin(state.user)) ? 'Todas las personas' : 'Todas') + '</select>' +
         '<select data-filter="board-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.board.priority) + '</select>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-board-filters">Limpiar</button>' +
       '</div>' +
@@ -1082,10 +1133,11 @@
   // Vista: Lista de tareas
 
   function viewTasks() {
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const admin = isAreaAdmin(state.user);
+    const areaWorkspace = isHrWorkspace(state.user) || isItWorkspace(state.user);
     return viewHead({
       title: 'Tareas',
-      sub: hr ? 'Tus tareas, con su estado y prioridad.' : 'Todas las tareas del equipo, con su estado y responsable.',
+      sub: admin ? 'Tareas de tu área, con su estado y responsable.' : areaWorkspace ? 'Tus tareas, con su estado y prioridad.' : 'Todas las tareas del equipo, con su estado y responsable.',
       actions: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>'
     }) +
     listToolbarHTML() +
@@ -1101,7 +1153,7 @@
         '<select data-filter="list-status" aria-label="Filtrar por estado"><option value="all">Todos los estados</option>' +
           STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (state.list.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
         '</select>' +
-        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, state.user.role === 'admin' ? 'Todas las personas' : 'Todas') + '</select>' +
+        '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, (isSuperAdmin(state.user) || isAreaAdmin(state.user)) ? 'Todas las personas' : 'Todas') + '</select>' +
         '<select data-filter="list-priority" aria-label="Filtrar por prioridad">' + priorityOptions(state.list.priority) + '</select>' +
         '<select data-filter="list-sort" aria-label="Ordenar tareas">' +
           '<option value="newest"' + (state.list.sort === 'newest' ? ' selected' : '') + '>Más recientes</option>' +
@@ -1118,11 +1170,11 @@
     const tasks = getListTasks();
 
     if (!all.length) {
-      const hr = isHrUser(state.user) && state.user.role !== 'admin';
+      const areaWorkspace = isHrWorkspace(state.user) || isItWorkspace(state.user);
       return emptyState({
         iconName: 'inbox',
-        title: hr ? 'Aún no tienes tareas' : 'Aún no hay tareas',
-        text: hr ? 'Crea tu primera tarea para empezar.' : 'Crea la primera tarea del equipo y asigna un responsable.',
+        title: areaWorkspace ? 'Aún no tienes tareas' : 'Aún no hay tareas',
+        text: areaWorkspace ? 'Crea tu primera tarea para empezar.' : 'Crea la primera tarea del equipo y asigna un responsable.',
         action: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Crear tarea</button>'
       });
     }
@@ -1368,7 +1420,8 @@
     const me = state.user;
     const creator = userById(task.createdBy);
     const assignee = userById(task.assigneeId);
-    const hr = isHrUser(me) && me.role !== 'admin';
+    const hr = isHrWorkspace(me);
+    const allowNone = !hr || isAreaAdmin(me);
     const canDelete = me.role === 'admin' || (task.createdBy === me.id && (!hr || task.assigneeId === me.id));
     const comments = task.comments.slice().sort(function (a, b) {
       return String(a.createdAt).localeCompare(String(b.createdAt));
@@ -1387,7 +1440,7 @@
         }).join('')
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
 
-    const assigneeOptionsHTML = (hr ? '' : '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>') +
+    const assigneeOptionsHTML = (allowNone ? '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' : '') +
       assignableUsers().map(function (u) {
         return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
       }).join('');
@@ -1397,6 +1450,11 @@
     const historyHTML = history.length
       ? history.slice().reverse().slice(0, 40).map(historyRowHTML).join('')
       : '<p class="comments-empty">Todavía no hay cambios registrados.</p>';
+    const departmentChip = task.department === 'hr'
+      ? '<span class="role-chip dept">RH</span>'
+      : task.department === 'it'
+        ? '<span class="role-chip">IT</span>'
+        : '';
     const attachmentsHTML = files.length
       ? files.map(function (entry) { return attachmentRowHTML(entry, me); }).join('')
       : '<p class="comments-empty">Sin adjuntos.</p>';
@@ -1404,7 +1462,7 @@
     return '<a class="back-link" href="#/tareas">' + icon('arrowLeft', 16) + ' Volver a tareas</a>' +
       '<div class="detail-head">' +
         '<div class="detail-head-main">' +
-          '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + '</div>' +
+          '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + departmentChip + '</div>' +
           '<h1 class="detail-title">' + esc(task.title) + '</h1>' +
           '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + formatDateShort(task.createdAt) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
         '</div>' +
@@ -1486,7 +1544,13 @@
   }
 
   function canManageResource(resource) {
-    return state.user.role === 'admin' || resource.createdBy === state.user.id;
+    if (isSuperAdmin(state.user)) return true;
+    if (isAreaAdmin(state.user)) {
+      return isHrUser(state.user)
+        ? (resource.audience === 'hr' || resource.audience === 'both')
+        : (isItUser(state.user) && resource.audience === 'it');
+    }
+    return resource.createdBy === state.user.id;
   }
 
   function viewQr() {
@@ -1499,19 +1563,23 @@
 
   function visibleResources() {
     const me = state.user;
-    if (me.role === 'admin') return DB.getResources();
-    if (isHrUser(me)) {
+    if (isSuperAdmin(me)) return DB.getResources();
+    if (isHrWorkspace(me)) {
       return DB.getResources().filter(function (resource) { return resource.audience === 'hr' || resource.audience === 'both'; });
     }
-    return DB.getResources().filter(function (resource) { return resource.audience !== 'hr'; });
+    if (isItWorkspace(me)) {
+      return DB.getResources().filter(function (resource) { return resource.audience === 'it'; });
+    }
+    return DB.getResources().filter(function (resource) { return resource.audience === 'all' || resource.audience === 'both'; });
   }
 
   function viewResources() {
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const hr = isHrWorkspace(state.user);
+    const it = isItWorkspace(state.user);
     const actions = '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>';
     return viewHead({
-      title: hr ? 'Recursos de RH' : 'Recursos',
-      sub: hr ? 'Enlaces y herramientas asignados a Recursos Humanos.' : 'Enlaces útiles y páginas que usa el equipo.',
+      title: hr ? 'Recursos de RH' : it ? 'Recursos de Sistemas' : 'Recursos',
+      sub: hr ? 'Enlaces y herramientas asignados a Recursos Humanos.' : it ? 'Enlaces y herramientas asignados a Sistemas.' : 'Enlaces útiles y páginas que usa el equipo.',
       actions: actions
     }) +
     resourceToolbarHTML() +
@@ -1543,15 +1611,18 @@
   }
 
   function resourceResultsHTML() {
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const hr = isHrWorkspace(state.user);
+    const it = isItWorkspace(state.user);
     const all = visibleResources();
     if (!all.length) {
       return emptyState({
         iconName: 'link',
-        title: hr ? 'Sin recursos de RH' : 'Todavía no hay recursos',
+        title: hr ? 'Sin recursos de RH' : it ? 'Sin recursos de Sistemas' : 'Todavía no hay recursos',
         text: hr
           ? 'Tu administrador todavía no ha asignado recursos a Recursos Humanos.'
-          : 'Agrega la primera página útil para el equipo: sistemas, manuales, proveedores...',
+          : it
+            ? 'Tu administrador todavía no ha asignado recursos a Sistemas.'
+            : 'Agrega la primera página útil para el equipo: sistemas, manuales, proveedores...',
         action: '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>'
       });
     }
@@ -1596,7 +1667,9 @@
                 ? '<span class="role-chip dept">General y RH</span>'
                 : resource.audience === 'hr'
                   ? '<span class="role-chip dept">RH</span>'
-                  : '') +
+                  : resource.audience === 'it'
+                    ? '<span class="role-chip">IT</span>'
+                    : '') +
             '</div>' +
           '</div>' +
           '<p class="resource-desc">' + (resource.description ? esc(resource.description) : '<span class="muted">Sin descripción.</span>') + '</p>' +
@@ -1622,26 +1695,45 @@
 
   function openResourceModal(resource) {
     const editing = !!resource;
+    const me = state.user;
     const categories = RESOURCE_CATEGORIES.slice();
     if (resource && categories.indexOf(resource.category) === -1) categories.push(resource.category);
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
-    const audienceValue = editing ? (resource.audience || 'all') : (hr ? 'hr' : 'all');
-    const audienceField = state.user.role === 'admin'
-      ? selectFieldHTML({
-          label: 'Visible para',
-          name: 'audience',
-          value: audienceValue,
-          options: [
-            { value: 'all', label: 'Todo el equipo' },
-            { value: 'hr', label: 'Solo Recursos Humanos' },
-            { value: 'both', label: 'Todo el equipo y RH' }
-          ]
-        })
-      : '<input type="hidden" name="audience" value="' + audienceValue + '">';
+    const hr = isHrWorkspace(me);
+    const it = isItWorkspace(me);
+    const superAdmin = isSuperAdmin(me);
+    const audienceValue = editing ? (resource.audience || 'all') : (hr ? 'hr' : it ? 'it' : 'all');
+    let audienceField;
+    if (superAdmin) {
+      audienceField = selectFieldHTML({
+        label: 'Visible para',
+        name: 'audience',
+        value: audienceValue,
+        options: [
+          { value: 'all', label: 'Todo el equipo general' },
+          { value: 'hr', label: 'Solo Recursos Humanos' },
+          { value: 'both', label: 'General y RH' },
+          { value: 'it', label: 'Solo Sistemas' }
+        ]
+      });
+    } else if (isAreaAdmin(me)) {
+      audienceField = selectFieldHTML({
+        label: 'Visible para',
+        name: 'audience',
+        value: audienceValue,
+        options: hr
+          ? [
+              { value: 'hr', label: 'Solo Recursos Humanos' },
+              { value: 'both', label: 'General y RH' }
+            ]
+          : [{ value: 'it', label: 'Solo Sistemas' }]
+      });
+    } else {
+      audienceField = '<input type="hidden" name="audience" value="' + audienceValue + '">';
+    }
 
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>' + (editing ? 'Editar recurso' : 'Agregar recurso') + '</h2><p class="modal-sub">' + (editing ? 'Actualiza el enlace o su descripción.' : (hr ? 'Guarda un enlace para Recursos Humanos.' : 'Guarda una página útil para todo el equipo.')) + '</p></div>' +
+        '<div><h2>' + (editing ? 'Editar recurso' : 'Agregar recurso') + '</h2><p class="modal-sub">' + (editing ? 'Actualiza el enlace o su descripción.' : (hr ? 'Guarda un enlace para Recursos Humanos.' : it ? 'Guarda un enlace para Sistemas.' : 'Guarda una página útil para todo el equipo.')) + '</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<form data-form="resource" data-id="' + (editing ? resource.id : '') + '" novalidate>' +
@@ -1753,7 +1845,10 @@
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     const url = String(data.get('url') || '').trim();
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const me = state.user;
+    const hr = isHrWorkspace(me);
+    const it = isItWorkspace(me);
+    const superAdmin = isSuperAdmin(me);
 
     if (!title || !url) {
       showFormError(form, 'Completa el título y la URL.');
@@ -1762,9 +1857,14 @@
 
     const existing = id ? DB.getResource(id) : null;
     const requestedAudience = String(data.get('audience') || '');
-    const audience = state.user.role === 'admin'
-      ? (requestedAudience === 'both' ? 'both' : requestedAudience === 'hr' ? 'hr' : 'all')
-      : (existing && existing.audience === 'both' ? 'both' : (hr ? 'hr' : 'all'));
+    let audience;
+    if (superAdmin) {
+      audience = requestedAudience === 'both' ? 'both' : requestedAudience === 'hr' ? 'hr' : requestedAudience === 'it' ? 'it' : 'all';
+    } else if (isAreaAdmin(me)) {
+      audience = hr ? (requestedAudience === 'both' ? 'both' : 'hr') : 'it';
+    } else {
+      audience = existing ? existing.audience : (hr ? 'hr' : it ? 'it' : 'all');
+    }
 
     const payload = {
       title: title,
@@ -1839,8 +1939,8 @@
         '</div>' +
         '<div class="team-card-foot">' +
           '<span class="chip-row">' +
-            '<span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? icon('shield', 13) + ' Administrador' : 'Miembro') + '</span>' +
-            (isHrUser(user) ? '<span class="role-chip dept">RH</span>' : '') +
+            '<span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? icon('shield', 13) + ' ' + roleLabel(user) : 'Miembro') + '</span>' +
+            (user.department !== 'general' ? '<span class="role-chip dept">' + (isHrUser(user) ? 'RH' : 'IT') + '</span>' : '') +
           '</span>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="go-user-tasks" data-id="' + user.id + '">Ver tareas ' + icon('arrowRight', 14) + '</button>' +
         '</div>' +
@@ -1859,14 +1959,17 @@
   // Vista: Administración
 
   function viewAdmin() {
-    const users = DB.getUsers().slice().sort(function (a, b) {
+    const superAdmin = isSuperAdmin(state.user);
+    let users = DB.getUsers().slice().sort(function (a, b) {
       if (a.active !== b.active) return a.active ? -1 : 1;
       return a.name.localeCompare(b.name, 'es');
     });
-    const tasks = DB.getTasks();
+    if (!superAdmin) users = users.filter(function (u) { return u.department === state.user.department; });
+    const tasks = superAdmin ? DB.getTasks() : [];
     const pending = users.filter(function (u) { return !u.active; });
     const supabaseRef = String((window.APP_CONFIG && window.APP_CONFIG.supabaseUrl) || '').replace(/^https?:\/\//, '').split('.')[0];
     const supabaseDashboard = 'https://supabase.com/dashboard/project/' + supabaseRef;
+    const areaName = isHrUser(state.user) ? 'RH' : 'IT';
 
     const pendingList = pending.map(function (user) {
       return '<div class="pending-row">' + avatar(user, 'sm') +
@@ -1879,7 +1982,9 @@
       ? '<section class="card admin-section pending-section">' +
           '<div class="card-head"><div><h2>Cuentas pendientes</h2><p class="card-sub">' + pending.length + ' ' + plural(pending.length, 'persona espera', 'personas esperan') + ' que las actives</p></div><span class="count-pill">' + pending.length + '</span></div>' +
           '<div class="pending-list">' + pendingList + '</div>' +
-          '<p class="pending-help">Comparte el enlace del portal y activa aquí a cada persona. Mientras estén inactivas no podrán ver las tareas.</p>' +
+          '<p class="pending-help">' + (superAdmin
+            ? 'Comparte el enlace del portal y activa aquí a cada persona. Mientras estén inactivas no podrán ver las tareas.'
+            : 'Activa aquí a las personas de tu área. Mientras estén inactivas no podrán ver las tareas.') + '</p>' +
         '</section>'
       : '';
 
@@ -1889,54 +1994,64 @@
         '<div class="admin-user">' + avatar(user, 'sm') +
           '<div><strong>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
         '</div>' +
-        '<div class="chip-row"><span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? 'Administrador' : 'Miembro') + '</span>' + (isHrUser(user) ? '<span class="role-chip dept">RH</span>' : '') + '</div>' +
+        '<div class="chip-row"><span class="role-chip ' + user.role + '">' + (isSuperAdmin(user) ? icon('shield', 13) + ' General' : isAreaAdmin(user) ? (isHrUser(user) ? 'Admin RH' : 'Admin IT') : 'Miembro') + '</span>' + (user.department !== 'general' ? '<span class="role-chip dept">' + (isHrUser(user) ? 'RH' : 'IT') + '</span>' : '') + '</div>' +
         '<div><span class="state-chip ' + (user.active ? 'active' : 'inactive') + '"><span class="state-dot"></span>' + (user.active ? 'Activo' : 'Inactivo') + '</span></div>' +
-        '<div class="admin-tasks">' + open + ' ' + plural(open, 'abierta', 'abiertas') + '</div>' +
+        (superAdmin ? '<div class="admin-tasks">' + open + ' ' + plural(open, 'abierta', 'abiertas') + '</div>' : '') +
         '<div class="admin-actions">' +
           '<button type="button" class="btn btn-ghost btn-xs" data-action="edit-user" data-id="' + user.id + '">' + icon('edit', 14) + ' Editar</button>' +
           '<button type="button" class="btn btn-ghost btn-xs ' + (user.active ? 'btn-danger-text' : 'btn-success-text') + '" data-action="toggle-user-active" data-id="' + user.id + '" data-next="' + (user.active ? '0' : '1') + '">' +
             icon('power', 14) + ' ' + (user.active ? 'Desactivar' : 'Activar') +
           '</button>' +
-          (user.id === state.user.id ? '' : '<button type="button" class="btn btn-ghost btn-xs btn-danger-text" data-action="delete-user" data-id="' + user.id + '">' + icon('trash', 14) + ' Eliminar</button>') +
+          (superAdmin && user.id !== state.user.id ? '<button type="button" class="btn btn-ghost btn-xs btn-danger-text" data-action="delete-user" data-id="' + user.id + '">' + icon('trash', 14) + ' Eliminar</button>' : '') +
         '</div>' +
       '</div>';
     }).join('');
 
+    const tableClass = superAdmin ? 'admin-table' : 'admin-table admin-table-scoped';
+    const tableHead = superAdmin
+      ? '<div class="admin-head"><span>Usuario</span><span>Rol</span><span>Estado</span><span>Tareas</span><span>Acciones</span></div>'
+      : '<div class="admin-head"><span>Usuario</span><span>Rol</span><span>Estado</span><span>Acciones</span></div>';
+    const adminTools = superAdmin
+      ? '<div class="admin-grid">' +
+          '<section class="card">' +
+            '<div class="card-head"><h2>Respaldo de datos</h2></div>' +
+            '<div class="card-body">' +
+              '<p class="muted-text">Descarga una copia de los usuarios, las tareas y los comentarios en un archivo JSON. Guárdala en un lugar seguro.</p>' +
+              '<div class="btn-row">' +
+                '<button type="button" class="btn btn-ghost" data-action="export-data">' + icon('download', 16) + ' Descargar respaldo</button>' +
+              '</div>' +
+              '<p class="field-help">Los respaldos automáticos de la base de datos se gestionan desde el panel de Supabase.</p>' +
+            '</div>' +
+          '</section>' +
+          '<section class="card">' +
+            '<div class="card-head"><h2>Base de datos</h2></div>' +
+            '<div class="card-body">' +
+              '<p class="cloud-state"><span class="cloud-dot"></span> Conectado a Supabase</p>' +
+              '<p class="muted-text">Las tareas, los usuarios y los comentarios se guardan en la nube y se comparten con todo el equipo.</p>' +
+              '<a class="btn btn-ghost" href="' + supabaseDashboard + '" target="_blank" rel="noopener">' + icon('database', 16) + ' Abrir Supabase</a>' +
+              '<p class="field-help">Desde Supabase se pueden revisar los usuarios de acceso y los respaldos automáticos.</p>' +
+            '</div>' +
+          '</section>' +
+        '</div>'
+      : '';
+
     return viewHead({
-      title: 'Administración',
-      sub: 'Gestiona el acceso del equipo y los respaldos de información.',
-      actions: '<button type="button" class="btn btn-primary" data-action="share-portal">' + icon('link', 17) + ' Compartir portal</button>'
+      title: superAdmin ? 'Administración' : 'Administración ' + areaName,
+      sub: superAdmin ? 'Gestiona el acceso del equipo y los respaldos de información.' : 'Gestiona el acceso de tu área.',
+      actions: superAdmin ? '<button type="button" class="btn btn-primary" data-action="share-portal">' + icon('link', 17) + ' Compartir portal</button>' : ''
     }) +
     pendingSection +
     '<section class="card admin-section">' +
-      '<div class="card-head"><div><h2>Usuarios</h2><p class="card-sub">' + users.length + ' ' + plural(users.length, 'cuenta', 'cuentas') + ' en este equipo</p></div></div>' +
-      '<div class="admin-table">' +
-        '<div class="admin-head"><span>Usuario</span><span>Rol</span><span>Estado</span><span>Tareas</span><span>Acciones</span></div>' +
+      '<div class="card-head"><div><h2>Usuarios</h2><p class="card-sub">' + users.length + ' ' + plural(users.length, 'cuenta', 'cuentas') + ' en ' + (superAdmin ? 'este equipo' : 'tu área') + '</p></div></div>' +
+      '<div class="' + tableClass + '">' +
+        tableHead +
         rows +
       '</div>' +
     '</section>' +
-    '<div class="admin-grid">' +
-      '<section class="card">' +
-        '<div class="card-head"><h2>Respaldo de datos</h2></div>' +
-        '<div class="card-body">' +
-          '<p class="muted-text">Descarga una copia de los usuarios, las tareas y los comentarios en un archivo JSON. Guárdala en un lugar seguro.</p>' +
-          '<div class="btn-row">' +
-            '<button type="button" class="btn btn-ghost" data-action="export-data">' + icon('download', 16) + ' Descargar respaldo</button>' +
-          '</div>' +
-          '<p class="field-help">Los respaldos automáticos de la base de datos se gestionan desde el panel de Supabase.</p>' +
-        '</div>' +
-      '</section>' +
-      '<section class="card">' +
-        '<div class="card-head"><h2>Base de datos</h2></div>' +
-        '<div class="card-body">' +
-          '<p class="cloud-state"><span class="cloud-dot"></span> Conectado a Supabase</p>' +
-          '<p class="muted-text">Las tareas, los usuarios y los comentarios se guardan en la nube y se comparten con todo el equipo.</p>' +
-          '<a class="btn btn-ghost" href="' + supabaseDashboard + '" target="_blank" rel="noopener">' + icon('database', 16) + ' Abrir Supabase</a>' +
-          '<p class="field-help">Desde Supabase se pueden revisar los usuarios de acceso y los respaldos automáticos.</p>' +
-        '</div>' +
-      '</section>' +
-    '</div>' +
-    '<p class="hint">' + icon('lock', 14) + ' Solo los administradores pueden activar cuentas y cambiar roles.</p>';
+    adminTools +
+    '<p class="hint">' + icon('lock', 14) + (superAdmin
+      ? ' Solo los administradores pueden activar cuentas y cambiar roles.'
+      : ' Solo puedes gestionar usuarios de ' + (isHrUser(state.user) ? 'Recursos Humanos' : 'Sistemas') + '.') + '</p>';
   }
 
   // Vista: Perfil
@@ -1960,7 +2075,7 @@
     '<div class="profile-grid">' +
       '<section class="card profile-section">' +
         '<div class="profile-head">' + avatarHeader +
-          '<div><h2>' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : '') + '</h2><p>' + esc(me.email) + ' · ' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</p></div>' +
+          '<div><h2>' + esc(me.name) + (me.department !== 'general' ? ' <span class="role-chip dept">' + (isHrUser(me) ? 'Recursos Humanos' : 'Sistemas') + '</span>' : '') + '</h2><p>' + esc(me.email) + ' · ' + roleLabel(me) + '</p></div>' +
         '</div>' +
         '<div class="avatar-editor">' +
           '<div><strong>Foto de perfil</strong><p class="field-help">PNG, JPG o WebP. Se recorta en cuadrado y se optimiza automáticamente.</p></div>' +
@@ -2026,15 +2141,17 @@
   // Selects y opciones
 
   function assignableUsers() {
+    const me = state.user;
     const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
-    if (!state.user || state.user.role === 'admin') return users;
-    return users.filter(function (u) { return u.id === state.user.id; });
+    if (isSuperAdmin(me)) return users;
+    if (isAreaAdmin(me)) return users.filter(function (u) { return u.department === me.department; });
+    return users.filter(function (u) { return u.id === me.id; });
   }
 
   function assigneeOptions(selected, allLabel) {
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const allowNone = !isHrUser(state.user) || isAreaAdmin(state.user);
     let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todas las personas') + '</option>';
-    if (!hr) {
+    if (allowNone) {
       html += '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Todo el equipo</option>';
     }
     assignableUsers().forEach(function (u) {
@@ -2149,18 +2266,28 @@
 
   function openTaskModal(opts) {
     const task = opts && opts.task ? opts.task : null;
+    const me = state.user;
     const requestedStatus = task ? task.status : ((opts && opts.status) || 'todo');
     const status = !task && requestedStatus === 'done' ? 'todo' : requestedStatus;
     const statusOptions = STATUSES.filter(function (s) { return task || s.id !== 'done'; }).map(function (s) {
       return { value: s.id, label: s.name };
     });
     const users = assignableUsers();
-    const hr = isHrUser(state.user) && state.user.role !== 'admin';
-    const assigneeValue = task ? (task.assigneeId || '') : (hr ? state.user.id : '');
+    const hr = isHrWorkspace(me);
+    const allowNone = !hr || isAreaAdmin(me);
+    const departmentValue = task ? task.department : (isSuperAdmin(me) ? 'general' : me.department);
+    const assigneeValue = task ? (task.assigneeId || '') : (hr && !isAreaAdmin(me) ? me.id : '');
 
-    const assigneeOptions = (hr ? [] : [{ value: '', label: 'Todo el equipo' }]).concat(users.map(function (u) {
+    const assigneeOptions = (allowNone ? [{ value: '', label: 'Todo el equipo' }] : []).concat(users.map(function (u) {
       return { value: u.id, label: u.name + (u.active ? '' : ' (inactivo)') };
     }));
+    const departmentField = isSuperAdmin(me)
+      ? selectFieldHTML({ label: 'Área', name: 'department', value: departmentValue, options: [
+          { value: 'general', label: 'General' },
+          { value: 'it', label: 'Sistemas' },
+          { value: 'hr', label: 'Recursos Humanos' }
+        ] })
+      : '<input type="hidden" name="department" value="' + departmentValue + '">';
 
     openModal(
       '<div class="modal-head">' +
@@ -2175,6 +2302,7 @@
             selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: statusOptions }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
+          departmentField +
           selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
           formErrorHTML() +
         '</div>' +
@@ -2189,9 +2317,26 @@
 
   function openUserModal(user) {
     if (!user) return;
+    const superAdmin = isSuperAdmin(state.user);
+    const roleValue = isSuperAdmin(user) ? 'admin_general' : user.role === 'admin' ? 'admin_area' : 'member';
+    const roleField = superAdmin
+      ? selectFieldHTML({ label: 'Tipo de cuenta', name: 'role', value: roleValue, options: [
+          { value: 'member', label: 'Miembro' },
+          { value: 'admin_area', label: 'Administrador de área' },
+          { value: 'admin_general', label: 'Administrador general' }
+        ] })
+      : '<div class="field"><label>Rol</label><input type="text" value="' + esc(roleLabel(user)) + '" disabled></div>';
+    const departmentField = superAdmin
+      ? selectFieldHTML({ label: 'Área', name: 'department', value: user.department || 'general', options: [
+          { value: 'general', label: 'General' },
+          { value: 'it', label: 'Sistemas' },
+          { value: 'hr', label: 'Recursos Humanos' }
+        ] })
+      : '<div class="field"><label>Área</label><input type="text" value="' + esc(departmentLabel(user)) + '" disabled></div>';
+
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>Editar usuario</h2><p class="modal-sub">Actualiza sus datos, su rol y su correo de avisos.</p></div>' +
+        '<div><h2>Editar usuario</h2><p class="modal-sub">Actualiza sus datos y su correo de avisos.</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<form data-form="user" data-id="' + user.id + '" novalidate>' +
@@ -2199,14 +2344,8 @@
           fieldHTML({ label: 'Nombre completo', name: 'name', value: user.name, required: true, autocomplete: 'name', maxlength: 80 }) +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(user.email) + '" disabled></div>' +
           fieldHTML({ label: 'Correo para Teams (opcional)', name: 'teams_email', type: 'email', value: user.teamsEmail || '', autocomplete: 'email', maxlength: 254, help: 'Si lo dejas vacío, se usará el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams.' }) +
-          selectFieldHTML({ label: 'Rol', name: 'role', value: user.role, options: [
-            { value: 'member', label: 'Miembro' },
-            { value: 'admin', label: 'Administrador' }
-          ] }) +
-          selectFieldHTML({ label: 'Área', name: 'department', value: user.department || 'general', options: [
-            { value: 'general', label: 'General' },
-            { value: 'hr', label: 'Recursos Humanos' }
-          ] }) +
+          roleField +
+          departmentField +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -2541,7 +2680,7 @@
       }
 
       case 'dashboard-scope':
-        if (state.user.role !== 'admin') break;
+        if (!isSuperAdmin(state.user)) break;
         state.dashboardScope = target.dataset.scope === 'all' ? 'all' : 'mine';
         render();
         break;
@@ -2798,6 +2937,7 @@
       description: String(data.get('description') || ''),
       status: String(data.get('status') || 'todo'),
       priority: String(data.get('priority') || 'medium'),
+      department: String(data.get('department') || 'general'),
       assigneeId: String(data.get('assigneeId') || '') || null
     };
 
@@ -2840,7 +2980,7 @@
     const id = form.dataset.id;
     const data = new FormData(form);
     const name = String(data.get('name') || '').trim();
-    const role = String(data.get('role') || 'member');
+    const roleValue = String(data.get('role') || 'member');
     const department = String(data.get('department') || 'general');
     const teamsEmail = String(data.get('teams_email') || '').trim();
     const button = form.querySelector('button[type="submit"]');
@@ -2850,9 +2990,16 @@
       return;
     }
 
+    const patch = { name: name, teamsEmail: teamsEmail };
+    if (isSuperAdmin(state.user)) {
+      patch.role = roleValue === 'member' ? 'member' : 'admin';
+      patch.isSuperAdmin = roleValue === 'admin_general';
+      patch.department = department;
+    }
+
     setBusy(button, true);
     try {
-      await DB.updateUser(id, { name: name, role: role, department: department, teamsEmail: teamsEmail });
+      await DB.updateUser(id, patch);
       closeModal();
       toast('Usuario actualizado');
       state.user = DB.getUser(state.user.id) || state.user;

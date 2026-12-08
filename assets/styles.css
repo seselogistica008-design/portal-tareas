@@ -1545,6 +1545,10 @@ select {
   gap: 12px;
   padding: 11px 20px;
 }
+.admin-table-scoped .admin-head,
+.admin-table-scoped .admin-row {
+  grid-template-columns: minmax(200px, 1.4fr) 140px 100px minmax(210px, auto);
+}
 .admin-head {
   color: var(--faint);
   font-size: 9.5px;

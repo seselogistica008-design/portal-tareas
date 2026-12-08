@@ -140,7 +140,8 @@
       avatarUrl: '',
       preferences: row.preferences && typeof row.preferences === 'object' && !Array.isArray(row.preferences) ? row.preferences : {},
       role: row.role === 'admin' ? 'admin' : 'member',
-      department: row.department === 'hr' ? 'hr' : 'general',
+      isSuperAdmin: row.is_super_admin === true,
+      department: row.department === 'hr' ? 'hr' : row.department === 'it' ? 'it' : 'general',
       active: row.active === true,
       color: /^#[0-9a-fA-F]{6}$/.test(row.color || '') ? row.color : '#0066f9',
       createdAt: row.created_at
@@ -154,6 +155,7 @@
       description: row.description || '',
       status: row.status || 'todo',
       priority: row.priority || 'medium',
+      department: row.department === 'hr' ? 'hr' : row.department === 'it' ? 'it' : 'general',
       assigneeId: row.assignee_id || null,
       createdBy: row.created_by || null,
       dueDate: row.due_date || '',
@@ -181,7 +183,7 @@
       url: row.url,
       description: row.description || '',
       category: row.category || 'General',
-      audience: row.audience === 'hr' ? 'hr' : row.audience === 'both' ? 'both' : 'all',
+      audience: row.audience === 'hr' ? 'hr' : row.audience === 'both' ? 'both' : row.audience === 'it' ? 'it' : 'all',
       createdBy: row.created_by || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -536,11 +538,17 @@
     const status = STATUSES.some(function (s) { return s.id === fields.status; }) ? fields.status : 'todo';
     const priority = PRIORITIES.some(function (p) { return p.id === fields.priority; }) ? fields.priority : 'medium';
 
+    const assignee = fields.assigneeId ? getUser(fields.assigneeId) : null;
+    const department = assignee
+      ? assignee.department
+      : fields.department === 'hr' ? 'hr' : fields.department === 'it' ? 'it' : 'general';
+
     const row = {
       title: title.slice(0, 200),
       description: String(fields.description || '').trim().slice(0, 8000),
       status: status,
       priority: priority,
+      department: department,
       assignee_id: fields.assigneeId || null,
       created_by: userId || (profile ? profile.id : null),
       due_date: fields.dueDate || null,
@@ -569,7 +577,19 @@
     }
     if (patch.description !== undefined) payload.description = String(patch.description || '').trim().slice(0, 8000);
     if (patch.priority !== undefined && PRIORITIES.some(function (p) { return p.id === patch.priority; })) payload.priority = patch.priority;
-    if (patch.assigneeId !== undefined) payload.assignee_id = patch.assigneeId || null;
+    const assigneeChanged = patch.assigneeId !== undefined && (patch.assigneeId || null) !== existing.assigneeId;
+    if (patch.department !== undefined) {
+      payload.department = patch.department === 'hr' ? 'hr' : patch.department === 'it' ? 'it' : 'general';
+      const existingAssignee = existing.assigneeId ? getUser(existing.assigneeId) : null;
+      if (!assigneeChanged && existingAssignee && existingAssignee.department !== payload.department) {
+        payload.assignee_id = null;
+      }
+    }
+    if (patch.assigneeId !== undefined) {
+      payload.assignee_id = patch.assigneeId || null;
+      const assignee = patch.assigneeId ? getUser(patch.assigneeId) : null;
+      if (assignee && assigneeChanged) payload.department = assignee.department;
+    }
     if (patch.dueDate !== undefined) payload.due_date = patch.dueDate || null;
     if (patch.status !== undefined && STATUSES.some(function (s) { return s.id === patch.status; })) {
       payload.status = patch.status;
@@ -638,8 +658,8 @@
     }
     if (patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(patch.color)) payload.color = patch.color;
     if (patch.teamsEmail !== undefined) {
-      if (!profile || (profile.id !== id && profile.role !== 'admin')) {
-        throw new Error('No puedes cambiar el correo de Teams de otra persona.');
+      if (!profile || (profile.id !== id && !(profile.isSuperAdmin || (profile.role === 'admin' && target.department === profile.department)))) {
+        throw new Error('No puedes cambiar el correo de Teams de otra área.');
       }
       const teamsEmail = String(patch.teamsEmail || '').trim();
       if (teamsEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(teamsEmail)) {
@@ -649,16 +669,24 @@
     }
 
     if (patch.role !== undefined) {
-      if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede cambiar roles.');
+      if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede cambiar roles.');
       payload.role = patch.role === 'admin' ? 'admin' : 'member';
     }
+    if (patch.isSuperAdmin !== undefined) {
+      if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede cambiar el nivel de administración.');
+      payload.is_super_admin = !!patch.isSuperAdmin;
+    }
     if (patch.active !== undefined) {
-      if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede activar o desactivar cuentas.');
+      const canToggle = profile && (
+        profile.isSuperAdmin ||
+        (profile.role === 'admin' && target.department === profile.department)
+      );
+      if (!canToggle) throw new Error('No puedes activar o desactivar cuentas de otra área.');
       payload.active = !!patch.active;
     }
     if (patch.department !== undefined) {
-      if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede cambiar el área.');
-      payload.department = patch.department === 'hr' ? 'hr' : 'general';
+      if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede cambiar el área.');
+      payload.department = patch.department === 'hr' ? 'hr' : patch.department === 'it' ? 'it' : 'general';
     }
 
     if (!Object.keys(payload).length) return target;
@@ -705,7 +733,7 @@
   }
 
   async function deleteUser(id) {
-    if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede eliminar usuarios.');
+    if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede eliminar usuarios.');
     if (id === profile.id) throw new Error('No puedes eliminar tu propia cuenta.');
     const result = await client.rpc('admin_delete_user', { target_id: id });
     if (result.error) fail(result.error);
@@ -918,7 +946,7 @@
     if (duplicate) throw new Error('Ya existe un recurso con esa URL. Edita el recurso existente.');
     const description = String(fields.description || '').trim().slice(0, 500);
     const category = (String(fields.category || '').trim() || 'General').slice(0, 40);
-    const audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : 'all';
+    const audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : fields.audience === 'it' ? 'it' : 'all';
 
     const result = await client
       .from('resources')
@@ -950,7 +978,7 @@
     }
     if (fields.description !== undefined) payload.description = String(fields.description || '').trim().slice(0, 500);
     if (fields.category !== undefined) payload.category = (String(fields.category || '').trim() || 'General').slice(0, 40);
-    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : 'all';
+    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : fields.audience === 'it' ? 'it' : 'all';
 
     if (!Object.keys(payload).length) return existing;
 
@@ -1094,6 +1122,7 @@
   }
 
   function exportData() {
+    if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede descargar respaldos.');
     return JSON.stringify({
       app: 'tareas',
       version: 2,
