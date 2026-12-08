@@ -112,9 +112,9 @@ Los recursos generales existentes quedan como **Todo el equipo** y, por tanto, n
 La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Humanos**. Sirve para juntar las invitaciones PNG de Teams en un solo PDF:
 
 - Acepta una carpeta completa, varios PNG o un archivo `.zip`.
-- Lee el código QR de cada imagen.
+- Lee el código QR de cada imagen. El QR contiene un código; el nombre no viaja dentro del QR.
 - Usa el nombre del archivo como nombre de la persona.
-- Para los archivos llamados `Screenshot...`, el nombre se lee de la imagen con OCR local; si no se reconoce, se puede escribir a mano.
+- Para los archivos llamados `Screenshot...`, el OCR local se ejecuta automáticamente y lee el nombre del texto de la imagen (`Hi ...`). Si no se reconoce, se puede escribir a mano.
 - Genera un PDF tamaño Carta con una página por persona, encabezado con **Página X de N**, el nombre completo fuera del encabezado, la imagen completa y el código QR.
 
 Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el diccionario de inglés desde los archivos locales del proyecto; después el navegador puede reutilizarlos.

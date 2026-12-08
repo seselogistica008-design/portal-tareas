@@ -253,6 +253,9 @@
     } finally {
       state.busy = false;
       renderList();
+      if (state.files.some(function (item) { return !cleanName(item.name) && !!item.dataUrl; })) {
+        setTimeout(function () { runOcr(); }, 250);
+      }
     }
   }
 
@@ -389,6 +392,24 @@
     '</div>';
   }
 
+  async function ocrCanvas(item) {
+    const image = await loadImage(item.dataUrl);
+    const width = image.naturalWidth || image.width;
+    const height = image.naturalHeight || image.height;
+    const cropTop = Math.round(height * 0.09);
+    const cropHeight = Math.max(70, Math.round(height * 0.20));
+    const visibleHeight = Math.min(cropHeight, height - cropTop);
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(visibleHeight * scale));
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, cropTop, width, visibleHeight, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
   async function runOcr() {
     const candidates = state.files.filter(function (item) {
       return !!item.dataUrl && !cleanName(item.name);
@@ -402,31 +423,47 @@
     state.busy = true;
     updateControls();
     let worker = null;
+    let recognized = 0;
     try {
       await ensureLib('tesseract');
       if (!window.Tesseract) throw new Error('No se pudo cargar Tesseract.');
       const base = absolute('assets/vendor/tesseract/');
-      setStatus('Cargando OCR…');
-      worker = await window.Tesseract.createWorker('eng', 1, {
-        workerPath: base + 'worker.min.js',
-        corePath: base + 'tesseract-core-simd-lstm.wasm.js',
-        langPath: base,
-        gzip: true,
-        logger: function (message) {
-          if (message && message.status && message.status !== 'recognizing text') {
-            setStatus('OCR: ' + message.status + (message.progress ? ' (' + Math.round(message.progress * 100) + '%)' : ''));
-          }
+      const logger = function (message) {
+        if (message && message.status && message.status !== 'recognizing text') {
+          setStatus('OCR: ' + message.status + (message.progress ? ' (' + Math.round(message.progress * 100) + '%)' : ''));
         }
-      });
+      };
+      setStatus('Cargando OCR…');
+      try {
+        worker = await window.Tesseract.createWorker('eng', 1, {
+          workerPath: base + 'worker.min.js',
+          corePath: base + 'tesseract-core-simd-lstm.wasm.js',
+          langPath: base,
+          gzip: true,
+          logger: logger
+        });
+      } catch (localError) {
+        /* Si el navegador no soporta el núcleo local, se intenta el CDN
+           mientras haya conexión. Las imágenes siguen procesándose aquí. */
+        worker = await window.Tesseract.createWorker('eng', 1, { logger: logger });
+      }
+      await worker.setParameters({ tessedit_pageseg_mode: '6' });
 
       for (let i = 0; i < candidates.length; i++) {
         const item = candidates[i];
+        if (!item.dataUrl || cleanName(item.name)) continue;
         setStatus('Leyendo nombre ' + (i + 1) + ' de ' + candidates.length + '…');
         try {
-          const result = await worker.recognize(item.dataUrl);
-          const name = extractName(result && result.data ? result.data.text : '');
+          const crop = await ocrCanvas(item);
+          let result = await worker.recognize(crop);
+          let name = extractName(result && result.data ? result.data.text : '');
+          if (!name) {
+            result = await worker.recognize(item.dataUrl);
+            name = extractName(result && result.data ? result.data.text : '');
+          }
           if (name) {
             item.name = name;
+            recognized++;
             const input = state.root.querySelector('[data-qr-id="' + item.id + '"] [data-qr-name]');
             if (input) input.value = name;
             updateItemState(item);
@@ -436,7 +473,11 @@
           /* Se deja en blanco para que se pueda escribir a mano. */
         }
       }
-      setStatus('Nombres leídos. Revisa y corrige si hace falta.', 'ok');
+      if (recognized) {
+        setStatus('Nombres leídos: ' + recognized + ' de ' + candidates.length + '. Revisa y corrige si hace falta.', 'ok');
+      } else {
+        setStatus('No se pudo leer ningún nombre. Escribe los nombres a mano.', 'warn');
+      }
     } catch (error) {
       setStatus('No se pudo usar el OCR. Puedes escribir los nombres a mano.', 'error');
     } finally {
