@@ -16,7 +16,7 @@ type AppUser = { id: string; email?: string };
 type Task = { id: string; title: string; status: string; priority: string; assignee_id: string | null; created_by: string | null };
 type Comment = { id: string; task_id: string; user_id: string | null; body: string };
 type Profile = { id: string; name: string; email: string; role: string; active: boolean };
-type Fact = { title: string; value: string };
+type Fact = { title: string; value: string; color?: string };
 
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
@@ -37,6 +37,31 @@ const PRIORITY_LABELS: Record<string, string> = {
   medium: 'Media',
   high: 'Alta',
   urgent: 'Urgente'
+};
+
+const STATUS_DOTS: Record<string, string> = {
+  todo: '⚪',
+  doing: '🔵',
+  review: '🟠',
+  done: '🟢'
+};
+const STATUS_COLORS: Record<string, string> = {
+  todo: 'Default',
+  doing: 'Accent',
+  review: 'Warning',
+  done: 'Good'
+};
+const PRIORITY_DOTS: Record<string, string> = {
+  low: '⚪',
+  medium: '🔵',
+  high: '🟠',
+  urgent: '🔴'
+};
+const PRIORITY_COLORS: Record<string, string> = {
+  low: 'Default',
+  medium: 'Accent',
+  high: 'Warning',
+  urgent: 'Attention'
 };
 
 const CORS = {
@@ -119,7 +144,18 @@ function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string
             { type: 'TextBlock', text: 'Sesé · Portal de Tareas', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
             { type: 'TextBlock', text: title, size: 'Medium', weight: 'Bolder', wrap: true, spacing: 'Small' },
             { type: 'TextBlock', text: text, wrap: true, spacing: 'Small' },
-            { type: 'FactSet', facts: facts, spacing: 'Small' }
+            {
+              type: 'ColumnSet',
+              spacing: 'Medium',
+              columns: facts.map((fact) => ({
+                type: 'Column',
+                width: 'stretch',
+                items: [
+                  { type: 'TextBlock', text: fact.title, size: 'Small', isSubtle: true, spacing: 'None' },
+                  { type: 'TextBlock', text: fact.value, weight: 'Bolder', color: fact.color || 'Default', wrap: true, spacing: 'None' }
+                ]
+              }))
+            }
           ],
           actions: [
             { type: 'Action.OpenUrl', title: 'Abrir tarea', url: taskUrl(taskId) }
@@ -177,8 +213,16 @@ Deno.serve(async (request) => {
         'Nueva tarea asignada',
         `${assignee?.name || 'Una persona'} recibió la tarea «${task.title}».`,
         [
-          { title: 'Estado', value: STATUS_LABELS[task.status] || task.status },
-          { title: 'Prioridad', value: PRIORITY_LABELS[task.priority] || task.priority },
+          {
+            title: 'Estado',
+            value: (STATUS_DOTS[task.status] || '') + ' ' + (STATUS_LABELS[task.status] || task.status),
+            color: STATUS_COLORS[task.status] || 'Default'
+          },
+          {
+            title: 'Prioridad',
+            value: (PRIORITY_DOTS[task.priority] || '') + ' ' + (PRIORITY_LABELS[task.priority] || task.priority),
+            color: PRIORITY_COLORS[task.priority] || 'Default'
+          },
           { title: 'Asignada a', value: assignee?.name || 'Todo el equipo' }
         ],
         task.id
@@ -206,7 +250,11 @@ Deno.serve(async (request) => {
         [
           { title: 'Tarea', value: task.title },
           { title: 'Responsable', value: assignee?.name || 'Todo el equipo' },
-          { title: 'Estado', value: STATUS_LABELS[task.status] || task.status }
+          {
+            title: 'Estado',
+            value: (STATUS_DOTS[task.status] || '') + ' ' + (STATUS_LABELS[task.status] || task.status),
+            color: STATUS_COLORS[task.status] || 'Default'
+          }
         ],
         task.id
       );

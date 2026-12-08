@@ -970,7 +970,7 @@
           '<span class="status-dot" style="background:' + status.color + '"></span>' +
           '<h2>' + status.name + '</h2>' +
           '<span class="count-pill">' + column.length + '</span>' +
-          '<button type="button" class="icon-btn board-add" data-action="new-task" data-status="' + status.id + '" title="Nueva tarea en ' + status.name + '" aria-label="Nueva tarea en ' + status.name + '">' + icon('plus', 16) + '</button>' +
+          (status.id === 'done' ? '' : '<button type="button" class="icon-btn board-add" data-action="new-task" data-status="' + status.id + '" title="Nueva tarea en ' + status.name + '" aria-label="Nueva tarea en ' + status.name + '">' + icon('plus', 16) + '</button>') +
         '</header>' +
         '<div class="board-col-body" data-status="' + status.id + '">' +
           (column.length ? column.map(taskCardHTML).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
@@ -1074,18 +1074,23 @@
         tasks.map(function (t) {
           const user = userById(t.assigneeId);
           const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
-          return '<a class="task-row" href="#/tarea/' + t.id + '">' +
-            '<span class="cell-title">' +
-              '<span class="status-marker" style="background:' + status.color + '"></span>' +
-              '<span class="cell-title-text"><span class="row-title">' + esc(t.title) + '</span>' +
-                (t.description ? '<span class="row-desc">' + esc(truncate(t.description, 90)) + '</span>' : '') +
+          const hr = isHrUser(state.user) && state.user.role !== 'admin';
+          const canDelete = state.user.role === 'admin' || (t.createdBy === state.user.id && (!hr || t.assigneeId === state.user.id));
+          return '<div class="task-row-wrap">' +
+            '<a class="task-row" href="#/tarea/' + t.id + '">' +
+              '<span class="cell-title">' +
+                '<span class="status-marker" style="background:' + status.color + '"></span>' +
+                '<span class="cell-title-text"><span class="row-title">' + esc(t.title) + '</span>' +
+                  (t.description ? '<span class="row-desc">' + esc(truncate(t.description, 90)) + '</span>' : '') +
+                '</span>' +
               '</span>' +
-            '</span>' +
-            '<span class="cell">' + statusBadge(t.status) + '</span>' +
-            '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
-            '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
-            '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
-          '</a>';
+              '<span class="cell">' + statusBadge(t.status) + '</span>' +
+              '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
+              '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
+              '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
+            '</a>' +
+            (canDelete ? '<button type="button" class="row-delete" data-action="delete-task" data-id="' + t.id + '" title="Eliminar tarea" aria-label="Eliminar tarea">' + icon('trash', 15) + '</button>' : '') +
+          '</div>';
         }).join('') +
       '</div>';
   }
@@ -1985,7 +1990,11 @@
 
   function openTaskModal(opts) {
     const task = opts && opts.task ? opts.task : null;
-    const status = task ? task.status : ((opts && opts.status) || 'todo');
+    const requestedStatus = task ? task.status : ((opts && opts.status) || 'todo');
+    const status = !task && requestedStatus === 'done' ? 'todo' : requestedStatus;
+    const statusOptions = STATUSES.filter(function (s) { return task || s.id !== 'done'; }).map(function (s) {
+      return { value: s.id, label: s.name };
+    });
     const users = assignableUsers();
     const hr = isHrUser(state.user) && state.user.role !== 'admin';
     const assigneeValue = task ? (task.assigneeId || '') : (hr ? state.user.id : '');
@@ -2004,7 +2013,7 @@
           fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', required: true, maxlength: 200 }) +
           textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000 }) +
           '<div class="form-grid">' +
-            selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: STATUSES.map(function (s) { return { value: s.id, label: s.name }; }) }) +
+            selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: statusOptions }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
           selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
