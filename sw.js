@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v32';
+const CACHE_VERSION = 'portal-tareas-v33';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -23,7 +23,9 @@ const APP_SHELL = [
   './assets/cloud.js',
   './assets/icons.js',
   './assets/qr-tool.js',
+  './assets/splan.js',
   './assets/app.js',
+  './assets/vendor/jspdf.umd.min.js',
   './assets/favicon.svg',
   './assets/brand/teams-background.jpg',
   './assets/fonts/Aspekta-50.woff2',

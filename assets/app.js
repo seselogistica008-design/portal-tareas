@@ -187,11 +187,26 @@
       renderPending();
     } else if (result.status === 'anon') {
       state.user = null;
+      if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
       renderAuth();
     } else if (result.status === 'ready') {
+      const previousUser = state.user;
       state.user = DB.getSessionUser() || state.user;
       applyUserPreferences(state.user);
-      if (result.changed && parseRoute().name !== 'qr') render();
+      const userChanged = !previousUser || !state.user || previousUser.id !== state.user.id;
+      const permissionsChanged = previousUser && state.user && (
+        previousUser.role !== state.user.role ||
+        previousUser.isSuperAdmin !== state.user.isSuperAdmin ||
+        previousUser.department !== state.user.department ||
+        previousUser.active !== state.user.active
+      );
+      if (userChanged || permissionsChanged) {
+        if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
+        render();
+        return;
+      }
+      const routeName = parseRoute().name;
+      if (result.changed && routeName !== 'qr' && routeName !== 'splan') render();
     }
   }
 
@@ -200,7 +215,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr', splan: 'splan' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -220,6 +235,7 @@
       if (DB.isAuthenticated()) {
         renderBootError('No se pudo cargar tu perfil. Intenta de nuevo en unos segundos.');
       } else {
+        if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
         renderAuth();
       }
       return;
@@ -240,6 +256,10 @@
       return;
     }
     if (route.name === 'qr' && !isHrUser(state.user)) {
+      location.hash = '#/';
+      return;
+    }
+    if (route.name === 'splan' && !isHrUser(state.user) && !isSuperAdmin(state.user)) {
       location.hash = '#/';
       return;
     }
@@ -439,7 +459,8 @@
       admin: 'Administración',
       profile: 'Mi perfil',
       resources: 'Recursos',
-      qr: 'QR a PDF'
+      qr: 'QR a PDF',
+      splan: 'Splan'
     };
 
     const navItem = function (hash, label, iconName, key) {
@@ -463,6 +484,7 @@
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
+          ((isHrUser(me) || isSuperAdmin(me)) ? navItem('#/splan', 'Splan', 'mail', 'splan') : '') +
           (me.role === 'admin'
             ? '<p class="nav-label">Equipo</p>' +
               (isSuperAdmin(me) ? navItem('#/equipo', 'Equipo', 'users', 'team') : '') +
@@ -496,6 +518,7 @@
     else if (route.name === 'profile') content = viewProfile();
     else if (route.name === 'resources') content = viewResources();
     else if (route.name === 'qr') content = viewQr();
+    else if (route.name === 'splan') content = viewSplan();
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -511,6 +534,9 @@
 
     if (route.name === 'qr' && window.QRTool) {
       window.QRTool.mount(document.getElementById('qr-tool-root'));
+    }
+    if (route.name === 'splan' && window.SplanTool) {
+      window.SplanTool.mount(document.getElementById('splan-root'));
     }
   }
 
@@ -1610,6 +1636,14 @@
     '<div id="qr-tool-root"></div>';
   }
 
+  function viewSplan() {
+    return viewHead({
+      title: 'Splan',
+      sub: 'Lee los correos .eml de Splan, revisa los datos y genera un PDF con una página por visitante.'
+    }) +
+    '<div id="splan-root"></div>';
+  }
+
   function visibleResources() {
     const me = state.user;
     if (isSuperAdmin(me)) return DB.getResources();
@@ -2705,6 +2739,7 @@
 
       case 'logout':
         await DB.logout();
+        if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
         state.user = null;
         state.authMode = 'login';
         state.authNotice = null;

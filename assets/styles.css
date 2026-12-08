@@ -3019,3 +3019,162 @@ select {
   .qr-summary-actions { width: 100%; }
   .qr-summary-actions .btn { flex: 1; }
 }
+
+/* Splan · Lectura de correos .eml y PDF de visitantes */
+
+.splan-tool { display: flex; flex-direction: column; gap: 16px; }
+
+.splan-drop {
+  position: relative;
+  overflow: hidden;
+  padding: 30px 24px;
+  border: 1.5px dashed #b8c7dc;
+  border-radius: 18px;
+  background:
+    radial-gradient(620px 240px at 50% 0%, rgba(0, 102, 249, 0.08), transparent 70%),
+    var(--surface);
+  text-align: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.splan-drop.is-dragging {
+  border-color: var(--primary);
+  background:
+    radial-gradient(620px 240px at 50% 0%, rgba(0, 102, 249, 0.16), transparent 70%),
+    var(--primary-soft);
+}
+.splan-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 12px 26px -14px rgba(0, 102, 249, 0.8);
+}
+.splan-drop h2 { margin: 0 0 5px; color: var(--ink); font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+.splan-drop p { max-width: 560px; margin: 0 auto; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.splan-drop-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+
+.splan-status {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.splan-status-ok { border-color: #a7e3c6; background: #eefaf4; color: #047857; }
+.splan-status-warn { border-color: #f0d39b; background: #fff8e8; color: #9a5b00; }
+.splan-status-error { border-color: #f3b7b2; background: #fff1f0; color: #b42318; }
+
+.splan-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+.splan-summary-text { color: var(--muted); font-size: 11.5px; }
+.splan-summary-text strong { color: var(--ink); font-size: 13px; }
+.splan-summary-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.splan-list { display: flex; flex-direction: column; gap: 14px; }
+
+.splan-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 12px 14px 16px;
+}
+.splan-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.splan-check { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 240px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.splan-check input { width: 16px; height: 16px; accent-color: var(--primary); }
+.splan-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.splan-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.splan-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.01em; }
+.splan-badge.ok { background: #e8f7f1; color: #047857; }
+.splan-badge.warn { background: #fff7e6; color: #b45309; }
+.splan-badge.error { background: #fff1f0; color: #b42318; }
+.splan-badge.processed { background: #eef2ff; color: #4338ca; }
+.splan-card-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.splan-card-warning { margin: 8px 0 0; color: #b45309; font-size: 11.5px; line-height: 1.45; }
+.splan-card-body { margin-top: 12px; }
+
+.splan-form { padding: 6px 4px 2px; }
+.splan-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.splan-form-grid .field-full { grid-column: 1 / -1; }
+.splan-form-actions { display: flex; gap: 8px; margin-top: 4px; }
+
+.splan-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.splan-note .icon { color: var(--primary); }
+.splan-link { border: 0; background: none; padding: 0; color: var(--primary); font: inherit; cursor: pointer; text-decoration: underline; }
+
+.splan-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  color: var(--muted);
+  text-align: center;
+}
+.splan-empty .icon { color: var(--primary); opacity: 0.7; }
+.splan-empty p { margin: 0; font-size: 12px; }
+
+/* Tarjeta del visitante: documento blanco, independiente del tema */
+.splan-pass {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 38px 42px 42px;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 18px 40px -32px rgba(15, 23, 42, 0.45);
+  color: #333333;
+  font-family: Arial, Helvetica, sans-serif;
+}
+.splan-pass-logo img { display: block; width: auto; max-width: 240px; height: 29px; object-fit: contain; }
+.splan-pass-logo-text { display: block; color: #111111; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.splan-pass-greeting { margin: 18px 0 0; color: #333333; font-size: 15px; line-height: 1.45; }
+.splan-pass-invite { margin: 16px 0 0; color: #333333; font-size: 15px; line-height: 1.5; }
+.splan-pass-invite strong { color: #1f2937; font-weight: 700; }
+.splan-pass-rule { height: 1px; margin: 22px 0 0; background: #eef2f7; }
+.splan-pass-qr { margin-top: 30px; }
+.splan-pass-qr img { display: block; width: 140px; height: 140px; image-rendering: pixelated; }
+.splan-pass-qr.missing { display: grid; place-items: center; width: 140px; height: 140px; border: 1px dashed #cbd5e1; border-radius: 10px; color: #94a3b8; font-size: 12px; }
+.splan-pass-code { margin: 28px 0 0; color: #333333; font-size: 15px; line-height: 1.45; }
+.splan-pass-note { margin: 2px 0 0; color: #333333; font-size: 15px; line-height: 1.45; }
+.splan-pass-host { margin: 18px 0 0; color: #333333; font-size: 15px; line-height: 1.5; }
+
+[data-theme="dark"] .splan-drop { border-color: #303949; }
+[data-theme="dark"] .splan-drop.is-dragging { background: #122039; border-color: #4d93ff; }
+[data-theme="dark"] .splan-status-ok { border-color: #14523b; background: #0e1f19; color: #34d399; }
+[data-theme="dark"] .splan-status-warn { border-color: #5c4218; background: #20180d; color: #fbbf24; }
+[data-theme="dark"] .splan-status-error { border-color: #5c2521; background: #201211; color: #f87171; }
+[data-theme="dark"] .splan-badge.ok { background: #10291f; color: #6ee7b7; }
+[data-theme="dark"] .splan-badge.warn { background: #2a2110; color: #fbbf24; }
+[data-theme="dark"] .splan-badge.error { background: #2a1416; color: #f87171; }
+[data-theme="dark"] .splan-badge.processed { background: #1e1b4b; color: #c7d2fe; }
+[data-theme="dark"] .splan-card-warning { color: #fbbf24; }
+[data-theme="dark"] .splan-empty { border-color: #303949; }
+
+@media (max-width: 760px) {
+  .splan-drop { padding: 24px 18px; }
+  .splan-summary-actions { width: 100%; }
+  .splan-summary-actions .btn { flex: 1; }
+  .splan-form-grid { grid-template-columns: 1fr; }
+  .splan-pass { padding: 26px 22px 30px; }
+  .splan-pass-qr img { width: 120px; height: 120px; }
+  .splan-pass-qr.missing { width: 120px; height: 120px; }
+  .splan-pass-greeting,
+  .splan-pass-invite,
+  .splan-pass-code,
+  .splan-pass-note,
+  .splan-pass-host { font-size: 14px; }
+}
