@@ -1,111 +1,76 @@
-# Notificaciones a Teams y correo
+# Notificaciones a Teams
 
-Esta integración envía un aviso cuando:
+Esta es la ruta **simple**: el portal llama directamente a una Edge Function cuando asignan una tarea o alguien comenta. **No usa Database Webhooks** ni la sección de Integrations.
 
-- se asigna una tarea a una persona;
-- alguien comenta en una tarea.
-
-No necesita servidor SMTP ni un servidor propio. Usa una **Edge Function de Supabase** que llama a un **workflow de Teams** y, opcionalmente, a **Resend** para correo.
+```
+Portal  →  Edge Function notify-teams  →  Workflow de Teams
+```
 
 ## 1. Crear el workflow de Teams
 
-1. En Teams, abre **Workflows**.
+1. En Teams abre **Workflows**.
 2. Busca la plantilla **“Post to a channel when a webhook request is received”** o **“Send webhook alerts to a channel”**.
-3. Elige el equipo y el canal donde quieres los avisos.
-4. Guarda el workflow y copia la **URL del webhook**.
+3. Elige el equipo y el canal.
+4. Guarda el workflow y copia la URL del webhook.
 
 Esa URL es un secreto: no la pongas en el repositorio ni en `config.js`.
 
-## 2. Crear la Edge Function
+## 2. Desplegar la Edge Function
 
 En Supabase:
 
 1. Ve a **Edge Functions → Deploy a new function**.
-2. Llámala `notify`.
-3. Pega el contenido de `supabase/functions/notify/index.ts`.
-4. Desactiva **Verify JWT** (o despliega con `--no-verify-jwt`). La función valida un secreto propio.
-5. Guarda los secretos en **Edge Functions → Secrets**:
+2. Llámala `notify-teams`.
+3. Pega el contenido de `supabase/functions/notify-teams/index.ts`.
+4. Desactiva **Verify JWT**. La función valida la sesión del usuario directamente contra Supabase Auth y necesita responder al preflight CORS del navegador.
+5. En **Edge Functions → Secrets**, guarda:
 
 | Secreto | Valor |
 |---|---|
 | `TEAMS_WEBHOOK_URL` | URL del workflow de Teams |
-| `WEBHOOK_SECRET` | Una cadena aleatoria larga; la usarás también en el webhook de la base |
 | `PORTAL_URL` | `https://seselogistica008-design.github.io/portal-tareas` |
 
-Opcionalmente, para correo:
+`SUPABASE_URL` y `SUPABASE_ANON_KEY` los inyecta Supabase automáticamente.
 
-| Secreto | Valor |
-|---|---|
-| `RESEND_API_KEY` | API key de Resend |
-| `NOTIFICATION_FROM` | Remitente verificado en Resend, por ejemplo `Portal <avisos@tudominio.com>` |
-| `NOTIFICATION_EMAIL` | Destinatario o lista separada por comas |
-
-`SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` los pone Supabase automáticamente. No los pongas en el navegador.
-
-También puedes desplegar con la CLI:
+Con la CLI sería:
 
 ```powershell
 npx supabase login
 npx supabase link --project-ref njuezoxdsiwweqcaurzy
-npx supabase functions deploy notify --no-verify-jwt
+npx supabase functions deploy notify-teams --no-verify-jwt
 ```
 
-## 3. Crear los Database Webhooks
+## 3. Publicar el portal
 
-En Supabase, ve a **Integrations → Webhooks** (antes estaba en Database → Webhooks). Si es la primera vez, pulsa **Enable webhooks** o **Install integration**.
+El código del portal ya llama a la función cuando:
 
-También puedes abrir directamente:
+- se crea una tarea con responsable,
+- cambia el responsable de una tarea,
+- se agrega un comentario.
 
-`https://supabase.com/dashboard/project/njuezoxdsiwweqcaurzy/integrations/webhooks/overview`
-
-Crea:
-
-### Tareas
-
-- Tabla: `public.tasks`
-- Eventos: `INSERT` y `UPDATE` (si la interfaz solo permite uno, crea dos webhooks)
-- Método: `POST`
-- URL: `https://njuezoxdsiwweqcaurzy.supabase.co/functions/v1/notify`
-- Cabecera:
-  - `x-webhook-secret`: el mismo valor de `WEBHOOK_SECRET`
-- Tipo de contenido: `application/json`
-
-### Comentarios
-
-- Tabla: `public.comments`
-- Evento: `INSERT`
-- Misma URL y misma cabecera.
-
-La función solo envía aviso cuando:
-
-- una tarea nueva ya tiene responsable, o
-- cambia el responsable de una tarea, o
-- se inserta un comentario.
-
-Los demás eventos se ignoran.
+Solo hace falta hacer commit y push de `assets/cloud.js`. No hay que crear webhooks.
 
 ## 4. Probar
 
-1. Asigna una tarea a una persona desde el portal.
+1. Asigna una tarea a una persona.
 2. Revisa el canal de Teams.
-3. Agrega un comentario a una tarea y revisa de nuevo.
-4. Si no llega nada, revisa **Edge Functions → Logs** y el historial del workflow de Teams.
+3. Agrega un comentario a una tarea.
 
-## 5. Correo sin SMTP
+Si no llega nada:
 
-Resend es una API de correo transaccional; no hay que montar servidor. Pasos:
-
-1. Crea una cuenta en [resend.com](https://resend.com).
-2. Verifica un dominio con los registros DNS que te indique (SPF/DKIM).
-3. Crea una API key.
-4. Guarda `RESEND_API_KEY`, `NOTIFICATION_FROM` y `NOTIFICATION_EMAIL` en Supabase.
-5. La función enviará el mismo aviso por correo, además de Teams.
-
-Para pruebas puedes usar un remitente de pruebas de Resend, pero para producción conviene un dominio propio verificado. Brevo o SendGrid también se pueden usar cambiando la llamada HTTP de `sendEmail`; el resto queda igual.
+- Revisa **Edge Functions → Logs**.
+- Revisa el historial de ejecuciones del workflow de Teams.
+- Confirma que `TEAMS_WEBHOOK_URL` está guardada como secreto.
+- Confirma que la función se desplegó con **Verify JWT** desactivado.
 
 ## Seguridad
 
-- No pongas `TEAMS_WEBHOOK_URL`, `WEBHOOK_SECRET`, `RESEND_API_KEY` ni la `service_role` en el frontend, en GitHub o en `config.js`.
-- Si una URL o clave se filtra, rótala y actualiza los secretos.
-- El Database Webhook debe enviar `x-webhook-secret`; sin esa cabecera la función responde `401`.
-- La función usa la service role solo del lado de Supabase para leer nombres de perfiles y tareas; nunca se envía al navegador.
+- La URL del webhook vive solo en los secretos de Supabase; no se envía al navegador.
+- La función exige una sesión válida de Supabase y comprueba que el usuario pueda ver la tarea.
+- Para comentarios, solo el autor del comentario puede generar el aviso.
+- Para asignaciones, puede avisar un administrador, el responsable o quien creó la tarea.
+- Si Teams falla, la operación en el portal no se bloquea.
+
+## Correo (opcional)
+
+Si más adelante quieres correo, se puede usar Resend o Brevo por API, sin montar un servidor SMTP. La carpeta `supabase/functions/notify` conserva una variante con correo y webhooks para cuando se necesite; la ruta simple de Teams es `notify-teams`.

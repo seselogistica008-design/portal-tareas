@@ -68,6 +68,31 @@
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
+  function notifyTeams(event, payload) {
+    try {
+      client.auth.getSession().then(function (result) {
+        const token = result && result.data && result.data.session ? result.data.session.access_token : '';
+        if (!token) return;
+        const url = String(cfg.supabaseUrl || '').replace(/\/+$/, '') + '/functions/v1/notify-teams';
+        fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+            apikey: cfg.supabaseKey
+          },
+          body: JSON.stringify(Object.assign({ event: event }, payload || {}))
+        }).catch(function () {
+          /* La notificación no debe bloquear la operación principal. */
+        });
+      }).catch(function () {
+        /* Sin sesión no se envía aviso. */
+      });
+    } catch (error) {
+      /* La notificación es best-effort. */
+    }
+  }
+
   function friendlyError(error) {
     const message = String((error && (error.message || error.error_description || error.msg)) || error || '').trim();
     const lower = message.toLowerCase();
@@ -483,6 +508,7 @@
     task.comments = [];
     tasks.push(task);
     await fetchTaskHistory(task.id);
+    if (task.assigneeId) notifyTeams('task_assigned', { taskId: task.id });
     return task;
   }
 
@@ -515,6 +541,9 @@
     updated.comments = existing.comments || [];
     replaceTask(updated);
     await fetchTaskHistory(id);
+    if (patch.assigneeId !== undefined && updated.assigneeId && updated.assigneeId !== existing.assigneeId) {
+      notifyTeams('task_assigned', { taskId: id });
+    }
     return updated;
   }
 
@@ -548,6 +577,7 @@
       task.comments.push(comment);
       task.comments.sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
     }
+    notifyTeams('comment_created', { commentId: comment.id, taskId: taskId });
     return comment;
   }
 

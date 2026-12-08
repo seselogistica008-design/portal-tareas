@@ -121,16 +121,16 @@ La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Human
 
 Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el modelo de español desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
 
-## Notificaciones a Teams y correo
+## Notificaciones a Teams
 
-La integración está documentada en `NOTIFICATIONS.md`. En resumen:
+La integración está documentada en `NOTIFICATIONS.md`. Es la ruta simple:
 
-- Teams: workflow con webhook, sin servidor propio.
-- Correo: Resend o Brevo por API, sin montar SMTP.
-- Supabase Edge Function `notify` y Database Webhooks sobre `tasks` y `comments`.
-- El aviso se envía al asignar una tarea o al comentar en ella.
+- El portal llama a la Edge Function `notify-teams` al asignar una tarea o comentar.
+- La función envía un Adaptive Card al workflow de Teams.
+- **No usa Database Webhooks ni la sección Integrations.**
+- Solo necesitas crear el workflow de Teams, desplegar la función y guardar `TEAMS_WEBHOOK_URL` como secreto.
 
-Los secretos (`TEAMS_WEBHOOK_URL`, `WEBHOOK_SECRET`, `RESEND_API_KEY`) se guardan en Supabase, nunca en el repositorio.
+La URL del webhook se queda en Supabase; nunca se envía al navegador.
 
 ## Publicar en GitHub Pages
 
@@ -193,7 +193,8 @@ portal-tareas/
    ├─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
    ├─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
    ├─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
-   └─ functions/notify/index.ts      Edge Function de notificaciones
+   ├─ functions/notify/index.ts      Variante avanzada (webhooks/correo)
+   └─ functions/notify-teams/index.ts  Edge Function simple para Teams
 ```
 
 ## Seguridad y datos
