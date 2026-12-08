@@ -1,6 +1,14 @@
 # Carpetas locales que no deben subirse al repositorio
 supabase/
 
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+
+# Editores
+.vs/
+
 # Archivos del sistema
 .DS_Store
 Thumbs.db

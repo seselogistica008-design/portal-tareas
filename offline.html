@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171717">
+  <title>Sin conexión · Portal de Tareas</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6fa;
+      --surface: #ffffff;
+      --ink: #171717;
+      --muted: #667085;
+      --primary: #0066f9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+      background:
+        radial-gradient(900px 420px at 20% -10%, rgba(0, 102, 249, 0.12), transparent 60%),
+        var(--bg);
+      color: var(--ink);
+    }
+    main {
+      width: min(420px, 100%);
+      padding: 32px;
+      text-align: center;
+      background: var(--surface);
+      border: 1px solid rgba(23, 23, 23, 0.08);
+      border-radius: 18px;
+      box-shadow: 0 20px 45px -28px rgba(15, 23, 42, 0.35);
+    }
+    img { width: 64px; height: 64px; border-radius: 16px; }
+    h1 { margin: 18px 0 8px; font-size: 22px; }
+    p { margin: 0 0 22px; color: var(--muted); line-height: 1.55; }
+    a {
+      display: inline-block;
+      padding: 11px 18px;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 650;
+      text-decoration: none;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0b0d10; --surface: #14181e; --ink: #f4f6fa; --muted: #aeb7c5; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="assets/pwa/icon-192.png" alt="Portal de Tareas">
+    <h1>Sin conexión</h1>
+    <p>No pudimos cargar el portal. Revisa tu conexión a internet y vuelve a intentarlo.</p>
+    <a href="./">Reintentar</a>
+  </main>
+</body>
+</html>

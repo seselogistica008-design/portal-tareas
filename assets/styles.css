@@ -307,8 +307,11 @@ svg.icon { flex-shrink: 0; display: block; }
   font-size: 10.5px;
   font-weight: 650;
   white-space: nowrap;
+  vertical-align: middle;
 }
 .role-chip.admin { background: #eaf2ff; color: #0050c8; }
+.role-chip.dept { background: #e8f7f1; color: #047857; }
+.chip-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 .state-chip {
   display: inline-flex;
@@ -2259,6 +2262,7 @@ select {
 [data-theme="dark"] .count-pill { background: #232a35; color: #aab6c6; }
 [data-theme="dark"] .role-chip { background: #232a35; color: #b9c4d3; }
 [data-theme="dark"] .role-chip.admin { background: #162544; color: #8bb8ff; }
+[data-theme="dark"] .role-chip.dept { background: #10291f; color: #6ee7b7; }
 [data-theme="dark"] .you-tag { background: #162544; color: #8bb8ff; }
 [data-theme="dark"] .resource-category { background: #232a35; color: #b9c4d3; }
 

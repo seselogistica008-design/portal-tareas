@@ -6,14 +6,15 @@
   <title>Portal de tareas · Sesé</title>
   <meta name="description" content="Portal local de Sesé para organizar, asignar y dar seguimiento a las tareas del equipo.">
   <meta name="theme-color" content="#171717">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <script>
-    try {
-      if (localStorage.getItem('tareas-theme-v1') === 'dark') {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      }
-    } catch (error) {}
-  </script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/pwa/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Tareas Sesé">
+  <meta name="application-name" content="Portal de Tareas">
+  <script src="assets/theme.js"></script>
   <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
@@ -29,5 +30,6 @@
   <script src="assets/cloud.js" defer></script>
   <script src="assets/icons.js" defer></script>
   <script src="assets/app.js" defer></script>
+  <script src="assets/pwa.js" defer></script>
 </body>
 </html>

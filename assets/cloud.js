@@ -103,6 +103,7 @@
       name: row.name,
       email: row.email || '',
       role: row.role === 'admin' ? 'admin' : 'member',
+      department: row.department === 'hr' ? 'hr' : 'general',
       active: row.active === true,
       color: /^#[0-9a-fA-F]{6}$/.test(row.color || '') ? row.color : '#0066f9',
       createdAt: row.created_at
@@ -568,6 +569,10 @@
     if (patch.active !== undefined) {
       if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede activar o desactivar cuentas.');
       payload.active = !!patch.active;
+    }
+    if (patch.department !== undefined) {
+      if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede cambiar el área.');
+      payload.department = patch.department === 'hr' ? 'hr' : 'general';
     }
 
     if (!Object.keys(payload).length) return target;

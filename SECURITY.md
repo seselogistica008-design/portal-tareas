@@ -1,0 +1,60 @@
+# Seguridad
+
+## Cómo reportar un problema
+
+No abras un issue público con detalles de una vulnerabilidad. Usa **Security → Report a vulnerability** en GitHub (Security Advisories) o contacta al administrador del portal por un canal privado.
+
+## Qué se publica y qué no
+
+El repositorio y GitHub Pages son públicos. Eso significa que cualquier persona puede leer:
+
+- El código HTML, CSS y JavaScript.
+- El esquema SQL y las políticas RLS que se hayan versionado.
+- La URL del proyecto de Supabase y la `publishable key`.
+- Los recursos de marca (logotipo, fondo).
+
+Lo que **no** se publica en el repositorio son las tareas, los correos, los comentarios, los adjuntos ni los datos de las personas: esos viven en Supabase y están protegidos por autenticación y RLS.
+
+La `publishable key` está diseñada para el navegador. **Nunca** se debe poner la `service_role` key, una contraseña de base de datos ni un secret de Edge Functions en el repositorio, en `assets/config.js` o en cualquier archivo que llegue al navegador.
+
+## Modelo de seguridad
+
+- La interfaz solo oculta opciones; la autorización real está en **Row Level Security**.
+- Un usuario inactivo no puede leer ni escribir datos.
+- Un miembro solo ve sus tareas y las de “Todo el equipo”.
+- Solo los administradores activan cuentas y cambian roles.
+- Los adjuntos están en un bucket privado y se sirven con URLs firmadas temporales.
+- El área (General / Recursos Humanos) es solo una etiqueta visible; no concede permisos ni cambia el acceso a datos.
+- Se asigna manualmente desde Administración, no por el correo.
+
+## Lista de comprobación
+
+### Supabase
+
+- [ ] Activar CAPTCHA (Turnstile o hCaptcha) en Authentication.
+- [ ] Revisar los límites de intentos y de correo en Authentication → Rate Limits.
+- [ ] Activar la confirmación de correo o usar SSO; no confiar en un correo no verificado.
+- [ ] Activar MFA para las cuentas administradoras.
+- [ ] Configurar un SMTP propio (Resend, Brevo, SendGrid) para correos reales.
+- [ ] Revisar la lista de Redirect URLs y dejar solo las direcciones válidas.
+- [ ] Probar las políticas RLS con una cuenta de miembro y otra inactiva.
+- [ ] No exponer correos de empleados a todos los miembros si se consideran confidenciales.
+- [ ] Mantener la `service_role` key únicamente en el servidor o en Supabase.
+
+### GitHub
+
+- [ ] Activar 2FA en la cuenta propietaria.
+- [ ] Activar Secret scanning y Push protection.
+- [ ] Activar Dependabot para las dependencias.
+- [ ] Proteger la rama `main` y revisar quién tiene acceso de escritura.
+- [ ] No subir `.env`, SQL interno ni archivos de configuración local.
+
+### Publicación
+
+- [ ] GitHub Pages no permite configurar cabeceras HTTP personalizadas. Si se necesitan CSP, HSTS o control de acceso, usar Cloudflare Pages, Azure Static Web Apps u otro host.
+- [ ] Hacer privado el repositorio **no** hace privado el sitio de GitHub Pages: eso requiere GitHub Enterprise Cloud con Pages access control.
+- [ ] Si el portal debe ser privado, poner una puerta de acceso delante (Cloudflare Access, Azure Static Web Apps) o usar un host con autenticación.
+
+## Datos personales
+
+El respaldo JSON de Administración incluye correos y datos de las personas. Guárdalo en un lugar cifrado y con acceso restringido. No lo subas al repositorio.

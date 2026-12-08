@@ -29,11 +29,12 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
    - `actualizacion-recursos.sql`
    - `actualizacion-historial.sql`
    - `actualizacion-adjuntos.sql`
+   - `actualizacion-rh.sql`
 5. Pulsa **Run** después de cada archivo.
-6. Ve a **Authentication → Providers → Email** y desactiva **Confirm email** mientras el equipo empieza a usar el portal. (Más adelante se puede activar con un SMTP propio).
+6. En **Authentication → Providers → Email**, deja **Confirm email** activado para producción. Para pruebas internas se puede desactivar, pero ten en cuenta que entonces el correo no está verificado y no sirve como prueba de identidad.
 7. Comprueba que **Allow new users to sign up** esté activado.
 
-> La carpeta `supabase/` está **excluida del repositorio** mediante `.gitignore`. Los SQL se conservan en la copia local del administrador y no se publican.
+> La carpeta `supabase/` está **excluida del repositorio** mediante `.gitignore`. Los SQL se conservan en la copia local del administrador y no se publican. Si alguno ya estaba versionado, quítalo del seguimiento con `git rm --cached <archivo>`; el historial anterior no se borra automáticamente.
 
 ### 2. Crear la cuenta de administrador
 
@@ -65,10 +66,20 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado, con **vista previa**, **arrastrar y soltar** y un **ID corto** (`ADJ-XXXXXX`) en lugar del nombre del archivo.
 - **Historial**: quién cambió el estado, la prioridad, el responsable o el título y cuándo.
 - **Equipo** (solo administradores): carga de trabajo por persona.
-- **Administración** (solo administradores): activar cuentas, cambiar roles, desactivar accesos y descargar un respaldo JSON.
+- **Administración** (solo administradores): activar cuentas, cambiar roles, marcar el área (General o Recursos Humanos), desactivar accesos y descargar un respaldo JSON. El área es solo una etiqueta visible; no cambia permisos.
 - **Perfil**: nombre, color de avatar, contraseña y **modo oscuro** desde la barra lateral.
 
 La aplicación refresca los datos automáticamente cada 30 segundos y al volver a la pestaña.
+
+## Instalar como aplicación (PWA)
+
+El portal incluye `manifest.webmanifest`, un service worker (`sw.js`) y una página de sin conexión. Se puede instalar como aplicación:
+
+- **Edge/Chrome de escritorio:** icono de instalar en la barra de direcciones o menú → Aplicaciones → Instalar este sitio.
+- **Android:** menú del navegador → Instalar aplicación.
+- **iPhone/iPad:** Compartir → Añadir a pantalla de inicio.
+
+La interfaz queda cacheada para abrir sin conexión; las tareas, comentarios y adjuntos necesitan conexión porque viven en Supabase. Si después de publicar no ves los cambios, cierra y vuelve a abrir la aplicación o borra los datos del sitio. El service worker usa una versión de caché (`CACHE_VERSION` en `sw.js`) que conviene subir cuando cambien los archivos.
 
 ## Visibilidad por rol
 
@@ -83,7 +94,11 @@ La tarjeta **Completadas** del resumen es personal: cuenta solo las tareas compl
 1. Crea un repositorio **público** en GitHub, por ejemplo `portal-tareas`.
 2. Sube estos archivos manteniendo la estructura:
    - `index.html`
+   - `manifest.webmanifest`
+   - `sw.js`
+   - `offline.html`
    - `README.md`
+   - `SECURITY.md`
    - `.gitignore`
    - la carpeta `assets/`
 
@@ -105,8 +120,12 @@ Después de publicar:
 ```
 portal-tareas/
 ├─ index.html                 Página de entrada
+├─ manifest.webmanifest       Manifest de la PWA
+├─ sw.js                      Service worker (caché de la interfaz)
+├─ offline.html               Página de sin conexión
 ├─ README.md
-├─ .gitignore                 Excluye la carpeta local supabase/
+├─ SECURITY.md                Política y lista de comprobación
+├─ .gitignore                 Excluye supabase/, .env y .vs/
 ├─ assets/
 │  ├─ config.js               URL y publishable key de Supabase
 │  ├─ supabase.js             Cliente oficial de Supabase (UMD, local)
@@ -114,27 +133,34 @@ portal-tareas/
 │  ├─ app.js                  Vistas, navegación y formularios
 │  ├─ icons.js                Iconos y logotipo Sesé
 │  ├─ styles.css              Estilos e identidad corporativa
+│  ├─ theme.js                Aplica el tema antes del primer pintado
+│  ├─ pwa.js                  Registro del service worker
 │  ├─ favicon.svg
 │  ├─ fonts/                  Tipografía Aspekta
+│  ├─ pwa/                    Iconos 192/512, maskable y Apple
 │  └─ brand/                  Fondo corporativo de Teams
 └─ supabase/                  LOCAL · no se sube al repositorio
    ├─ schema.sql                    Esquema completo
    ├─ actualizacion-visibilidad.sql Permisos por rol
    ├─ actualizacion-recursos.sql    Recursos
    ├─ actualizacion-historial.sql   Historial de cambios
-   └─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
+   ├─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
+   └─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
 ```
 
 ## Seguridad y datos
 
+- El repositorio y GitHub Pages son públicos: el código, el esquema SQL y los recursos de marca son visibles. Las tareas, correos y adjuntos viven en Supabase y están protegidos por RLS.
+- Hacer privado el repositorio **no** hace privado el sitio de GitHub Pages. Para un portal privado hace falta GitHub Enterprise Cloud con Pages access control o una capa de acceso como Cloudflare Access o Azure Static Web Apps.
 - La `publishable key` puede estar en el frontend; no da acceso a nada sin las políticas RLS correctas.
 - **Nunca** pongas la `service_role` key (o una clave secreta) en `config.js`, en GitHub ni en el navegador.
+- Consulta `SECURITY.md` para la lista de comprobación y el canal de reporte de vulnerabilidades.
 - Los usuarios inactivos no pueden leer ni escribir tareas.
 - Solo los administradores pueden activar cuentas o cambiar roles.
 - Un usuario no puede ascenderse a administrador por su cuenta.
 - Los adjuntos están en un bucket privado: solo se pueden ver si se puede ver la tarea.
 - El historial y los comentarios siguen la misma visibilidad que la tarea.
-- Los correos de los miembros son visibles para el equipo activo.
+- Los correos de los miembros son visibles para el equipo activo. Si se consideran confidenciales, hay que restringir esa política RLS y mostrar solo el nombre al resto del equipo.
 - El plan gratuito de Supabase puede **pausar el proyecto tras varios días sin actividad**. Si el portal se usa con frecuencia no pasa nada; si queda inactivo, se reactiva desde el panel de Supabase.
 
 ## Respaldos
@@ -154,9 +180,10 @@ portal-tareas/
 
 - **“No se pudo conectar”**: revisa tu conexión y que el proyecto de Supabase no esté pausado.
 - **“Tu cuenta está pendiente”**: un administrador debe activarla desde **Administración**.
-- **“Confirma tu correo”**: desactiva la confirmación por correo en Supabase o revisa el enlace enviado.
+- **“Confirma tu correo”**: revisa el enlace enviado. En producción conviene mantener la confirmación activada; solo desactívala en pruebas internas.
 - **No aparecen las tareas**: verifica que el SQL se ejecutó completo y que el usuario está activo.
 - **No aparecen los recursos**: ejecuta `actualizacion-recursos.sql`.
 - **No funcionan los adjuntos**: ejecuta `actualizacion-adjuntos.sql`; revisa que el bucket `task-attachments` exista y que el archivo sea menor de 10 MB.
 - **El historial está vacío**: el registro empieza a funcionar después de ejecutar `actualizacion-historial.sql`; las tareas antiguas no tienen historial retroactivo.
-- **La carpeta `supabase/` aparece en GitHub**: ejecuta `git rm -r --cached supabase`, haz commit y push. Los archivos se quedan en tu equipo y `.gitignore` evita que vuelvan a subirse.
+- **No veo los cambios después de publicar**: cierra y abre la PWA o borra los datos del sitio. El service worker puede estar sirviendo una copia cacheada.
+- **La carpeta `supabase/` aparece en GitHub**: ejecuta `git rm --cached` sobre los archivos que estén versionados, haz commit y push. Los archivos se quedan en tu equipo y `.gitignore` evita que vuelvan a subirse; el historial anterior no se borra.

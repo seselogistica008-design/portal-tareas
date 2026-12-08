@@ -389,7 +389,7 @@
         '<div class="sidebar-foot">' +
           '<a class="sidebar-user" href="#/perfil" title="Mi perfil">' +
             avatar(me, 'sm') +
-            '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</span></span>' +
+            '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + (isHrUser(me) ? ' · Recursos Humanos' : '') + '</span></span>' +
           '</a>' +
           '<button type="button" class="icon-btn sidebar-theme" data-action="toggle-theme" title="' + (currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro') + '" aria-label="' + (currentTheme === 'dark' ? 'Usar modo claro' : 'Usar modo oscuro') + '">' + icon(currentTheme === 'dark' ? 'sun' : 'moon', 18) + '</button>' +
           '<button type="button" class="icon-btn sidebar-logout" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">' + icon('logout', 18) + '</button>' +
@@ -434,6 +434,10 @@
     const parts = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
     const value = parts.map(function (part) { return part.charAt(0); }).join('');
     return (value || '?').toUpperCase();
+  }
+
+  function isHrUser(user) {
+    return !!user && user.department === 'hr';
   }
 
   function avatar(user, size) {
@@ -658,7 +662,7 @@
 
     return viewHead({
       eyebrow: formatLongDate(),
-      title: 'Hola, ' + esc(firstName(me.name)),
+      title: 'Hola, ' + esc(firstName(me.name)) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : ''),
       sub: scopeAll ? 'Este es el panorama del equipo hoy.' : 'Este es tu panorama de hoy.',
       actions: actions
     }) +
@@ -1455,7 +1459,10 @@
           '<div><strong>' + done + '</strong><span>Completadas</span></div>' +
         '</div>' +
         '<div class="team-card-foot">' +
-          '<span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? icon('shield', 13) + ' Administrador' : 'Miembro') + '</span>' +
+          '<span class="chip-row">' +
+            '<span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? icon('shield', 13) + ' Administrador' : 'Miembro') + '</span>' +
+            (isHrUser(user) ? '<span class="role-chip dept">RH</span>' : '') +
+          '</span>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="go-user-tasks" data-id="' + user.id + '">Ver tareas ' + icon('arrowRight', 14) + '</button>' +
         '</div>' +
       '</article>';
@@ -1505,7 +1512,7 @@
         '<div class="admin-user">' + avatar(user, 'sm') +
           '<div><strong>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
         '</div>' +
-        '<div><span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? 'Administrador' : 'Miembro') + '</span></div>' +
+        '<div class="chip-row"><span class="role-chip ' + user.role + '">' + (user.role === 'admin' ? 'Administrador' : 'Miembro') + '</span>' + (isHrUser(user) ? '<span class="role-chip dept">RH</span>' : '') + '</div>' +
         '<div><span class="state-chip ' + (user.active ? 'active' : 'inactive') + '"><span class="state-dot"></span>' + (user.active ? 'Activo' : 'Inactivo') + '</span></div>' +
         '<div class="admin-tasks">' + open + ' ' + plural(open, 'abierta', 'abiertas') + '</div>' +
         '<div class="admin-actions">' +
@@ -1573,7 +1580,7 @@
     '<div class="profile-grid">' +
       '<section class="card profile-section">' +
         '<div class="profile-head">' + avatar(me, 'xl') +
-          '<div><h2>' + esc(me.name) + '</h2><p>' + esc(me.email) + ' · ' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</p></div>' +
+          '<div><h2>' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : '') + '</h2><p>' + esc(me.email) + ' · ' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</p></div>' +
         '</div>' +
         '<form data-form="profile">' +
           '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
@@ -1770,6 +1777,10 @@
             { value: 'member', label: 'Miembro' },
             { value: 'admin', label: 'Administrador' }
           ], help: 'Los administradores pueden gestionar usuarios y respaldos.' }) +
+          selectFieldHTML({ label: 'Área', name: 'department', value: user.department || 'general', options: [
+            { value: 'general', label: 'General' },
+            { value: 'hr', label: 'Recursos Humanos' }
+          ], help: 'Solo es una etiqueta visible; no cambia los permisos.' }) +
           '<p class="field-help field-help-top">La contraseña se cambia desde «Mi perfil». El correo se gestiona en Supabase.</p>' +
           formErrorHTML() +
         '</div>' +
@@ -2299,6 +2310,7 @@
     const data = new FormData(form);
     const name = String(data.get('name') || '').trim();
     const role = String(data.get('role') || 'member');
+    const department = String(data.get('department') || 'general');
     const button = form.querySelector('button[type="submit"]');
 
     if (!name) {
@@ -2308,7 +2320,7 @@
 
     setBusy(button, true);
     try {
-      await DB.updateUser(id, { name: name, role: role });
+      await DB.updateUser(id, { name: name, role: role, department: department });
       closeModal();
       toast('Usuario actualizado');
       state.user = DB.getUser(state.user.id) || state.user;
