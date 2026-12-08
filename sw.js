@@ -6,7 +6,9 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v30';
+const CACHE_VERSION = 'portal-tareas-v31';
+const NETWORK_TIMEOUT = 4000;
+const PRECACHE_TIMEOUT = 6000;
 
 const APP_SHELL = [
   './',
@@ -38,37 +40,105 @@ function absolute(path) {
   return new URL(path, self.location.href).href;
 }
 
+function fetchWithTimeout(request, timeout) {
+  return new Promise(function (resolve, reject) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () {
+      controller.abort();
+      reject(new Error('Tiempo de espera agotado'));
+    }, timeout);
+
+    fetch(request, { signal: controller.signal }).then(
+      function (response) {
+        clearTimeout(timer);
+        resolve(response);
+      },
+      function (error) {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+function putInCache(request, response) {
+  if (!response || !response.ok) return response;
+  const copy = response.clone();
+  caches.open(CACHE_VERSION).then(function (cache) {
+    cache.put(request, copy).catch(function () { /* caché llena o no disponible */ });
+  });
+  return response;
+}
+
+function cacheFirst(request) {
+  return caches.match(request).then(function (cached) {
+    const network = fetchWithTimeout(request, NETWORK_TIMEOUT)
+      .then(function (response) {
+        return putInCache(request, response);
+      })
+      .catch(function () {
+        return cached || Response.error();
+      });
+
+    return cached || network;
+  });
+}
+
+function hasCoreAssets(cache) {
+  const core = [
+    './index.html',
+    './assets/styles.css',
+    './assets/cloud.js',
+    './assets/app.js'
+  ];
+  return Promise.all(core.map(function (path) {
+    return cache.match(absolute(path));
+  })).then(function (matches) {
+    return matches.every(Boolean);
+  });
+}
+
+function precache() {
+  return caches.open(CACHE_VERSION).then(function (cache) {
+    return Promise.all(APP_SHELL.map(function (path) {
+      const request = new Request(absolute(path), { cache: 'reload' });
+      return fetchWithTimeout(request, PRECACHE_TIMEOUT)
+        .then(function (response) {
+          if (response && response.ok) return cache.put(request, response);
+        })
+        .catch(function () {
+          /* Si un archivo falla, se conserva la caché anterior. */
+        });
+    }));
+  });
+}
+
 self.addEventListener('install', function (event) {
   event.waitUntil(
-    caches
-      .open(CACHE_VERSION)
-      .then(function (cache) {
-        return cache.addAll(
-          APP_SHELL.map(function (path) {
-            return new Request(absolute(path), { cache: 'reload' });
-          })
-        );
-      })
-      .then(function () {
-        return self.skipWaiting();
-      })
+    precache().then(function () {
+      return self.skipWaiting();
+    })
   );
 });
 
 self.addEventListener('activate', function (event) {
   event.waitUntil(
-    caches
-      .keys()
-      .then(function (keys) {
-        return Promise.all(
-          keys
-            .filter(function (key) {
-              return key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_VERSION;
-            })
-            .map(function (key) {
-              return caches.delete(key);
-            })
-        );
+    caches.open(CACHE_VERSION)
+      .then(function (cache) {
+        return hasCoreAssets(cache).then(function (complete) {
+          if (!complete) return;
+          return caches.keys().then(function (keys) {
+            return Promise.all(
+              keys
+                .filter(function (key) {
+                  return key.indexOf(CACHE_PREFIX) === 0 && key !== CACHE_VERSION;
+                })
+                .map(function (key) {
+                  return caches.delete(key);
+                })
+            );
+          });
+        });
       })
       .then(function () {
         return self.clients.claim();
@@ -86,15 +156,6 @@ function isSameOriginGet(request) {
   return request.method === 'GET' && new URL(request.url).origin === self.location.origin;
 }
 
-function putInCache(request, response) {
-  if (!response || !response.ok) return response;
-  const copy = response.clone();
-  caches.open(CACHE_VERSION).then(function (cache) {
-    cache.put(request, copy);
-  });
-  return response;
-}
-
 self.addEventListener('fetch', function (event) {
   const request = event.request;
 
@@ -103,21 +164,21 @@ self.addEventListener('fetch', function (event) {
   const url = new URL(request.url);
   if (url.pathname.endsWith('/sw.js')) return;
 
-  /* Navegación: red primero para recibir la versión publicada; si falla,
-     usamos la copia local o la página de sin conexión. */
+  /* Navegación: red con tiempo máximo. Si GitHub Pages no responde, se usa
+     inmediatamente la copia local o la página de sin conexión. */
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetchWithTimeout(request, NETWORK_TIMEOUT)
         .then(function (response) {
           return putInCache(request, response);
         })
         .catch(function () {
           return caches
-            .match(new URL('./index.html', self.location.href).href)
+            .match(absolute('./index.html'))
             .then(function (cached) {
               return (
                 cached ||
-                caches.match(new URL('./offline.html', self.location.href).href).then(function (offline) {
+                caches.match(absolute('./offline.html')).then(function (offline) {
                   return offline || new Response('Sin conexión', {
                     status: 503,
                     headers: { 'Content-Type': 'text/plain; charset=utf-8' }
@@ -130,48 +191,24 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  /* Código y estilos: red primero para que una publicación nueva se vea
-     en la siguiente carga; si no hay red, se usa la copia cacheada. */
-  if (request.destination === 'script' || request.destination === 'style' || request.destination === 'worker') {
-    event.respondWith(
-      fetch(request)
-        .then(function (response) {
-          return putInCache(request, response);
-        })
-        .catch(function () {
-          return caches.match(request).then(function (cached) {
-            return cached || Response.error();
-          });
-        })
-    );
-    return;
-  }
-
-  /* Imágenes, fuentes y manifest: caché primero y actualización en segundo
-     plano (stale-while-revalidate). */
+  /* Código, estilos e imágenes: caché primero. La actualización se intenta
+     en segundo plano, pero nunca bloquea la carga de la app. */
   if (
+    request.destination === 'script' ||
+    request.destination === 'style' ||
+    request.destination === 'worker' ||
     request.destination === 'image' ||
     request.destination === 'font' ||
     request.destination === 'manifest'
   ) {
-    event.respondWith(
-      caches.match(request).then(function (cached) {
-        const network = fetch(request)
-          .then(function (response) {
-            return putInCache(request, response);
-          })
-          .catch(function () {
-            return cached || Response.error();
-          });
-        return cached || network;
-      })
-    );
+    event.respondWith(cacheFirst(request));
     return;
   }
 
-  /* Resto de peticiones del mismo origen: red primero con respaldo local. */
+  /* Resto de peticiones del mismo origen: red con tiempo máximo y respaldo
+     local. */
   event.respondWith(
-    fetch(request)
+    fetchWithTimeout(request, NETWORK_TIMEOUT)
       .then(function (response) {
         return putInCache(request, response);
       })

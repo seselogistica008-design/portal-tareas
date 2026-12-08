@@ -18,7 +18,15 @@
   <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <div class="boot-screen" id="boot-fallback">
+      <div class="boot-card">
+        <span class="boot-spinner" aria-hidden="true"></span>
+        <h1>Cargando el portal</h1>
+        <p id="boot-fallback-text">Estamos cargando tus tareas...</p>
+      </div>
+    </div>
+  </div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-stack" aria-live="polite"></div>
   <noscript>
@@ -32,5 +40,18 @@
   <script src="assets/qr-tool.js" defer></script>
   <script src="assets/app.js" defer></script>
   <script src="assets/pwa.js" defer></script>
+  <script>
+    setTimeout(function () {
+      var text = document.getElementById('boot-fallback-text');
+      if (!text) return;
+      text.textContent = 'No se pudieron cargar los archivos del portal. Revisa tu conexión o el bloqueo de GitHub Pages.';
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-primary';
+      button.textContent = 'Reintentar';
+      button.addEventListener('click', function () { location.reload(); });
+      text.parentNode.appendChild(button);
+    }, 10000);
+  </script>
 </body>
 </html>
