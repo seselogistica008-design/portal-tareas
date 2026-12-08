@@ -29,8 +29,6 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'all'` solo el equipo general; `audience = 'both'` ambos.
 - Un administrador conserva la visibilidad completa aunque tenga área de RH.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
-- Las visitas de Splan y sus códigos QR se guardan en Supabase y solo pueden leerlas usuarios de RH y administradores.
-- La Edge Function `splan-intake` valida `SPLAN_INTAKE_SECRET` y usa la service role únicamente en el servidor; esa clave nunca llega al navegador.
 
 ## Lista de comprobación
 

@@ -121,7 +121,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr', splan: 'splan' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -157,10 +157,6 @@
       return;
     }
     if (route.name === 'qr' && !isHrUser(state.user)) {
-      location.hash = '#/';
-      return;
-    }
-    if (route.name === 'splan' && state.user.role !== 'admin' && !isHrUser(state.user)) {
       location.hash = '#/';
       return;
     }
@@ -360,8 +356,7 @@
       admin: 'Administración',
       profile: 'Mi perfil',
       resources: 'Recursos',
-      qr: 'QR a PDF',
-      splan: 'Splan'
+      qr: 'QR a PDF'
     };
 
     const navItem = function (hash, label, iconName, key) {
@@ -385,7 +380,6 @@
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
-          ((me.role === 'admin' || isHrUser(me)) ? navItem('#/splan', 'Splan', 'calendar', 'splan') : '') +
           (me.role === 'admin'
             ? '<p class="nav-label">Equipo</p>' +
               navItem('#/equipo', 'Equipo', 'users', 'team') +
@@ -419,7 +413,6 @@
     else if (route.name === 'profile') content = viewProfile();
     else if (route.name === 'resources') content = viewResources();
     else if (route.name === 'qr') content = viewQr();
-    else if (route.name === 'splan') content = viewSplan();
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -1422,127 +1415,6 @@
     '<div id="qr-tool-root"></div>';
   }
 
-  function viewSplan() {
-    const visits = DB.getSplanVisits();
-    const hasQr = visits.some(function (visit) { return !!visit.qrDataUrl; });
-    return viewHead({
-      title: 'Splan',
-      sub: 'Visitas y códigos QR recibidos desde los correos de Splan.',
-      actions: hasQr ? '<button type="button" class="btn btn-primary" data-action="splan-pdf">' + icon('download', 16) + ' Descargar PDF</button>' : ''
-    }) +
-    (visits.length
-      ? '<div class="splan-grid">' + visits.map(splanCardHTML).join('') + '</div>'
-      : emptyState({
-          iconName: 'calendar',
-          title: 'Todavía no hay visitas de Splan',
-          text: 'Cuando llegue un correo de registro con QR, aparecerá aquí automáticamente.'
-        }));
-  }
-
-  function splanCardHTML(visit) {
-    const registered = visit.status === 'registered';
-    const statusLabel = registered ? 'Registrado' : 'Pre-registro';
-    const dateLabel = visit.meetingLabel || (visit.meetingAt ? formatDateShort(visit.meetingAt) : '');
-    const qr = visit.qrDataUrl
-      ? '<img class="splan-qr" src="' + esc(visit.qrDataUrl) + '" alt="QR de ' + esc(visit.visitorName) + '" loading="lazy" decoding="async">'
-      : '<span class="splan-qr splan-qr-empty">' + icon('qr', 28) + '</span>';
-    const safeName = String(visit.visitorName || 'visita').replace(/[^\w\-]+/g, '-');
-    return '<article class="card splan-card">' +
-      '<div class="splan-card-head">' +
-        qr +
-        '<div class="splan-card-id">' +
-          '<h2>' + esc(visit.visitorName || 'Visitante') + '</h2>' +
-          '<span class="qr-status-chip ' + (registered ? 'ok' : 'warn') + '">' + statusLabel + '</span>' +
-        '</div>' +
-      '</div>' +
-      '<dl class="splan-meta">' +
-        '<div><dt>Anfitrión</dt><dd>' + esc(visit.hostName || '—') + '</dd></div>' +
-        '<div><dt>Fecha</dt><dd>' + esc(dateLabel || '—') + '</dd></div>' +
-        '<div><dt>Ubicación</dt><dd>' + esc(visit.location || '—') + '</dd></div>' +
-        '<div><dt>Código</dt><dd class="splan-code">' + esc(visit.externalCode || 'Pendiente') + '</dd></div>' +
-      '</dl>' +
-      '<div class="splan-card-actions">' +
-        (visit.qrDataUrl ? '<a class="btn btn-ghost btn-sm" href="' + esc(visit.qrDataUrl) + '" download="QR-' + esc(safeName) + '.png">' + icon('download', 15) + ' Descargar QR</a>' : '') +
-        (visit.formUrl ? '<a class="btn btn-ghost btn-sm" href="' + esc(visit.formUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('arrowRight', 15) + ' Abrir formulario</a>' : '') +
-      '</div>' +
-    '</article>';
-  }
-
-  let jsPdfLoading = null;
-
-  function ensureJsPdf() {
-    if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve();
-    if (jsPdfLoading) return jsPdfLoading;
-    jsPdfLoading = new Promise(function (resolve, reject) {
-      const script = document.createElement('script');
-      script.src = 'assets/vendor/jspdf.umd.min.js';
-      script.async = true;
-      script.onload = resolve;
-      script.onerror = function () { reject(new Error('No se pudo cargar el generador de PDF.')); };
-      document.head.appendChild(script);
-    });
-    return jsPdfLoading;
-  }
-
-  async function downloadSplanPdf() {
-    const visits = DB.getSplanVisits().filter(function (visit) { return !!visit.qrDataUrl; });
-    if (!visits.length) {
-      toast('Todavía no hay códigos QR para descargar.', 'info');
-      return;
-    }
-    try {
-      await ensureJsPdf();
-      const JsPDF = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-      if (!JsPDF) throw new Error('No se pudo cargar el generador de PDF.');
-      const doc = new JsPDF({ orientation: 'portrait', unit: 'pt', format: 'letter', compress: true });
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const margin = 42;
-      visits.forEach(function (visit, index) {
-        if (index > 0) doc.addPage('letter', 'portrait');
-        doc.setDrawColor(0, 102, 249);
-        doc.setLineWidth(1.2);
-        doc.line(margin, 54, pageWidth - margin, 54);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.5);
-        doc.setTextColor(0, 102, 249);
-        doc.text('HERRAMIENTA DE CÓDIGOS QR · SESÉ', margin, 42);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(100, 116, 139);
-        doc.text('Página ' + (index + 1) + ' de ' + visits.length, pageWidth - margin, 42, { align: 'right' });
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(15);
-        doc.setTextColor(30, 30, 30);
-        const name = String(visit.visitorName || 'Visitante').toUpperCase();
-        doc.text(doc.splitTextToSize(name, pageWidth - margin * 2), margin, 78);
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(10);
-        doc.setTextColor(80, 90, 105);
-        const details = [
-          'Anfitrión: ' + (visit.hostName || '—'),
-          'Fecha: ' + (visit.meetingLabel || (visit.meetingAt ? formatDateShort(visit.meetingAt) : '—')),
-          'Ubicación: ' + (visit.location || '—'),
-          'Código: ' + (visit.externalCode || '—')
-        ];
-        const detailLines = [];
-        details.forEach(function (line) {
-          detailLines.push.apply(detailLines, doc.splitTextToSize(line, pageWidth - margin * 2));
-        });
-        doc.text(detailLines, margin, 100);
-
-        const qrTop = Math.max(160, 100 + detailLines.length * 13 + 20);
-        const qrSize = Math.max(90, Math.min(200, pageHeight - margin - qrTop));
-        doc.addImage(visit.qrDataUrl, 'PNG', (pageWidth - qrSize) / 2, qrTop, qrSize, qrSize, undefined, 'FAST');
-      });
-      doc.save('Splan_' + new Date().toISOString().slice(0, 10) + '.pdf');
-      toast('PDF de Splan descargado');
-    } catch (error) {
-      toast(error.message || 'No se pudo generar el PDF.', 'error');
-    }
-  }
-
   function visibleResources() {
     const me = state.user;
     if (me.role === 'admin') return DB.getResources();
@@ -1628,12 +1500,14 @@
             '<span class="resource-logo">' + esc(resourceInitial(resource)) + '</span>' +
             '<div class="resource-id"><h2>' + esc(resource.title) + '</h2>' +
               '<span class="resource-host">' + icon('link', 12) + ' ' + esc(resourceHost(resource.url)) + '</span></div>' +
-            '<span class="resource-category">' + esc(resource.category) + '</span>' +
-            (resource.audience === 'both'
-              ? '<span class="role-chip dept">General y RH</span>'
-              : resource.audience === 'hr'
-                ? '<span class="role-chip dept">RH</span>'
-                : '') +
+            '<div class="resource-badges">' +
+              '<span class="resource-category">' + esc(resource.category) + '</span>' +
+              (resource.audience === 'both'
+                ? '<span class="role-chip dept">General y RH</span>'
+                : resource.audience === 'hr'
+                  ? '<span class="role-chip dept">RH</span>'
+                  : '') +
+            '</div>' +
           '</div>' +
           '<p class="resource-desc">' + (resource.description ? esc(resource.description) : '<span class="muted">Sin descripción.</span>') + '</p>' +
           '<div class="resource-foot">' +
@@ -2288,10 +2162,6 @@
 
       case 'stat-tasks':
         openStatTasksModal(target.dataset.statKind, target.dataset.statLabel);
-        break;
-
-      case 'splan-pdf':
-        downloadSplanPdf();
         break;
 
       case 'toggle-pass':

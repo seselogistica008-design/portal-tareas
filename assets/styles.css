@@ -1678,7 +1678,7 @@ select {
   gap: 16px;
 }
 .resource-card { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
-.resource-head { display: flex; align-items: flex-start; gap: 11px; }
+.resource-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 11px; }
 .resource-logo {
   display: grid;
   place-items: center;
@@ -1691,7 +1691,7 @@ select {
   font-size: 15px;
   font-weight: 650;
 }
-.resource-id { flex: 1; min-width: 0; }
+.resource-id { flex: 1 1 140px; min-width: 140px; }
 .resource-id h2 { color: #1e293b; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .resource-host {
   display: flex;
@@ -1704,9 +1704,18 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.resource-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 100%;
+  margin-left: auto;
+}
 .resource-category {
   flex-shrink: 0;
-  max-width: 42%;
+  max-width: 100%;
   overflow: hidden;
   padding: 3px 8px;
   border-radius: 999px;
@@ -1717,6 +1726,7 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.resource-badges .role-chip { flex-shrink: 0; }
 .resource-desc { flex: 1; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .resource-foot {
   display: flex;
@@ -2872,43 +2882,3 @@ select {
   .qr-summary-actions { width: 100%; }
   .qr-summary-actions .btn { flex: 1; }
 }
-
-/* Visitas de Splan */
-.splan-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 14px;
-}
-.splan-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
-.splan-card-head { display: flex; align-items: flex-start; gap: 12px; }
-.splan-qr {
-  width: 92px;
-  height: 92px;
-  padding: 4px;
-  flex-shrink: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #ffffff;
-  object-fit: contain;
-}
-.splan-qr-empty {
-  display: grid;
-  place-items: center;
-  color: var(--faint);
-  background: var(--surface-soft);
-}
-.splan-card-id { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.splan-card-id h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.splan-meta { display: flex; flex-direction: column; gap: 5px; margin: 0; }
-.splan-meta > div { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; }
-.splan-meta dt { color: var(--muted); }
-.splan-meta dd { margin: 0; color: var(--text-2); font-weight: 550; text-align: right; overflow-wrap: anywhere; }
-.splan-code { font-family: var(--mono); font-size: 10.5px; }
-.splan-card-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; }

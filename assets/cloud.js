@@ -40,7 +40,6 @@
   let resources = [];
   let taskHistory = [];
   let attachments = [];
-  let splanVisits = [];
   let ready = false;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
@@ -206,27 +205,6 @@
     };
   }
 
-  function mapSplanVisit(row) {
-    const qrDataUrl = String(row.qr_data_url || '');
-    const formUrl = String(row.form_url || '');
-    return {
-      id: row.id,
-      externalCode: row.external_code || '',
-      visitorName: row.visitor_name || '',
-      recipientEmail: row.recipient_email || '',
-      hostName: row.host_name || '',
-      hostEmail: row.host_email || '',
-      location: row.location || '',
-      meetingAt: row.meeting_at || '',
-      meetingLabel: row.meeting_label || '',
-      formUrl: /^https:\/\/visitors\.splan\.com\//i.test(formUrl) ? formUrl : '',
-      status: row.status === 'registered' ? 'registered' : 'initiated',
-      qrDataUrl: /^data:image\/png;base64,/i.test(qrDataUrl) ? qrDataUrl : '',
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    };
-  }
-
   function normalizeUrl(value) {
     const raw = String(value || '').trim();
     if (!/^https?:\/\//i.test(raw)) throw new Error('La URL debe empezar por http:// o https://');
@@ -312,10 +290,7 @@
       client.from('comments').select('*').order('created_at', { ascending: true }),
       client.from('resources').select('*').order('created_at', { ascending: false }),
       client.from('task_history').select('*').order('created_at', { ascending: true }),
-      client.from('task_attachments').select('*').order('created_at', { ascending: true }),
-      client.from('splan_visits').select('*')
-        .order('meeting_at', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false })
+      client.from('task_attachments').select('*').order('created_at', { ascending: true })
     ]);
 
     results.forEach(function (result, index) {
@@ -331,7 +306,6 @@
     resources = (results[3].data || []).map(mapResource);
     taskHistory = (results[4].data || []).map(mapHistory);
     attachments = (results[5].data || []).map(mapAttachment);
-    splanVisits = (results[6].data || []).map(mapSplanVisit);
     rebuildComments();
     await hydrateAttachmentUrls();
 
@@ -373,17 +347,6 @@
         const copy = Object.assign({}, entry);
         delete copy.signedUrl;
         return copy;
-      }),
-      splanVisits: splanVisits.map(function (visit) {
-        return {
-          id: visit.id,
-          status: visit.status,
-          externalCode: visit.externalCode,
-          visitorName: visit.visitorName,
-          meetingAt: visit.meetingAt,
-          updatedAt: visit.updatedAt,
-          hasQr: !!visit.qrDataUrl
-        };
       })
     });
   }
@@ -488,7 +451,6 @@
     resources = [];
     taskHistory = [];
     attachments = [];
-    splanVisits = [];
     ready = false;
     return { ok: true };
   }
@@ -731,10 +693,6 @@
     return tasks;
   }
 
-  function getSplanVisits() {
-    return splanVisits;
-  }
-
   function getResources() {
     return resources;
   }
@@ -945,8 +903,7 @@
         const copy = Object.assign({}, entry);
         delete copy.signedUrl;
         return copy;
-      }),
-      splanVisits: splanVisits
+      })
     }, null, 2);
   }
 
@@ -970,7 +927,6 @@
     getUsers: getUsers,
     getTask: getTask,
     getTasks: getTasks,
-    getSplanVisits: getSplanVisits,
     getResources: getResources,
     getResource: getResource,
     getTaskHistory: getTaskHistory,
