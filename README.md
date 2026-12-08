@@ -117,6 +117,7 @@ La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Human
 - Para los archivos llamados `Screenshot...`, el OCR local se ejecuta automáticamente y lee el nombre del texto de la imagen (`Hi ...`). Usa el modelo de español para respetar la ñ y las tildes; si no se reconoce, se puede escribir a mano.
 - Genera un PDF tamaño Carta con una página por persona, encabezado con **Página X de N**, el nombre completo fuera del encabezado, la imagen completa y el código QR.
 - Permite dejar el nombre del PDF automático o escoger **Otro - Escribir nombre manualmente**.
+- Al pulsar **Generar PDF**, el navegador abre el diálogo del sistema para elegir dónde guardarlo (en navegadores compatibles). Si no lo soporta, lo descarga directamente.
 
 Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el modelo de español desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
 

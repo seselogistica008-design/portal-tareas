@@ -562,6 +562,23 @@
 
     if (state.busy) return;
 
+    let fileHandle = null;
+    if (window.showSaveFilePicker) {
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }]
+        });
+      } catch (error) {
+        if (error && error.name === 'AbortError') {
+          setStatus('Guardado cancelado.', 'warn');
+          return;
+        }
+        /* Si el navegador no permite el diálogo, se usa la descarga normal. */
+        fileHandle = null;
+      }
+    }
+
     state.busy = true;
     updateControls();
     try {
@@ -634,8 +651,17 @@
         subject: 'Invitaciones QR',
         creator: 'Herramienta de Códigos QR · Sesé'
       });
-      doc.save(filename);
-      setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.', 'ok');
+
+      const blob = doc.output('blob');
+      if (fileHandle) {
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        setStatus('PDF guardado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.', 'ok');
+      } else {
+        doc.save(filename);
+        setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.', 'ok');
+      }
     } catch (error) {
       setStatus(error.message || 'No se pudo generar el PDF.', 'error');
     } finally {
