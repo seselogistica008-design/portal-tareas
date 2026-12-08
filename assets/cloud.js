@@ -144,6 +144,7 @@
       url: row.url,
       description: row.description || '',
       category: row.category || 'General',
+      audience: row.audience === 'hr' ? 'hr' : 'all',
       createdBy: row.created_by || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -644,10 +645,11 @@
     const url = normalizeUrl(fields.url);
     const description = String(fields.description || '').trim().slice(0, 500);
     const category = (String(fields.category || '').trim() || 'General').slice(0, 40);
+    const audience = fields.audience === 'hr' ? 'hr' : 'all';
 
     const result = await client
       .from('resources')
-      .insert({ title: title.slice(0, 120), url: url, description: description, category: category, created_by: profile.id })
+      .insert({ title: title.slice(0, 120), url: url, description: description, category: category, audience: audience, created_by: profile.id })
       .select()
       .single();
     if (result.error) fail(result.error);
@@ -670,6 +672,7 @@
     if (fields.url !== undefined) payload.url = normalizeUrl(fields.url);
     if (fields.description !== undefined) payload.description = String(fields.description || '').trim().slice(0, 500);
     if (fields.category !== undefined) payload.category = (String(fields.category || '').trim() || 'General').slice(0, 40);
+    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : 'all';
 
     if (!Object.keys(payload).length) return existing;
 

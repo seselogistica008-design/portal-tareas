@@ -548,6 +548,7 @@
   function viewDashboard() {
     const me = state.user;
     const isAdmin = me.role === 'admin';
+    if (isHrUser(me) && !isAdmin) return viewHrDashboard();
     const all = DB.getTasks();
     const mine = all.filter(function (t) { return t.assigneeId === me.id; });
     const scopeAll = isAdmin && state.dashboardScope === 'all';
@@ -693,6 +694,80 @@
     '</div>';
   }
 
+  function viewHrDashboard() {
+    const me = state.user;
+    const mine = DB.getTasks().filter(function (t) { return t.assigneeId === me.id; });
+    const openTasks = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
+    const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
+    const review = mine.filter(function (t) { return t.status === 'review'; }).length;
+    const doneWeek = mine.filter(function (t) {
+      return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
+    }).length;
+
+    const stats =
+      '<div class="stats-grid">' +
+        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', openTasks.length ? 'A tu cargo' : 'Sin pendientes') +
+        statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso') +
+        statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión') +
+        statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana') +
+      '</div>';
+
+    const tasksHTML = openTasks.length
+      ? openTasks.slice(0, 6).map(miniTaskRow).join('')
+      : emptyState({
+          compact: true,
+          iconName: 'checkCircle',
+          title: 'Todo al día',
+          text: 'No tienes tareas abiertas asignadas.',
+          action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
+        });
+
+    const resources = DB.getResources().filter(function (r) { return r.audience === 'hr'; }).slice(0, 6);
+    const resourcesHTML = resources.length
+      ? resources.map(function (resource) {
+          return '<a class="hr-resource" href="' + esc(resource.url) + '" target="_blank" rel="noopener noreferrer">' +
+            '<span class="resource-logo">' + esc(resourceInitial(resource)) + '</span>' +
+            '<span class="hr-resource-main"><strong>' + esc(resource.title) + '</strong><small>' + esc(resourceHost(resource.url)) + '</small></span>' +
+            icon('arrowRight', 15) +
+          '</a>';
+        }).join('')
+      : emptyState({
+          compact: true,
+          iconName: 'link',
+          title: 'Sin recursos asignados',
+          text: 'Tu administrador todavía no ha asignado recursos a Recursos Humanos.'
+        });
+
+    return '<section class="hr-hero">' +
+        '<div class="hr-hero-copy">' +
+          '<p class="hr-hero-eyebrow">' + formatLongDate() + '</p>' +
+          '<h1>Hola, ' + esc(firstName(me.name)) + '</h1>' +
+          '<p class="hr-hero-sub">Tu espacio de <strong>Recursos Humanos</strong>.</p>' +
+          '<button type="button" class="btn hr-hero-btn" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>' +
+        '</div>' +
+        '<div class="hr-hero-brand">' +
+          brandLogo({ width: 112 }) +
+          '<span class="hr-hero-tag">Recursos Humanos</span>' +
+        '</div>' +
+      '</section>' +
+      stats +
+      '<p class="hr-scope-note">' + icon('lock', 13) + ' Ves únicamente tus tareas y los recursos asignados a Recursos Humanos.</p>' +
+      '<div class="dash-grid">' +
+        '<div class="stack">' +
+          '<section class="card">' +
+            '<div class="card-head"><h2>Mis tareas</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
+            '<div class="card-body list-body">' + tasksHTML + '</div>' +
+          '</section>' +
+        '</div>' +
+        '<div class="stack">' +
+          '<section class="card">' +
+            '<div class="card-head"><h2>Recursos de RH</h2><a class="link" href="#/recursos">Ver todos ' + icon('arrowRight', 14) + '</a></div>' +
+            '<div class="card-body hr-resources-body">' + resourcesHTML + '</div>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+  }
+
   function statCard(iconName, tone, value, label, note) {
     return '<div class="stat-card card">' +
       '<div class="stat-top">' +
@@ -803,9 +878,10 @@
      ========================================================= */
 
   function viewTasks() {
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
     return viewHead({
       title: 'Tareas',
-      sub: 'Todas las tareas del equipo, con su estado y responsable.',
+      sub: hr ? 'Tus tareas, con su estado y prioridad.' : 'Todas las tareas del equipo, con su estado y responsable.',
       actions: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>'
     }) +
     listToolbarHTML() +
@@ -838,10 +914,11 @@
     const tasks = getListTasks();
 
     if (!all.length) {
+      const hr = isHrUser(state.user) && state.user.role !== 'admin';
       return emptyState({
         iconName: 'inbox',
-        title: 'Aún no hay tareas',
-        text: 'Crea la primera tarea del equipo y asigna un responsable.',
+        title: hr ? 'Aún no tienes tareas' : 'Aún no hay tareas',
+        text: hr ? 'Crea tu primera tarea para empezar.' : 'Crea la primera tarea del equipo y asigna un responsable.',
         action: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Crear tarea</button>'
       });
     }
@@ -1087,7 +1164,8 @@
     const me = state.user;
     const creator = userById(task.createdBy);
     const assignee = userById(task.assigneeId);
-    const canDelete = me.role === 'admin' || task.createdBy === me.id;
+    const hr = isHrUser(me) && me.role !== 'admin';
+    const canDelete = me.role === 'admin' || (task.createdBy === me.id && (!hr || task.assigneeId === me.id));
     const comments = task.comments.slice().sort(function (a, b) {
       return String(a.createdAt).localeCompare(String(b.createdAt));
     });
@@ -1105,7 +1183,7 @@
         }).join('')
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
 
-    const assigneeOptionsHTML = '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' +
+    const assigneeOptionsHTML = (hr ? '' : '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>') +
       assignableUsers().map(function (u) {
         return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
       }).join('');
@@ -1209,11 +1287,21 @@
     return state.user.role === 'admin' || resource.createdBy === state.user.id;
   }
 
+  function visibleResources() {
+    const me = state.user;
+    if (me.role === 'admin') return DB.getResources();
+    if (isHrUser(me)) {
+      return DB.getResources().filter(function (resource) { return resource.audience === 'hr'; });
+    }
+    return DB.getResources().filter(function (resource) { return resource.audience !== 'hr'; });
+  }
+
   function viewResources() {
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
     const actions = '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>';
     return viewHead({
-      title: 'Recursos',
-      sub: 'Enlaces útiles y páginas que usa el equipo.',
+      title: hr ? 'Recursos de RH' : 'Recursos',
+      sub: hr ? 'Enlaces y herramientas asignados a Recursos Humanos.' : 'Enlaces útiles y páginas que usa el equipo.',
       actions: actions
     }) +
     resourceToolbarHTML() +
@@ -1222,7 +1310,7 @@
 
   function resourceToolbarHTML() {
     const categories = {};
-    DB.getResources().forEach(function (r) {
+    visibleResources().forEach(function (r) {
       if (r.category) categories[r.category] = true;
     });
     const options = Object.keys(categories).sort(function (a, b) { return a.localeCompare(b, 'es'); });
@@ -1244,12 +1332,15 @@
   }
 
   function resourceResultsHTML() {
-    const all = DB.getResources();
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const all = visibleResources();
     if (!all.length) {
       return emptyState({
         iconName: 'link',
-        title: 'Todavía no hay recursos',
-        text: 'Agrega la primera página útil para el equipo: sistemas, manuales, proveedores...',
+        title: hr ? 'Sin recursos de RH' : 'Todavía no hay recursos',
+        text: hr
+          ? 'Tu administrador todavía no ha asignado recursos a Recursos Humanos.'
+          : 'Agrega la primera página útil para el equipo: sistemas, manuales, proveedores...',
         action: '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>'
       });
     }
@@ -1282,6 +1373,7 @@
             '<div class="resource-id"><h2>' + esc(resource.title) + '</h2>' +
               '<span class="resource-host">' + icon('link', 12) + ' ' + esc(resourceHost(resource.url)) + '</span></div>' +
             '<span class="resource-category">' + esc(resource.category) + '</span>' +
+            (resource.audience === 'hr' ? '<span class="role-chip dept">RH</span>' : '') +
           '</div>' +
           '<p class="resource-desc">' + (resource.description ? esc(resource.description) : '<span class="muted">Sin descripción.</span>') + '</p>' +
           '<div class="resource-foot">' +
@@ -1307,10 +1399,24 @@
     const editing = !!resource;
     const categories = RESOURCE_CATEGORIES.slice();
     if (resource && categories.indexOf(resource.category) === -1) categories.push(resource.category);
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const audienceValue = editing ? (resource.audience || 'all') : (hr ? 'hr' : 'all');
+    const audienceField = state.user.role === 'admin'
+      ? selectFieldHTML({
+          label: 'Visible para',
+          name: 'audience',
+          value: audienceValue,
+          options: [
+            { value: 'all', label: 'Todo el equipo' },
+            { value: 'hr', label: 'Solo Recursos Humanos' }
+          ],
+          help: 'Los recursos de RH no aparecen en el portal del resto del equipo.'
+        })
+      : '<input type="hidden" name="audience" value="' + (hr ? 'hr' : 'all') + '">';
 
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>' + (editing ? 'Editar recurso' : 'Agregar recurso') + '</h2><p class="modal-sub">' + (editing ? 'Actualiza el enlace o su descripción.' : 'Guarda una página útil para todo el equipo.') + '</p></div>' +
+        '<div><h2>' + (editing ? 'Editar recurso' : 'Agregar recurso') + '</h2><p class="modal-sub">' + (editing ? 'Actualiza el enlace o su descripción.' : (hr ? 'Guarda un enlace para Recursos Humanos.' : 'Guarda una página útil para todo el equipo.')) + '</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<form data-form="resource" data-id="' + (editing ? resource.id : '') + '" novalidate>' +
@@ -1319,6 +1425,7 @@
           fieldHTML({ label: 'URL', name: 'url', value: editing ? resource.url : '', placeholder: 'https://...', required: true, autocomplete: 'url', help: 'Debe empezar por https:// (o http://).' }) +
           textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? resource.description : '', placeholder: '¿Para qué sirve este enlace?', rows: 3, maxlength: 500 }) +
           selectFieldHTML({ label: 'Categoría', name: 'category', value: editing ? resource.category : 'General', options: categories.map(function (category) { return { value: category, label: category }; }) }) +
+          audienceField +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -1376,10 +1483,12 @@
     });
   }
 
-  async function handleResourceForm(form) {    const id = form.dataset.id;
+  async function handleResourceForm(form) {
+    const id = form.dataset.id;
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     const url = String(data.get('url') || '').trim();
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
 
     if (!title || !url) {
       showFormError(form, 'Completa el título y la URL.');
@@ -1390,7 +1499,10 @@
       title: title,
       url: url,
       description: String(data.get('description') || ''),
-      category: String(data.get('category') || 'General')
+      category: String(data.get('category') || 'General'),
+      audience: state.user.role === 'admin'
+        ? (String(data.get('audience') || 'all') === 'hr' ? 'hr' : 'all')
+        : (hr ? 'hr' : 'all')
     };
 
     try {
@@ -1616,8 +1728,11 @@
   }
 
   function assigneeOptions(selected, allLabel) {
-    let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todas las personas') + '</option>' +
-      '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Todo el equipo</option>';
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todas las personas') + '</option>';
+    if (!hr) {
+      html += '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Todo el equipo</option>';
+    }
     assignableUsers().forEach(function (u) {
       html += '<option value="' + u.id + '"' + (selected === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
     });
@@ -1731,9 +1846,10 @@
     const task = opts && opts.task ? opts.task : null;
     const status = task ? task.status : ((opts && opts.status) || 'todo');
     const users = assignableUsers();
-    const assigneeValue = task ? (task.assigneeId || '') : '';
+    const hr = isHrUser(state.user) && state.user.role !== 'admin';
+    const assigneeValue = task ? (task.assigneeId || '') : (hr ? state.user.id : '');
 
-    const assigneeOptions = [{ value: '', label: 'Todo el equipo' }].concat(users.map(function (u) {
+    const assigneeOptions = (hr ? [] : [{ value: '', label: 'Todo el equipo' }]).concat(users.map(function (u) {
       return { value: u.id, label: u.name + (u.active ? '' : ' (inactivo)') };
     }));
 
@@ -1750,7 +1866,7 @@
             selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: STATUSES.map(function (s) { return { value: s.id, label: s.name }; }) }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
-          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions, help: 'Puedes asignarla a una persona o dejarla para todo el equipo.' }) +
+          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions, help: hr ? 'La tarea queda asignada a ti.' : 'Puedes asignarla a una persona o dejarla para todo el equipo.' }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +

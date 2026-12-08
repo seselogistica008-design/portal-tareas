@@ -30,6 +30,7 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
    - `actualizacion-historial.sql`
    - `actualizacion-adjuntos.sql`
    - `actualizacion-rh.sql`
+   - `actualizacion-rh-visibilidad.sql`
 5. Pulsa **Run** después de cada archivo.
 6. En **Authentication → Providers → Email**, deja **Confirm email** activado para producción. Para pruebas internas se puede desactivar, pero ten en cuenta que entonces el correo no está verificado y no sirve como prueba de identidad.
 7. Comprueba que **Allow new users to sign up** esté activado.
@@ -61,7 +62,7 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Resumen**: tareas abiertas, en revisión y completadas; tareas de todo el equipo; actividad reciente. Los administradores pueden alternar entre **Mis tareas** y **Todo el equipo**.
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
-- **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador.
+- **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador. Los administradores pueden marcar un recurso como **Solo Recursos Humanos**.
 - **Detalle**: descripción, adjuntos, comentarios, historial de cambios, responsable, estado y prioridad; los cambios se guardan al instante.
 - **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado, con **vista previa**, **arrastrar y soltar** y un **ID corto** (`ADJ-XXXXXX`) en lugar del nombre del archivo.
 - **Historial**: quién cambió el estado, la prioridad, el responsable o el título y cuándo.
@@ -88,6 +89,22 @@ La interfaz queda cacheada para abrir sin conexión; las tareas, comentarios y a
 - Estas reglas se aplican también en la base de datos con **Row Level Security**: no basta con ocultarlas en la interfaz.
 
 La tarjeta **Completadas** del resumen es personal: cuenta solo las tareas completadas por ti (o por todo el equipo si eres administrador y seleccionas ese alcance).
+
+## Visibilidad de Recursos Humanos
+
+El área se asigna manualmente desde **Administración → Editar usuario → Área**. No se deduce del correo y no concede permisos por sí sola.
+
+Para un usuario con **Área = Recursos Humanos** y rol **Miembro**:
+
+- Ve únicamente las tareas asignadas a su propio usuario. No ve las tareas de “Todo el equipo” ni las de otras personas.
+- Su resumen es un panel de RH, con sus propias tareas y los recursos asignados a RH; no muestra “Tareas del equipo” ni actividad de otras personas.
+- En **Recursos** solo ve los enlaces marcados como **Solo Recursos Humanos**.
+- No puede asignar tareas a otras personas ni crear tareas para “Todo el equipo”.
+- Sigue siendo miembro: no accede a **Equipo** ni a **Administración**.
+
+Un usuario con rol **Administrador** conserva la visibilidad completa aunque tenga Área = Recursos Humanos. Si quieres que alguien de RH tenga la vista restringida, su rol debe ser **Miembro**.
+
+Los recursos generales existentes quedan como **Todo el equipo** y, por tanto, no aparecen en el portal de RH. Para asignar un recurso a RH, edítalo y cambia **Visible para** a **Solo Recursos Humanos**. Los cambios se aplican también en la base de datos mediante RLS, no solo en la interfaz.
 
 ## Publicar en GitHub Pages
 
@@ -145,7 +162,8 @@ portal-tareas/
    ├─ actualizacion-recursos.sql    Recursos
    ├─ actualizacion-historial.sql   Historial de cambios
    ├─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
-   └─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
+   ├─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
+   └─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
 ```
 
 ## Seguridad y datos

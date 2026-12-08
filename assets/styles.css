@@ -2374,3 +2374,154 @@ select {
 [data-theme="dark"] .field-help { color: #7f8da3; }
 [data-theme="dark"] .muted-text { color: var(--muted); }
 
+
+/* =========================================================
+   Panel de Recursos Humanos
+   Identidad Sesé: azul #0066F9, negro #1E1E1E, lima #E7FF92
+   ========================================================= */
+
+.hr-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+  overflow: hidden;
+  margin-bottom: 18px;
+  padding: 30px 32px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #0066f9 0%, #187df4 100%);
+  box-shadow: 0 20px 45px -28px rgba(0, 102, 249, 0.65);
+  color: #ffffff;
+}
+.hr-hero::after {
+  content: "";
+  position: absolute;
+  top: -130px;
+  right: -70px;
+  width: 290px;
+  height: 290px;
+  border-radius: 50%;
+  background: #e7ff92;
+  opacity: 0.16;
+}
+.hr-hero-copy,
+.hr-hero-brand { position: relative; z-index: 1; }
+.hr-hero-copy { max-width: 620px; }
+.hr-hero-eyebrow {
+  margin: 0;
+  color: #e7ff92;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.hr-hero h1 {
+  margin: 8px 0 5px;
+  color: #ffffff;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+.hr-hero-sub {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+}
+.hr-hero-sub strong { color: #e7ff92; font-weight: 650; }
+.hr-hero-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  color: #ffffff;
+}
+.hr-hero-brand .sese-wordmark { color: #ffffff; }
+.hr-hero-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #e7ff92;
+  color: #1e1e1e;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.hr-hero-btn {
+  margin-top: 18px;
+  border-color: #e7ff92;
+  background: #e7ff92;
+  color: #1e1e1e;
+  font-weight: 650;
+}
+.hr-hero-btn:hover {
+  border-color: #d6e88b;
+  background: #d6e88b;
+  color: #1e1e1e;
+}
+.hr-scope-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 16px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.hr-scope-note .icon { color: var(--primary); }
+.hr-resources-body { padding-top: 6px; }
+.hr-resource {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+.hr-resource:last-child { border-bottom: 0; }
+.hr-resource:hover { background: var(--surface-2); }
+.hr-resource .resource-logo { flex-shrink: 0; }
+.hr-resource .icon { margin-left: auto; color: var(--primary); flex-shrink: 0; }
+.hr-resource-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.hr-resource-main strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hr-resource-main small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-theme="dark"] .hr-resource-main strong { color: var(--ink); }
+[data-theme="dark"] .hr-resource:hover { background: #1a202a; }
+
+@media (max-width: 760px) {
+  .hr-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    padding: 24px;
+  }
+  .hr-hero-brand {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+  .hr-hero h1 { font-size: 25px; }
+}
