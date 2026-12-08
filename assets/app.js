@@ -41,6 +41,8 @@
   let lastRenderedHash = null;
   let suppressOpenUntil = 0;
   let lastSyncAttempt = 0;
+  let avatarPreviewUrl = null;
+  let pendingAvatarFile = null;
 
   const appEl = document.getElementById('app');
   const modalRoot = document.getElementById('modal-root');
@@ -1583,20 +1585,44 @@
     );
   }
 
-  async function handleAvatarUpload(input) {
+  function handleAvatarUpload(input) {
     const file = input.files && input.files[0];
     input.value = '';
     if (!file) return;
 
-    toast('Actualizando foto de perfil...', 'info');
-    try {
-      await DB.uploadAvatar(file);
-      state.user = DB.getUser(state.user.id) || state.user;
-      toast('Foto de perfil actualizada');
-      render();
-    } catch (err) {
-      toast(err.message || 'No se pudo actualizar la foto.', 'error');
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
+      toast('Usa una imagen PNG, JPG o WebP.', 'error');
+      return;
     }
+    if (file.size > 8 * 1024 * 1024) {
+      toast('La imagen no puede superar 8 MB.', 'error');
+      return;
+    }
+
+    openAvatarPreview(file);
+  }
+
+  function openAvatarPreview(file) {
+    if (avatarPreviewUrl) URL.revokeObjectURL(avatarPreviewUrl);
+    avatarPreviewUrl = URL.createObjectURL(file);
+    pendingAvatarFile = file;
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Vista previa de la foto</h2><p class="modal-sub">Así se verá tu foto de perfil.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body avatar-preview-body">' +
+        '<div class="avatar-preview"><img src="' + avatarPreviewUrl + '" alt="Vista previa de la foto de perfil"></div>' +
+        '<p class="field-help">Se recorta al centro y se optimiza al guardar. Puedes elegir otra imagen antes de confirmar.</p>' +
+        formErrorHTML() +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+        '<button type="button" class="btn btn-ghost" data-action="choose-avatar">Elegir otra</button>' +
+        '<button type="button" class="btn btn-primary" data-action="save-avatar">Guardar foto</button>' +
+      '</div>'
+    );
   }
 
   async function handleAttachmentUpload(input) {
@@ -1846,6 +1872,9 @@
         '<input type="radio" name="color" value="' + color + '" aria-label="' + esc(COLOR_NAMES[color] || 'Color de avatar') + '"' + (me.color === color ? ' checked' : '') + '>' +
         '<span></span></label>';
     }).join('');
+    const avatarHeader = me.avatarUrl
+      ? '<button type="button" class="avatar-preview-trigger" data-action="preview-current-avatar" aria-label="Ver foto de perfil">' + avatar(me, 'xl') + '</button>'
+      : avatar(me, 'xl');
 
     return viewHead({
       title: 'Mi perfil',
@@ -1853,7 +1882,7 @@
     }) +
     '<div class="profile-grid">' +
       '<section class="card profile-section">' +
-        '<div class="profile-head">' + avatar(me, 'xl') +
+        '<div class="profile-head">' + avatarHeader +
           '<div><h2>' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : '') + '</h2><p>' + esc(me.email) + ' · ' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</p></div>' +
         '</div>' +
         '<div class="avatar-editor">' +
@@ -2004,6 +2033,11 @@
   function closeModal() {
     modalRoot.innerHTML = '';
     document.body.classList.remove('modal-open');
+    if (avatarPreviewUrl) {
+      URL.revokeObjectURL(avatarPreviewUrl);
+      avatarPreviewUrl = null;
+    }
+    pendingAvatarFile = null;
   }
 
   function openTaskModal(opts) {
@@ -2259,6 +2293,40 @@
       case 'choose-avatar': {
         const input = document.getElementById('avatar-input');
         if (input) input.click();
+        break;
+      }
+
+      case 'save-avatar': {
+        if (!pendingAvatarFile) break;
+        setBusy(target, true, 'Guardando...');
+        try {
+          await DB.uploadAvatar(pendingAvatarFile);
+          state.user = DB.getUser(state.user.id) || state.user;
+          closeModal();
+          toast('Foto de perfil actualizada');
+          render();
+        } catch (err) {
+          setBusy(target, false);
+          showFormError(modalRoot, err.message || 'No se pudo guardar la foto.');
+        }
+        break;
+      }
+
+      case 'preview-current-avatar': {
+        const me = DB.getUser(state.user.id) || state.user;
+        if (!me || !me.avatarUrl) break;
+        openModal(
+          '<div class="modal-head">' +
+            '<div><h2>Foto de perfil</h2><p class="modal-sub">' + esc(me.name) + '</p></div>' +
+            '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+          '</div>' +
+          '<div class="modal-body avatar-preview-body">' +
+            '<div class="avatar-preview avatar-preview-lg"><img src="' + esc(me.avatarUrl) + '" alt="Foto de perfil de ' + esc(me.name) + '"></div>' +
+          '</div>' +
+          '<div class="modal-foot">' +
+            '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button>' +
+          '</div>'
+        );
         break;
       }
 
