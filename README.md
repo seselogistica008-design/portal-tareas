@@ -31,6 +31,7 @@ Navegador  →  GitHub Pages (HTML, CSS, JS)  →  Supabase (PostgreSQL + Auth +
    - `actualizacion-adjuntos.sql`
    - `actualizacion-rh.sql`
    - `actualizacion-rh-visibilidad.sql`
+   - `actualizacion-eliminar-usuarios.sql`
 5. Pulsa **Run** después de cada archivo.
 6. En **Authentication → Providers → Email**, deja **Confirm email** activado para producción. Para pruebas internas se puede desactivar, pero ten en cuenta que entonces el correo no está verificado y no sirve como prueba de identidad.
 7. Comprueba que **Allow new users to sign up** esté activado.
@@ -68,7 +69,8 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado, con **vista previa**, **arrastrar y soltar** y un **ID corto** (`ADJ-XXXXXX`) en lugar del nombre del archivo.
 - **Historial**: quién cambió el estado, la prioridad, el responsable o el título y cuándo.
 - **Equipo** (solo administradores): carga de trabajo por persona.
-- **Administración** (solo administradores): activar cuentas, cambiar roles, marcar el área (General o Recursos Humanos), desactivar accesos y descargar un respaldo JSON. El área es solo una etiqueta visible; no cambia permisos.
+- **Administración** (solo administradores): activar cuentas, cambiar roles, marcar el área (General o Recursos Humanos), desactivar accesos, eliminar usuarios y descargar un respaldo JSON. El área es solo una etiqueta visible; no cambia permisos.
+- **Eliminar tareas**: abre el detalle de la tarea; el botón **Eliminar** está arriba a la derecha para administradores y para quien creó la tarea.
 - **Perfil**: nombre, color de avatar, contraseña y **modo oscuro** desde la barra lateral.
 
 La aplicación refresca los datos automáticamente cada 30 segundos y al volver a la pestaña.
@@ -193,6 +195,7 @@ portal-tareas/
    ├─ actualizacion-adjuntos.sql    Bucket y tabla de adjuntos
    ├─ actualizacion-rh.sql          Etiqueta de área (Recursos Humanos)
    ├─ actualizacion-rh-visibilidad.sql  Tareas y recursos restringidos para RH
+   ├─ actualizacion-eliminar-usuarios.sql  Eliminación de usuarios desde Administración
    ├─ functions/notify/index.ts      Variante avanzada (webhooks/correo)
    └─ functions/notify-teams/index.ts  Edge Function simple para Teams
 ```

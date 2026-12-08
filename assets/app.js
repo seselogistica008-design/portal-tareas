@@ -1776,6 +1776,7 @@
           '<button type="button" class="btn btn-ghost btn-xs ' + (user.active ? 'btn-danger-text' : 'btn-success-text') + '" data-action="toggle-user-active" data-id="' + user.id + '" data-next="' + (user.active ? '0' : '1') + '">' +
             icon('power', 14) + ' ' + (user.active ? 'Desactivar' : 'Activar') +
           '</button>' +
+          (user.id === state.user.id ? '' : '<button type="button" class="btn btn-ghost btn-xs btn-danger-text" data-action="delete-user" data-id="' + user.id + '">' + icon('trash', 14) + ' Eliminar</button>') +
         '</div>' +
       '</div>';
     }).join('');
@@ -2106,6 +2107,25 @@
     });
   }
 
+  function askDeleteUser(user) {
+    if (!user || !state.user || user.id === state.user.id) return;
+    confirmDialog({
+      title: 'Eliminar usuario',
+      message: 'Se eliminará la cuenta de <strong>' + esc(user.name) + '</strong> y su perfil. Sus tareas quedarán sin responsable. Esta acción no se puede deshacer.',
+      confirmLabel: 'Eliminar usuario',
+      onConfirm: async function () {
+        try {
+          await DB.deleteUser(user.id);
+          closeModal();
+          toast('Usuario eliminado', 'info');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+  }
+
   /* =========================================================
      Toasts
      ========================================================= */
@@ -2195,6 +2215,12 @@
       case 'delete-task': {
         const task = DB.getTask(target.dataset.id);
         if (task) askDeleteTask(task);
+        break;
+      }
+
+      case 'delete-user': {
+        const user = DB.getUser(target.dataset.id);
+        if (user) askDeleteUser(user);
         break;
       }
 

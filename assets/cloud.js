@@ -617,6 +617,25 @@
     return updateUser(id, { active: !!active });
   }
 
+  async function deleteUser(id) {
+    if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede eliminar usuarios.');
+    if (id === profile.id) throw new Error('No puedes eliminar tu propia cuenta.');
+    const result = await client.rpc('admin_delete_user', { target_id: id });
+    if (result.error) fail(result.error);
+    profiles = profiles.filter(function (p) { return p.id !== id; });
+    tasks.forEach(function (task) {
+      if (task.assigneeId === id) task.assigneeId = null;
+      if (task.createdBy === id) task.createdBy = null;
+    });
+    comments.forEach(function (comment) {
+      if (comment.userId === id) comment.userId = null;
+    });
+    attachments.forEach(function (attachment) {
+      if (attachment.uploadedBy === id) attachment.uploadedBy = null;
+    });
+    return true;
+  }
+
   async function changeOwnPassword(currentPassword, newPassword) {
     if (!profile) throw new Error('No hay una sesión activa.');
     if (String(newPassword || '').length < 6) throw new Error('La contraseña debe tener al menos 6 caracteres.');
@@ -900,6 +919,7 @@
 
     updateUser: updateUser,
     setUserActive: setUserActive,
+    deleteUser: deleteUser,
     changeOwnPassword: changeOwnPassword,
 
     createResource: createResource,
