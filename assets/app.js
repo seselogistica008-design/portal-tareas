@@ -599,6 +599,7 @@
     const teamTasks = sortForView(all.filter(function (t) {
       return t.status !== 'done' && !t.assigneeId;
     })).slice(0, 5);
+    const teamChartTasks = isAdmin ? all : all.filter(function (t) { return !t.assigneeId; });
 
     const teamTasksHTML = teamTasks.length
       ? teamTasks.map(function (t) {
@@ -675,6 +676,15 @@
       actions: actions
     }) +
     stats +
+    '<div class="dashboard-charts">' +
+      chartCardHTML('Mis tareas', 'Por estado', statusBarsHTML(mine)) +
+      chartCardHTML('Mis prioridades', 'Por prioridad', priorityDonutHTML(mine)) +
+      chartCardHTML(
+        isAdmin ? 'Equipo' : 'Sin asignar',
+        isAdmin ? 'Tareas del equipo por estado' : 'Tareas visibles sin responsable',
+        statusBarsHTML(teamChartTasks)
+      ) +
+    '</div>' +
     '<div class="dash-grid">' +
       '<div class="stack">' +
         '<section class="card">' +
@@ -758,6 +768,10 @@
         '</div>' +
       '</section>' +
       stats +
+      '<div class="dashboard-charts">' +
+        chartCardHTML('Mis tareas', 'Por estado', statusBarsHTML(mine)) +
+        chartCardHTML('Mis prioridades', 'Por prioridad', priorityDonutHTML(mine)) +
+      '</div>' +
       '<p class="hr-scope-note">' + icon('lock', 13) + ' Ves únicamente tus tareas y los recursos asignados a Recursos Humanos.</p>' +
       '<div class="dash-grid">' +
         '<div class="stack">' +
@@ -784,6 +798,58 @@
       '<span class="stat-value">' + value + '</span>' +
       '<span class="stat-label">' + label + '</span>' +
     '</button>';
+  }
+
+  function chartCardHTML(title, sub, body) {
+    return '<section class="card chart-card">' +
+      '<div class="card-head"><div><h2>' + esc(title) + '</h2><p class="card-sub">' + esc(sub) + '</p></div></div>' +
+      '<div class="chart-body">' + body + '</div>' +
+    '</section>';
+  }
+
+  function statusBarsHTML(tasks) {
+    const total = tasks.length;
+    if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    return '<div class="chart-bars">' +
+      STATUSES.map(function (status) {
+        const count = tasks.filter(function (task) { return task.status === status.id; }).length;
+        const percent = Math.round((count / total) * 100);
+        return '<div class="chart-bar-row">' +
+          '<span class="chart-bar-label">' + esc(status.name) + '</span>' +
+          '<span class="chart-bar-track"><span class="chart-bar-fill" style="width:' + percent + '%;background:' + status.color + '"></span></span>' +
+          '<strong>' + count + '</strong>' +
+        '</div>';
+      }).join('') +
+    '</div>' +
+    '<p class="chart-total">' + total + ' ' + plural(total, 'tarea', 'tareas') + '</p>';
+  }
+
+  function priorityDonutHTML(tasks) {
+    const total = tasks.length;
+    if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    const lastPriority = PRIORITIES.reduce(function (last, priority, index) {
+      return tasks.some(function (task) { return task.priority === priority.id; }) ? index : last;
+    }, -1);
+    let cursor = 0;
+    const stops = [];
+    const legend = PRIORITIES.map(function (priority, index) {
+      const count = tasks.filter(function (task) { return task.priority === priority.id; }).length;
+      if (count > 0) {
+        const end = index === lastPriority ? 100 : cursor + (count / total) * 100;
+        stops.push(priority.color + ' ' + cursor + '% ' + end + '%');
+        cursor = end;
+      }
+      return '<div class="donut-legend-row">' +
+        '<span class="donut-dot" style="background:' + priority.color + '"></span>' +
+        '<span>' + esc(priority.name) + '</span>' +
+        '<strong>' + count + '</strong>' +
+      '</div>';
+    }).join('');
+    const gradient = 'conic-gradient(' + stops.join(',') + ')';
+    return '<div class="donut-wrap">' +
+      '<div class="donut" style="background:' + gradient + '"><div class="donut-hole"><strong>' + total + '</strong><span>tareas</span></div></div>' +
+      '<div class="donut-legend">' + legend + '</div>' +
+    '</div>';
   }
 
   function openStatTasksModal(kind, label) {
