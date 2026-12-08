@@ -2676,6 +2676,41 @@ select {
   background: #d6e88b;
   color: #1e1e1e;
 }
+.admin-hero {
+  background:
+    radial-gradient(520px 260px at 88% -10%, rgba(0, 102, 249, 0.35), transparent 70%),
+    linear-gradient(135deg, #171717 0%, #0d1016 60%, #090b0f 100%);
+  box-shadow: 0 20px 45px -28px rgba(0, 0, 0, 0.75);
+}
+.admin-hero::after { background: #0066f9; opacity: 0.22; }
+.admin-hero .hr-hero-eyebrow { color: #8cbcff; }
+.admin-hero .hr-hero-sub strong { color: #8cbcff; }
+.admin-hero .hr-hero-tag { background: #0066f9; color: #ffffff; }
+.admin-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.admin-hero-actions .segmented {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.admin-hero-actions .segment { color: rgba(255, 255, 255, 0.72); }
+.admin-hero-actions .segment:hover { background: rgba(255, 255, 255, 0.16); color: #ffffff; }
+.admin-hero-actions .segment.active { background: #ffffff; color: #171717; }
+.btn-admin-hero {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.btn-admin-hero:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+.admin-hero-meta { color: rgba(255, 255, 255, 0.55); font-size: 10.5px; }
 .hr-scope-note {
   display: flex;
   align-items: center;

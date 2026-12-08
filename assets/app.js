@@ -660,6 +660,28 @@
 
   // Vista: Resumen
 
+  function viewGeneralAdminHero(me, actions) {
+    const activeUsers = DB.getUsers().filter(function (u) { return u.active; }).length;
+    const activeAreas = ['general', 'it', 'hr'].filter(function (area) {
+      return DB.getUsers().some(function (u) { return u.active && u.department === area; });
+    }).length;
+    return '<section class="hr-hero admin-hero">' +
+        '<div class="hr-hero-copy">' +
+          '<p class="hr-hero-eyebrow">' + formatLongDate() + ' · CONTROL GENERAL</p>' +
+          '<h1>Hola, ' + esc(me.name) + '</h1>' +
+          '<p class="hr-hero-sub">Vista global del portal: <strong>General, Sistemas y RH</strong>.</p>' +
+          '<div class="admin-hero-actions">' + actions +
+            '<a class="btn btn-admin-hero" href="#/admin">' + icon('sliders', 16) + ' Administración</a>' +
+          '</div>' +
+        '</div>' +
+        '<div class="hr-hero-brand">' +
+          brandLogo({ width: 112 }) +
+          '<span class="hr-hero-tag">Admin general</span>' +
+          '<span class="admin-hero-meta">' + activeUsers + ' ' + plural(activeUsers, 'persona activa', 'personas activas') + ' · ' + activeAreas + ' ' + plural(activeAreas, 'área', 'áreas') + '</span>' +
+        '</div>' +
+      '</section>';
+  }
+
   function viewDashboard() {
     const me = state.user;
     const isAdmin = isSuperAdmin(me);
@@ -778,21 +800,23 @@
         }).join('')
       : '<p class="panel-empty">Aún no hay actividad. Crea la primera tarea para empezar.</p>';
 
-    return viewHead({
-      eyebrow: formatLongDate(),
-      title: 'Hola, ' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : ''),
-      sub: scopeAll ? 'Este es el panorama del equipo hoy.' : 'Este es tu panorama de hoy.',
-      actions: actions
-    }) +
+    const head = isAdmin
+      ? viewGeneralAdminHero(me, actions)
+      : viewHead({
+          eyebrow: formatLongDate(),
+          title: 'Hola, ' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : ''),
+          sub: scopeAll ? 'Este es el panorama del equipo hoy.' : 'Este es tu panorama de hoy.',
+          actions: actions
+        });
+
+    return head +
     stats +
     '<div class="dashboard-charts">' +
-      chartCardHTML('Mis tareas', 'Por estado', statusBarsHTML(mine)) +
-      chartCardHTML('Mis prioridades', 'Por prioridad', priorityDonutHTML(mine)) +
-      chartCardHTML(
-        isAdmin ? 'Equipo' : 'Sin asignar',
-        isAdmin ? 'Tareas del equipo por estado' : 'Tareas visibles sin responsable',
-        statusBarsHTML(teamChartTasks)
-      ) +
+      chartCardHTML(isAdmin ? (scopeAll ? 'Estado global' : 'Mis tareas') : 'Mis tareas', 'Por estado', statusBarsHTML(scopeTasks)) +
+      chartCardHTML(isAdmin ? (scopeAll ? 'Prioridades globales' : 'Mis prioridades') : 'Mis prioridades', 'Por prioridad', priorityDonutHTML(scopeTasks)) +
+      (isAdmin
+        ? chartCardHTML('Tareas por área', 'General, Sistemas y RH', areaChartHTML(scopeTasks))
+        : chartCardHTML('Sin asignar', 'Tareas visibles sin responsable', statusBarsHTML(teamChartTasks))) +
     '</div>' +
     '<div class="dash-grid">' +
       '<div class="stack">' +
@@ -942,6 +966,28 @@
           '<span class="chart-bar-label">' + esc(row.status.name) + '</span>' +
           '<span class="chart-bar-track"><span class="chart-bar-fill" style="width:' + percent + '%;background:' + row.status.color + '"></span></span>' +
           '<strong>' + row.count + '</strong>' +
+        '</div>';
+      }).join('') +
+    '</div>' +
+    '<p class="chart-total">' + total + ' ' + plural(total, 'tarea', 'tareas') + '</p>';
+  }
+
+  function areaChartHTML(tasks) {
+    const total = tasks.length;
+    if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    const areas = [
+      { id: 'general', name: 'General', color: '#0066f9' },
+      { id: 'it', name: 'Sistemas', color: '#0891b2' },
+      { id: 'hr', name: 'Recursos Humanos', color: '#65a30d' }
+    ];
+    return '<div class="chart-bars">' +
+      areas.map(function (area) {
+        const count = tasks.filter(function (task) { return task.department === area.id; }).length;
+        const percent = Math.round((count / total) * 100);
+        return '<div class="chart-bar-row">' +
+          '<span class="chart-bar-label">' + area.name + '</span>' +
+          '<span class="chart-bar-track"><span class="chart-bar-fill" style="width:' + percent + '%;background:' + area.color + '"></span></span>' +
+          '<strong>' + count + '</strong>' +
         '</div>';
       }).join('') +
     '</div>' +

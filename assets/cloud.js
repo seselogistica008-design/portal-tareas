@@ -211,7 +211,9 @@
       mimeType: row.mime_type || '',
       sizeBytes: Number(row.size_bytes) || 0,
       uploadedBy: row.uploaded_by || null,
-      createdAt: row.created_at
+      createdAt: row.created_at,
+      signedUrl: '',
+      signedUrlExpiresAt: 0
     };
   }
 
@@ -315,12 +317,36 @@
       fail(result.error);
     });
 
+    const avatarCache = {};
+    profiles.forEach(function (p) {
+      if (p.avatarPath && p.avatarUrl) avatarCache[p.avatarPath] = p.avatarUrl;
+    });
+    const attachmentCache = {};
+    attachments.forEach(function (entry) {
+      if (entry.signedUrl) {
+        attachmentCache[entry.storagePath] = {
+          url: entry.signedUrl,
+          expires: entry.signedUrlExpiresAt || 0
+        };
+      }
+    });
+
     profiles = (results[0].data || []).map(mapProfile);
+    profiles.forEach(function (p) {
+      if (p.avatarPath && avatarCache[p.avatarPath]) p.avatarUrl = avatarCache[p.avatarPath];
+    });
     tasks = (results[1].data || []).map(mapTask);
     comments = (results[2].data || []).map(mapComment);
     resources = (results[3].data || []).map(mapResource);
     taskHistory = (results[4].data || []).map(mapHistory);
     attachments = (results[5].data || []).map(mapAttachment);
+    attachments.forEach(function (entry) {
+      const cached = attachmentCache[entry.storagePath];
+      if (cached && cached.expires > Date.now() + 300000) {
+        entry.signedUrl = cached.url;
+        entry.signedUrlExpiresAt = cached.expires;
+      }
+    });
     resourceFavorites = (results[6].data || []).map(function (row) { return row.resource_id; });
     rebuildComments();
     await hydrateAttachmentUrls();
@@ -335,18 +361,25 @@
   }
 
   async function hydrateAttachmentUrls() {
-    if (!attachments.length) return;
+    const pending = attachments.filter(function (entry) {
+      return !entry.signedUrl || !entry.signedUrlExpiresAt || entry.signedUrlExpiresAt < Date.now() + 300000;
+    });
+    if (!pending.length) return;
     try {
       const result = await client.storage
         .from(ATTACHMENT_BUCKET)
-        .createSignedUrls(attachments.map(function (entry) { return entry.storagePath; }), 3600);
+        .createSignedUrls(pending.map(function (entry) { return entry.storagePath; }), 3600);
       if (result.error) return;
       const byPath = {};
       (result.data || []).forEach(function (item) {
         if (item && item.signedUrl) byPath[item.path] = item.signedUrl;
       });
-      attachments.forEach(function (entry) {
-        if (byPath[entry.storagePath]) entry.signedUrl = byPath[entry.storagePath];
+      const expiresAt = Date.now() + 3600 * 1000;
+      pending.forEach(function (entry) {
+        if (byPath[entry.storagePath]) {
+          entry.signedUrl = byPath[entry.storagePath];
+          entry.signedUrlExpiresAt = expiresAt;
+        }
       });
     } catch (error) {
       /* Si el bucket aún no existe, la app sigue funcionando sin miniaturas. */
@@ -354,7 +387,7 @@
   }
 
   async function hydrateAvatarUrls() {
-    const withAvatar = profiles.filter(function (p) { return !!p.avatarPath; });
+    const withAvatar = profiles.filter(function (p) { return p.avatarPath && !p.avatarUrl; });
     if (!withAvatar.length) return;
     try {
       const result = await client.storage
@@ -388,6 +421,7 @@
       attachments: attachments.map(function (entry) {
         const copy = Object.assign({}, entry);
         delete copy.signedUrl;
+        delete copy.signedUrlExpiresAt;
         return copy;
       })
     });
@@ -1144,6 +1178,7 @@
       attachments: attachments.map(function (entry) {
         const copy = Object.assign({}, entry);
         delete copy.signedUrl;
+        delete copy.signedUrlExpiresAt;
         return copy;
       })
     }, null, 2);
