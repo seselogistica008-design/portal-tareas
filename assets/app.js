@@ -810,14 +810,18 @@
   function statusBarsHTML(tasks) {
     const total = tasks.length;
     if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    const rows = STATUSES.map(function (status) {
+      const count = tasks.filter(function (task) { return task.status === status.id; }).length;
+      return { status: status, count: count };
+    }).filter(function (row) { return row.count > 0; });
+    if (!rows.length) return '<p class="chart-empty">Sin tareas todavía.</p>';
     return '<div class="chart-bars">' +
-      STATUSES.map(function (status) {
-        const count = tasks.filter(function (task) { return task.status === status.id; }).length;
-        const percent = Math.round((count / total) * 100);
+      rows.map(function (row) {
+        const percent = Math.round((row.count / total) * 100);
         return '<div class="chart-bar-row">' +
-          '<span class="chart-bar-label">' + esc(status.name) + '</span>' +
-          '<span class="chart-bar-track"><span class="chart-bar-fill" style="width:' + percent + '%;background:' + status.color + '"></span></span>' +
-          '<strong>' + count + '</strong>' +
+          '<span class="chart-bar-label">' + esc(row.status.name) + '</span>' +
+          '<span class="chart-bar-track"><span class="chart-bar-fill" style="width:' + percent + '%;background:' + row.status.color + '"></span></span>' +
+          '<strong>' + row.count + '</strong>' +
         '</div>';
       }).join('') +
     '</div>' +
@@ -832,19 +836,22 @@
     }, -1);
     let cursor = 0;
     const stops = [];
-    const legend = PRIORITIES.map(function (priority, index) {
+    const legendRows = [];
+    PRIORITIES.forEach(function (priority, index) {
       const count = tasks.filter(function (task) { return task.priority === priority.id; }).length;
       if (count > 0) {
         const end = index === lastPriority ? 100 : cursor + (count / total) * 100;
         stops.push(priority.color + ' ' + cursor + '% ' + end + '%');
         cursor = end;
+        legendRows.push('<div class="donut-legend-row">' +
+          '<span class="donut-dot" style="background:' + priority.color + '"></span>' +
+          '<span>' + esc(priority.name) + '</span>' +
+          '<strong>' + count + '</strong>' +
+        '</div>');
       }
-      return '<div class="donut-legend-row">' +
-        '<span class="donut-dot" style="background:' + priority.color + '"></span>' +
-        '<span>' + esc(priority.name) + '</span>' +
-        '<strong>' + count + '</strong>' +
-      '</div>';
-    }).join('');
+    });
+    if (!stops.length) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    const legend = legendRows.join('');
     const gradient = 'conic-gradient(' + stops.join(',') + ')';
     return '<div class="donut-wrap">' +
       '<div class="donut" style="background:' + gradient + '"><div class="donut-hole"><strong>' + total + '</strong><span>tareas</span></div></div>' +
