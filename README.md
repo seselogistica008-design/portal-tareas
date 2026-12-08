@@ -89,7 +89,7 @@ La interfaz queda cacheada para abrir sin conexión; las tareas, comentarios y a
 - **Miembro**: ve únicamente las tareas asignadas a su usuario y las que están en **Todo el equipo**. No ve las tareas de otras personas ni puede asignarlas a terceros.
 - Estas reglas se aplican también en la base de datos con **Row Level Security**: no basta con ocultarlas en la interfaz.
 
-La tarjeta **Completadas** del resumen es personal: cuenta solo las tareas completadas por ti (o por todo el equipo si eres administrador y seleccionas ese alcance).
+La tarjeta **Completadas** del resumen es personal: cuenta solo las tareas completadas por ti (o por todo el equipo si eres administrador y seleccionas ese alcance). Las tarjetas del resumen son clicables: muestran las tareas de esa categoría.
 
 ## Visibilidad de Recursos Humanos
 

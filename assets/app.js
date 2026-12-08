@@ -579,10 +579,10 @@
 
     const stats =
       '<div class="stats-grid">' +
-        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', scopeAll ? 'En el equipo' : (openTasks.length ? 'A tu cargo' : 'Sin pendientes')) +
-        statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso') +
-        statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión') +
-        statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana') +
+        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', scopeAll ? 'En el equipo' : (openTasks.length ? 'A tu cargo' : 'Sin pendientes'), 'open') +
+        statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso', 'doing') +
+        statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión', 'review') +
+        statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana', 'doneWeek') +
       '</div>';
 
     const listTitle = scopeAll ? 'Todas las tareas' : 'Mis tareas';
@@ -713,10 +713,10 @@
 
     const stats =
       '<div class="stats-grid">' +
-        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', openTasks.length ? 'A tu cargo' : 'Sin pendientes') +
-        statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso') +
-        statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión') +
-        statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana') +
+        statCard('inbox', 'indigo', openTasks.length, 'Tareas abiertas', openTasks.length ? 'A tu cargo' : 'Sin pendientes', 'open') +
+        statCard('clock', 'blue', doing, 'En progreso', doing ? 'En movimiento' : 'Nada en curso', 'doing') +
+        statCard('flag', 'amber', review, 'En revisión', review ? 'Listas para validar' : 'Nada en revisión', 'review') +
+        statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana', 'doneWeek') +
       '</div>';
 
     const tasksHTML = openTasks.length
@@ -775,15 +775,68 @@
       '</div>';
   }
 
-  function statCard(iconName, tone, value, label, note) {
-    return '<div class="stat-card card">' +
-      '<div class="stat-top">' +
+  function statCard(iconName, tone, value, label, note, kind) {
+    return '<button type="button" class="stat-card card stat-clickable" data-action="stat-tasks" data-stat-kind="' + esc(kind) + '" data-stat-label="' + esc(label) + '">' +
+      '<span class="stat-top">' +
         '<span class="stat-icon tone-' + tone + '">' + icon(iconName, 20) + '</span>' +
         '<span class="stat-note">' + note + '</span>' +
+      '</span>' +
+      '<span class="stat-value">' + value + '</span>' +
+      '<span class="stat-label">' + label + '</span>' +
+    '</button>';
+  }
+
+  function openStatTasksModal(kind, label) {
+    const me = state.user;
+    const all = DB.getTasks();
+    const hr = isHrUser(me) && me.role !== 'admin';
+    const scopeAll = !hr && me.role === 'admin' && state.dashboardScope === 'all';
+    const base = scopeAll ? all : all.filter(function (t) { return t.assigneeId === me.id; });
+    let tasks = [];
+
+    if (kind === 'open') tasks = base.filter(function (t) { return t.status !== 'done'; });
+    else if (kind === 'doing') tasks = base.filter(function (t) { return t.status === 'doing'; });
+    else if (kind === 'review') tasks = base.filter(function (t) { return t.status === 'review'; });
+    else if (kind === 'doneWeek') {
+      tasks = base.filter(function (t) {
+        return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
+      });
+    }
+
+    if (kind === 'doneWeek') {
+      tasks.sort(function (a, b) { return String(b.completedAt).localeCompare(String(a.completedAt)); });
+    } else {
+      tasks = sortForView(tasks);
+    }
+
+    const rows = tasks.length
+      ? tasks.map(function (task) {
+          const status = STATUS_MAP[task.status] || STATUS_MAP.todo;
+          const priority = PRIORITY_MAP[task.priority] || PRIORITY_MAP.medium;
+          const assignee = userById(task.assigneeId);
+          return '<a class="stat-task-row" href="#/tarea/' + task.id + '" data-action="close-modal">' +
+            '<span class="stat-task-main">' +
+              '<strong>' + esc(task.title) + '</strong>' +
+              '<span class="stat-task-meta">' + status.name + ' · ' + priority.name + (assignee ? ' · ' + esc(assignee.name) : '') + '</span>' +
+            '</span>' +
+            icon('arrowRight', 15) +
+          '</a>';
+        }).join('')
+      : emptyState({
+          compact: true,
+          iconName: 'checkCircle',
+          title: 'Sin tareas',
+          text: 'No hay tareas en esta categoría.'
+        });
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + esc(label) + '</h2><p class="modal-sub">' + tasks.length + ' ' + plural(tasks.length, 'tarea', 'tareas') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
-      '<p class="stat-value">' + value + '</p>' +
-      '<p class="stat-label">' + label + '</p>' +
-    '</div>';
+      '<div class="modal-body"><div class="stat-task-list">' + rows + '</div></div>' +
+      '<div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button></div>'
+    );
   }
 
   function miniTaskRow(task) {
@@ -2025,6 +2078,10 @@
 
       case 'close-modal':
         closeModal();
+        break;
+
+      case 'stat-tasks':
+        openStatTasksModal(target.dataset.statKind, target.dataset.statLabel);
         break;
 
       case 'toggle-pass':
