@@ -462,10 +462,6 @@
     return DB.getUser(id);
   }
 
-  function firstName(name) {
-    return String(name || '').trim().split(/\s+/)[0] || '';
-  }
-
   function plural(n, one, many) {
     return n === 1 ? one : many;
   }
@@ -663,7 +659,7 @@
 
     return viewHead({
       eyebrow: formatLongDate(),
-      title: 'Hola, ' + esc(firstName(me.name)) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : ''),
+      title: 'Hola, ' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : ''),
       sub: scopeAll ? 'Este es el panorama del equipo hoy.' : 'Este es tu panorama de hoy.',
       actions: actions
     }) +
@@ -741,7 +737,7 @@
     return '<section class="hr-hero">' +
         '<div class="hr-hero-copy">' +
           '<p class="hr-hero-eyebrow">' + formatLongDate() + '</p>' +
-          '<h1>Hola, ' + esc(firstName(me.name)) + '</h1>' +
+          '<h1>Hola, ' + esc(me.name) + '</h1>' +
           '<p class="hr-hero-sub">Tu espacio de <strong>Recursos Humanos</strong>.</p>' +
           '<button type="button" class="btn hr-hero-btn" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>' +
         '</div>' +
@@ -853,7 +849,7 @@
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
       '<div class="task-card-foot">' +
-        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(firstName(user.name)) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
+        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
       '</div>' +
     '</article>';
@@ -2296,7 +2292,7 @@
       return;
     }
 
-    toast('Hola, ' + firstName(state.user.name));
+    toast('Hola, ' + state.user.name);
     go('#/');
   }
 
@@ -2345,7 +2341,7 @@
       return;
     }
 
-    toast('Bienvenido, ' + firstName(state.user.name));
+    toast('Bienvenido, ' + state.user.name);
     go('#/');
   }
 
