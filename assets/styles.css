@@ -2525,3 +2525,215 @@ select {
   }
   .hr-hero h1 { font-size: 25px; }
 }
+
+/* =========================================================
+   QR a PDF · Solo Recursos Humanos
+   ========================================================= */
+
+.qr-tool { display: flex; flex-direction: column; gap: 16px; }
+
+.qr-drop {
+  position: relative;
+  overflow: hidden;
+  padding: 30px 24px;
+  border: 1.5px dashed #b8c7dc;
+  border-radius: 18px;
+  background:
+    radial-gradient(620px 240px at 50% 0%, rgba(0, 102, 249, 0.08), transparent 70%),
+    var(--surface);
+  text-align: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.qr-drop.is-dragging {
+  border-color: var(--primary);
+  background:
+    radial-gradient(620px 240px at 50% 0%, rgba(0, 102, 249, 0.16), transparent 70%),
+    var(--primary-soft);
+}
+.qr-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+  background: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 12px 26px -14px rgba(0, 102, 249, 0.8);
+}
+.qr-drop h2 {
+  margin: 0 0 5px;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.qr-drop p {
+  max-width: 560px;
+  margin: 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.qr-drop-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.qr-status {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.qr-status-ok { border-color: #a7e3c6; background: #eefaf4; color: #047857; }
+.qr-status-warn { border-color: #f0d39b; background: #fff8e8; color: #9a5b00; }
+.qr-status-error { border-color: #f3b7b2; background: #fff1f0; color: #b42318; }
+
+.qr-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+}
+.qr-summary-text { color: var(--muted); font-size: 11.5px; }
+.qr-summary-text strong { color: var(--ink); font-size: 13px; }
+.qr-summary-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.qr-list { display: flex; flex-direction: column; gap: 10px; }
+.qr-item {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr) 150px 122px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+}
+.qr-item.is-missing { border-color: #efcf96; }
+.qr-thumb {
+  width: 66px;
+  height: 66px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff;
+  object-fit: contain;
+}
+.qr-thumb-error {
+  display: grid;
+  place-items: center;
+  color: #b42318;
+  background: #fff1f0;
+}
+.qr-item-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.qr-item-main label {
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.qr-item-main input {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.qr-item-main input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(0, 102, 249, 0.12);
+}
+.qr-file {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qr-code { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.qr-code span {
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.qr-code strong {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.qr-item-side { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.qr-status-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.qr-status-chip.ok { background: #e8f7f1; color: #047857; }
+.qr-status-chip.warn { background: #fff7e6; color: #b45309; }
+.qr-status-chip.error { background: #fff1f0; color: #b42318; }
+.qr-remove {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+.qr-remove:hover { background: #fff1f0; color: #b42318; }
+.qr-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  color: var(--faint);
+  text-align: center;
+}
+.qr-empty .icon { color: var(--primary); opacity: 0.7; }
+.qr-empty p { margin: 0; font-size: 12px; }
+
+[data-theme="dark"] .qr-drop { border-color: #303949; }
+[data-theme="dark"] .qr-drop.is-dragging { background: #122039; border-color: #4d93ff; }
+[data-theme="dark"] .qr-item.is-missing { border-color: #6e5424; }
+[data-theme="dark"] .qr-item-main input { background: #10151d; border-color: #303949; }
+[data-theme="dark"] .qr-status-ok { border-color: #14523b; background: #0e1f19; color: #34d399; }
+[data-theme="dark"] .qr-status-warn { border-color: #5c4218; background: #20180d; color: #fbbf24; }
+[data-theme="dark"] .qr-status-error { border-color: #5c2521; background: #201211; color: #f87171; }
+[data-theme="dark"] .qr-status-chip.ok { background: #10291f; color: #6ee7b7; }
+[data-theme="dark"] .qr-status-chip.warn { background: #2a2110; color: #fbbf24; }
+[data-theme="dark"] .qr-status-chip.error { background: #2a1416; color: #f87171; }
+[data-theme="dark"] .qr-remove:hover { background: #2a1416; color: #f87171; }
+
+@media (max-width: 760px) {
+  .qr-item { grid-template-columns: 56px minmax(0, 1fr); }
+  .qr-thumb { width: 56px; height: 56px; }
+  .qr-code { grid-column: 2; }
+  .qr-item-side { grid-column: 2; justify-content: flex-start; }
+  .qr-summary-actions { width: 100%; }
+  .qr-summary-actions .btn { flex: 1; }
+}

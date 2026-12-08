@@ -63,6 +63,7 @@ También puedes crearla desde **Supabase → Authentication → Users → Add us
 - **Tablero**: columnas Pendiente, En progreso, En revisión y Completada. Las tarjetas se arrastran entre columnas.
 - **Tareas**: búsqueda y filtros por estado, responsable y prioridad.
 - **Recursos**: directorio compartido de enlaces útiles, con categorías y buscador. Los administradores pueden marcar un recurso como **Solo Recursos Humanos**.
+- **QR a PDF** (solo RH): convierte una carpeta, varios PNG o un ZIP de invitaciones QR en un PDF con una página por persona, su nombre completo y el número de página.
 - **Detalle**: descripción, adjuntos, comentarios, historial de cambios, responsable, estado y prioridad; los cambios se guardan al instante.
 - **Adjuntos**: imágenes, PDF, Word, Excel o texto de hasta 10 MB por tarea, en un bucket privado, con **vista previa**, **arrastrar y soltar** y un **ID corto** (`ADJ-XXXXXX`) en lugar del nombre del archivo.
 - **Historial**: quién cambió el estado, la prioridad, el responsable o el título y cuándo.
@@ -105,6 +106,18 @@ Para un usuario con **Área = Recursos Humanos** y rol **Miembro**:
 Un usuario con rol **Administrador** conserva la visibilidad completa aunque tenga Área = Recursos Humanos. Si quieres que alguien de RH tenga la vista restringida, su rol debe ser **Miembro**.
 
 Los recursos generales existentes quedan como **Todo el equipo** y, por tanto, no aparecen en el portal de RH. Para asignar un recurso a RH, edítalo y cambia **Visible para** a **Solo Recursos Humanos**. Los cambios se aplican también en la base de datos mediante RLS, no solo en la interfaz.
+
+## QR a PDF (solo Recursos Humanos)
+
+La sección **QR a PDF** solo aparece para usuarios con **Área = Recursos Humanos**. Sirve para juntar las invitaciones PNG de Teams en un solo PDF:
+
+- Acepta una carpeta completa, varios PNG o un archivo `.zip`.
+- Lee el código QR de cada imagen.
+- Usa el nombre del archivo como nombre de la persona.
+- Para los archivos llamados `Screenshot...`, el nombre se lee de la imagen con OCR local; si no se reconoce, se puede escribir a mano.
+- Genera un PDF tamaño Carta con una página por persona, encabezado con **Página X de N**, el nombre completo fuera del encabezado, la imagen completa y el código QR.
+
+Todo el procesamiento ocurre en el navegador: las imágenes no se suben a Supabase ni a ningún servidor. La primera vez que se usa el OCR se descargan las librerías y el diccionario de inglés desde los archivos locales del proyecto; después el navegador puede reutilizarlos.
 
 ## Publicar en GitHub Pages
 
@@ -149,13 +162,15 @@ portal-tareas/
 │  ├─ cloud.js                Sesión, datos y operaciones contra Supabase
 │  ├─ app.js                  Vistas, navegación y formularios
 │  ├─ icons.js                Iconos y logotipo Sesé
+│  ├─ qr-tool.js              Sección QR a PDF (solo RH)
 │  ├─ styles.css              Estilos e identidad corporativa
 │  ├─ theme.js                Aplica el tema antes del primer pintado
 │  ├─ pwa.js                  Registro del service worker
 │  ├─ favicon.svg
 │  ├─ fonts/                  Tipografía Aspekta
 │  ├─ pwa/                    Iconos 192/512, maskable y Apple
-│  └─ brand/                  Fondo corporativo de Teams
+│  ├─ brand/                  Fondo corporativo de Teams
+│  └─ vendor/                 jsQR, jsPDF, JSZip y Tesseract locales
 └─ supabase/                  LOCAL · no se sube al repositorio
    ├─ schema.sql                    Esquema completo
    ├─ actualizacion-visibilidad.sql Permisos por rol

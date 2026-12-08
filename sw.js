@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v7';
+const CACHE_VERSION = 'portal-tareas-v8';
 
 const APP_SHELL = [
   './',
@@ -20,6 +20,7 @@ const APP_SHELL = [
   './assets/config.js',
   './assets/cloud.js',
   './assets/icons.js',
+  './assets/qr-tool.js',
   './assets/app.js',
   './assets/favicon.svg',
   './assets/brand/teams-background.jpg',

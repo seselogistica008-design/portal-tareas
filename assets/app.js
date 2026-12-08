@@ -113,7 +113,7 @@
     } else if (result.status === 'anon') {
       state.user = null;
       renderAuth();
-    } else if (result.status === 'ready' && result.changed) {
+    } else if (result.status === 'ready' && result.changed && parseRoute().name !== 'qr') {
       render();
     }
   }
@@ -123,7 +123,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -155,6 +155,10 @@
 
     const route = parseRoute();
     if ((route.name === 'admin' || route.name === 'team') && state.user.role !== 'admin') {
+      location.hash = '#/';
+      return;
+    }
+    if (route.name === 'qr' && !isHrUser(state.user)) {
       location.hash = '#/';
       return;
     }
@@ -357,7 +361,8 @@
       team: 'Equipo',
       admin: 'Administración',
       profile: 'Mi perfil',
-      resources: 'Recursos'
+      resources: 'Recursos',
+      qr: 'QR a PDF'
     };
 
     const navItem = function (hash, label, iconName, key) {
@@ -380,6 +385,7 @@
           navItem('#/tablero', 'Tablero', 'board', 'board') +
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
+          (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           (me.role === 'admin'
             ? '<p class="nav-label">Equipo</p>' +
               navItem('#/equipo', 'Equipo', 'users', 'team') +
@@ -412,6 +418,7 @@
     else if (route.name === 'admin') content = viewAdmin();
     else if (route.name === 'profile') content = viewProfile();
     else if (route.name === 'resources') content = viewResources();
+    else if (route.name === 'qr') content = viewQr();
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -424,6 +431,10 @@
       '</div>';
 
     document.title = (titles[route.name] || 'Tareas') + ' · Sesé';
+
+    if (route.name === 'qr' && window.QRTool) {
+      window.QRTool.mount(document.getElementById('qr-tool-root'), { notify: toast });
+    }
   }
 
   /* =========================================================
@@ -1281,6 +1292,14 @@
 
   function canManageResource(resource) {
     return state.user.role === 'admin' || resource.createdBy === state.user.id;
+  }
+
+  function viewQr() {
+    return viewHead({
+      title: 'QR a PDF',
+      sub: 'Une las invitaciones PNG en un solo PDF con nombre completo y número de página.'
+    }) +
+    '<div id="qr-tool-root"></div>';
   }
 
   function visibleResources() {
