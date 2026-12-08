@@ -24,6 +24,8 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Un miembro solo ve sus tareas y las de “Todo el equipo”.
 - Solo los administradores activan cuentas y cambian roles.
 - Los adjuntos están en un bucket privado y se sirven con URLs firmadas temporales.
+- Las fotos de perfil están en el bucket privado `avatars`; solo el equipo activo puede verlas mediante URL firmada.
+- Los favoritos de recursos son personales y no cambian la audiencia del recurso.
 - El área (General / Recursos Humanos) se asigna manualmente desde Administración, no por el correo.
 - Un usuario de RH con rol Miembro solo puede leer y modificar sus propias tareas; no ve las de “Todo el equipo” ni las de otras personas. Esta regla se aplica con RLS, no solo en la interfaz.
 - Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'all'` solo el equipo general; `audience = 'both'` ambos.

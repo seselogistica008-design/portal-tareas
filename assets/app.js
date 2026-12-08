@@ -34,7 +34,7 @@
     commentDrafts: {},
     board: { q: '', assignee: 'all', priority: 'all' },
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
-    resources: { q: '', category: 'all' }
+    resources: { q: '', category: 'all', favoritesOnly: false }
   };
 
   let fieldSeq = 0;
@@ -111,8 +111,9 @@
     } else if (result.status === 'anon') {
       state.user = null;
       renderAuth();
-    } else if (result.status === 'ready' && result.changed && parseRoute().name !== 'qr') {
-      render();
+    } else if (result.status === 'ready') {
+      state.user = DB.getSessionUser() || state.user;
+      if (result.changed && parseRoute().name !== 'qr') render();
     }
   }
 
@@ -447,6 +448,9 @@
     const cls = 'avatar avatar-' + (size || 'md');
     if (!user) {
       return '<span class="' + cls + ' team-avatar" title="Todo el equipo">' + icon('users', size === 'xs' ? 11 : 13) + '</span>';
+    }
+    if (user.avatarUrl) {
+      return '<img class="' + cls + ' avatar-photo' + (user.active === false ? ' is-muted' : '') + '" src="' + esc(user.avatarUrl) + '" alt="' + esc(user.name) + '" title="' + esc(user.name) + '" loading="lazy" decoding="async">';
     }
     return '<span class="' + cls + (user.active === false ? ' is-muted' : '') + '" style="background-color:' + user.color + '" title="' + esc(user.name) + '">' + esc(initials(user.name)) + '</span>';
   }
@@ -1454,6 +1458,7 @@
             return '<option value="' + esc(category) + '"' + (state.resources.category === category ? ' selected' : '') + '>' + esc(category) + '</option>';
           }).join('') +
         '</select>' +
+        '<button type="button" class="btn btn-ghost btn-sm' + (state.resources.favoritesOnly ? ' is-active' : '') + '" data-action="toggle-resource-favorites" aria-pressed="' + (state.resources.favoritesOnly ? 'true' : 'false') + '">' + icon('star', 14) + ' Favoritos</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-resource-filters">Limpiar</button>' +
       '</div>' +
     '</div>';
@@ -1475,10 +1480,16 @@
 
     const query = state.resources.q.trim().toLowerCase();
     const category = state.resources.category;
-    const list = all.filter(function (resource) {
+    let list = all.filter(function (resource) {
       const matchesQuery = !query || (resource.title + ' ' + resource.description + ' ' + resource.url).toLowerCase().indexOf(query) !== -1;
       const matchesCategory = category === 'all' || resource.category === category;
       return matchesQuery && matchesCategory;
+    });
+    if (state.resources.favoritesOnly) {
+      list = list.filter(function (resource) { return DB.isResourceFavorite(resource.id); });
+    }
+    list.sort(function (a, b) {
+      return (DB.isResourceFavorite(b.id) ? 1 : 0) - (DB.isResourceFavorite(a.id) ? 1 : 0);
     });
 
     if (!list.length) {
@@ -1495,6 +1506,7 @@
       '<div class="resources-grid">' + list.map(function (resource) {
         const creator = userById(resource.createdBy);
         const manage = canManageResource(resource);
+        const favorite = DB.isResourceFavorite(resource.id);
         return '<article class="card resource-card">' +
           '<div class="resource-head">' +
             '<span class="resource-logo">' + esc(resourceInitial(resource)) + '</span>' +
@@ -1513,12 +1525,13 @@
           '<div class="resource-foot">' +
             '<a class="btn btn-ghost btn-sm" href="' + esc(resource.url) + '" target="_blank" rel="noopener noreferrer">' + icon('arrowRight', 14) + ' Abrir enlace</a>' +
             '<span class="resource-meta">' + (creator ? esc(creator.name) : 'Alguien') + ' · ' + timeAgo(resource.createdAt) + '</span>' +
-            (manage
-              ? '<span class="resource-actions">' +
-                  '<button type="button" class="icon-btn" data-action="edit-resource" data-id="' + resource.id + '" title="Editar enlace" aria-label="Editar enlace">' + icon('edit', 15) + '</button>' +
-                  '<button type="button" class="icon-btn" data-action="delete-resource" data-id="' + resource.id + '" title="Eliminar enlace" aria-label="Eliminar enlace">' + icon('trash', 15) + '</button>' +
-                '</span>'
-              : '') +
+            '<span class="resource-actions">' +
+              '<button type="button" class="icon-btn favorite-btn' + (favorite ? ' is-favorite' : '') + '" data-action="toggle-resource-favorite" data-id="' + resource.id + '" title="' + (favorite ? 'Quitar de favoritos' : 'Agregar a favoritos') + '" aria-label="' + (favorite ? 'Quitar de favoritos' : 'Agregar a favoritos') + '" aria-pressed="' + (favorite ? 'true' : 'false') + '">' + icon('star', 15) + '</button>' +
+              (manage
+                ? '<button type="button" class="icon-btn" data-action="edit-resource" data-id="' + resource.id + '" title="Editar enlace" aria-label="Editar enlace">' + icon('edit', 15) + '</button>' +
+                  '<button type="button" class="icon-btn" data-action="delete-resource" data-id="' + resource.id + '" title="Eliminar enlace" aria-label="Eliminar enlace">' + icon('trash', 15) + '</button>'
+                : '') +
+            '</span>' +
           '</div>' +
         '</article>';
       }).join('') + '</div>';
@@ -1568,6 +1581,22 @@
         '</div>' +
       '</form>'
     );
+  }
+
+  async function handleAvatarUpload(input) {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+
+    toast('Actualizando foto de perfil...', 'info');
+    try {
+      await DB.uploadAvatar(file);
+      state.user = DB.getUser(state.user.id) || state.user;
+      toast('Foto de perfil actualizada');
+      render();
+    } catch (err) {
+      toast(err.message || 'No se pudo actualizar la foto.', 'error');
+    }
   }
 
   async function handleAttachmentUpload(input) {
@@ -1826,6 +1855,14 @@
       '<section class="card profile-section">' +
         '<div class="profile-head">' + avatar(me, 'xl') +
           '<div><h2>' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : '') + '</h2><p>' + esc(me.email) + ' · ' + (me.role === 'admin' ? 'Administrador' : 'Miembro') + '</p></div>' +
+        '</div>' +
+        '<div class="avatar-editor">' +
+          '<div><strong>Foto de perfil</strong><p class="field-help">PNG, JPG o WebP. Se recorta en cuadrado y se optimiza automáticamente.</p></div>' +
+          '<div class="avatar-editor-actions">' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="choose-avatar">' + icon('upload', 15) + ' Cambiar foto</button>' +
+            '<input id="avatar-input" type="file" accept="image/png,image/jpeg,image/webp" data-avatar-input hidden>' +
+            (me.avatarUrl ? '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="remove-avatar">' + icon('trash', 15) + ' Quitar</button>' : '') +
+          '</div>' +
         '</div>' +
         '<form data-form="profile">' +
           '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
@@ -2176,6 +2213,20 @@
         openResourceModal(null);
         break;
 
+      case 'toggle-resource-favorites':
+        state.resources.favoritesOnly = !state.resources.favoritesOnly;
+        render();
+        break;
+
+      case 'toggle-resource-favorite':
+        try {
+          await DB.toggleResourceFavorite(target.dataset.id);
+          refreshResources();
+        } catch (err) {
+          toast(err.message || 'No se pudo actualizar el favorito.', 'error');
+        }
+        break;
+
       case 'edit-resource': {
         const resource = DB.getResource(target.dataset.id);
         if (resource) openResourceModal(resource);
@@ -2204,6 +2255,31 @@
         if (task) askDeleteTask(task);
         break;
       }
+
+      case 'choose-avatar': {
+        const input = document.getElementById('avatar-input');
+        if (input) input.click();
+        break;
+      }
+
+      case 'remove-avatar':
+        confirmDialog({
+          title: 'Quitar foto de perfil',
+          message: 'Se quitará tu foto y volverás a usar tus iniciales.',
+          confirmLabel: 'Quitar foto',
+          onConfirm: async function () {
+            try {
+              await DB.removeAvatar();
+              state.user = DB.getUser(state.user.id) || state.user;
+              closeModal();
+              toast('Foto eliminada', 'info');
+              render();
+            } catch (err) {
+              toast(err.message || 'No se pudo quitar la foto.', 'error');
+            }
+          }
+        });
+        break;
 
       case 'delete-user': {
         const user = DB.getUser(target.dataset.id);
@@ -2374,7 +2450,7 @@
         break;
 
       case 'clear-resource-filters':
-        state.resources = { q: '', category: 'all' };
+        state.resources = { q: '', category: 'all', favoritesOnly: false };
         render();
         break;
 
@@ -2646,6 +2722,11 @@
 
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('[data-avatar-input]')) {
+      await handleAvatarUpload(el);
+      return;
+    }
 
     if (el.matches('[data-attachment-input]')) {
       await handleAttachmentUpload(el);

@@ -269,7 +269,9 @@ Deno.serve(async (request) => {
       const task = await getTask(comment.task_id, authorization);
       if (!task) return new Response(null, { status: 204, headers: CORS });
       const assignee = task.assignee_id ? await getProfile(task.assignee_id, authorization) : null;
-      const mention = mentionFor(assignee);
+      const commenterIsAssignee = !!task.assignee_id && task.assignee_id === user.id;
+      // Si el autor del comentario es el responsable, no hace falta mencionarse a sí mismo.
+      const mention = commenterIsAssignee ? null : mentionFor(assignee);
       const card = adaptiveCard(
         'Nuevo comentario',
         `${mention ? '<at>' + mention.name + '</at>, ' : ''}${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,

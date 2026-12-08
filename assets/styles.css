@@ -214,6 +214,7 @@ svg.icon { flex-shrink: 0; display: block; }
 .avatar-lg { width: 46px; height: 46px; font-size: 15px; }
 .avatar-xl { width: 64px; height: 64px; font-size: 20px; }
 .avatar-none { background: #e2e8f0; color: #94a3b8; }
+.avatar-photo { object-fit: cover; background: var(--surface-soft); }
 .avatar.is-muted { filter: grayscale(0.5); opacity: 0.65; }
 .avatar.team-avatar { background: #eaf2ff; color: var(--primary); box-shadow: inset 0 0 0 1px #d6e7ff; }
 
@@ -1532,6 +1533,21 @@ select {
 .profile-head { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
 .profile-head h2 { color: var(--ink); font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
 .profile-head p { margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+.avatar-editor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 0;
+  margin-bottom: 18px;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+}
+.avatar-editor strong { color: var(--ink); font-size: 12px; }
+.avatar-editor .field-help { margin: 3px 0 0; }
+.avatar-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.avatar-editor-actions .btn { cursor: pointer; }
 .profile-section form .btn { margin-top: 2px; }
 
 /* Estados vacíos */
@@ -1654,6 +1670,29 @@ select {
 }
 .toast-action:hover { text-decoration: underline; }
 
+.pwa-update {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  z-index: 210;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: 0 12px 28px -10px rgba(0, 102, 249, 0.65);
+  cursor: pointer;
+}
+.pwa-update:hover { background: var(--primary-strong, #0055d4); }
+.pwa-update:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-width: 520px) {
+  .pwa-update { left: 12px; right: 12px; bottom: 12px; transform: none; width: auto; }
+}
+
 /* Animaciones */
 
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -1739,6 +1778,8 @@ select {
 .resource-meta { margin-left: auto; color: var(--faint); font-size: 10.5px; }
 .resource-actions { display: flex; align-items: center; gap: 2px; }
 .resource-actions .icon-btn { width: 30px; height: 30px; }
+.favorite-btn.is-favorite { color: #b45309; background: #fff7ed; }
+.btn.is-active { background: var(--primary-soft); color: var(--primary); }
 
 /* Adjuntos e historial */
 
@@ -2378,6 +2419,7 @@ select {
 [data-theme="dark"] .role-chip { background: #232a35; color: #b9c4d3; }
 [data-theme="dark"] .role-chip.admin { background: #162544; color: #8bb8ff; }
 [data-theme="dark"] .role-chip.dept { background: #10291f; color: #6ee7b7; }
+[data-theme="dark"] .favorite-btn.is-favorite { background: #2a2114; color: #fbbf24; }
 [data-theme="dark"] .you-tag { background: #162544; color: #8bb8ff; }
 [data-theme="dark"] .resource-category { background: #232a35; color: #b9c4d3; }
 

@@ -38,11 +38,16 @@
   let tasks = [];
   let comments = [];
   let resources = [];
+  let resourceFavorites = [];
   let taskHistory = [];
   let attachments = [];
   let ready = false;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
+  const AVATAR_BUCKET = 'avatars';
+  const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
+  const AVATAR_SIZE = 512;
+  const AVATAR_URL_TTL = 60 * 60 * 24 * 7;
   const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
   const ALLOWED_ATTACHMENT_TYPES = [
     'image/png',
@@ -131,6 +136,8 @@
       name: row.name,
       email: row.email || '',
       teamsEmail: row.teams_email || '',
+      avatarPath: row.avatar_path || '',
+      avatarUrl: '',
       role: row.role === 'admin' ? 'admin' : 'member',
       department: row.department === 'hr' ? 'hr' : 'general',
       active: row.active === true,
@@ -235,6 +242,10 @@
   }
 
   function replaceProfile(updated) {
+    const previous = profiles.find(function (p) { return p.id === updated.id; });
+    if (previous && !updated.avatarUrl && previous.avatarPath === updated.avatarPath) {
+      updated.avatarUrl = previous.avatarUrl;
+    }
     const index = profiles.findIndex(function (p) { return p.id === updated.id; });
     if (index === -1) profiles.push(updated);
     else profiles[index] = updated;
@@ -290,7 +301,8 @@
       client.from('comments').select('*').order('created_at', { ascending: true }),
       client.from('resources').select('*').order('created_at', { ascending: false }),
       client.from('task_history').select('*').order('created_at', { ascending: true }),
-      client.from('task_attachments').select('*').order('created_at', { ascending: true })
+      client.from('task_attachments').select('*').order('created_at', { ascending: true }),
+      client.from('resource_favorites').select('*')
     ]);
 
     results.forEach(function (result, index) {
@@ -306,8 +318,10 @@
     resources = (results[3].data || []).map(mapResource);
     taskHistory = (results[4].data || []).map(mapHistory);
     attachments = (results[5].data || []).map(mapAttachment);
+    resourceFavorites = (results[6].data || []).map(function (row) { return row.resource_id; });
     rebuildComments();
     await hydrateAttachmentUrls();
+    await hydrateAvatarUrls();
 
     if (profile) {
       const fresh = profiles.find(function (p) { return p.id === profile.id; });
@@ -336,12 +350,37 @@
     }
   }
 
+  async function hydrateAvatarUrls() {
+    const withAvatar = profiles.filter(function (p) { return !!p.avatarPath; });
+    if (!withAvatar.length) return;
+    try {
+      const result = await client.storage
+        .from(AVATAR_BUCKET)
+        .createSignedUrls(withAvatar.map(function (p) { return p.avatarPath; }), AVATAR_URL_TTL);
+      if (result.error) return;
+      const byPath = {};
+      (result.data || []).forEach(function (item) {
+        if (item && item.signedUrl) byPath[item.path] = item.signedUrl;
+      });
+      profiles.forEach(function (p) {
+        if (p.avatarPath && byPath[p.avatarPath]) p.avatarUrl = byPath[p.avatarPath];
+      });
+    } catch (error) {
+      /* Si el bucket aún no existe, quedan los avatares de iniciales. */
+    }
+  }
+
   function signature() {
     return JSON.stringify({
-      profiles: profiles,
+      profiles: profiles.map(function (profile) {
+        const copy = Object.assign({}, profile);
+        delete copy.avatarUrl;
+        return copy;
+      }),
       tasks: tasks,
       comments: comments,
       resources: resources,
+      resourceFavorites: resourceFavorites.slice().sort(),
       taskHistory: taskHistory,
       attachments: attachments.map(function (entry) {
         const copy = Object.assign({}, entry);
@@ -449,6 +488,7 @@
     tasks = [];
     comments = [];
     resources = [];
+    resourceFavorites = [];
     taskHistory = [];
     attachments = [];
     ready = false;
@@ -665,6 +705,109 @@
     return true;
   }
 
+  function resizeAvatar(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) return reject(new Error('Selecciona una imagen.'));
+      if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
+        return reject(new Error('Usa una imagen PNG, JPG o WebP.'));
+      }
+      if (file.size > MAX_AVATAR_SIZE) {
+        return reject(new Error('La imagen no puede superar 8 MB.'));
+      }
+
+      const objectUrl = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = function () {
+        try {
+          const side = Math.min(image.width, image.height);
+          if (!side) throw new Error('La imagen no es válida.');
+          const canvas = document.createElement('canvas');
+          canvas.width = AVATAR_SIZE;
+          canvas.height = AVATAR_SIZE;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('No se pudo procesar la imagen.');
+          context.drawImage(
+            image,
+            (image.width - side) / 2,
+            (image.height - side) / 2,
+            side,
+            side,
+            0,
+            0,
+            AVATAR_SIZE,
+            AVATAR_SIZE
+          );
+          canvas.toBlob(function (blob) {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob) return reject(new Error('No se pudo procesar la imagen.'));
+            resolve(blob);
+          }, 'image/webp', 0.86);
+        } catch (error) {
+          URL.revokeObjectURL(objectUrl);
+          reject(error);
+        }
+      };
+      image.onerror = function () {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('No se pudo leer la imagen.'));
+      };
+      image.src = objectUrl;
+    });
+  }
+
+  async function uploadAvatar(file) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const blob = await resizeAvatar(file);
+    const path = profile.id + '/avatar';
+
+    const upload = await client.storage
+      .from(AVATAR_BUCKET)
+      .upload(path, blob, {
+        upsert: true,
+        contentType: blob.type || 'image/webp',
+        cacheControl: '3600'
+      });
+    if (upload.error) fail(upload.error);
+
+    const result = await client
+      .from('profiles')
+      .update({ avatar_path: path })
+      .eq('id', profile.id)
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const updated = mapProfile(result.data);
+    const signed = await client.storage.from(AVATAR_BUCKET).createSignedUrl(path, AVATAR_URL_TTL);
+    if (!signed.error && signed.data) updated.avatarUrl = signed.data.signedUrl;
+    return replaceProfile(updated);
+  }
+
+  async function removeAvatar() {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const path = profile.avatarPath;
+
+    if (path) {
+      const removed = await client.storage.from(AVATAR_BUCKET).remove([path]);
+      // Si el archivo ya no existe, igualmente limpiamos la referencia.
+      if (removed.error && !/not found/i.test(String(removed.error.message || ''))) {
+        fail(removed.error);
+      }
+    }
+
+    const result = await client
+      .from('profiles')
+      .update({ avatar_path: '' })
+      .eq('id', profile.id)
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const updated = mapProfile(result.data);
+    updated.avatarUrl = '';
+    return replaceProfile(updated);
+  }
+
   function getSessionUser() {
     return profile;
   }
@@ -691,6 +834,38 @@
 
   function getTasks() {
     return tasks;
+  }
+
+  function getResourceFavorites() {
+    return resourceFavorites;
+  }
+
+  function isResourceFavorite(id) {
+    return resourceFavorites.indexOf(id) !== -1;
+  }
+
+  async function toggleResourceFavorite(id) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    if (!getResource(id)) throw new Error('Recurso no encontrado.');
+
+    const index = resourceFavorites.indexOf(id);
+    if (index !== -1) {
+      const result = await client
+        .from('resource_favorites')
+        .delete()
+        .eq('user_id', profile.id)
+        .eq('resource_id', id);
+      if (result.error) fail(result.error);
+      resourceFavorites.splice(index, 1);
+      return false;
+    }
+
+    const result = await client
+      .from('resource_favorites')
+      .insert({ user_id: profile.id, resource_id: id });
+    if (result.error) fail(result.error);
+    resourceFavorites.push(id);
+    return true;
   }
 
   function getResources() {
@@ -890,7 +1065,11 @@
       app: 'tareas',
       version: 2,
       exportedAt: new Date().toISOString(),
-      profiles: profiles,
+      profiles: profiles.map(function (profile) {
+        const copy = Object.assign({}, profile);
+        delete copy.avatarUrl;
+        return copy;
+      }),
       tasks: tasks.map(function (task) {
         const copy = Object.assign({}, task);
         delete copy.comments;
@@ -898,6 +1077,7 @@
       }),
       comments: comments,
       resources: resources,
+      resourceFavorites: resourceFavorites.slice(),
       taskHistory: taskHistory,
       attachments: attachments.map(function (entry) {
         const copy = Object.assign({}, entry);
@@ -929,6 +1109,9 @@
     getTasks: getTasks,
     getResources: getResources,
     getResource: getResource,
+    getResourceFavorites: getResourceFavorites,
+    isResourceFavorite: isResourceFavorite,
+    toggleResourceFavorite: toggleResourceFavorite,
     getTaskHistory: getTaskHistory,
     getAttachments: getAttachments,
     getAttachment: getAttachment,
@@ -942,6 +1125,8 @@
     setUserActive: setUserActive,
     deleteUser: deleteUser,
     changeOwnPassword: changeOwnPassword,
+    uploadAvatar: uploadAvatar,
+    removeAvatar: removeAvatar,
 
     createResource: createResource,
     updateResource: updateResource,
