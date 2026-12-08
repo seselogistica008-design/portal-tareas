@@ -128,6 +128,7 @@
       id: row.id,
       name: row.name,
       email: row.email || '',
+      teamsEmail: row.teams_email || '',
       role: row.role === 'admin' ? 'admin' : 'member',
       department: row.department === 'hr' ? 'hr' : 'general',
       active: row.active === true,
@@ -630,6 +631,16 @@
       payload.name = name.slice(0, 80);
     }
     if (patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(patch.color)) payload.color = patch.color;
+    if (patch.teamsEmail !== undefined) {
+      if (!profile || (profile.id !== id && profile.role !== 'admin')) {
+        throw new Error('No puedes cambiar el correo de Teams de otra persona.');
+      }
+      const teamsEmail = String(patch.teamsEmail || '').trim();
+      if (teamsEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(teamsEmail)) {
+        throw new Error('Escribe un correo válido para Teams.');
+      }
+      payload.teams_email = teamsEmail.slice(0, 254);
+    }
 
     if (patch.role !== undefined) {
       if (!profile || profile.role !== 'admin') throw new Error('Solo un administrador puede cambiar roles.');

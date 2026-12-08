@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v20';
+const CACHE_VERSION = 'portal-tareas-v21';
 
 const APP_SHELL = [
   './',

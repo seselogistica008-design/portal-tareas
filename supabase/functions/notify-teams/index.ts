@@ -3,6 +3,7 @@
 // El portal llama a esta función después de asignar una tarea o crear un
 // comentario. La función valida la sesión del usuario con Supabase Auth,
 // consulta los datos con RLS y envía un Adaptive Card al webhook de Teams.
+// La mención usa profiles.teams_email si está configurado; si no, profiles.email.
 //
 // Secrets:
 //   TEAMS_WEBHOOK_URL  URL del workflow de Teams
@@ -15,7 +16,7 @@
 type AppUser = { id: string; email?: string };
 type Task = { id: string; title: string; status: string; priority: string; assignee_id: string | null; created_by: string | null };
 type Comment = { id: string; task_id: string; user_id: string | null; body: string };
-type Profile = { id: string; name: string; email: string; role: string; active: boolean };
+type Profile = { id: string; name: string; email: string; teams_email?: string; role: string; active: boolean };
 type Fact = { title: string; value: string; color?: string };
 type Mention = { id: string; name: string };
 
@@ -116,7 +117,7 @@ async function getUser(authorization: string): Promise<AppUser | null> {
 async function getProfile(userId: string, authorization: string): Promise<Profile | null> {
   const rows = await selectAsUser<Profile>(
     'profiles',
-    `select=id,name,email,role,active&id=eq.${encodeURIComponent(userId)}&limit=1`,
+    `select=id,name,email,teams_email,role,active&id=eq.${encodeURIComponent(userId)}&limit=1`,
     authorization
   );
   return rows[0] || null;
@@ -132,9 +133,9 @@ async function getTask(taskId: string, authorization: string): Promise<Task | nu
 }
 
 function mentionFor(profile: Profile | null): Mention | null {
-  if (!profile || !profile.email) return null;
+  const email = String(profile?.teams_email || profile?.email || '').trim();
+  if (!profile || !email) return null;
   const name = String(profile.name || '').replace(/[<>]/g, '').trim();
-  const email = String(profile.email || '').trim();
   return name && email ? { id: email, name: name } : null;
 }
 

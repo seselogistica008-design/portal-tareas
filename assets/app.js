@@ -1951,6 +1951,7 @@
         '<form data-form="profile">' +
           '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(me.email) + '" disabled></div>' +
+          fieldHTML({ label: 'Correo para Teams (opcional)', name: 'teams_email', type: 'email', value: me.teamsEmail || '', autocomplete: 'email', maxlength: 254, help: 'Si lo dejas vacío, se usará el correo de tu cuenta. Debe coincidir con el correo con el que apareces en Teams.' }) +
           '<div class="field"><label>Color de avatar</label><div class="color-row">' + colors + '</div></div>' +
           '<p class="form-error" data-error hidden></p>' +
           '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
@@ -2007,6 +2008,7 @@
         (opts.required ? ' required' : '') +
         ' autocomplete="' + (opts.autocomplete || 'off') + '"' +
         (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' +
+      (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
     '</div>';
   }
 
@@ -2132,13 +2134,14 @@
     if (!user) return;
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>Editar usuario</h2><p class="modal-sub">Actualiza el nombre o el rol de esta persona.</p></div>' +
+        '<div><h2>Editar usuario</h2><p class="modal-sub">Actualiza sus datos, su rol y su correo de avisos.</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<form data-form="user" data-id="' + user.id + '" novalidate>' +
         '<div class="modal-body">' +
           fieldHTML({ label: 'Nombre completo', name: 'name', value: user.name, required: true, autocomplete: 'name', maxlength: 80 }) +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(user.email) + '" disabled></div>' +
+          fieldHTML({ label: 'Correo para Teams (opcional)', name: 'teams_email', type: 'email', value: user.teamsEmail || '', autocomplete: 'email', maxlength: 254, help: 'Si lo dejas vacío, se usará el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams.' }) +
           selectFieldHTML({ label: 'Rol', name: 'role', value: user.role, options: [
             { value: 'member', label: 'Miembro' },
             { value: 'admin', label: 'Administrador' }
@@ -2704,6 +2707,7 @@
     const name = String(data.get('name') || '').trim();
     const role = String(data.get('role') || 'member');
     const department = String(data.get('department') || 'general');
+    const teamsEmail = String(data.get('teams_email') || '').trim();
     const button = form.querySelector('button[type="submit"]');
 
     if (!name) {
@@ -2713,7 +2717,7 @@
 
     setBusy(button, true);
     try {
-      await DB.updateUser(id, { name: name, role: role, department: department });
+      await DB.updateUser(id, { name: name, role: role, department: department, teamsEmail: teamsEmail });
       closeModal();
       toast('Usuario actualizado');
       state.user = DB.getUser(state.user.id) || state.user;
@@ -2728,8 +2732,9 @@
     const data = new FormData(form);
     const name = String(data.get('name') || '').trim();
     const color = String(data.get('color') || '');
+    const teamsEmail = String(data.get('teams_email') || '').trim();
     try {
-      await DB.updateUser(state.user.id, { name: name, color: color });
+      await DB.updateUser(state.user.id, { name: name, color: color, teamsEmail: teamsEmail });
       state.user = DB.getUser(state.user.id) || state.user;
       toast('Perfil actualizado');
       render();
