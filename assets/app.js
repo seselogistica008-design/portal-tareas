@@ -238,14 +238,14 @@
           '<label for="login-email">Correo electrónico</label>' +
           '<div class="input-wrap has-icon">' +
             '<span class="input-icon">' + icon('mail', 17) + '</span>' +
-            '<input id="login-email" name="email" type="email" autocomplete="email" placeholder="tu.correo@sese.com" required>' +
+            '<input id="login-email" name="email" type="email" autocomplete="email" required>' +
           '</div>' +
         '</div>' +
         '<div class="field">' +
           '<label for="login-password">Contraseña</label>' +
           '<div class="input-wrap has-icon has-toggle">' +
             '<span class="input-icon">' + icon('lock', 17) + '</span>' +
-            '<input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required>' +
+            '<input id="login-password" name="password" type="password" autocomplete="current-password" required>' +
             '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
           '</div>' +
         '</div>' +
@@ -269,27 +269,27 @@
           '<label for="signup-name">Nombre completo</label>' +
           '<div class="input-wrap has-icon">' +
             '<span class="input-icon">' + icon('user', 17) + '</span>' +
-            '<input id="signup-name" name="name" type="text" autocomplete="name" placeholder="Nombre y apellidos" required maxlength="80">' +
+            '<input id="signup-name" name="name" type="text" autocomplete="name" required maxlength="80">' +
           '</div>' +
         '</div>' +
         '<div class="field">' +
           '<label for="signup-email">Correo electrónico</label>' +
           '<div class="input-wrap has-icon">' +
             '<span class="input-icon">' + icon('mail', 17) + '</span>' +
-            '<input id="signup-email" name="email" type="email" autocomplete="email" placeholder="tu.correo@sese.com" required>' +
+            '<input id="signup-email" name="email" type="email" autocomplete="email" required>' +
           '</div>' +
         '</div>' +
         '<div class="field">' +
           '<label for="signup-password">Contraseña</label>' +
           '<div class="input-wrap has-toggle">' +
-            '<input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres" required>' +
+            '<input id="signup-password" name="password" type="password" autocomplete="new-password" required>' +
             '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="field">' +
           '<label for="signup-confirm">Confirmar contraseña</label>' +
           '<div class="input-wrap has-toggle">' +
-            '<input id="signup-confirm" name="confirm" type="password" autocomplete="new-password" placeholder="Repite la contraseña" required>' +
+            '<input id="signup-confirm" name="confirm" type="password" autocomplete="new-password" required>' +
             '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
           '</div>' +
         '</div>' +
@@ -1226,7 +1226,7 @@
             '<form class="comment-form" data-form="comment" data-id="' + task.id + '">' +
               avatar(me, 'sm') +
               '<div class="comment-entry">' +
-                '<div class="input-wrap"><textarea name="body" data-comment-input rows="2" placeholder="Escribe un comentario..." maxlength="3000" required></textarea></div>' +
+                '<div class="input-wrap"><textarea name="body" data-comment-input rows="2" maxlength="3000" required></textarea></div>' +
                 '<div class="comment-actions"><span class="hint">Enter para enviar · Shift + Enter para nueva línea</span>' +
                 '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
               '</div>' +
@@ -1410,7 +1410,10 @@
             { value: 'all', label: 'Todo el equipo' },
             { value: 'hr', label: 'Solo Recursos Humanos' }
           ],
-          help: 'Los recursos de RH no aparecen en el portal del resto del equipo.'
+          options: [
+            { value: 'all', label: 'Todo el equipo' },
+            { value: 'hr', label: 'Solo Recursos Humanos' }
+          ]
         })
       : '<input type="hidden" name="audience" value="' + (hr ? 'hr' : 'all') + '">';
 
@@ -1421,9 +1424,9 @@
       '</div>' +
       '<form data-form="resource" data-id="' + (editing ? resource.id : '') + '" novalidate>' +
         '<div class="modal-body">' +
-          fieldHTML({ label: 'Título', name: 'title', value: editing ? resource.title : '', placeholder: 'Ej. Portal de Baan', required: true, maxlength: 120 }) +
-          fieldHTML({ label: 'URL', name: 'url', value: editing ? resource.url : '', placeholder: 'https://...', required: true, autocomplete: 'url', help: 'Debe empezar por https:// (o http://).' }) +
-          textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? resource.description : '', placeholder: '¿Para qué sirve este enlace?', rows: 3, maxlength: 500 }) +
+          fieldHTML({ label: 'Título', name: 'title', value: editing ? resource.title : '', required: true, maxlength: 120 }) +
+          fieldHTML({ label: 'URL', name: 'url', value: editing ? resource.url : '', required: true, autocomplete: 'url' }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? resource.description : '', rows: 3, maxlength: 500 }) +
           selectFieldHTML({ label: 'Categoría', name: 'category', value: editing ? resource.category : 'General', options: categories.map(function (category) { return { value: category, label: category }; }) }) +
           audienceField +
           formErrorHTML() +
@@ -1698,7 +1701,6 @@
           '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(me.email) + '" disabled></div>' +
           '<div class="field"><label>Color de avatar</label><div class="color-row">' + colors + '</div></div>' +
-          '<p class="field-help">Tu correo se usa para iniciar sesión y se gestiona desde Supabase.</p>' +
           '<p class="form-error" data-error hidden></p>' +
           '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
         '</form>' +
@@ -1755,11 +1757,9 @@
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
       '<input id="' + id + '" name="' + opts.name + '" type="' + (opts.type || 'text') + '" value="' + esc(opts.value || '') + '"' +
-        (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') +
         (opts.required ? ' required' : '') +
         ' autocomplete="' + (opts.autocomplete || 'off') + '"' +
         (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' +
-      (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
     '</div>';
   }
 
@@ -1767,7 +1767,7 @@
     const id = 'fld-' + (++fieldSeq);
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
-      '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '" placeholder="' + esc(opts.placeholder || '') + '"' +
+      '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '"' +
         (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' + esc(opts.value || '') + '</textarea>' +
     '</div>';
   }
@@ -1780,7 +1780,6 @@
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
       '<div class="select-wrap"><select id="' + id + '" name="' + opts.name + '">' + options + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div>' +
-      (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
     '</div>';
   }
 
@@ -1789,7 +1788,7 @@
     return '<div class="field">' +
       '<label for="' + id + '">' + label + '</label>' +
       '<div class="input-wrap has-toggle">' +
-        '<input id="' + id + '" name="' + name + '" type="password" autocomplete="' + (autocomplete || 'new-password') + '" placeholder="••••••••" required>' +
+        '<input id="' + id + '" name="' + name + '" type="password" autocomplete="' + (autocomplete || 'new-password') + '" required>' +
         '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
       '</div>' +
     '</div>';
@@ -1860,13 +1859,13 @@
       '</div>' +
       '<form data-form="task" data-id="' + (task ? task.id : '') + '" novalidate>' +
         '<div class="modal-body">' +
-          fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', placeholder: '¿Qué hay que hacer?', required: true, maxlength: 200 }) +
-          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', placeholder: 'Agrega contexto, enlaces o criterios de aceptación...', rows: 4, maxlength: 8000 }) +
+          fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', required: true, maxlength: 200 }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000 }) +
           '<div class="form-grid">' +
             selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: STATUSES.map(function (s) { return { value: s.id, label: s.name }; }) }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
-          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions, help: hr ? 'La tarea queda asignada a ti.' : 'Puedes asignarla a una persona o dejarla para todo el equipo.' }) +
+          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -1887,17 +1886,16 @@
       '</div>' +
       '<form data-form="user" data-id="' + user.id + '" novalidate>' +
         '<div class="modal-body">' +
-          fieldHTML({ label: 'Nombre completo', name: 'name', value: user.name, placeholder: 'Nombre de la persona', required: true, autocomplete: 'name', maxlength: 80 }) +
+          fieldHTML({ label: 'Nombre completo', name: 'name', value: user.name, required: true, autocomplete: 'name', maxlength: 80 }) +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(user.email) + '" disabled></div>' +
           selectFieldHTML({ label: 'Rol', name: 'role', value: user.role, options: [
             { value: 'member', label: 'Miembro' },
             { value: 'admin', label: 'Administrador' }
-          ], help: 'Los administradores pueden gestionar usuarios y respaldos.' }) +
+          ] }) +
           selectFieldHTML({ label: 'Área', name: 'department', value: user.department || 'general', options: [
             { value: 'general', label: 'General' },
             { value: 'hr', label: 'Recursos Humanos' }
-          ], help: 'Solo es una etiqueta visible; no cambia los permisos.' }) +
-          '<p class="field-help field-help-top">La contraseña se cambia desde «Mi perfil». El correo se gestiona en Supabase.</p>' +
+          ] }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
