@@ -26,7 +26,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Los adjuntos están en un bucket privado y se sirven con URLs firmadas temporales.
 - El área (General / Recursos Humanos) se asigna manualmente desde Administración, no por el correo.
 - Un usuario de RH con rol Miembro solo puede leer y modificar sus propias tareas; no ve las de “Todo el equipo” ni las de otras personas. Esta regla se aplica con RLS, no solo en la interfaz.
-- Los recursos marcados como `audience = 'hr'` solo los ve RH; los recursos generales (`audience = 'all'`) no aparecen en el portal de RH.
+- Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'all'` solo el equipo general; `audience = 'both'` ambos.
 - Un administrador conserva la visibilidad completa aunque tenga área de RH.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
 - Las visitas de Splan y sus códigos QR se guardan en Supabase y solo pueden leerlas usuarios de RH y administradores.

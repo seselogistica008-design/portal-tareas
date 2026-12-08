@@ -736,7 +736,7 @@
           action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
         });
 
-    const resources = DB.getResources().filter(function (r) { return r.audience === 'hr'; }).slice(0, 6);
+    const resources = DB.getResources().filter(function (r) { return r.audience === 'hr' || r.audience === 'both'; }).slice(0, 6);
     const resourcesHTML = resources.length
       ? resources.map(function (resource) {
           return '<a class="hr-resource" href="' + esc(resource.url) + '" target="_blank" rel="noopener noreferrer">' +
@@ -1547,7 +1547,7 @@
     const me = state.user;
     if (me.role === 'admin') return DB.getResources();
     if (isHrUser(me)) {
-      return DB.getResources().filter(function (resource) { return resource.audience === 'hr'; });
+      return DB.getResources().filter(function (resource) { return resource.audience === 'hr' || resource.audience === 'both'; });
     }
     return DB.getResources().filter(function (resource) { return resource.audience !== 'hr'; });
   }
@@ -1629,7 +1629,11 @@
             '<div class="resource-id"><h2>' + esc(resource.title) + '</h2>' +
               '<span class="resource-host">' + icon('link', 12) + ' ' + esc(resourceHost(resource.url)) + '</span></div>' +
             '<span class="resource-category">' + esc(resource.category) + '</span>' +
-            (resource.audience === 'hr' ? '<span class="role-chip dept">RH</span>' : '') +
+            (resource.audience === 'both'
+              ? '<span class="role-chip dept">General y RH</span>'
+              : resource.audience === 'hr'
+                ? '<span class="role-chip dept">RH</span>'
+                : '') +
           '</div>' +
           '<p class="resource-desc">' + (resource.description ? esc(resource.description) : '<span class="muted">Sin descripción.</span>') + '</p>' +
           '<div class="resource-foot">' +
@@ -1664,14 +1668,11 @@
           value: audienceValue,
           options: [
             { value: 'all', label: 'Todo el equipo' },
-            { value: 'hr', label: 'Solo Recursos Humanos' }
-          ],
-          options: [
-            { value: 'all', label: 'Todo el equipo' },
-            { value: 'hr', label: 'Solo Recursos Humanos' }
+            { value: 'hr', label: 'Solo Recursos Humanos' },
+            { value: 'both', label: 'Todo el equipo y RH' }
           ]
         })
-      : '<input type="hidden" name="audience" value="' + (hr ? 'hr' : 'all') + '">';
+      : '<input type="hidden" name="audience" value="' + audienceValue + '">';
 
     openModal(
       '<div class="modal-head">' +
@@ -1754,14 +1755,18 @@
       return;
     }
 
+    const existing = id ? DB.getResource(id) : null;
+    const requestedAudience = String(data.get('audience') || '');
+    const audience = state.user.role === 'admin'
+      ? (requestedAudience === 'both' ? 'both' : requestedAudience === 'hr' ? 'hr' : 'all')
+      : (existing && existing.audience === 'both' ? 'both' : (hr ? 'hr' : 'all'));
+
     const payload = {
       title: title,
       url: url,
       description: String(data.get('description') || ''),
       category: String(data.get('category') || 'General'),
-      audience: state.user.role === 'admin'
-        ? (String(data.get('audience') || 'all') === 'hr' ? 'hr' : 'all')
-        : (hr ? 'hr' : 'all')
+      audience: audience
     };
 
     try {

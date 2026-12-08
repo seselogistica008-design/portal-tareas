@@ -110,6 +110,9 @@
     if (lower.indexOf('row-level security') !== -1 || lower.indexOf('permission denied') !== -1) {
       return 'No tienes permiso para hacer esa acción.';
     }
+    if (lower.indexOf('duplicate key') !== -1 && lower.indexOf('resources_url') !== -1) {
+      return 'Ya existe un recurso con esa URL. Edita el recurso existente.';
+    }
     if (lower.indexOf('duplicate key') !== -1) return 'Ese registro ya existe.';
     if (lower.indexOf('violates check constraint') !== -1) return 'Revisa los datos: hay un valor que no es válido.';
     if (lower.indexOf('payload too large') !== -1 || lower.indexOf('maximum allowed size') !== -1) return 'El archivo supera el límite de 10 MB.';
@@ -171,7 +174,7 @@
       url: row.url,
       description: row.description || '',
       category: row.category || 'General',
-      audience: row.audience === 'hr' ? 'hr' : 'all',
+      audience: row.audience === 'hr' ? 'hr' : row.audience === 'both' ? 'both' : 'all',
       createdBy: row.created_by || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at
@@ -745,9 +748,11 @@
     const title = String(fields.title || '').trim();
     if (!title) throw new Error('El título del recurso es obligatorio.');
     const url = normalizeUrl(fields.url);
+    const duplicate = resources.find(function (r) { return String(r.url).toLowerCase() === url.toLowerCase(); });
+    if (duplicate) throw new Error('Ya existe un recurso con esa URL. Edita el recurso existente.');
     const description = String(fields.description || '').trim().slice(0, 500);
     const category = (String(fields.category || '').trim() || 'General').slice(0, 40);
-    const audience = fields.audience === 'hr' ? 'hr' : 'all';
+    const audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : 'all';
 
     const result = await client
       .from('resources')
@@ -771,10 +776,15 @@
       if (!title) throw new Error('El título del recurso es obligatorio.');
       payload.title = title.slice(0, 120);
     }
-    if (fields.url !== undefined) payload.url = normalizeUrl(fields.url);
+    if (fields.url !== undefined) {
+      const url = normalizeUrl(fields.url);
+      const duplicate = resources.find(function (r) { return r.id !== id && String(r.url).toLowerCase() === url.toLowerCase(); });
+      if (duplicate) throw new Error('Ya existe un recurso con esa URL. Edita el recurso existente.');
+      payload.url = url;
+    }
     if (fields.description !== undefined) payload.description = String(fields.description || '').trim().slice(0, 500);
     if (fields.category !== undefined) payload.category = (String(fields.category || '').trim() || 'General').slice(0, 40);
-    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : 'all';
+    if (fields.audience !== undefined) payload.audience = fields.audience === 'hr' ? 'hr' : fields.audience === 'both' ? 'both' : 'all';
 
     if (!Object.keys(payload).length) return existing;
 
