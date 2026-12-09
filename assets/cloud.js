@@ -573,6 +573,12 @@
     const status = STATUSES.some(function (s) { return s.id === fields.status; }) ? fields.status : 'todo';
     const priority = PRIORITIES.some(function (p) { return p.id === fields.priority; }) ? fields.priority : 'medium';
 
+    const authResult = await client.auth.getUser();
+    if (authResult.error || !authResult.data || !authResult.data.user) {
+      throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    }
+    const authUserId = authResult.data.user.id;
+
     const assignee = fields.assigneeId ? getUser(fields.assigneeId) : null;
     const requestedDepartment = fields.department === 'hr' ? 'hr' : fields.department === 'it' ? 'it' : 'general';
     const department = fields.department
@@ -586,11 +592,18 @@
       priority: priority,
       department: department,
       assignee_id: fields.assigneeId || null,
-      created_by: userId || (profile ? profile.id : null),
+      created_by: authUserId,
       due_date: fields.dueDate || null,
       completed_at: status === 'done' ? new Date().toISOString() : null
     };
 
+    console.log('[Portal] createTask', {
+      authUserId: authUserId,
+      sessionUserId: session && session.user ? session.user.id : null,
+      profileId: profile ? profile.id : null,
+      userId: userId || null,
+      row: row
+    });
     const result = await client.from('tasks').insert(row).select().single();
     if (result.error) fail(result.error);
     const task = mapTask(result.data);
