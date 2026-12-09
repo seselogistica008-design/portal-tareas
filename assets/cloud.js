@@ -132,7 +132,6 @@
   }
 
   function fail(error) {
-    console.error('[Portal] Error de Supabase:', error);
     throw new Error(friendlyError(error));
   }
 
