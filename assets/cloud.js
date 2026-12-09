@@ -573,9 +573,10 @@
     const priority = PRIORITIES.some(function (p) { return p.id === fields.priority; }) ? fields.priority : 'medium';
 
     const assignee = fields.assigneeId ? getUser(fields.assigneeId) : null;
-    const department = assignee
-      ? assignee.department
-      : fields.department === 'hr' ? 'hr' : fields.department === 'it' ? 'it' : 'general';
+    const requestedDepartment = fields.department === 'hr' ? 'hr' : fields.department === 'it' ? 'it' : 'general';
+    const department = fields.department
+      ? requestedDepartment
+      : (assignee ? assignee.department : (profile ? profile.department : 'general'));
 
     const row = {
       title: title.slice(0, 200),
@@ -612,7 +613,8 @@
     if (patch.description !== undefined) payload.description = String(patch.description || '').trim().slice(0, 8000);
     if (patch.priority !== undefined && PRIORITIES.some(function (p) { return p.id === patch.priority; })) payload.priority = patch.priority;
     const assigneeChanged = patch.assigneeId !== undefined && (patch.assigneeId || null) !== existing.assigneeId;
-    if (patch.department !== undefined) {
+    const hasDepartment = patch.department !== undefined;
+    if (hasDepartment) {
       payload.department = patch.department === 'hr' ? 'hr' : patch.department === 'it' ? 'it' : 'general';
       const existingAssignee = existing.assigneeId ? getUser(existing.assigneeId) : null;
       if (!assigneeChanged && existingAssignee && existingAssignee.department !== payload.department) {
@@ -622,7 +624,7 @@
     if (patch.assigneeId !== undefined) {
       payload.assignee_id = patch.assigneeId || null;
       const assignee = patch.assigneeId ? getUser(patch.assigneeId) : null;
-      if (assignee && assigneeChanged) payload.department = assignee.department;
+      if (assignee && assigneeChanged && !hasDepartment) payload.department = assignee.department;
     }
     if (patch.dueDate !== undefined) payload.due_date = patch.dueDate || null;
     if (patch.status !== undefined && STATUSES.some(function (s) { return s.id === patch.status; })) {
