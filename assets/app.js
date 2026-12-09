@@ -590,7 +590,7 @@
       return '<span class="' + cls + ' team-avatar" title="Todo el equipo">' + icon('users', size === 'xs' ? 11 : 13) + '</span>';
     }
     if (user.avatarUrl) {
-      return '<img class="' + cls + ' avatar-photo' + (user.active === false ? ' is-muted' : '') + '" src="' + esc(user.avatarUrl) + '" alt="' + esc(user.name) + '" title="' + esc(user.name) + '" loading="lazy" decoding="async">';
+      return '<img class="' + cls + ' avatar-photo' + (user.active === false ? ' is-muted' : '') + '" src="' + esc(user.avatarUrl) + '" alt="' + esc(user.name) + '" title="' + esc(user.name) + '" decoding="async">';
     }
     return '<span class="' + cls + (user.active === false ? ' is-muted' : '') + '" style="background-color:' + user.color + '" title="' + esc(user.name) + '">' + esc(initials(user.name)) + '</span>';
   }
