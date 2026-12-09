@@ -17,9 +17,10 @@ Portal corporativo de tareas para un equipo pequeño de Sesé. La interfaz es es
 
 ## Reglas no negociables
 1. Equipo corporativo: **no instalar ni actualizar programas**. Nada de `winget`, `choco`, `npm install`, `npx`, `pip install`, `Install-*` ni similar.
-2. No ejecutar PowerShell que modifique el equipo: registro, servicios, políticas, firewall, tareas programadas, variables de entorno o permisos. Shell solo para lectura; el resto se pregunta.
+2. No ejecutar PowerShell que modifique el equipo: registro, servicios, políticas, firewall, tareas programadas, variables de entorno o permisos. Shell solo para lectura; el resto se pregunta. Esta prohibición no impide usar Git para las operaciones autorizadas en la regla 3: consultar el estado, crear commits, hacer `push` en ramas `opencode/**` y abrir Pull Requests.
 ### 3. Git y flujo de trabajo
-- La rama `main` es producción y está protegida. OpenCode nunca debe trabajar directamente sobre ella.
+- La rama `main` es la rama de producción. OpenCode nunca debe trabajar directamente sobre ella.
+- La protección de `main` está pendiente de verificar y configurar en GitHub; no se debe asumir que ya está protegida.
 - OpenCode puede crear commits y hacer `push` exclusivamente en ramas cuyo nombre comience con `opencode/`.
 - OpenCode puede crear Pull Requests dirigidos a `main`, pero nunca aprobarlos ni integrarlos.
 - No ejecutar `push --force`, `reset --hard`, `clean -fd` ni comandos de borrado de ramas sin autorización.
