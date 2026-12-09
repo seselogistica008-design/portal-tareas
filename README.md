@@ -40,3 +40,13 @@ No hay instalación ni compilación. Sirve la carpeta con un servidor estático 
 
 - Los recursos de marca se incluyen únicamente para este proyecto.
 - Las librerías de terceros y sus licencias están en `assets/vendor/NOTICES.md`.
+
+---
+
+## Un detalle para el dueño
+
+Con cariño a Luis, el dueño de esta repo. ❤️
+
+Que este proyecto siga creciendo, que cada bug se deje encontrar (y corregir a la primera, si se puede JAJAJA), y que nunca falten las ganas de aprender, construir y mejorar.
+
+**Hecho con buena vibra y un poquito de código.** <3
