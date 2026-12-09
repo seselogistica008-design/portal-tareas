@@ -15,6 +15,11 @@
       autoRefreshToken: true,
       detectSessionInUrl: false,
       storageKey: 'tareas-sese-auth'
+    },
+    global: {
+      headers: {
+        apikey: cfg.supabaseKey
+      }
     }
   });
 
