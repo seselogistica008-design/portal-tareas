@@ -3127,11 +3127,11 @@ select {
 .splan-empty .icon { color: var(--primary); opacity: 0.7; }
 .splan-empty p { margin: 0; font-size: 12px; }
 
-/* Tarjeta del visitante: documento blanco, independiente del tema */
+/* Hoja del pase: documento blanco, independiente del tema */
 .splan-pass {
-  max-width: 680px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 38px 42px 42px;
+  padding: 32px 38px 36px;
   border: 1px solid #e5e7eb;
   border-radius: 14px;
   background: #ffffff;
@@ -3139,18 +3139,37 @@ select {
   color: #333333;
   font-family: Arial, Helvetica, sans-serif;
 }
-.splan-pass-logo img { display: block; width: auto; max-width: 240px; height: 29px; object-fit: contain; }
-.splan-pass-logo-text { display: block; color: #111111; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.splan-pass-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.splan-pass-logo img { display: block; width: auto; max-width: 220px; height: 28px; object-fit: contain; }
+.splan-pass-logo-text { display: block; color: #111111; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.splan-pass-page { color: #94a3b8; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.splan-pass-rule { height: 2px; margin: 14px 0 0; background: #0066f9; }
+.splan-pass-kicker { margin: 18px 0 0; color: #0066f9; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; }
+.splan-pass-name { margin: 6px 0 0; color: #171717; font-size: 22px; line-height: 1.18; font-weight: 800; text-transform: uppercase; }
 .splan-pass-greeting { margin: 18px 0 0; color: #333333; font-size: 15px; line-height: 1.45; }
 .splan-pass-invite { margin: 16px 0 0; color: #333333; font-size: 15px; line-height: 1.5; }
 .splan-pass-invite strong { color: #1f2937; font-weight: 700; }
-.splan-pass-rule { height: 1px; margin: 22px 0 0; background: #eef2f7; }
-.splan-pass-qr { margin-top: 30px; }
-.splan-pass-qr img { display: block; width: 140px; height: 140px; image-rendering: pixelated; }
-.splan-pass-qr.missing { display: grid; place-items: center; width: 140px; height: 140px; border: 1px dashed #cbd5e1; border-radius: 10px; color: #94a3b8; font-size: 12px; }
-.splan-pass-code { margin: 28px 0 0; color: #333333; font-size: 15px; line-height: 1.45; }
-.splan-pass-note { margin: 2px 0 0; color: #333333; font-size: 15px; line-height: 1.45; }
-.splan-pass-host { margin: 18px 0 0; color: #333333; font-size: 15px; line-height: 1.5; }
+.splan-pass-qr { width: 160px; margin: 24px auto 0; }
+.splan-pass-qr img { display: block; width: 160px; height: auto; image-rendering: pixelated; }
+.splan-pass-qr.missing { display: grid; place-items: center; width: 160px; height: 160px; border: 1px dashed #cbd5e1; border-radius: 10px; color: #94a3b8; font-size: 12px; }
+.splan-pass-code { margin: 12px 0 0; color: #171717; font-size: 15px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.45; text-align: center; }
+.splan-pass-note { margin: 2px 0 0; color: #64748b; font-size: 10.5px; line-height: 1.4; text-align: center; }
+.splan-pass-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 28px; margin: 24px 0 0; padding-top: 16px; border-top: 1px solid #eef2f7; }
+.splan-pass-data > div { min-width: 0; }
+.splan-pass-data .field-full { grid-column: 1 / -1; }
+.splan-pass-data dt { color: #94a3b8; font-size: 9px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.splan-pass-data dd { margin: 2px 0 0; color: #333333; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+
+.splan-block {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #f0d39b;
+  border-radius: 10px;
+  background: #fff8e8;
+  color: #9a5b00;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
 
 [data-theme="dark"] .splan-drop { border-color: #303949; }
 [data-theme="dark"] .splan-drop.is-dragging { background: #122039; border-color: #4d93ff; }
@@ -3163,6 +3182,7 @@ select {
 [data-theme="dark"] .splan-badge.processed { background: #1e1b4b; color: #c7d2fe; }
 [data-theme="dark"] .splan-card-warning { color: #fbbf24; }
 [data-theme="dark"] .splan-empty { border-color: #303949; }
+[data-theme="dark"] .splan-block { border-color: #5c4218; background: #20180d; color: #fbbf24; }
 
 @media (max-width: 760px) {
   .splan-drop { padding: 24px 18px; }
@@ -3170,11 +3190,12 @@ select {
   .splan-summary-actions .btn { flex: 1; }
   .splan-form-grid { grid-template-columns: 1fr; }
   .splan-pass { padding: 26px 22px 30px; }
-  .splan-pass-qr img { width: 120px; height: 120px; }
-  .splan-pass-qr.missing { width: 120px; height: 120px; }
+  .splan-pass-name { font-size: 18px; }
+  .splan-pass-data { grid-template-columns: 1fr; }
+  .splan-pass-qr,
+  .splan-pass-qr img,
+  .splan-pass-qr.missing { width: 130px; }
+  .splan-pass-qr.missing { height: 130px; }
   .splan-pass-greeting,
-  .splan-pass-invite,
-  .splan-pass-code,
-  .splan-pass-note,
-  .splan-pass-host { font-size: 14px; }
+  .splan-pass-invite { font-size: 14px; }
 }

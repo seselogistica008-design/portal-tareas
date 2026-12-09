@@ -31,6 +31,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'it'` solo Sistemas; `audience = 'all'` solo el equipo general; `audience = 'both'` General y RH; `audience = 'everyone'` todas las áreas.
 - Un administrador de área solo ve usuarios, tareas y recursos de su área. El administrador general conserva la visibilidad completa.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
+- La sección **Splan** procesa los correos `.eml`, sus QR y sus datos localmente en el navegador; no los envía a Supabase ni a un servidor. El historial local solo guarda identificadores y hashes, no nombres ni direcciones.
 
 ## Lista de comprobación
 

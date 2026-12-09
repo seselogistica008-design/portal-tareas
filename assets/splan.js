@@ -8,7 +8,8 @@
     jspdf: 'assets/vendor/jspdf.umd.min.js'
   };
 
-  const PROCESSED_KEY = 'splan.processed.v1';
+  const PROCESSED_KEY = 'splan.processed.v2';
+  const LEGACY_PROCESSED_KEY = 'splan.processed.v1';
 
   const state = {
     root: null,
@@ -18,7 +19,12 @@
     statusKind: 'info',
     loaded: {},
     loading: {},
-    seq: 0
+    seq: 0,
+    processed: {
+      messages: new Set(),
+      codes: new Set(),
+      visits: new Set()
+    }
   };
 
   function esc(value) {
@@ -292,6 +298,52 @@
       .trim();
   }
 
+  function normalizeKey(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function buildVisitKey(data) {
+    const visitor = normalizeKey(data.visitor);
+    const host = normalizeKey(data.hostEmail) || normalizeKey(data.host);
+    const date = normalizeKey(data.date);
+    const time = normalizeKey(data.time);
+    if (!visitor || !date || !time) return '';
+    return [visitor, host, date, time].join('|');
+  }
+
+  function hashKey(value) {
+    const text = String(value || '');
+    let hash = 2166136261;
+    for (let index = 0; index < text.length; index++) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function codeHash(entry) {
+    const code = String(entry.codeKey || '').trim();
+    return code ? hashKey('code|' + code) : '';
+  }
+
+  function visitHash(entry) {
+    const visit = String(entry.visitKey || '').trim();
+    return visit ? hashKey('visit|' + visit) : '';
+  }
+
+  function isProcessed(entry) {
+    if (state.processed.messages.has(entry.key)) return true;
+    const code = codeHash(entry);
+    if (code && state.processed.codes.has(code)) return true;
+    const visit = visitHash(entry);
+    return !!(visit && state.processed.visits.has(visit));
+  }
+
   /* Extracción de datos --------------------------------------------------- */
 
   function extractData(text, doc, images) {
@@ -407,6 +459,8 @@
       date: data.date,
       time: data.time,
       code: data.code,
+      codeKey: data.code ? String(data.code).trim().toUpperCase() : '',
+      visitKey: buildVisitKey(data),
       address: data.address,
       qrDataUrl: data.qrDataUrl,
       logoDataUrl: data.logoDataUrl,
@@ -416,26 +470,49 @@
       editing: false,
       processed: false,
       invalidSubject: !isSplan,
-      duplicateOf: ''
+      duplicateOf: '',
+      duplicateLabel: '',
+      duplicateReason: ''
     };
   }
 
   /* Historial local de procesados ---------------------------------------- */
 
   function loadProcessed() {
+    const empty = { messages: new Set(), codes: new Set(), visits: new Set() };
     try {
       const raw = localStorage.getItem(PROCESSED_KEY);
-      const list = raw ? JSON.parse(raw) : [];
-      return new Set(Array.isArray(list) ? list : []);
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (data && !Array.isArray(data)) {
+          return {
+            messages: new Set(Array.isArray(data.messages) ? data.messages : []),
+            codes: new Set(Array.isArray(data.codes) ? data.codes : []),
+            visits: new Set(Array.isArray(data.visits) ? data.visits : [])
+          };
+        }
+      }
+      const legacy = localStorage.getItem(LEGACY_PROCESSED_KEY);
+      const list = legacy ? JSON.parse(legacy) : [];
+      return {
+        messages: new Set(Array.isArray(list) ? list : []),
+        codes: new Set(),
+        visits: new Set()
+      };
     } catch (error) {
-      return new Set();
+      return empty;
     }
   }
 
-  function saveProcessed(set) {
+  function saveProcessed(processed) {
     try {
-      const list = Array.from(set).slice(-500);
-      localStorage.setItem(PROCESSED_KEY, JSON.stringify(list));
+      const data = {
+        messages: Array.from(processed.messages).slice(-500),
+        codes: Array.from(processed.codes).slice(-500),
+        visits: Array.from(processed.visits).slice(-500)
+      };
+      localStorage.setItem(PROCESSED_KEY, JSON.stringify(data));
+      localStorage.removeItem(LEGACY_PROCESSED_KEY);
     } catch (error) {
       /* localStorage puede estar bloqueado; el flujo sigue funcionando. */
     }
@@ -443,10 +520,35 @@
 
   /* Estado y render ------------------------------------------------------- */
 
+  function pickCanonical(entries) {
+    return entries.slice().sort(function (a, b) {
+      const aProcessed = a.processed ? 1 : 0;
+      const bProcessed = b.processed ? 1 : 0;
+      if (aProcessed !== bProcessed) return bProcessed - aProcessed;
+      const aOk = a.status === 'ok' ? 1 : 0;
+      const bOk = b.status === 'ok' ? 1 : 0;
+      if (aOk !== bOk) return bOk - aOk;
+      const aQr = a.qrDataUrl ? 1 : 0;
+      const bQr = b.qrDataUrl ? 1 : 0;
+      if (aQr !== bQr) return bQr - aQr;
+      if (a.errors.length !== b.errors.length) return a.errors.length - b.errors.length;
+      return a.fileName.localeCompare(b.fileName, 'es', { numeric: true });
+    })[0];
+  }
+
+  function blockingEntries() {
+    return state.files.filter(function (entry) {
+      return entry.status === 'duplicate' || entry.status === 'incomplete' || entry.status === 'no-qr';
+    });
+  }
+
   function recomputeStatuses() {
-    const seen = {};
     state.files.forEach(function (entry) {
       entry.errors = [];
+      entry.duplicateOf = '';
+      entry.duplicateLabel = '';
+      entry.duplicateReason = '';
+      entry.processed = isProcessed(entry);
       if (entry.invalidSubject) {
         entry.status = 'invalid';
         entry.selected = false;
@@ -462,17 +564,59 @@
       if (!entry.qrDataUrl) entry.status = 'no-qr';
       else if (entry.errors.length) entry.status = 'incomplete';
       else entry.status = 'ok';
+    });
 
-      const codeKey = String(entry.code || '').trim().toUpperCase();
-      if (codeKey && entry.status === 'ok') {
-        if (seen[codeKey]) {
-          entry.status = 'duplicate';
-          entry.duplicateOf = seen[codeKey];
-        } else {
-          seen[codeKey] = entry.id;
-          entry.duplicateOf = '';
-        }
+    const groups = [];
+    const byCode = {};
+    const byVisit = {};
+
+    state.files.forEach(function (entry) {
+      if (entry.invalidSubject) return;
+      const codeGroup = entry.codeKey ? byCode[entry.codeKey] : null;
+      const visitGroup = entry.visitKey ? byVisit[entry.visitKey] : null;
+      let group = codeGroup || visitGroup || null;
+
+      if (codeGroup && visitGroup && codeGroup !== visitGroup) {
+        const target = group === codeGroup ? codeGroup : visitGroup;
+        const source = target === codeGroup ? visitGroup : codeGroup;
+        source.entries.forEach(function (other) { target.entries.push(other); });
+        source.entries.forEach(function (other) {
+          if (other.codeKey) byCode[other.codeKey] = target;
+          if (other.visitKey) byVisit[other.visitKey] = target;
+        });
+        const index = groups.indexOf(source);
+        if (index >= 0) groups.splice(index, 1);
+        group = target;
       }
+
+      if (!group) {
+        group = { entries: [] };
+        groups.push(group);
+      }
+      group.entries.push(entry);
+      if (entry.codeKey) byCode[entry.codeKey] = group;
+      if (entry.visitKey) byVisit[entry.visitKey] = group;
+    });
+
+    groups.forEach(function (group) {
+      if (group.entries.length < 2) return;
+      const canonical = pickCanonical(group.entries);
+      const wasSelected = group.entries.some(function (entry) { return entry.selected; });
+      group.entries.forEach(function (entry) {
+        if (entry === canonical) return;
+        entry.status = 'duplicate';
+        entry.selected = false;
+        entry.duplicateOf = canonical.id;
+        entry.duplicateLabel = canonical.fileName;
+        entry.duplicateReason = canonical.processed ? 'processed' : 'duplicate';
+      });
+      if (wasSelected && canonical.status === 'ok' && !canonical.processed) {
+        canonical.selected = true;
+      }
+    });
+
+    state.files.forEach(function (entry) {
+      if (entry.processed) entry.selected = false;
       if (entry.status !== 'ok') entry.selected = false;
     });
   }
@@ -489,11 +633,26 @@
   function warningText(entry) {
     if (entry.status === 'invalid') return 'Este correo no es un Visitor Registration de Splan.';
     if (entry.status === 'no-qr') return 'No se encontró el QR en el correo.';
-    if (entry.status === 'duplicate') return 'El código coincide con otro correo de la lista.';
+    if (entry.status === 'duplicate') {
+      if (entry.duplicateReason === 'processed') {
+        return 'Ya se procesó un correo con este mismo código o visita' +
+          (entry.duplicateLabel ? ': ' + entry.duplicateLabel : '') + '.';
+      }
+      return entry.duplicateLabel
+        ? 'Coincide con otro correo de la lista: ' + entry.duplicateLabel + '.'
+        : 'El código o la visita coincide con otro correo de la lista.';
+    }
     if (entry.status === 'incomplete') {
       return 'Faltan datos: ' + entry.errors.join(', ') + '. Edita la tarjeta para completarlos.';
     }
     return '';
+  }
+
+  function passFieldHTML(label, value, full) {
+    return '<div' + (full ? ' class="field-full"' : '') + '>' +
+      '<dt>' + esc(label) + '</dt>' +
+      '<dd>' + esc(value || '—') + '</dd>' +
+    '</div>';
   }
 
   function passHTML(entry) {
@@ -507,19 +666,29 @@
       (entry.time ? ' at ' + esc(entry.time) : '') + '.';
 
     return '<div class="splan-pass">' +
-      '<div class="splan-pass-logo">' + logo + '</div>' +
+      '<div class="splan-pass-head">' +
+        '<div class="splan-pass-logo">' + logo + '</div>' +
+        '<span class="splan-pass-page">Vista previa</span>' +
+      '</div>' +
+      '<div class="splan-pass-rule"></div>' +
+      '<p class="splan-pass-kicker">PASE DE VISITANTE INTERNATIONAL</p>' +
+      '<h3 class="splan-pass-name">' + esc(String(entry.visitor || 'Visitante').toUpperCase()) + '</h3>' +
       '<p class="splan-pass-greeting">Hi ' + esc(entry.visitor || 'visitante') + ',</p>' +
       '<p class="splan-pass-invite">' + invited + '</p>' +
-      '<div class="splan-pass-rule"></div>' +
       (entry.qrDataUrl
         ? '<div class="splan-pass-qr"><img src="' + esc(entry.qrDataUrl) + '" alt="Código QR"></div>'
         : '<div class="splan-pass-qr missing">Sin QR</div>') +
       '<p class="splan-pass-code">' + esc(entry.code || 'Sin código') + '</p>' +
       '<p class="splan-pass-note">Use this QRCode to check-in when you arrive</p>' +
-      '<p class="splan-pass-host">Host : ' + esc(entry.host || 'Anfitrión') + ',<br>' +
-        (entry.hostEmail ? esc(entry.hostEmail) + '<br>' : '') +
-        (entry.address ? esc(entry.address) : '') +
-      '</p>' +
+      '<dl class="splan-pass-data">' +
+        passFieldHTML('Código', entry.code) +
+        passFieldHTML('Anfitrión', entry.host) +
+        passFieldHTML('Correo', entry.hostEmail) +
+        passFieldHTML('Fecha', entry.date) +
+        passFieldHTML('Hora', entry.time) +
+        passFieldHTML('Planta', entry.plant) +
+        passFieldHTML('Dirección', entry.address, true) +
+      '</dl>' +
     '</div>';
   }
 
@@ -557,7 +726,7 @@
   function itemHTML(entry) {
     const status = statusInfo(entry);
     const checked = entry.selected ? ' checked' : '';
-    const disabled = entry.status === 'ok' ? '' : ' disabled';
+    const disabled = entry.status === 'ok' && !entry.processed ? '' : ' disabled';
     const warning = warningText(entry);
     return '<article class="splan-card" data-splan-id="' + esc(entry.id) + '">' +
       '<header class="splan-card-head">' +
@@ -604,14 +773,16 @@
         '<div class="splan-summary-actions">' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="select-all">Seleccionar todos</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="select-none">Quitar selección</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="remove-duplicates" hidden>Quitar duplicados</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="mark-processed">Marcar procesados</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="clear">Quitar todo</button>' +
           '<button type="button" class="btn btn-primary" data-splan-action="generate">' + icon('download', 16) + ' Generar PDF</button>' +
         '</div>' +
       '</div>' +
+      '<p class="splan-block" data-splan-block hidden></p>' +
       '<div class="splan-list" data-splan-list></div>' +
       '<p class="splan-note">' + icon('shield', 15) +
-        ' Los correos y los QR se procesan en tu equipo. Al terminar, mueve los .eml usados a <strong>Splan/Procesados</strong> para no repetirlos.' +
+        ' Los correos y los QR se procesan en tu equipo. Al terminar, marca los correos como procesados y muévelos a <strong>Splan/Procesados</strong> para no repetirlos.' +
         ' <button type="button" class="splan-link" data-splan-action="forget-processed">Olvidar historial</button>' +
       '</p>' +
     '</div>';
@@ -647,11 +818,41 @@
     if (readyEl) readyEl.textContent = String(ready);
     if (warnEl) warnEl.textContent = String(warn);
 
+    const blocking = blockingEntries();
+    const duplicates = state.files.filter(function (entry) { return entry.status === 'duplicate'; });
+    const selected = state.files.filter(function (entry) {
+      return entry.selected && entry.status === 'ok' && !entry.processed;
+    });
+
     const generate = state.root.querySelector('[data-splan-action="generate"]');
     if (generate) {
-      const selected = state.files.filter(function (entry) { return entry.selected && entry.status === 'ok'; }).length;
-      generate.disabled = state.busy || selected === 0;
-      generate.innerHTML = icon('download', 16) + ' Generar PDF' + (selected ? ' (' + selected + ')' : '');
+      generate.disabled = state.busy || selected.length === 0 || blocking.length > 0;
+      generate.title = blocking.length
+        ? 'Corrige o quita los registros con avisos para generar el PDF.'
+        : '';
+      generate.innerHTML = icon('download', 16) + ' Generar PDF' + (selected.length ? ' (' + selected.length + ')' : '');
+    }
+
+    const removeDuplicates = state.root.querySelector('[data-splan-action="remove-duplicates"]');
+    if (removeDuplicates) removeDuplicates.hidden = duplicates.length === 0;
+
+    const block = state.root.querySelector('[data-splan-block]');
+    if (block) {
+      if (!total || !blocking.length) {
+        block.hidden = true;
+        block.textContent = '';
+        return;
+      }
+      const incomplete = blocking.filter(function (entry) { return entry.status === 'incomplete'; }).length;
+      const noQr = blocking.filter(function (entry) { return entry.status === 'no-qr'; }).length;
+      const parts = [];
+      if (duplicates.length) {
+        parts.push(duplicates.length + ' duplicado' + (duplicates.length === 1 ? '' : 's'));
+      }
+      if (incomplete) parts.push(incomplete + ' con datos incompletos');
+      if (noQr) parts.push(noQr + ' sin QR');
+      block.hidden = false;
+      block.textContent = 'Hay ' + parts.join(' y ') + '. Corrige o quita esos registros para generar el PDF.';
     }
   }
 
@@ -689,8 +890,9 @@
     updateControls();
     setStatus('Leyendo ' + files.length + ' ' + (files.length === 1 ? 'correo' : 'correos') + '…');
 
-    const processed = loadProcessed();
+    state.processed = loadProcessed();
     const added = [];
+    const failedNames = [];
     let skipped = 0;
     let failed = 0;
 
@@ -700,7 +902,7 @@
         setStatus('Leyendo ' + (i + 1) + ' de ' + files.length + ': ' + file.name);
         try {
           const entry = await parseFile(file);
-          entry.processed = processed.has(entry.key);
+          entry.processed = isProcessed(entry);
           if (state.files.some(function (item) { return item.key === entry.key; })) {
             skipped += 1;
             continue;
@@ -709,6 +911,7 @@
           added.push(entry);
         } catch (error) {
           failed += 1;
+          failedNames.push(file.name);
         }
         if (i % 4 === 0) await new Promise(function (resolve) { setTimeout(resolve, 0); });
       }
@@ -725,7 +928,10 @@
       const parts = [];
       if (added.length) parts.push(added.length + ' ' + (added.length === 1 ? 'correo agregado' : 'correos agregados'));
       if (skipped) parts.push(skipped + ' ya ' + (skipped === 1 ? 'estaba' : 'estaban') + ' en la lista');
-      if (failed) parts.push(failed + ' no se pudo leer');
+      if (failed) {
+        const names = failedNames.slice(0, 3).join(', ') + (failedNames.length > 3 ? '…' : '');
+        parts.push(failed + ' no se pudo leer' + (names ? ': ' + names : ''));
+      }
       if (truncated) parts.push(truncated + ' no se leyeron (máximo ' + MAX_FILES + ' por lote)');
       setStatus(parts.join(' · ') || 'Sin cambios.', added.length ? 'ok' : 'warn');
     } finally {
@@ -739,6 +945,18 @@
     state.files = state.files.filter(function (entry) { return entry.id !== id; });
     recomputeStatuses();
     renderList();
+  }
+
+  function removeDuplicates() {
+    const duplicates = state.files.filter(function (entry) { return entry.status === 'duplicate'; });
+    if (!duplicates.length) {
+      setStatus('No hay correos duplicados en la lista.', 'info');
+      return;
+    }
+    state.files = state.files.filter(function (entry) { return entry.status !== 'duplicate'; });
+    recomputeStatuses();
+    renderList();
+    setStatus(duplicates.length + ' ' + (duplicates.length === 1 ? 'duplicado eliminado' : 'duplicados eliminados') + '.', 'ok');
   }
 
   function toggleEdit(id) {
@@ -763,37 +981,45 @@
   }
 
   function markProcessed() {
-    const selected = state.files.filter(function (entry) { return entry.selected && entry.status === 'ok'; });
+    const selected = state.files.filter(function (entry) {
+      return entry.selected && entry.status === 'ok' && !entry.processed;
+    });
     if (!selected.length) {
       setStatus('Selecciona los correos que quieres marcar como procesados.', 'warn');
       return;
     }
-    const processed = loadProcessed();
     selected.forEach(function (entry) {
-      processed.add(entry.key);
+      state.processed.messages.add(entry.key);
+      const code = codeHash(entry);
+      if (code) state.processed.codes.add(code);
+      const visit = visitHash(entry);
+      if (visit) state.processed.visits.add(visit);
       entry.processed = true;
       entry.selected = false;
     });
-    saveProcessed(processed);
+    saveProcessed(state.processed);
+    recomputeStatuses();
     renderList();
     setStatus(selected.length + ' ' + (selected.length === 1 ? 'correo marcado' : 'correos marcados') + ' como procesados en este equipo.', 'ok');
   }
 
   function forgetProcessed() {
     if (!window.confirm('¿Olvidar el historial de correos procesados en este equipo?')) return;
-    saveProcessed(new Set());
-    state.files.forEach(function (entry) { entry.processed = false; });
+    state.processed = { messages: new Set(), codes: new Set(), visits: new Set() };
+    saveProcessed(state.processed);
+    recomputeStatuses();
     renderList();
     setStatus('Historial olvidado.', 'info');
   }
 
   /* PDF ------------------------------------------------------------------ */
 
-  function drawLogoFallback(doc, x, y) {
+  function drawLogoFallback(doc, x, y, size) {
+    const fontSize = size || 20;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(20);
+    doc.setFontSize(fontSize);
     doc.setTextColor(23, 23, 23);
-    doc.text('INTERNATIONAL', x, y + 18);
+    doc.text('INTERNATIONAL', x, y + (size ? 16 : 18));
   }
 
   function drawRichText(doc, segments, x, y, maxWidth, lineHeight, fontSize) {
@@ -828,40 +1054,69 @@
     return cursorY;
   }
 
-  function drawPass(doc, entry, page, total, pageWidth, pageHeight) {
-    const cardX = 36;
-    const cardY = 36;
-    const cardW = pageWidth - 72;
-    const cardH = pageHeight - 72;
-    const x = 72;
-    const maxWidth = pageWidth - x * 2;
-    let qrDrawn = false;
-
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.8);
-    doc.roundedRect(cardX, cardY, cardW, cardH, 10, 10, 'S');
-
-    let y = 64;
+  function drawPdfHeader(doc, entry, page, total, pageWidth, margin) {
     if (entry.logoDataUrl) {
-      const logoFormat = /^data:image\/jpe?g/i.test(entry.logoDataUrl) ? 'JPEG' : 'PNG';
+      const format = /^data:image\/jpe?g/i.test(entry.logoDataUrl) ? 'JPEG' : 'PNG';
       try {
         const props = doc.getImageProperties(entry.logoDataUrl);
-        const ratio = Math.min(200 / props.width, 24 / props.height);
-        doc.addImage(entry.logoDataUrl, logoFormat, x, y, props.width * ratio, props.height * ratio);
+        const ratio = Math.min(200 / props.width, 22 / props.height);
+        doc.addImage(entry.logoDataUrl, format, margin, 28, props.width * ratio, props.height * ratio);
       } catch (error) {
-        drawLogoFallback(doc, x, y);
+        drawLogoFallback(doc, margin, 28, 16);
       }
     } else {
-      drawLogoFallback(doc, x, y);
+      drawLogoFallback(doc, margin, 28, 16);
     }
 
-    y = 120;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(12);
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Página ' + page + ' de ' + total, pageWidth - margin, 42, { align: 'right' });
+
+    doc.setDrawColor(0, 102, 249);
+    doc.setLineWidth(1.2);
+    doc.line(margin, 52, pageWidth - margin, 52);
+    return 70;
+  }
+
+  function drawDataField(doc, label, value, x, y, width, valueSize) {
+    const size = valueSize || 10;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(String(label || '').toUpperCase(), x, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(size);
+    doc.setTextColor(51, 51, 51);
+    const lines = doc.splitTextToSize(String(value || '—'), width);
+    doc.text(lines, x, y + 12);
+    return y + 12 + lines.length * (size + 2);
+  }
+
+  function drawPass(doc, entry, page, total, pageWidth, pageHeight) {
+    const margin = 42;
+    const maxWidth = pageWidth - margin * 2;
+    let y = drawPdfHeader(doc, entry, page, total, pageWidth, margin);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(0, 102, 249);
+    doc.text('PASE DE VISITANTE INTERNATIONAL', margin, y);
+    y += 18;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.setTextColor(23, 23, 23);
+    const nameLines = doc.splitTextToSize(String(entry.visitor || 'Visitante').toUpperCase(), maxWidth);
+    doc.text(nameLines, margin, y);
+    y += nameLines.length * 18 + 10;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(11.5);
     doc.setTextColor(51, 51, 51);
     const greetingLines = doc.splitTextToSize('Hi ' + (entry.visitor || 'visitante') + ',', maxWidth);
-    doc.text(greetingLines, x, y);
-    y += (greetingLines.length - 1) * 15 + 30;
+    doc.text(greetingLines, margin, y);
+    y += greetingLines.length * 14 + 16;
 
     const segments = [
       { text: entry.host || 'Anfitrión', bold: true },
@@ -874,74 +1129,101 @@
     if (entry.date) segments.push({ text: ' on ' + entry.date, bold: false });
     if (entry.time) segments.push({ text: ' at ' + entry.time, bold: false });
     segments.push({ text: '.', bold: false });
+    y = drawRichText(doc, segments, margin, y, maxWidth, 15, 11) + 8;
 
-    y = drawRichText(doc, segments, x, y, maxWidth, 16, 11.5) + 18;
-
-    doc.setDrawColor(238, 242, 247);
-    doc.setLineWidth(1);
-    doc.line(x, y, pageWidth - x, y);
-
-    let qrHeight = 140;
-    const qrY = y + 24;
+    let qrDrawn = false;
+    let qrBottom = y;
+    const qrMax = 160;
     if (entry.qrDataUrl) {
       const qrFormat = /^data:image\/jpe?g/i.test(entry.qrDataUrl) ? 'JPEG' : 'PNG';
       try {
         const props = doc.getImageProperties(entry.qrDataUrl);
-        const ratio = Math.min(140 / props.width, 140 / props.height);
-        qrHeight = props.height * ratio;
-        doc.addImage(entry.qrDataUrl, qrFormat, x, qrY, props.width * ratio, qrHeight);
+        const ratio = Math.min(qrMax / props.width, qrMax / props.height);
+        const qrWidth = props.width * ratio;
+        const qrHeight = props.height * ratio;
+        const qrX = (pageWidth - qrWidth) / 2;
+        const qrY = y + 18;
+        doc.addImage(entry.qrDataUrl, qrFormat, qrX, qrY, qrWidth, qrHeight, undefined, 'FAST');
+        qrBottom = qrY + qrHeight;
         qrDrawn = true;
       } catch (error) {
-        /* Si el QR no se puede dibujar, la página sigue con el resto. */
+        /* Si el QR no se puede dibujar, se muestra un espacio reservado. */
       }
     }
+    if (!qrDrawn) {
+      const qrX = (pageWidth - qrMax) / 2;
+      const qrY = y + 18;
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.8);
+      doc.roundedRect(qrX, qrY, qrMax, qrMax, 8, 8, 'S');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(148, 163, 184);
+      doc.text('QR no disponible', pageWidth / 2, qrY + qrMax / 2, { align: 'center' });
+      qrBottom = qrY + qrMax;
+    }
 
-    let textY = qrY + qrHeight + 26;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(11.5);
+    let textY = qrBottom + 18;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
     doc.setTextColor(51, 51, 51);
-    const codeLines = doc.splitTextToSize(entry.code || 'Sin código', maxWidth);
-    doc.text(codeLines, x, textY);
-    textY += (codeLines.length - 1) * 14 + 22;
+    doc.text(String(entry.code || 'Sin código'), pageWidth / 2, textY, { align: 'center' });
+    textY += 16;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Use this QRCode to check-in when you arrive', pageWidth / 2, textY, { align: 'center' });
+    textY += 22;
 
-    doc.setFontSize(10.5);
-    doc.text('Use this QRCode to check-in when you arrive', x, textY);
-
-    textY += 20;
-    const hostLines = doc.splitTextToSize('Host : ' + (entry.host || 'Anfitrión') + ',', maxWidth);
-    doc.text(hostLines, x, textY);
-    textY += (hostLines.length - 1) * 14 + 16;
-
-    if (entry.hostEmail) {
-      const emailLines = doc.splitTextToSize(entry.hostEmail, maxWidth);
-      doc.text(emailLines, x, textY);
-      textY += (emailLines.length - 1) * 14 + 16;
-    }
-
+    const gap = 26;
+    const colWidth = (maxWidth - gap) / 2;
+    const leftX = margin;
+    const rightX = margin + colWidth + gap;
+    const rowGap = 18;
+    let rowY = textY;
+    const rows = [
+      [['Código', entry.code], ['Anfitrión', entry.host]],
+      [['Fecha', entry.date], ['Hora', entry.time]],
+      [['Planta', entry.plant], ['Correo', entry.hostEmail]]
+    ];
+    rows.forEach(function (pair) {
+      const leftBottom = drawDataField(doc, pair[0][0], pair[0][1], leftX, rowY, colWidth);
+      const rightBottom = drawDataField(doc, pair[1][0], pair[1][1], rightX, rowY, colWidth);
+      rowY = Math.max(leftBottom, rightBottom) + rowGap;
+    });
     if (entry.address) {
-      let lines = doc.splitTextToSize(entry.address, maxWidth);
-      const lineHeight = 14;
-      const available = pageHeight - 60 - textY;
-      if (lines.length * lineHeight > available) {
-        doc.setFontSize(9);
-        lines = doc.splitTextToSize(entry.address, maxWidth);
+      const available = pageHeight - margin - rowY - 14;
+      let addressSize = 10;
+      doc.setFontSize(addressSize);
+      let addressLines = doc.splitTextToSize(entry.address, maxWidth);
+      if (available > 0 && addressLines.length * (addressSize + 2) > available) {
+        addressSize = 9;
+        doc.setFontSize(addressSize);
+        addressLines = doc.splitTextToSize(entry.address, maxWidth);
       }
-      doc.text(lines, x, textY);
+      if (available > 0 && addressLines.length * (addressSize + 2) > available) {
+        addressSize = 8;
+      }
+      drawDataField(doc, 'Dirección', entry.address, leftX, rowY, maxWidth, addressSize);
     }
 
-    doc.setFontSize(8.5);
-    doc.setTextColor(148, 163, 184);
-    doc.text('Página ' + page + ' de ' + total, pageWidth / 2, pageHeight - 24, { align: 'center' });
     return qrDrawn;
   }
 
   async function generatePdf() {
-    const selected = state.files.filter(function (entry) { return entry.selected && entry.status === 'ok'; });
+    if (state.busy) return;
+    const blocking = blockingEntries();
+    if (blocking.length) {
+      setStatus('Corrige o quita los registros con avisos antes de generar el PDF.', 'warn');
+      return;
+    }
+    const selected = state.files.filter(function (entry) {
+      return entry.selected && entry.status === 'ok' && !entry.processed;
+    });
     if (!selected.length) {
       setStatus('Selecciona al menos un correo listo para generar el PDF.', 'warn');
       return;
     }
-    if (state.busy) return;
 
     const filename = 'Splan_' + dateStamp() + '.pdf';
     let fileHandle = null;
@@ -986,8 +1268,8 @@
       }
 
       doc.setProperties({
-        title: 'Invitaciones Splan',
-        subject: 'Invitaciones de visitantes',
+        title: 'Pase de visitante · International',
+        subject: 'Pase de visitante',
         creator: 'Portal de Tareas · Sesé'
       });
 
@@ -1027,7 +1309,9 @@
       if (action === 'pick-files') root.querySelector('[data-splan-input="files"]').click();
       else if (action === 'pick-folder') root.querySelector('[data-splan-input="folder"]').click();
       else if (action === 'select-all') {
-        state.files.forEach(function (entry) { if (entry.status === 'ok') entry.selected = true; });
+        state.files.forEach(function (entry) {
+          if (entry.status === 'ok' && !entry.processed) entry.selected = true;
+        });
         renderList();
       } else if (action === 'select-none') {
         state.files.forEach(function (entry) { entry.selected = false; });
@@ -1047,6 +1331,8 @@
       } else if (action === 'cancel-edit') {
         const card = actionEl.closest('[data-splan-id]');
         if (card) toggleEdit(card.getAttribute('data-splan-id'));
+      } else if (action === 'remove-duplicates') {
+        removeDuplicates();
       } else if (action === 'mark-processed') {
         markProcessed();
       } else if (action === 'forget-processed') {
@@ -1110,6 +1396,7 @@
   function mount(root) {
     if (!root) return;
     state.root = root;
+    state.processed = loadProcessed();
     root.innerHTML = template();
     bindEvents();
     renderList();
@@ -1123,6 +1410,7 @@
     state.statusKind = 'info';
     state.seq = 0;
     state.root = null;
+    state.processed = { messages: new Set(), codes: new Set(), visits: new Set() };
   }
 
   window.SplanTool = { mount: mount, reset: reset };
