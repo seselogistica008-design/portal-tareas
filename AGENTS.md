@@ -11,7 +11,7 @@ Portal corporativo de tareas para un equipo pequeño de Sesé. La interfaz es es
 - `assets/styles.css`, `assets/icons.js`: identidad Sesé, modo oscuro y componentes.
 - `assets/config.js`: URL y publishable key de Supabase (nunca secretos).
 - `assets/vendor/**`: librerías de terceros y licencias; no editar.
-- `supabase/schema.sql` y `supabase/actualizacion-*.sql`: SQL local, fuera del repo salvo `supabase/functions/**`.
+- `supabase/schema.sql`: esquema de referencia público. Las migraciones, hotfixes y respaldos SQL viven fuera del repo; solo se versionan `schema.sql` y `supabase/functions/**`.
 - `supabase/functions/notify-teams`: Edge Function versionada (sin secretos en código).
 - No hay build ni dependencias npm. El portal se sirve tal cual.
 
@@ -28,11 +28,11 @@ Portal corporativo de tareas para un equipo pequeño de Sesé. La interfaz es es
    - Antes de trabajar, verificar la rama activa. Si es `main`, detenerse y solicitar instrucciones.
    - No modificar la configuración de protección de ramas ni los permisos de GitHub sin autorización.
 4. No correr pruebas del portal, navegador, E2E ni capturas salvo petición explícita. La usuaria prueba y reporta.
-5. Secretos: solo la `publishable key` puede estar en el navegador. Nunca `service_role`, contraseña de base de datos, `TEAMS_WEBHOOK_URL` ni SMTP. `supabase/` es local salvo `functions/`; no versionar SQL con secretos.
+5. Secretos: solo la `publishable key` puede estar en el navegador. Nunca `service_role`, contraseña de base de datos, `TEAMS_WEBHOOK_URL` ni SMTP. Se versionan `supabase/schema.sql` y `supabase/functions/**`; las migraciones y respaldos son locales. No versionar SQL con secretos.
 6. RLS es la fuente de verdad, no la interfaz. Roles `admin`/`member`; `admin` + `is_super_admin` distingue admin general de admin de área; `department` (`general`/`it`/`hr`); tareas con `department`; recursos con audiencia `all`/`hr`/`both`/`it`. No cambiar permisos sin revisar las migraciones.
 7. Identidad Sesé: azul `#0066F9`, negro `#171717`, logo oficial y tipografía Aspekta. No cambiar marca sin pedirlo.
 8. No editar `assets/vendor/**` ni los binarios de fuentes/iconos. Si se cambia frontend, subir `CACHE_VERSION` en `sw.js`.
-9. Mantener `supabase/` fuera del repo; las Edge Functions sí se versionan y no contienen secretos.
+9. Mantener fuera del repo las migraciones, hotfixes y respaldos SQL. Se versionan `supabase/schema.sql` como referencia y `supabase/functions/**`; ninguno contiene secretos.
 
 ## Flujo eficiente (ahorro de tokens)
 1. Antes de leer, buscar con `glob`/`grep`; leer solo rangos relevantes. No volcar archivos completos.

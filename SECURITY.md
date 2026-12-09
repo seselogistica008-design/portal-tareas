@@ -9,11 +9,13 @@ No abras un issue público con detalles de una vulnerabilidad. Usa **Security �
 El repositorio y GitHub Pages son públicos. Eso significa que cualquier persona puede leer:
 
 - El código HTML, CSS y JavaScript.
-- El esquema SQL y las políticas RLS que se hayan versionado.
+- El esquema de referencia `supabase/schema.sql` y las políticas RLS que contiene.
 - La URL del proyecto de Supabase y la `publishable key`.
 - Los recursos de marca (logotipo, fondo).
 
 Lo que **no** se publica en el repositorio son las tareas, los correos, los comentarios, los adjuntos ni los datos de las personas: esos viven en Supabase y están protegidos por autenticación y RLS.
+
+El esquema de referencia se publica para mantenimiento. Las migraciones, hotfixes y respaldos SQL son internos y no se suben al repositorio.
 
 La `publishable key` está diseñada para el navegador. **Nunca** se debe poner la `service_role` key, una contraseña de base de datos ni un secret de Edge Functions en el repositorio, en `assets/config.js` o en cualquier archivo que llegue al navegador.
 
@@ -53,7 +55,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - [ ] Activar Secret scanning y Push protection.
 - [ ] Activar Dependabot para las dependencias.
 - [ ] Proteger la rama `main` y revisar quién tiene acceso de escritura.
-- [ ] No subir `.env`, SQL interno ni archivos de configuración local.
+- [ ] No subir `.env`, migraciones internas, hotfixes, respaldos SQL ni archivos de configuración local.
 
 ### Publicación
 

@@ -22,9 +22,10 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - `index.html`, `manifest.webmanifest`, `sw.js` y `offline.html`: entrada y PWA.
 - `assets/`: interfaz, estilos, iconos, fuentes, herramientas locales y librerías de terceros.
 - `assets/config.js`: URL y clave pública del proyecto de Supabase.
+- `supabase/schema.sql`: esquema de referencia de la base de datos (tablas, RLS y Storage).
 - `supabase/functions/`: funciones de servidor desplegadas en Supabase.
 
-La configuración de la base de datos, las migraciones y la operación del portal se mantienen fuera de este repositorio.
+El esquema de referencia se publica para mantenimiento. Las migraciones, hotfixes y la operación de la base de datos se mantienen fuera de este repositorio.
 
 ## Uso local
 

@@ -103,4 +103,4 @@ Cada página es un **Pase de visitante International**:
 
 ## Nota sobre la integración anterior
 
-La integración con Supabase y Power Automate se eliminó del proyecto. Si todavía quedan la tabla `splan_visits`, la Edge Function `splan-intake`, el secreto o el flujo de Power Automate, se pueden limpiar con `supabase/eliminar-splan.sql` y desde el panel de Supabase.
+La integración con Supabase y Power Automate se eliminó del proyecto. Si todavía quedan la tabla `splan_visits`, la Edge Function `splan-intake`, el secreto o el flujo de Power Automate, se pueden limpiar con el script interno de limpieza (no versionado) y desde el panel de Supabase.

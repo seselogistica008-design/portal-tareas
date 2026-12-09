@@ -7,8 +7,8 @@
 --   2. Ve a "SQL Editor" → "New query"
 --   3. Pega todo este archivo y pulsa "Run"
 --
---  Si la base de datos ya existe, ejecuta en su lugar:
---   supabase/actualizacion-visibilidad.sql
+--  Si la base de datos ya existe, no reejecutes este archivo:
+--  aplica las migraciones internas desde el respaldo privado del equipo.
 -- ============================================================
 
 create extension if not exists "pgcrypto";
@@ -237,6 +237,64 @@ as $$
   );
 $$;
 
+create or replace function public.can_create_task(
+  p_department text,
+  p_assignee uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.active = true
+      and (
+        p_assignee is null
+        or exists (
+          select 1
+          from public.profiles p
+          where p.id = p_assignee
+            and p.active = true
+        )
+      )
+      and (
+        (
+          me.role = 'admin'
+          and me.is_super_admin = true
+        )
+        or (
+          me.role = 'admin'
+          and me.is_super_admin = false
+          and me.department = p_department
+          and (
+            p_assignee is null
+            or exists (
+              select 1
+              from public.profiles p
+              where p.id = p_assignee
+                and p.department = me.department
+            )
+          )
+        )
+        or (
+          me.role = 'member'
+          and me.department = p_department
+          and (
+            p_assignee = auth.uid()
+            or (
+              p_assignee is null
+              and me.department <> 'hr'
+            )
+          )
+        )
+      )
+  );
+$$;
+
 -- ============================================================
 -- 3. Perfil automático al crear un usuario en Supabase Auth
 -- ============================================================
@@ -449,6 +507,26 @@ create trigger tasks_protect
   before update on public.tasks
   for each row execute function public.protect_task_update();
 
+-- El creador de una tarea siempre es el usuario autenticado.
+create or replace function public.set_task_creator()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null then
+    new.created_by := auth.uid();
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_set_creator on public.tasks;
+create trigger tasks_set_creator
+  before insert on public.tasks
+  for each row execute function public.set_task_creator();
+
 -- ============================================================
 -- 6. Row Level Security
 -- ============================================================
@@ -503,35 +581,8 @@ create policy "tasks_insert_visible"
   for insert
   to authenticated
   with check (
-    public.is_active()
-    and created_by = auth.uid()
-    and (
-      public.is_super_admin()
-      or (
-        public.is_area_admin()
-        and department = public.current_department()
-        and (
-          assignee_id is null
-          or exists (
-            select 1
-            from public.profiles p
-            where p.id = assignee_id
-              and p.department = public.current_department()
-          )
-        )
-      )
-      or (
-        not public.is_area_admin()
-        and department = public.current_department()
-        and (
-          assignee_id = auth.uid()
-          or (
-            assignee_id is null
-            and public.current_department() <> 'hr'
-          )
-        )
-      )
-    )
+    created_by = auth.uid()
+    and public.can_create_task(department, assignee_id)
   );
 
 drop policy if exists "tasks_update_active" on public.tasks;
@@ -797,6 +848,10 @@ revoke execute on function public.is_area_admin() from public;
 revoke execute on function public.is_hr() from public;
 revoke execute on function public.is_it() from public;
 revoke execute on function public.can_view_task(uuid) from public;
+revoke execute on function public.can_create_task(text, uuid) from public;
+revoke execute on function public.can_create_task(text, uuid) from anon;
+revoke execute on function public.can_create_task(text, uuid) from service_role;
+revoke execute on function public.set_task_creator() from public;
 
 grant execute on function public.is_active() to authenticated;
 grant execute on function public.is_admin() to authenticated;
@@ -806,6 +861,8 @@ grant execute on function public.is_area_admin() to authenticated;
 grant execute on function public.is_hr() to authenticated;
 grant execute on function public.is_it() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
+grant execute on function public.can_create_task(text, uuid) to authenticated;
+grant execute on function public.set_task_creator() to authenticated;
 
 -- ============================================================
 -- 8. Historial de cambios
