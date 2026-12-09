@@ -135,6 +135,43 @@
     throw new Error(friendlyError(error));
   }
 
+  async function restFetch(path, options) {
+    const result = await client.auth.getSession();
+    if (result.error) fail(result.error);
+    const current = result.data ? result.data.session : null;
+    if (!current || !current.access_token) {
+      throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    }
+
+    const headers = new Headers(options && options.headers ? options.headers : {});
+    headers.set('apikey', cfg.supabaseKey);
+    headers.set('Authorization', `Bearer ${current.access_token}`);
+    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+
+    const response = await fetch(`${cfg.supabaseUrl}/rest/v1/${path}`, {
+      method: options && options.method ? options.method : 'GET',
+      headers: headers,
+      body: options && options.body ? options.body : undefined
+    });
+
+    const raw = await response.text();
+    let data = null;
+    try {
+      data = raw ? JSON.parse(raw) : null;
+    } catch (error) {
+      data = raw;
+    }
+
+    if (!response.ok) {
+      const detail = data && typeof data === 'object'
+        ? (data.message || data.hint || data.details)
+        : data;
+      throw new Error(detail || `Supabase respondió ${response.status}`);
+    }
+
+    return data;
+  }
+
   function mapProfile(row) {
     return {
       id: row.id,
@@ -601,16 +638,16 @@
       completed_at: status === 'done' ? new Date().toISOString() : null
     };
 
-    console.log('[Portal] createTask', {
-      authUserId: authUserId,
-      sessionUserId: session && session.user ? session.user.id : null,
-      profileId: profile ? profile.id : null,
-      userId: userId || null,
-      row: row
+    const data = await restFetch('tasks?select=*', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Prefer': 'return=representation',
+        'Accept': 'application/vnd.pgrst.object+json'
+      },
+      body: JSON.stringify(row)
     });
-    const result = await client.from('tasks').insert(row).select().single();
-    if (result.error) fail(result.error);
-    const task = mapTask(result.data);
+    const task = mapTask(Array.isArray(data) ? data[0] : data);
     task.comments = [];
     tasks.push(task);
     await fetchTaskHistory(task.id);
