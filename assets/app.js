@@ -1880,7 +1880,7 @@
   }
 
   async function handleAttachmentUpload(input) {
-    const files = input.files;
+    const files = Array.from(input.files || []);
     const taskId = input.dataset.taskId;
     input.value = '';
     await handleAttachmentFiles(taskId, files);
