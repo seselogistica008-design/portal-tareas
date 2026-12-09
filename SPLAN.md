@@ -96,6 +96,7 @@ Cada página es un **Pase de visitante International**:
 - **No es Splan**: el asunto no es un `Visitor Registration` final. Los correos `Initiated` se pueden quitar o dejar sin seleccionar.
 - **Sin QR**: el correo no trae un PNG de QR reconocible. Revisa el adjunto o quita el registro.
 - **Faltan datos**: edita la tarjeta y completa visitante, anfitrión, fecha, hora o código.
+- **Carácter dañado**: si el correo trae `�`, el portal intenta reparar nombres comunes; si no puede, marca el registro como incompleto para que lo edites.
 - **Duplicado**: usa **Quitar duplicados** o elimina la copia sobrante.
 - **Generar PDF deshabilitado**: corrige o quita los registros con avisos.
 - **Ya procesado**: el correo ya se generó antes en este equipo. Si necesitas regenerarlo, usa **Olvidar historial**.

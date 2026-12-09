@@ -298,6 +298,46 @@
       .trim();
   }
 
+  const TEXT_REPAIRS = [
+    [/\bSalda\uFFFDa\b/gi, 'Saldaña'],
+    [/\bNu\uFFFDez\b/gi, 'Nuñez'],
+    [/\bZu\uFFFDig/gi, 'Zuñig'],
+    [/\bRodr\uFFFDguez\b/gi, 'Rodríguez'],
+    [/\bP\uFFFDrez\b/gi, 'Pérez'],
+    [/\bGonz\uFFFDlez\b/gi, 'González'],
+    [/\bMart\uFFFDnez\b/gi, 'Martínez'],
+    [/\bHern\uFFFDndez\b/gi, 'Hernández'],
+    [/\bL\uFFFDpez\b/gi, 'López'],
+    [/\bGarc\uFFFDa\b/gi, 'García'],
+    [/\bD\uFFFDaz\b/gi, 'Díaz'],
+    [/\bV\uFFFDzquez\b/gi, 'Vázquez'],
+    [/\bRam\uFFFDrez\b/gi, 'Ramírez'],
+    [/\bS\uFFFDnchez\b/gi, 'Sánchez'],
+    [/\bJim\uFFFDnez\b/gi, 'Jiménez'],
+    [/\bGuti\uFFFDrez\b/gi, 'Gutiérrez'],
+    [/\bDom\uFFFDnguez\b/gi, 'Domínguez'],
+    [/\bM\uFFFDndez\b/gi, 'Méndez'],
+    [/\bMu\uFFFDoz\b/gi, 'Muñoz'],
+    [/\bR\uFFFDos\b/gi, 'Ríos'],
+    [/\bPe\uFFFDa\b/gi, 'Peña']
+  ];
+
+  function repairText(value) {
+    let text = String(value || '').normalize('NFC');
+    TEXT_REPAIRS.forEach(function (pair) {
+      text = text.replace(pair[0], function (match) {
+        if (match === match.toUpperCase()) return pair[1].toUpperCase();
+        if (match === match.toLowerCase()) return pair[1].toLowerCase();
+        return pair[1];
+      });
+    });
+    return text;
+  }
+
+  function hasBrokenChars(value) {
+    return String(value || '').indexOf('\uFFFD') !== -1;
+  }
+
   function normalizeKey(value) {
     return String(value || '')
       .normalize('NFD')
@@ -443,6 +483,9 @@
     doc.querySelectorAll('style, script, noscript').forEach(function (node) { node.remove(); });
     const text = normalizeText(doc.body ? doc.body.textContent : doc.documentElement.textContent) || normalizeText(parsed.text || '');
     const data = extractData(text, doc, parsed.images);
+    ['visitor', 'host', 'hostEmail', 'plant', 'address', 'date', 'time', 'code'].forEach(function (field) {
+      data[field] = repairText(data[field]);
+    });
 
     return {
       id: 'splan-' + (++state.seq),
@@ -545,6 +588,7 @@
   function recomputeStatuses() {
     state.files.forEach(function (entry) {
       entry.errors = [];
+      entry.brokenText = false;
       entry.duplicateOf = '';
       entry.duplicateLabel = '';
       entry.duplicateReason = '';
@@ -560,6 +604,11 @@
       if (!entry.date) entry.errors.push('Fecha');
       if (!entry.time) entry.errors.push('Hora');
       if (!entry.code) entry.errors.push('Código');
+      entry.brokenText = hasBrokenChars(entry.visitor) ||
+        hasBrokenChars(entry.host) ||
+        hasBrokenChars(entry.plant) ||
+        hasBrokenChars(entry.address);
+      if (entry.brokenText) entry.errors.push('Carácter dañado');
 
       if (!entry.qrDataUrl) entry.status = 'no-qr';
       else if (entry.errors.length) entry.status = 'incomplete';
@@ -641,6 +690,9 @@
       return entry.duplicateLabel
         ? 'Coincide con otro correo de la lista: ' + entry.duplicateLabel + '.'
         : 'El código o la visita coincide con otro correo de la lista.';
+    }
+    if (entry.brokenText) {
+      return 'Hay un carácter dañado en el nombre o los datos. Edita la tarjeta para corregirlo.';
     }
     if (entry.status === 'incomplete') {
       return 'Faltan datos: ' + entry.errors.join(', ') + '. Edita la tarjeta para completarlos.';
@@ -971,8 +1023,10 @@
     if (!entry || !form) return;
     form.querySelectorAll('[data-splan-field]').forEach(function (input) {
       const field = input.getAttribute('data-splan-field');
-      if (field) entry[field] = input.value.trim();
+      if (field) entry[field] = repairText(input.value.trim());
     });
+    entry.codeKey = entry.code ? String(entry.code).trim().toUpperCase() : '';
+    entry.visitKey = buildVisitKey(entry);
     entry.editing = false;
     recomputeStatuses();
     if (entry.status === 'ok' && !entry.processed) entry.selected = true;
