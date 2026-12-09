@@ -15,6 +15,5 @@ Thumbs.db
 
 # Configuración local de OpenCode y documentación interna
 .opencode/
-AGENTS.md
 opencode.jsonc
 documentacion-interna/
