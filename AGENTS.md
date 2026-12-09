@@ -17,16 +17,16 @@ Portal corporativo de tareas para un equipo pequeño de Sesé. La interfaz es es
 
 ## Reglas no negociables
 1. Equipo corporativo: **no instalar ni actualizar programas**. Nada de `winget`, `choco`, `npm install`, `npx`, `pip install`, `Install-*` ni similar.
-2. No ejecutar PowerShell que modifique el equipo: registro, servicios, políticas, firewall, tareas programadas, variables de entorno o permisos. Shell solo para lectura; el resto se pregunta. Esta prohibición no impide usar Git para las operaciones autorizadas en la regla 3: consultar el estado, crear commits, hacer `push` en ramas `opencode/**` y abrir Pull Requests.
-### 3. Git y flujo de trabajo
-- La rama `main` es la rama de producción. OpenCode nunca debe trabajar directamente sobre ella.
-- La protección de `main` está pendiente de verificar y configurar en GitHub; no se debe asumir que ya está protegida.
-- OpenCode puede crear commits y hacer `push` exclusivamente en ramas cuyo nombre comience con `opencode/`.
-- OpenCode puede crear Pull Requests dirigidos a `main`, pero nunca aprobarlos ni integrarlos.
-- No ejecutar `push --force`, `reset --hard`, `clean -fd` ni comandos de borrado de ramas sin autorización.
-- La persona usuaria conserva la decisión final sobre la aprobación y fusión de Pull Requests.
-- Antes de trabajar, verificar la rama activa. Si es `main`, detenerse y solicitar instrucciones.
-- No modificar la configuración de protección de ramas ni los permisos de GitHub sin autorización.
+2. No ejecutar PowerShell que modifique el equipo: registro, servicios, políticas, firewall, tareas programadas, variables de entorno o permisos. Shell solo para lectura; el resto se pregunta. Esta prohibición no impide usar Git para las operaciones autorizadas en la regla 3: consultar el estado, crear y cambiar a ramas cuyo nombre comience con `opencode/`, crear commits, hacer `push` exclusivamente en esas ramas y abrir Pull Requests dirigidos a `main`.
+3. Git y flujo de trabajo
+   - La rama `main` es la rama de producción. OpenCode nunca debe trabajar directamente sobre ella.
+   - La protección de `main` está pendiente de verificar y configurar en GitHub; no se debe asumir que ya está protegida.
+   - OpenCode puede crear commits y hacer `push` exclusivamente en ramas cuyo nombre comience con `opencode/`.
+   - OpenCode puede crear Pull Requests dirigidos a `main`, pero nunca aprobarlos ni integrarlos.
+   - No ejecutar `push --force`, `reset --hard`, `clean -fd` ni comandos de borrado de ramas sin autorización.
+   - La persona usuaria conserva la decisión final sobre la aprobación y fusión de Pull Requests.
+   - Antes de trabajar, verificar la rama activa. Si es `main`, detenerse y solicitar instrucciones.
+   - No modificar la configuración de protección de ramas ni los permisos de GitHub sin autorización.
 4. No correr pruebas del portal, navegador, E2E ni capturas salvo petición explícita. La usuaria prueba y reporta.
 5. Secretos: solo la `publishable key` puede estar en el navegador. Nunca `service_role`, contraseña de base de datos, `TEAMS_WEBHOOK_URL` ni SMTP. `supabase/` es local salvo `functions/`; no versionar SQL con secretos.
 6. RLS es la fuente de verdad, no la interfaz. Roles `admin`/`member`; `admin` + `is_super_admin` distingue admin general de admin de área; `department` (`general`/`it`/`hr`); tareas con `department`; recursos con audiencia `all`/`hr`/`both`/`it`. No cambiar permisos sin revisar las migraciones.
