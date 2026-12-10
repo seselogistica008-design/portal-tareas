@@ -24,9 +24,9 @@ Usuarios con **Área = Recursos Humanos** y el **administrador general**.
 6. Corrige o quita los registros con avisos.
 7. Selecciona los pases que quieres incluir.
 8. Pulsa **Generar PDF**.
-9. Pulsa **Marcar procesados** si quieres que el historial local los recuerde y mueve los `.eml` usados a `Splan/Procesados` para no repetirlos.
+9. Pulsa **Marcar procesados** si quieres que el historial local los recuerde.
 
-La opción **Elegir carpeta Splan** ignora automáticamente la subcarpeta `Procesados`.
+La opción **Elegir carpeta Splan** ignora automáticamente la subcarpeta de correos procesados.
 
 ## Duplicados
 
@@ -89,7 +89,7 @@ Cada página es un **Pase de visitante International**:
 - Máximo 12 MB por `.eml`.
 - Las imágenes adjuntas se procesan solo si son PNG o JPEG y pesan menos de 2 MB.
 - El historial local es por navegador y por equipo.
-- Si se borra el historial o los datos del navegador, se pierde la detección de procesados; la carpeta `Splan/Procesados` sigue siendo la referencia.
+- Si se borra el historial o los datos del navegador, se pierde la detección de procesados; la carpeta de correos procesados sigue siendo la referencia.
 
 ## Solución de problemas
 
