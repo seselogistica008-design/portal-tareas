@@ -1726,7 +1726,7 @@
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
 
     const assigneeOptionsHTML = (allowNone ? '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' : '') +
-      assignableUsers().map(function (u) {
+      assignableUsers(task.department).map(function (u) {
         return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
       }).join('');
 
@@ -3744,12 +3744,38 @@
 
   // Selects y opciones
 
-  function assignableUsers() {
+  function assignableUsers(department) {
     const me = state.user;
     const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
-    if (isSuperAdmin(me)) return users;
+    if (isSuperAdmin(me)) {
+      if (!department || department === 'general') return users;
+      return users.filter(function (u) { return u.department === department; });
+    }
     if (isAreaAdmin(me)) return users.filter(function (u) { return u.department === me.department; });
     return users.filter(function (u) { return u.id === me.id; });
+  }
+
+  function taskAssigneeOptions(department) {
+    const allowNone = !isHrWorkspace(state.user) || isAreaAdmin(state.user);
+    const options = allowNone ? [{ value: '', label: 'Todo el equipo' }] : [];
+    return options.concat(assignableUsers(department).map(function (user) {
+      return { value: user.id, label: user.name + (user.active ? '' : ' (inactivo)') };
+    }));
+  }
+
+  function taskAssigneeOptionsHTML(department, selected) {
+    return taskAssigneeOptions(department).map(function (option) {
+      return '<option value="' + esc(option.value) + '"' + (String(option.value) === String(selected || '') ? ' selected' : '') + '>' + esc(option.label) + '</option>';
+    }).join('');
+  }
+
+  function refreshTaskAssigneeSelect(form) {
+    if (!form) return;
+    const departmentSelect = form.querySelector('[data-task-department]');
+    const assigneeSelect = form.querySelector('[data-task-assignee]');
+    if (!departmentSelect || !assigneeSelect) return;
+    const selected = assigneeSelect.value;
+    assigneeSelect.innerHTML = taskAssigneeOptionsHTML(departmentSelect.value || 'general', selected);
   }
 
   function assigneeOptions(selected, allLabel) {
@@ -3811,7 +3837,7 @@
     }).join('');
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
-      '<div class="select-wrap"><select id="' + id + '" name="' + opts.name + '">' + options + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div>' +
+      '<div class="select-wrap"><select id="' + id + '" name="' + opts.name + '"' + (opts.attrs ? ' ' + opts.attrs : '') + '>' + options + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div>' +
     '</div>';
   }
 
@@ -3900,17 +3926,12 @@
     const statusOptions = STATUSES.filter(function (s) { return task || s.id !== 'done'; }).map(function (s) {
       return { value: s.id, label: s.name };
     });
-    const users = assignableUsers();
     const hr = isHrWorkspace(me);
-    const allowNone = !hr || isAreaAdmin(me);
     const departmentValue = task ? task.department : (isSuperAdmin(me) ? 'general' : me.department);
     const assigneeValue = task ? (task.assigneeId || '') : (hr && !isAreaAdmin(me) ? me.id : '');
-
-    const assigneeOptions = (allowNone ? [{ value: '', label: 'Todo el equipo' }] : []).concat(users.map(function (u) {
-      return { value: u.id, label: u.name + (u.active ? '' : ' (inactivo)') };
-    }));
+    const assigneeOptions = taskAssigneeOptions(departmentValue);
     const departmentField = isSuperAdmin(me)
-      ? selectFieldHTML({ label: 'Área', name: 'department', value: departmentValue, options: [
+      ? selectFieldHTML({ label: 'Área', name: 'department', value: departmentValue, attrs: 'data-task-department', options: [
           { value: 'general', label: 'General' },
           { value: 'it', label: 'Sistemas' },
           { value: 'hr', label: 'Recursos Humanos' }
@@ -3931,7 +3952,7 @@
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
           departmentField +
-          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
+          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, attrs: 'data-task-assignee', options: assigneeOptions }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -5127,6 +5148,11 @@
       return;
     }
 
+    if (el.matches('[data-task-department]')) {
+      refreshTaskAssigneeSelect(el.form);
+      return;
+    }
+
     if (el.matches('[data-filter]')) {
       applyFilter(el.dataset.filter, el.value);
       return;
@@ -5140,8 +5166,13 @@
       if (key === 'assigneeId' && !value) value = null;
       const draft = document.querySelector('textarea[data-comment-input]');
       if (draft) state.commentDrafts[id] = draft.value;
+      const patch = { [key]: value };
+      if (key === 'assigneeId') {
+        const task = DB.getTask(id);
+        if (task && task.department) patch.department = task.department;
+      }
       try {
-        await DB.updateTask(id, { [key]: value });
+        await DB.updateTask(id, patch);
         toast('Tarea actualizada');
         render();
       } catch (err) {
