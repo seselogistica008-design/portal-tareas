@@ -117,6 +117,7 @@
   let lastSyncAttempt = 0;
   let avatarPreviewUrl = null;
   let pendingAvatarFile = null;
+  let libraryPdfPreviewUrl = null;
   let pendingPrivateSpacePhotos = [];
   let privateSpacePhotosToRemove = [];
   let emojiTargetId = '';
@@ -2536,24 +2537,30 @@
 
   // Vista: Biblioteca documental
 
+  function libraryAllowedDepartments(user) {
+    if (!user) return ['general'];
+    if (isSuperAdmin(user)) return ['general', 'it', 'hr'];
+    const own = user.department === 'it' ? 'it' : user.department === 'hr' ? 'hr' : 'general';
+    return own === 'general' ? ['general'] : ['general', own];
+  }
+
   function libraryDepartment() {
     const me = state.user;
-    if (!me) return 'general';
-    if (isSuperAdmin(me)) {
-      const selected = state.library.department;
-      return selected === 'it' || selected === 'hr' || selected === 'general' ? selected : 'general';
-    }
-    return me.department === 'it' ? 'it' : me.department === 'hr' ? 'hr' : 'general';
+    const allowed = libraryAllowedDepartments(me);
+    const selected = state.library.department;
+    if (allowed.indexOf(selected) !== -1) return selected;
+    if (isSuperAdmin(me)) return 'general';
+    return me && allowed.indexOf(me.department) !== -1 ? me.department : 'general';
   }
 
   function libraryDepartmentLabel(department) {
-    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General';
+    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General (global)';
   }
 
   function canManageLibraryDepartment(user, department) {
     if (!user || !user.active) return false;
     if (isSuperAdmin(user)) return true;
-    return user.role === 'admin' && user.department === department;
+    return department !== 'general' && user.role === 'admin' && user.department === department;
   }
 
   function libraryFolderPath(folderId) {
@@ -2585,8 +2592,9 @@
     return options.join('');
   }
 
-  function libraryDepartmentOptionsHTML(selected) {
-    return ['general', 'it', 'hr'].map(function (department) {
+  function libraryDepartmentOptionsHTML(selected, allowed) {
+    const list = allowed && allowed.length ? allowed : ['general', 'it', 'hr'];
+    return list.map(function (department) {
       return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryDepartmentLabel(department)) + '</option>';
     }).join('');
   }
@@ -2663,6 +2671,10 @@
     '</div>';
   }
 
+  function isLibraryPdfVersion(version) {
+    return !!version && (version.mimeType === 'application/pdf' || /\.pdf$/i.test(version.fileName || ''));
+  }
+
   function libraryDocumentHTML(doc) {
     const me = state.user;
     const version = DB.getCurrentLibraryVersion(doc.id);
@@ -2676,7 +2688,7 @@
       '<div class="library-doc-main">' +
         '<div class="library-doc-title"><h2>' + esc(doc.title) + '</h2>' +
           '<span class="library-doc-category">' + esc(category ? category.name : 'Sin categoría') + '</span>' +
-          (isSuperAdmin(me) ? '<span class="role-chip dept">' + esc(libraryDepartmentLabel(doc.department)) + '</span>' : '') +
+          '<span class="role-chip dept">' + esc(libraryDepartmentLabel(doc.department)) + '</span>' +
         '</div>' +
         (doc.description ? '<p class="library-doc-desc">' + esc(doc.description) + '</p>' : '') +
         '<p class="library-doc-meta">' + icon('user', 13) + ' ' + esc(author ? author.name : 'Alguien') + ' · ' + formatDateShort(doc.createdAt) + (folderPath ? ' · ' + esc(folderPath) : '') + '</p>' +
@@ -2685,6 +2697,7 @@
           : '<p class="library-doc-version is-empty">Sin versión publicada.</p>') +
       '</div>' +
       '<div class="library-doc-actions">' +
+        (version && isLibraryPdfVersion(version) ? '<button type="button" class="icon-btn" data-action="preview-library-version" data-id="' + esc(version.id) + '" title="Ver PDF" aria-label="Ver PDF">' + icon('eye', 16) + '</button>' : '') +
         (version ? '<button type="button" class="icon-btn" data-action="download-library-version" data-id="' + esc(version.id) + '" title="Descargar versión vigente" aria-label="Descargar versión vigente">' + icon('download', 16) + '</button>' : '') +
         '<button type="button" class="icon-btn" data-action="library-versions" data-id="' + esc(doc.id) + '" title="Historial de versiones" aria-label="Historial de versiones">' + icon('clock', 16) + '</button>' +
         (manage
@@ -2770,19 +2783,26 @@
   function viewLibrary() {
     const me = state.user;
     const isSuper = isSuperAdmin(me);
+    const allowed = libraryAllowedDepartments(me);
     const department = libraryDepartment();
     const canManage = canManageLibraryDepartment(me, department);
+    const ownLabel = me && me.department && me.department !== 'general' ? libraryDepartmentLabel(me.department) : '';
     const actions = canManage
       ? '<button type="button" class="btn btn-ghost" data-action="new-library-folder">' + icon('folder', 16) + ' Nueva carpeta</button>' +
         '<button type="button" class="btn btn-primary" data-action="new-library-document">' + icon('plus', 17) + ' Publicar documento</button>'
       : '';
-    const departmentControl = isSuper
-      ? '<label class="library-dept-filter"><span>Departamento</span><select data-filter="library-department">' + libraryDepartmentOptionsHTML(department) + '</select></label>'
+    const departmentControl = allowed.length > 1
+      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryDepartmentOptionsHTML(department, allowed) + '</select></label>'
       : '<span class="library-dept-label">' + icon('folder', 14) + ' ' + esc(libraryDepartmentLabel(department)) + '</span>';
+    const sub = isSuper
+      ? 'Guías, documentación y formatos de todos los ámbitos.'
+      : ownLabel
+        ? 'Guías, documentación y formatos de General y ' + ownLabel + '.'
+        : 'Guías, documentación y formatos de General (global).';
 
     return viewHead({
       title: 'Biblioteca',
-      sub: isSuper ? 'Guías, documentación y formatos de todos los departamentos.' : 'Guías, documentación y formatos de ' + libraryDepartmentLabel(department) + '.',
+      sub: sub,
       actions: actions
     }) +
     '<div class="library-toolbar card">' +
@@ -2818,7 +2838,7 @@
       ? librarySelectFieldHTML({
           label: 'Departamento',
           name: 'department',
-          options: libraryDepartmentOptionsHTML(department),
+          options: libraryDepartmentOptionsHTML(department, libraryAllowedDepartments(me)),
           attrs: 'data-library-department-select'
         })
       : '<div class="field"><label>Departamento</label><input type="text" value="' + esc(libraryDepartmentLabel(department)) + '" disabled></div>' +
@@ -2849,8 +2869,8 @@
           (editing ? '' :
             '<div class="field">' +
               '<label for="library-file">Archivo</label>' +
-              '<input id="library-file" type="file" data-library-file accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.csv,.rtf">' +
-              '<p class="field-help">PDF, Word, Excel, PowerPoint, imágenes, TXT, CSV o RTF. Máximo 25 MB.</p>' +
+              '<input id="library-file" type="file" data-library-file accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.csv,.rtf,.zip">' +
+              '<p class="field-help">PDF, Word, Excel, PowerPoint, imágenes, TXT, CSV, RTF o ZIP. Máximo 25 MB.</p>' +
             '</div>') +
           formErrorHTML() +
         '</div>' +
@@ -2944,7 +2964,7 @@
       ? librarySelectFieldHTML({
           label: 'Departamento',
           name: 'department',
-          options: libraryDepartmentOptionsHTML(department),
+          options: libraryDepartmentOptionsHTML(department, libraryAllowedDepartments(me)),
           attrs: 'data-library-department-select'
         })
       : '<div class="field"><label>Departamento</label><input type="text" value="' + esc(libraryDepartmentLabel(department)) + '" disabled></div>' +
@@ -3031,8 +3051,8 @@
         '<div class="modal-body">' +
           '<div class="field">' +
             '<label for="library-version-file">Archivo de la nueva versión</label>' +
-            '<input id="library-version-file" type="file" data-library-file accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.csv,.rtf">' +
-            '<p class="field-help">La versión anterior se conserva. Formatos permitidos: PDF, Word, Excel, PowerPoint, imágenes, TXT, CSV o RTF. Máximo 25 MB.</p>' +
+            '<input id="library-version-file" type="file" data-library-file accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.csv,.rtf,.zip">' +
+            '<p class="field-help">La versión anterior se conserva. Formatos permitidos: PDF, Word, Excel, PowerPoint, imágenes, TXT, CSV, RTF o ZIP. Máximo 25 MB.</p>' +
           '</div>' +
           formErrorHTML() +
         '</div>' +
@@ -3078,6 +3098,7 @@
             '<span class="library-version-number">v' + version.versionNumber + '</span>' +
             '<div class="library-version-main"><strong>' + esc(version.fileName) + '</strong><span>' + esc(author ? author.name : 'Alguien') + ' · ' + formatDateShort(version.createdAt) + ' · ' + formatBytes(version.sizeBytes) + '</span></div>' +
             (version.id === currentId ? '<span class="role-chip dept">Vigente</span>' : '') +
+            (isLibraryPdfVersion(version) ? '<button type="button" class="icon-btn" data-action="preview-library-version" data-id="' + esc(version.id) + '" title="Ver PDF" aria-label="Ver PDF">' + icon('eye', 16) + '</button>' : '') +
             '<button type="button" class="icon-btn" data-action="download-library-version" data-id="' + esc(version.id) + '" title="Descargar versión" aria-label="Descargar versión">' + icon('download', 16) + '</button>' +
           '</div>';
         }).join('')
@@ -3114,6 +3135,83 @@
       link.remove();
     } catch (err) {
       toast(err.message || 'No se pudo descargar el documento.', 'error');
+    }
+  }
+
+  async function openLibraryPdfPreview(id) {
+    const version = DB.getLibraryVersion(id);
+    if (!version || !isLibraryPdfVersion(version)) {
+      toast('La versión seleccionada no es un PDF.', 'error');
+      return;
+    }
+
+    try {
+      const signedUrl = await DB.getLibraryVersionPreviewUrl(id);
+      let previewUrl = signedUrl;
+      let blobUrl = '';
+
+      // Blob same-origin para que el visor nativo pueda imprimirse desde el
+      // portal. Si el navegador bloquea el fetch CORS, se usa la URL firmada.
+      try {
+        const response = await fetch(signedUrl, { credentials: 'omit', cache: 'no-store' });
+        if (!response.ok) throw new Error('No se pudo preparar la vista previa.');
+        const blob = await response.blob();
+        blobUrl = URL.createObjectURL(blob);
+        previewUrl = blobUrl;
+      } catch (error) {
+        previewUrl = signedUrl;
+      }
+
+      if (libraryPdfPreviewUrl) {
+        URL.revokeObjectURL(libraryPdfPreviewUrl);
+        libraryPdfPreviewUrl = null;
+      }
+      libraryPdfPreviewUrl = blobUrl || null;
+
+      openModal(
+        '<div class="modal-head">' +
+          '<div><h2>Vista previa de PDF</h2><p class="modal-sub">' + esc(version.fileName) + ' · v' + version.versionNumber + '</p></div>' +
+          '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+        '</div>' +
+        '<div class="modal-body library-pdf-preview-body">' +
+          '<iframe class="library-pdf-frame" data-pdf-frame data-pdf-blob="' + (blobUrl ? '1' : '0') + '" src="' + esc(previewUrl) + '" title="Vista previa de PDF"></iframe>' +
+          (blobUrl ? '' : '<p class="field-help">El navegador muestra el PDF. Si el botón de imprimir no está disponible, usa la barra del visor.</p>') +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="print-library-pdf">Imprimir</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="download-library-version" data-id="' + esc(version.id) + '">' + icon('download', 15) + ' Descargar</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button>' +
+        '</div>',
+        { wide: true }
+      );
+    } catch (err) {
+      toast(err.message || 'No se pudo abrir la vista previa.', 'error');
+    }
+  }
+
+  function printLibraryPdf() {
+    const frame = modalRoot.querySelector('[data-pdf-frame]');
+    if (!frame) return;
+
+    if (frame.dataset.pdfBlob === '1') {
+      try {
+        if (frame.contentWindow) {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+          return;
+        }
+      } catch (error) {
+        /* Se usa la pestaña como respaldo. */
+      }
+    }
+
+    const url = frame.getAttribute('src');
+    if (!url) return;
+    const opened = window.open(url, '_blank');
+    if (opened) {
+      opened.opener = null;
+    } else {
+      toast('Permite las ventanas emergentes para imprimir el PDF.', 'error');
     }
   }
 
@@ -3174,7 +3272,7 @@
     const replies = DB.getPrivateSpaceReplies(entry.id);
     const open = state.privateRepliesOpen[entry.id] !== undefined
       ? state.privateRepliesOpen[entry.id]
-      : replies.length <= 2;
+      : false;
     const bodyId = 'private-replies-' + entry.id;
     const draft = state.privateReplyDrafts[entry.id] || '';
     const repliesHTML = replies.length
@@ -3786,6 +3884,10 @@
       URL.revokeObjectURL(avatarPreviewUrl);
       avatarPreviewUrl = null;
     }
+    if (libraryPdfPreviewUrl) {
+      URL.revokeObjectURL(libraryPdfPreviewUrl);
+      libraryPdfPreviewUrl = null;
+    }
     pendingAvatarFile = null;
     clearPrivateSpacePhotoState();
   }
@@ -4254,6 +4356,14 @@
         if (doc) openLibraryVersionsModal(doc);
         break;
       }
+
+      case 'preview-library-version':
+        await openLibraryPdfPreview(target.dataset.id);
+        break;
+
+      case 'print-library-pdf':
+        printLibraryPdf();
+        break;
 
       case 'download-library-version':
         await downloadLibraryVersion(target.dataset.id);

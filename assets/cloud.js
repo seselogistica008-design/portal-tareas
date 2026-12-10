@@ -85,7 +85,8 @@
     webp: 'image/webp',
     txt: 'text/plain',
     csv: 'text/csv',
-    rtf: 'application/rtf'
+    rtf: 'application/rtf',
+    zip: 'application/zip'
   };
   const ALLOWED_ATTACHMENT_TYPES = [
     'image/png',
@@ -1858,7 +1859,7 @@
     const extension = dot === -1 ? '' : original.slice(dot + 1).toLowerCase();
     const mimeType = LIBRARY_FILE_TYPES[extension];
     if (!mimeType) {
-      throw new Error('Formato no permitido. Usa PDF, Word, Excel, PowerPoint, imagen, TXT, CSV o RTF.');
+      throw new Error('Formato no permitido. Usa PDF, Word, Excel, PowerPoint, imagen, TXT, CSV, RTF o ZIP.');
     }
     if (!file.size || file.size > MAX_LIBRARY_FILE_SIZE) {
       throw new Error('El archivo debe pesar entre 1 byte y 25 MB.');
@@ -1879,7 +1880,8 @@
       && (
         (profile.role === 'admin' && profile.isSuperAdmin === true)
         || (
-          profile.role === 'admin'
+          department !== 'general'
+          && profile.role === 'admin'
           && profile.isSuperAdmin === false
           && profile.department === department
         )
@@ -2237,6 +2239,16 @@
     return result.data.signedUrl;
   }
 
+  async function getLibraryVersionPreviewUrl(id) {
+    const version = getLibraryVersion(id);
+    if (!version) throw new Error('Versión no encontrada.');
+    const result = await client.storage
+      .from(LIBRARY_BUCKET)
+      .createSignedUrl(version.storagePath, LIBRARY_URL_TTL);
+    if (result.error) fail(result.error);
+    return result.data.signedUrl;
+  }
+
   function getTaskHistory(taskId) {
     return taskHistory
       .filter(function (entry) { return entry.taskId === taskId; })
@@ -2471,6 +2483,7 @@
     uploadLibraryVersion: uploadLibraryVersion,
     deleteLibraryDocument: deleteLibraryDocument,
     getLibraryVersionUrl: getLibraryVersionUrl,
+    getLibraryVersionPreviewUrl: getLibraryVersionPreviewUrl,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,

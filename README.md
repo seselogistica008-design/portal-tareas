@@ -14,7 +14,7 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - Tareas con responsable, prioridad, comentarios, historial y adjuntos.
 - Búsqueda, filtros y vistas de resumen.
 - Directorio de recursos compartidos.
-- Biblioteca documental con categorías, carpetas, búsqueda, versiones y permisos por departamento.
+- Biblioteca documental con ámbito General global, categorías, carpetas, búsqueda, versiones, ZIP y vista previa/impresión de PDF.
 - Herramienta local de QR a PDF y lector de correos Splan `.eml` para generar pases de visitante, sin subir archivos. Ver `SPLAN.md`.
 - Modo claro y oscuro, diseño responsive y uso sin conexión de la interfaz.
 
