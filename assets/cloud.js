@@ -327,6 +327,52 @@
     return null;
   }
 
+  async function fetchAccessState() {
+    const result = await client.rpc('get_my_access_state');
+    if (result.error) fail(result.error);
+    const rows = Array.isArray(result.data)
+      ? result.data
+      : (result.data ? [result.data] : []);
+    return rows[0] || null;
+  }
+
+  function pendingProfile(state) {
+    return {
+      id: state.id,
+      name: state.name || '',
+      email: session && session.user ? (session.user.email || '') : '',
+      teamsEmail: '',
+      avatarPath: '',
+      avatarUrl: '',
+      preferences: {},
+      role: 'member',
+      isSuperAdmin: false,
+      department: 'general',
+      active: false,
+      color: '#0066f9',
+      createdAt: null
+    };
+  }
+
+  function clearData() {
+    profiles = [];
+    tasks = [];
+    comments = [];
+    resources = [];
+    resourceFavorites = [];
+    taskHistory = [];
+    attachments = [];
+    ready = false;
+  }
+
+  async function resolvePendingProfile() {
+    const access = await fetchAccessState();
+    if (!access || access.active !== false) return null;
+    clearData();
+    profile = pendingProfile(access);
+    return profile;
+  }
+
   async function fetchTaskHistory(taskId) {
     const result = await client
       .from('task_history')
@@ -478,12 +524,18 @@
 
       profile = await fetchProfileWithRetry(session.user.id);
       if (!profile) {
+        const pending = await resolvePendingProfile();
+        if (pending) return { status: 'pending', profile: pending };
         return {
           status: 'error',
           message: 'Tu cuenta existe, pero no tiene un perfil en el portal. Pide al administrador que revise la base de datos.'
         };
       }
-      if (!profile.active) return { status: 'pending', profile: profile };
+      if (!profile.active) {
+        const pending = await resolvePendingProfile();
+        if (pending) return { status: 'pending', profile: pending };
+        return { status: 'error', message: 'No se pudo comprobar el estado de tu cuenta.' };
+      }
 
       await loadData();
       return { status: 'ready', profile: profile };
@@ -503,10 +555,19 @@
 
       profile = await fetchProfileWithRetry(session.user.id);
       if (!profile) {
+        const access = await fetchAccessState();
+        if (access && access.active === false) {
+          clearData();
+          profile = pendingProfile(access);
+          return { status: 'pending', profile: profile };
+        }
         await logout();
         return { status: 'error', error: 'Tu cuenta no tiene perfil en el portal. Contacta al administrador.' };
       }
-      if (!profile.active) return { status: 'pending', profile: profile };
+      if (!profile.active) {
+        clearData();
+        return { status: 'pending', profile: profile };
+      }
 
       await loadData();
       return { status: 'ready', profile: profile };
@@ -546,7 +607,10 @@
           error: 'La cuenta se creó, pero el perfil aún no está disponible. Intenta iniciar sesión en unos segundos.'
         };
       }
-      if (!profile.active) return { status: 'pending', profile: profile };
+      if (!profile.active) {
+        clearData();
+        return { status: 'pending', profile: profile };
+      }
 
       await loadData();
       return { status: 'ready', profile: profile };
@@ -578,8 +642,19 @@
     try {
       if (!session) return { status: 'anon' };
       profile = await fetchProfileWithRetry(session.user.id);
-      if (!profile) return { status: 'error', error: 'No se encontró tu perfil.' };
-      if (!profile.active) return { status: 'pending', profile: profile };
+      if (!profile) {
+        const access = await fetchAccessState();
+        if (access && access.active === false) {
+          clearData();
+          profile = pendingProfile(access);
+          return { status: 'pending', profile: profile };
+        }
+        return { status: 'error', error: 'No se encontró tu perfil.' };
+      }
+      if (!profile.active) {
+        clearData();
+        return { status: 'pending', profile: profile };
+      }
       await loadData();
       return { status: 'ready', profile: profile };
     } catch (error) {
@@ -591,10 +666,18 @@
     if (!session) return { status: 'anon' };
     try {
       const freshProfile = await fetchProfile(session.user.id);
-      if (!freshProfile) return { status: 'error', error: 'No se encontró tu perfil.' };
+      if (!freshProfile) {
+        const access = await fetchAccessState();
+        if (access && access.active === false) {
+          clearData();
+          profile = pendingProfile(access);
+          return { status: 'pending', profile: profile };
+        }
+        return { status: 'error', error: 'No se encontró tu perfil.' };
+      }
       profile = freshProfile;
       if (!profile.active) {
-        ready = false;
+        clearData();
         return { status: 'pending', profile: profile };
       }
 

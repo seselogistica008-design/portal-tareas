@@ -12,7 +12,9 @@ Portal corporativo de tareas para un equipo pequeño de Sesé. La interfaz es es
 - `assets/config.js`: URL y publishable key de Supabase (nunca secretos).
 - `assets/vendor/**`: librerías de terceros y licencias; no editar.
 - `supabase/schema.sql`: esquema de referencia público. Las migraciones, hotfixes y respaldos SQL viven fuera del repo; solo se versionan `schema.sql` y `supabase/functions/**`.
+- El primer superadmin se promueve manualmente; `handle_new_user` no autopromociona.
 - `supabase/functions/notify-teams`: Edge Function versionada (sin secretos en código).
+- `tests/sql/**`: pruebas SQL locales sobre un PostgreSQL temporal; no son migraciones operativas y no se ejecutan contra Supabase.
 - No hay build ni dependencias npm. El portal se sirve tal cual.
 
 ## Reglas no negociables
@@ -32,7 +34,7 @@ Portal corporativo de tareas para un equipo pequeño de Sesé. La interfaz es es
 6. RLS es la fuente de verdad, no la interfaz. Roles `admin`/`member`; `admin` + `is_super_admin` distingue admin general de admin de área; `department` (`general`/`it`/`hr`); tareas con `department`; recursos con audiencia `all`/`hr`/`both`/`it`. No cambiar permisos sin revisar las migraciones.
 7. Identidad Sesé: azul `#0066F9`, negro `#171717`, logo oficial y tipografía Aspekta. No cambiar marca sin pedirlo.
 8. No editar `assets/vendor/**` ni los binarios de fuentes/iconos. Si se cambia frontend, subir `CACHE_VERSION` en `sw.js`.
-9. Mantener fuera del repo las migraciones, hotfixes y respaldos SQL. Se versionan `supabase/schema.sql` como referencia y `supabase/functions/**`; ninguno contiene secretos.
+9. Mantener fuera del repo las migraciones, hotfixes y respaldos SQL. Se versionan `supabase/schema.sql` como referencia canónica y `supabase/functions/**`; ninguno contiene secretos. No reejecutar `schema.sql` sobre una base existente: los cambios futuros de estructura deben reflejarse ahí y las migraciones operativas viven fuera del repo.
 
 ## Flujo eficiente (ahorro de tokens)
 1. Antes de leer, buscar con `glob`/`grep`; leer solo rangos relevantes. No volcar archivos completos.

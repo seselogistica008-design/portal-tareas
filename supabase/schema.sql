@@ -237,6 +237,41 @@ as $$
   );
 $$;
 
+-- Visibilidad evaluada con las columnas de la fila, sin releer public.tasks.
+-- Esto permite INSERT ... RETURNING con la fila recién creada.
+create or replace function public.can_view_task_row(
+  p_department text,
+  p_assignee_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.active = true
+      and (
+        (me.role = 'admin' and me.is_super_admin = true)
+        or p_assignee_id = auth.uid()
+        or (
+          me.role = 'admin'
+          and me.is_super_admin = false
+          and me.department = p_department
+        )
+        or (
+          me.role <> 'admin'
+          and me.department = p_department
+          and p_assignee_id is null
+          and me.department <> 'hr'
+        )
+      )
+  );
+$$;
+
 create or replace function public.can_create_task(
   p_department text,
   p_assignee uuid
@@ -295,6 +330,24 @@ as $$
   );
 $$;
 
+-- RPC mínimo para la pantalla de cuenta pendiente. No expone el perfil completo.
+create or replace function public.get_my_access_state()
+returns table (
+  id uuid,
+  name text,
+  active boolean
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id, p.name, p.active
+  from public.profiles p
+  where p.id = auth.uid()
+  limit 1;
+$$;
+
 -- ============================================================
 -- 3. Perfil automático al crear un usuario en Supabase Auth
 -- ============================================================
@@ -303,14 +356,11 @@ create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
-  first_user boolean;
   display_name text;
 begin
-  select not exists (select 1 from public.profiles) into first_user;
-
   display_name := coalesce(
     nullif(new.raw_user_meta_data->>'name', ''),
     split_part(coalesce(new.email, 'usuario'), '@', 1)
@@ -321,9 +371,9 @@ begin
     new.id,
     left(display_name, 80),
     coalesce(new.email, ''),
-    case when first_user then 'admin' else 'member' end,
-    first_user,
-    first_user,
+    'member',
+    false,
+    false,
     '#0066f9'
   );
 
@@ -359,8 +409,8 @@ create trigger on_auth_user_email_updated
   after update of email on auth.users
   for each row execute function public.handle_user_email_update();
 
--- Si ya existían usuarios de Auth antes de este esquema, se crean sus perfiles.
--- Si no hay ningún administrador, el usuario más antiguo queda como admin activo.
+-- Si ya existían usuarios de Auth antes de este esquema, se crean sus perfiles inactivos.
+-- El primer administrador general se promueve manualmente tras la instalación.
 insert into public.profiles (id, name, email, role, active, color)
 select
   u.id,
@@ -374,18 +424,12 @@ left join public.profiles p on p.id = u.id
 where p.id is null
 on conflict (id) do nothing;
 
-update public.profiles p
-set role = 'admin', is_super_admin = true, active = true
-where p.id = (
-  select u.id
-  from auth.users u
-  order by u.created_at asc
-  limit 1
-)
-and not exists (
-  select 1 from public.profiles a
-  where a.role = 'admin' and a.active = true
-);
+-- No hay autopromoción. Tras la instalación, promueve manualmente al primer
+-- administrador general con el UUID de su perfil:
+-- update public.profiles
+-- set role = 'admin', is_super_admin = true, active = true
+-- where id = '<uuid-del-admin-general>'
+--   and auth.uid() is null;
 
 -- ============================================================
 -- 4. Actualizar updated_at en tareas
@@ -424,8 +468,14 @@ as $$
 begin
   -- auth.uid() es null en el SQL Editor o con una clave de servicio:
   -- esas operaciones administrativas se permiten (incluida la sincronización de Auth).
+  -- Este retorno también habilita el bootstrap manual del primer superadmin;
+  -- no ejecutar esa promoción con un JWT de usuario.
   if auth.uid() is null then
     return new;
+  end if;
+
+  if not public.is_active() then
+    raise exception 'Tu cuenta está inactiva.';
   end if;
 
   if new.id is distinct from old.id then
@@ -527,6 +577,45 @@ create trigger tasks_set_creator
   before insert on public.tasks
   for each row execute function public.set_task_creator();
 
+-- No se puede asignar ni reasignar una tarea a un usuario inactivo o inexistente.
+create or replace function public.validate_task_assignee()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- Si el responsable no cambió, permitir la edición normal.
+  if new.assignee_id is not distinct from old.assignee_id then
+    return new;
+  end if;
+
+  -- Quitar el responsable siempre está permitido.
+  if new.assignee_id is null then
+    return new;
+  end if;
+
+  -- Bloqueo de fila: serializa la asignación con una desactivación concurrente.
+  perform 1
+  from public.profiles p
+  where p.id = new.assignee_id
+    and p.active = true
+  for share;
+
+  if not found then
+    raise exception 'No se puede asignar una tarea a un usuario inactivo o inexistente.'
+      using errcode = '23514';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_validate_assignee on public.tasks;
+create trigger tasks_validate_assignee
+  before update on public.tasks
+  for each row execute function public.validate_task_assignee();
+
 -- ============================================================
 -- 6. Row Level Security
 -- ============================================================
@@ -543,9 +632,12 @@ create policy "profiles_select"
   for select
   to authenticated
   using (
-    id = auth.uid()
-    or public.is_super_admin()
-    or (public.is_active() and department = public.current_department())
+    public.is_active()
+    and (
+      id = auth.uid()
+      or public.is_super_admin()
+      or department = public.current_department()
+    )
   );
 
 drop policy if exists "profiles_update_own_or_admin" on public.profiles;
@@ -554,14 +646,20 @@ create policy "profiles_update_own_or_admin"
   for update
   to authenticated
   using (
-    id = auth.uid()
-    or public.is_super_admin()
-    or (public.is_area_admin() and department = public.current_department())
+    public.is_active()
+    and (
+      id = auth.uid()
+      or public.is_super_admin()
+      or (public.is_area_admin() and department = public.current_department())
+    )
   )
   with check (
-    id = auth.uid()
-    or public.is_super_admin()
-    or (public.is_area_admin() and department = public.current_department())
+    public.is_active()
+    and (
+      id = auth.uid()
+      or public.is_super_admin()
+      or (public.is_area_admin() and department = public.current_department())
+    )
   );
 
 -- Tareas: el admin general ve todo; los admin de área, su área;
@@ -572,7 +670,7 @@ create policy "tasks_select_visible"
   on public.tasks
   for select
   to authenticated
-  using (public.can_view_task(id));
+  using (public.can_view_task_row(department, assignee_id));
 
 drop policy if exists "tasks_insert_active" on public.tasks;
 drop policy if exists "tasks_insert_visible" on public.tasks;
@@ -746,6 +844,8 @@ create policy "resources_insert_active"
     )
   );
 
+-- Riesgo pendiente: estas políticas no protegen resources.created_by.
+-- Un admin de área podría cambiar el creador; revisar en una tarea separada.
 drop policy if exists "resources_update_owner_or_admin" on public.resources;
 create policy "resources_update_owner_or_admin"
   on public.resources
@@ -755,14 +855,14 @@ create policy "resources_update_owner_or_admin"
     public.is_active()
     and (
       public.is_super_admin()
-      or public.is_area_admin()
-      or created_by = auth.uid()
-    )
-  )
-  with check (
-    public.is_active()
-    and (
-      public.is_super_admin()
+      or (
+        created_by = auth.uid()
+        and (
+          (public.is_hr() and audience in ('hr', 'both'))
+          or (public.is_it() and audience = 'it')
+          or (not public.is_hr() and not public.is_it() and audience = 'all')
+        )
+      )
       or (
         public.is_area_admin()
         and (
@@ -770,17 +870,25 @@ create policy "resources_update_owner_or_admin"
           or (public.is_it() and audience = 'it')
         )
       )
+    )
+  )
+  with check (
+    public.is_active()
+    and (
+      public.is_super_admin()
       or (
         created_by = auth.uid()
-        and not public.is_area_admin()
         and (
-          (public.is_hr() and audience = 'hr')
+          (public.is_hr() and audience in ('hr', 'both'))
           or (public.is_it() and audience = 'it')
-          or (
-            not public.is_hr()
-            and not public.is_it()
-            and audience = 'all'
-          )
+          or (not public.is_hr() and not public.is_it() and audience = 'all')
+        )
+      )
+      or (
+        public.is_area_admin()
+        and (
+          (public.is_hr() and audience in ('hr', 'both'))
+          or (public.is_it() and audience = 'it')
         )
       )
     )
@@ -795,7 +903,14 @@ create policy "resources_delete_owner_or_admin"
     public.is_active()
     and (
       public.is_super_admin()
-      or (created_by = auth.uid() and audience <> 'everyone')
+      or (
+        created_by = auth.uid()
+        and (
+          (public.is_hr() and audience in ('hr', 'both'))
+          or (public.is_it() and audience = 'it')
+          or (not public.is_hr() and not public.is_it() and audience = 'all')
+        )
+      )
       or (
         public.is_area_admin()
         and (
@@ -848,10 +963,19 @@ revoke execute on function public.is_area_admin() from public;
 revoke execute on function public.is_hr() from public;
 revoke execute on function public.is_it() from public;
 revoke execute on function public.can_view_task(uuid) from public;
+revoke execute on function public.can_view_task_row(text, uuid) from public;
+revoke execute on function public.can_view_task_row(text, uuid) from anon;
+revoke execute on function public.can_view_task_row(text, uuid) from service_role;
 revoke execute on function public.can_create_task(text, uuid) from public;
 revoke execute on function public.can_create_task(text, uuid) from anon;
 revoke execute on function public.can_create_task(text, uuid) from service_role;
+revoke execute on function public.get_my_access_state() from public;
+revoke execute on function public.get_my_access_state() from anon;
 revoke execute on function public.set_task_creator() from public;
+revoke execute on function public.validate_task_assignee() from public;
+revoke execute on function public.validate_task_assignee() from anon;
+revoke execute on function public.validate_task_assignee() from authenticated;
+revoke execute on function public.validate_task_assignee() from service_role;
 
 grant execute on function public.is_active() to authenticated;
 grant execute on function public.is_admin() to authenticated;
@@ -861,7 +985,9 @@ grant execute on function public.is_area_admin() to authenticated;
 grant execute on function public.is_hr() to authenticated;
 grant execute on function public.is_it() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
+grant execute on function public.can_view_task_row(text, uuid) to authenticated;
 grant execute on function public.can_create_task(text, uuid) to authenticated;
+grant execute on function public.get_my_access_state() to authenticated;
 grant execute on function public.set_task_creator() to authenticated;
 
 -- ============================================================

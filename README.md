@@ -27,9 +27,31 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 
 El esquema de referencia se publica para mantenimiento. Las migraciones, hotfixes y la operación de la base de datos se mantienen fuera de este repositorio.
 
+`supabase/schema.sql` es la referencia canónica. No lo ejecutes sobre una base existente sin revisar las migraciones internas: `create table if not exists` no añade columnas a tablas ya creadas y las políticas se reemplazan. Cualquier cambio futuro de estructura debe reflejarse en este archivo.
+
 ## Uso local
 
 No hay instalación ni compilación. Sirve la carpeta con un servidor estático y abre `index.html` en el navegador. La conexión a Supabase se configura en `assets/config.js`; solo debe contener la URL y la clave pública del proyecto. Nunca incluyas claves privadas.
+
+## Primer administrador
+
+El esquema no promociona automáticamente al primer registro. Después de instalar, crea la cuenta del administrador general y promuévela una sola vez desde el SQL Editor de Supabase.
+
+Comprueba que `select auth.uid();` devuelve `NULL` en el SQL Editor. El `UPDATE` incluye `auth.uid() is null` para que no se aplique desde una sesión con JWT de usuario:
+
+```sql
+update public.profiles
+set role = 'admin', is_super_admin = true, active = true
+where id = '<uuid-del-admin-general>'
+  and auth.uid() is null
+  and not exists (
+    select 1
+    from public.profiles
+    where role = 'admin' and is_super_admin = true and active = true
+  );
+```
+
+Si `auth.uid()` no es NULL, la consulta no modifica nada. No ejecutes esta promoción desde la app. No abras el registro público hasta que exista un superadmin activo.
 
 ## Seguridad
 

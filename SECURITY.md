@@ -17,14 +17,18 @@ Lo que **no** se publica en el repositorio son las tareas, los correos, los come
 
 El esquema de referencia se publica para mantenimiento. Las migraciones, hotfixes y respaldos SQL son internos y no se suben al repositorio.
 
+`supabase/schema.sql` es la referencia canónica, no una herramienta de migración. No lo ejecutes indiscriminadamente sobre una base existente. Cualquier cambio futuro de estructura debe reflejarse en `schema.sql`; las migraciones operativas viven fuera del repositorio.
+
 La `publishable key` está diseñada para el navegador. **Nunca** se debe poner la `service_role` key, una contraseña de base de datos ni un secret de Edge Functions en el repositorio, en `assets/config.js` o en cualquier archivo que llegue al navegador.
 
 ## Modelo de seguridad
 
 - La interfaz solo oculta opciones; la autorización real está en **Row Level Security**.
 - Un usuario inactivo no puede leer ni escribir datos.
+- La pantalla de cuenta pendiente usa `get_my_access_state()`, que solo devuelve `id`, `name` y `active` del propio usuario; no expone el perfil completo.
 - Un miembro solo ve sus tareas y las de “Todo el equipo” de su área; RH miembro solo las suyas.
 - Solo el administrador general cambia roles y áreas; los administradores de área activan o desactivan a su propia gente.
+- Las operaciones privilegiadas sin identidad JWT —el SQL Editor ejecutado como rol privilegiado y `service_role` cuando `auth.uid()` devuelve NULL— omiten **todas** las validaciones de `protect_profile_update()`. Deben reservarse exclusivamente para bootstrap y mantenimiento controlado; no son una vía para la gestión diaria desde la app.
 - Los adjuntos están en un bucket privado y se sirven con URLs firmadas temporales.
 - Las fotos de perfil están en el bucket privado `avatars`; solo el equipo activo puede verlas mediante URL firmada.
 - Los favoritos de recursos son personales y no cambian la audiencia del recurso.
@@ -32,6 +36,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Un usuario de RH con rol Miembro solo puede leer y modificar sus propias tareas; no ve las de “Todo el equipo” ni las de otras personas. Esta regla se aplica con RLS, no solo en la interfaz.
 - Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'it'` solo Sistemas; `audience = 'all'` solo el equipo general; `audience = 'both'` General y RH; `audience = 'everyone'` todas las áreas.
 - Un administrador de área solo ve usuarios, tareas y recursos de su área. El administrador general conserva la visibilidad completa.
+- Riesgo conocido: la política de recursos no protege `resources.created_by`. Un administrador de área podría cambiar la autoría de un recurso dentro de su audiencia; se decidió diferir esa protección a una tarea separada.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
 - La sección **Splan** procesa los correos `.eml`, sus QR y sus datos localmente en el navegador; no los envía a Supabase ni a un servidor. El historial local solo guarda identificadores y hashes, no nombres ni direcciones.
 
@@ -45,6 +50,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - [ ] Activar MFA para las cuentas administradoras.
 - [ ] Configurar un SMTP propio (Resend, Brevo, SendGrid) para correos reales.
 - [ ] Revisar la lista de Redirect URLs y dejar solo las direcciones válidas.
+- [ ] Crear el primer administrador general manualmente antes de abrir el registro público.
 - [ ] Probar las políticas RLS con una cuenta de miembro y otra inactiva.
 - [ ] No exponer correos de empleados a todos los miembros si se consideran confidenciales.
 - [ ] Mantener la `service_role` key únicamente en el servidor o en Supabase.
