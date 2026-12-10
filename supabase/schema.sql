@@ -1816,7 +1816,7 @@ create table if not exists public.library_document_versions (
   ),
   file_name text not null check (
     char_length(file_name) between 1 and 200
-    and file_name ~* '\.(pdf|doc|docx|xls|xlsx|ppt|pptx|png|jpg|jpeg|webp|txt|csv|rtf)$'
+    and file_name ~* '\.(pdf|doc|docx|xls|xlsx|ppt|pptx|png|jpg|jpeg|webp|txt|csv|rtf|zip)$'
   ),
   mime_type text not null check (mime_type in (
     'application/pdf',
@@ -1831,7 +1831,8 @@ create table if not exists public.library_document_versions (
     'image/webp',
     'text/plain',
     'text/csv',
-    'application/rtf'
+    'application/rtf',
+    'application/zip'
   )),
   size_bytes bigint not null check (size_bytes > 0 and size_bytes <= 26214400),
   uploaded_by uuid references public.profiles(id) on delete set null,
@@ -1846,6 +1847,8 @@ create index if not exists library_document_versions_author_idx
   on public.library_document_versions(uploaded_by);
 
 -- Permisos de la biblioteca.
+-- General es un ambito global: lo puede consultar cualquier perfil activo.
+-- Los departamentos especificos solo los ve su area o el admin general.
 create or replace function public.can_view_library_department(p_department text)
 returns boolean
 language sql
@@ -1859,12 +1862,15 @@ as $$
     where p.id = auth.uid()
       and p.active = true
       and (
-        (p.role = 'admin' and p.is_super_admin = true)
+        p_department = 'general'
+        or (p.role = 'admin' and p.is_super_admin = true)
         or p.department = p_department
       )
   );
 $$;
 
+-- General solo lo administra el admin general. Cada admin de area conserva
+-- la gestion de su propio departamento, nunca la de General ni la de otra area.
 create or replace function public.can_manage_library_department(p_department text)
 returns boolean
 language sql
@@ -1880,7 +1886,8 @@ as $$
       and (
         (p.role = 'admin' and p.is_super_admin = true)
         or (
-          p.role = 'admin'
+          p_department <> 'general'
+          and p.role = 'admin'
           and p.is_super_admin = false
           and p.department = p_department
         )
@@ -1910,6 +1917,7 @@ as $$
     when 'txt' then 'text/plain'
     when 'csv' then 'text/csv'
     when 'rtf' then 'application/rtf'
+    when 'zip' then 'application/zip'
     else null
   end;
 $$;
@@ -2175,7 +2183,8 @@ values (
     'image/webp',
     'text/plain',
     'text/csv',
-    'application/rtf'
+    'application/rtf',
+    'application/zip'
   ]
 )
 on conflict (id) do update
