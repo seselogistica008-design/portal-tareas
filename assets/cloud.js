@@ -54,11 +54,13 @@
   let libraryDocuments = [];
   let libraryVersions = [];
   let ready = false;
+  let libraryCleanupRunning = false;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const LIBRARY_BUCKET = 'library-documents';
+  const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
   const AVATAR_URL_TTL = 60 * 60 * 24 * 7;
@@ -605,6 +607,7 @@
       if (fresh) profile = fresh;
     }
 
+    await flushLibraryCleanupQueue();
     ready = true;
   }
 
@@ -1891,17 +1894,77 @@
     return /object\s+not\s+found|resource.*not\s+found|not_found|404/i.test(message);
   }
 
-  async function removeLibraryStorageObjects(paths) {
+  function readLibraryCleanupQueue() {
+    try {
+      const raw = window.localStorage.getItem(LIBRARY_CLEANUP_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter(function (path) { return typeof path === 'string' && path; })
+        : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function writeLibraryCleanupQueue(paths) {
+    try {
+      const unique = [];
+      (paths || []).forEach(function (path) {
+        if (typeof path === 'string' && path && unique.indexOf(path) === -1) unique.push(path);
+      });
+      if (unique.length) {
+        window.localStorage.setItem(LIBRARY_CLEANUP_KEY, JSON.stringify(unique));
+      } else {
+        window.localStorage.removeItem(LIBRARY_CLEANUP_KEY);
+      }
+    } catch (error) {
+      /* La limpieza de Storage es best-effort. */
+    }
+  }
+
+  function queueLibraryCleanup(paths) {
+    writeLibraryCleanupQueue(readLibraryCleanupQueue().concat(paths || []));
+  }
+
+  function dequeueLibraryCleanup(paths) {
+    const remove = paths || [];
+    writeLibraryCleanupQueue(readLibraryCleanupQueue().filter(function (path) {
+      return remove.indexOf(path) === -1;
+    }));
+  }
+
+  async function tryRemoveLibraryStorageObjects(paths) {
     const list = (paths || []).filter(Boolean);
+    const failed = [];
 
     for (const path of list) {
-      const result = await client.storage
-        .from(LIBRARY_BUCKET)
-        .remove([path]);
-
-      if (result.error && !isLibraryStorageNotFound(result.error)) {
-        fail(result.error);
+      try {
+        const result = await client.storage
+          .from(LIBRARY_BUCKET)
+          .remove([path]);
+        if (result.error && !isLibraryStorageNotFound(result.error)) failed.push(path);
+      } catch (error) {
+        failed.push(path);
       }
+    }
+
+    return failed;
+  }
+
+  async function flushLibraryCleanupQueue() {
+    if (libraryCleanupRunning) return;
+    const queue = readLibraryCleanupQueue();
+    if (!queue.length) return;
+
+    libraryCleanupRunning = true;
+    try {
+      const failed = await tryRemoveLibraryStorageObjects(queue);
+      const succeeded = queue.filter(function (path) {
+        return failed.indexOf(path) === -1;
+      });
+      dequeueLibraryCleanup(succeeded);
+    } finally {
+      libraryCleanupRunning = false;
     }
   }
 
@@ -1990,7 +2053,10 @@
       });
 
     if (upload.error) {
-      try { await client.from('library_documents').delete().eq('id', document.id); } catch (error) { /* limpieza best effort */ }
+      try { await client.rpc('delete_library_document', { p_document_id: document.id }); } catch (error) { /* limpieza best effort */ }
+      queueLibraryCleanup([storagePath]);
+      const failedCleanup = await tryRemoveLibraryStorageObjects([storagePath]);
+      if (!failedCleanup.length) dequeueLibraryCleanup([storagePath]);
       fail(upload.error);
     }
 
@@ -2008,10 +2074,12 @@
       .single();
 
     if (versionResult.error) {
-      // El archivo se limpia antes de borrar el documento: la politica de
-      // Storage exige que el documento exista para autorizar el borrado.
-      try { await removeLibraryStorageObjects([storagePath]); } catch (error) { /* limpieza best effort */ }
-      try { await client.from('library_documents').delete().eq('id', document.id); } catch (error) { /* limpieza best effort */ }
+      // No hay fila de version: se borra primero el documento y luego el
+      // archivo. Si la RPC falla, la cola reintenta la limpieza del archivo.
+      try { await client.rpc('delete_library_document', { p_document_id: document.id }); } catch (error) { /* limpieza best effort */ }
+      queueLibraryCleanup([storagePath]);
+      const failedCleanup = await tryRemoveLibraryStorageObjects([storagePath]);
+      if (!failedCleanup.length) dequeueLibraryCleanup([storagePath]);
       fail(versionResult.error);
     }
 
@@ -2106,7 +2174,9 @@
       .single();
 
     if (result.error) {
-      try { await removeLibraryStorageObjects([storagePath]); } catch (error) { /* limpieza best effort */ }
+      queueLibraryCleanup([storagePath]);
+      const failedCleanup = await tryRemoveLibraryStorageObjects([storagePath]);
+      if (!failedCleanup.length) dequeueLibraryCleanup([storagePath]);
       fail(result.error);
     }
 
@@ -2117,6 +2187,16 @@
     return version;
   }
 
+  function parseLibraryCleanupPaths(data) {
+    let value = data;
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch (error) { return []; }
+    }
+    return Array.isArray(value)
+      ? value.filter(function (path) { return typeof path === 'string' && path; })
+      : [];
+  }
+
   async function deleteLibraryDocument(id) {
     const document = getLibraryDocument(id);
     if (!document) throw new Error('Documento no encontrado.');
@@ -2124,23 +2204,23 @@
       throw new Error('No tienes permiso para eliminar este documento.');
     }
 
-    // Se consultan las rutas en la base y se limpia Storage antes del registro.
-    const versions = await client
-      .from('library_document_versions')
-      .select('storage_path')
-      .eq('document_id', id);
-
-    if (versions.error && versions.error.code !== 'PGRST205') fail(versions.error);
-
-    await removeLibraryStorageObjects(
-      (versions.data || []).map(function (version) { return version.storage_path; })
-    );
-
-    const result = await client.from('library_documents').delete().eq('id', id);
+    // La RPC borra primero las filas (y sus versiones por cascade) y devuelve
+    // las rutas de Storage. Despues se limpian los archivos huerfanos.
+    const result = await client.rpc('delete_library_document', { p_document_id: id });
     if (result.error) fail(result.error);
 
+    const paths = parseLibraryCleanupPaths(result.data);
     libraryDocuments = libraryDocuments.filter(function (entry) { return entry.id !== id; });
     libraryVersions = libraryVersions.filter(function (version) { return version.documentId !== id; });
+
+    if (!paths.length) return { cleanupPending: false };
+
+    queueLibraryCleanup(paths);
+    const failed = await tryRemoveLibraryStorageObjects(paths);
+    const succeeded = paths.filter(function (path) { return failed.indexOf(path) === -1; });
+    if (succeeded.length) dequeueLibraryCleanup(succeeded);
+
+    return { cleanupPending: failed.length > 0 };
   }
 
   async function getLibraryVersionUrl(id) {

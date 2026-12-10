@@ -3125,9 +3125,13 @@
       confirmLabel: 'Eliminar documento',
       onConfirm: async function () {
         try {
-          await DB.deleteLibraryDocument(doc.id);
+          const result = await DB.deleteLibraryDocument(doc.id);
           closeModal();
-          toast('Documento eliminado', 'info');
+          if (result && result.cleanupPending) {
+            toast('Documento eliminado. Quedaron archivos pendientes de limpieza; se reintentará automáticamente.', 'info');
+          } else {
+            toast('Documento eliminado', 'info');
+          }
           render();
         } catch (err) {
           toast(err.message || 'No se pudo eliminar el documento.', 'error');

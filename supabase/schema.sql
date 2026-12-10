@@ -1888,6 +1888,68 @@ as $$
   );
 $$;
 
+-- MIME esperado segun la extension declarada. Evita combinaciones incoherentes.
+create or replace function public.library_expected_mime(p_file_name text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case lower(substring(coalesce(p_file_name, '') from '\.([^.]+)$'))
+    when 'pdf' then 'application/pdf'
+    when 'doc' then 'application/msword'
+    when 'docx' then 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    when 'xls' then 'application/vnd.ms-excel'
+    when 'xlsx' then 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    when 'ppt' then 'application/vnd.ms-powerpoint'
+    when 'pptx' then 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    when 'png' then 'image/png'
+    when 'jpg' then 'image/jpeg'
+    when 'jpeg' then 'image/jpeg'
+    when 'webp' then 'image/webp'
+    when 'txt' then 'text/plain'
+    when 'csv' then 'text/csv'
+    when 'rtf' then 'application/rtf'
+    else null
+  end;
+$$;
+
+-- Comprueba si una ruta de Storage ya pertenece a una version registrada.
+-- SECURITY DEFINER: la politica de Storage debe ver todas las versiones,
+-- no solo las que el usuario puede leer por RLS.
+create or replace function public.library_version_exists(p_storage_path text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.library_document_versions v
+    where v.storage_path = p_storage_path
+  );
+$$;
+
+-- Una ruta solo es visible si esta registrada como version y su documento
+-- pertenece a un departamento que el usuario puede consultar.
+create or replace function public.can_view_library_storage_path(p_storage_path text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.library_document_versions v
+    join public.library_documents d on d.id = v.document_id
+    where v.storage_path = p_storage_path
+      and d.department = split_part(p_storage_path, '/', 1)
+      and public.can_view_library_department(d.department)
+  );
+$$;
+
 -- Validacion de carpetas: ubicacion coherente e inmutable.
 create or replace function public.validate_library_folder()
 returns trigger
@@ -1988,6 +2050,10 @@ begin
     raise exception 'Documento no encontrado.';
   end if;
 
+  if new.mime_type is distinct from public.library_expected_mime(new.file_name) then
+    raise exception 'El tipo MIME no corresponde a la extensión del archivo.';
+  end if;
+
   if new.storage_path not like v_department || '/' || new.document_id::text || '/%' then
     raise exception 'La ruta del archivo no corresponde al documento.';
   end if;
@@ -2012,6 +2078,50 @@ begin
      set updated_at = now()
    where id = new.document_id;
   return new;
+end;
+$$;
+
+-- Eliminacion controlada de un documento completo.
+-- Borra primero las filas (y sus versiones por cascade) y devuelve las rutas
+-- de Storage que el cliente debe limpiar despues. Asi nunca quedan versiones
+-- apuntando a archivos ya eliminados.
+create or replace function public.delete_library_document(p_document_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_department text;
+  v_paths text[];
+begin
+  if auth.uid() is null then
+    raise exception 'No hay una sesión activa.';
+  end if;
+
+  select d.department
+    into v_department
+    from public.library_documents d
+   where d.id = p_document_id
+   for update;
+
+  if v_department is null then
+    raise exception 'Documento no encontrado.';
+  end if;
+
+  if not public.can_manage_library_department(v_department) then
+    raise exception 'No tienes permiso para eliminar este documento.';
+  end if;
+
+  select coalesce(array_agg(v.storage_path order by v.version_number), '{}'::text[])
+    into v_paths
+    from public.library_document_versions v
+   where v.document_id = p_document_id;
+
+  delete from public.library_documents d
+   where d.id = p_document_id;
+
+  return to_jsonb(v_paths);
 end;
 $$;
 
@@ -2154,12 +2264,11 @@ create policy "library_documents_update_managers"
   using (public.can_manage_library_department(department))
   with check (public.can_manage_library_department(department));
 
+-- El borrado de documentos no se concede a authenticated: se hace mediante
+-- public.delete_library_document(), que valida permisos y conserva la
+-- consistencia entre las filas y Storage. Se elimina la politica anterior
+-- para que una migracion sobre una base existente no conserve el borrado directo.
 drop policy if exists "library_documents_delete_managers" on public.library_documents;
-create policy "library_documents_delete_managers"
-  on public.library_documents
-  for delete
-  to authenticated
-  using (public.can_manage_library_department(department));
 
 -- Versiones: solo lectura/insercion, nunca se sobrescriben.
 drop policy if exists "library_versions_select_department" on public.library_document_versions;
@@ -2192,6 +2301,7 @@ create policy "library_versions_insert_managers"
   );
 
 -- Storage de la biblioteca: ruta departamento/documento/version/archivo.
+-- Lectura: solo objetos registrados como version y visibles por departamento.
 drop policy if exists "library_documents_storage_read" on storage.objects;
 create policy "library_documents_storage_read"
   on storage.objects
@@ -2203,15 +2313,11 @@ create policy "library_documents_storage_read"
     and (storage.foldername(name))[1] in ('general', 'it', 'hr')
     and (storage.foldername(name))[2] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     and (storage.foldername(name))[3] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    and exists (
-      select 1
-      from public.library_documents d
-      where d.id = ((storage.foldername(name))[2])::uuid
-        and d.department = (storage.foldername(name))[1]
-        and public.can_view_library_department(d.department)
-    )
+    and public.can_view_library_storage_path(name)
   );
 
+-- Insercion: el objeto aun no tiene fila de version; se permite al gestor del
+-- documento, pero no se puede reutilizar una ruta ya registrada como version.
 drop policy if exists "library_documents_storage_insert" on storage.objects;
 create policy "library_documents_storage_insert"
   on storage.objects
@@ -2223,6 +2329,7 @@ create policy "library_documents_storage_insert"
     and (storage.foldername(name))[1] in ('general', 'it', 'hr')
     and (storage.foldername(name))[2] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     and (storage.foldername(name))[3] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and not public.library_version_exists(name)
     and exists (
       select 1
       from public.library_documents d
@@ -2232,6 +2339,10 @@ create policy "library_documents_storage_insert"
     )
   );
 
+-- Borrado: solo objetos que ya no estan registrados como version. El borrado
+-- de un documento se hace primero en PostgreSQL mediante la RPC; despues el
+-- cliente limpia las rutas huerfanas. Un archivo de una version existente no
+-- se puede borrar individualmente.
 drop policy if exists "library_documents_storage_delete" on storage.objects;
 create policy "library_documents_storage_delete"
   on storage.objects
@@ -2243,14 +2354,11 @@ create policy "library_documents_storage_delete"
     and (storage.foldername(name))[1] in ('general', 'it', 'hr')
     and (storage.foldername(name))[2] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     and (storage.foldername(name))[3] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    and exists (
-      select 1
-      from public.library_documents d
-      where d.id = ((storage.foldername(name))[2])::uuid
-        and d.department = (storage.foldername(name))[1]
-        and public.can_manage_library_department(d.department)
-    )
+    and public.can_manage_library_department((storage.foldername(name))[1])
+    and not public.library_version_exists(name)
   );
+
+-- No se crea una politica de UPDATE: los objetos registrados no se sobrescriben.
 
 -- Permisos de tabla.
 revoke all on public.library_categories from public;
@@ -2263,7 +2371,8 @@ grant select, insert, update, delete on public.library_folders to authenticated;
 
 revoke all on public.library_documents from public;
 revoke all on public.library_documents from anon;
-grant select, insert, update, delete on public.library_documents to authenticated;
+revoke all on public.library_documents from authenticated;
+grant select, insert, update on public.library_documents to authenticated;
 
 revoke all on public.library_document_versions from public;
 revoke all on public.library_document_versions from anon;
@@ -2279,6 +2388,21 @@ revoke all on function public.can_manage_library_department(text) from public;
 revoke all on function public.can_manage_library_department(text) from anon;
 revoke all on function public.can_manage_library_department(text) from service_role;
 grant execute on function public.can_manage_library_department(text) to authenticated;
+
+revoke all on function public.library_expected_mime(text) from public;
+revoke all on function public.library_expected_mime(text) from anon;
+revoke all on function public.library_expected_mime(text) from service_role;
+grant execute on function public.library_expected_mime(text) to authenticated, service_role;
+
+revoke all on function public.library_version_exists(text) from public;
+revoke all on function public.library_version_exists(text) from anon;
+revoke all on function public.library_version_exists(text) from service_role;
+grant execute on function public.library_version_exists(text) to authenticated;
+
+revoke all on function public.can_view_library_storage_path(text) from public;
+revoke all on function public.can_view_library_storage_path(text) from anon;
+revoke all on function public.can_view_library_storage_path(text) from service_role;
+grant execute on function public.can_view_library_storage_path(text) to authenticated;
 
 revoke all on function public.validate_library_folder() from public;
 revoke all on function public.validate_library_folder() from anon;
@@ -2299,5 +2423,10 @@ revoke all on function public.touch_library_document() from public;
 revoke all on function public.touch_library_document() from anon;
 revoke all on function public.touch_library_document() from service_role;
 grant execute on function public.touch_library_document() to authenticated, service_role;
+
+revoke all on function public.delete_library_document(uuid) from public;
+revoke all on function public.delete_library_document(uuid) from anon;
+revoke all on function public.delete_library_document(uuid) from service_role;
+grant execute on function public.delete_library_document(uuid) to authenticated;
 
 
