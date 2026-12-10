@@ -36,7 +36,8 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Un usuario de RH con rol Miembro solo puede leer y modificar sus propias tareas; no ve las de “Todo el equipo” ni las de otras personas. Esta regla se aplica con RLS, no solo en la interfaz.
 - Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'it'` solo Sistemas; `audience = 'all'` solo el equipo general; `audience = 'both'` General y RH; `audience = 'everyone'` todas las áreas.
 - Un administrador de área solo ve usuarios, tareas y recursos de su área. El administrador general conserva la visibilidad completa.
-- Riesgo conocido: la política de recursos no protege `resources.created_by`. Un administrador de área podría cambiar la autoría de un recurso dentro de su audiencia; se decidió diferir esa protección a una tarea separada.
+- El historial de tareas es de solo lectura para el usuario autenticado; el trigger `log_task_history()` lo escribe con `SECURITY DEFINER`.
+- `resources.created_by` e `id` están protegidos por `resources_protect`; solo el superadministrador general o las operaciones con `auth.uid()` NULL pueden cambiarlos.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
 - La sección **Splan** procesa los correos `.eml`, sus QR y sus datos localmente en el navegador; no los envía a Supabase ni a un servidor. El historial local solo guarda identificadores y hashes, no nombres ni direcciones.
 
