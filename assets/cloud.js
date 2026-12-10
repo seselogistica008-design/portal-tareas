@@ -2190,7 +2190,11 @@
   function parseLibraryCleanupPaths(data) {
     let value = data;
     if (typeof value === 'string') {
-      try { value = JSON.parse(value); } catch (error) { return []; }
+      try {
+        value = JSON.parse(value);
+      } catch (error) {
+        return value.indexOf('/') !== -1 ? [value] : [];
+      }
     }
     return Array.isArray(value)
       ? value.filter(function (path) { return typeof path === 'string' && path; })
