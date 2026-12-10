@@ -19,6 +19,9 @@ Con un entorno aislado y perfiles de prueba:
 - [ ] Un usuario de General no puede consultar documentos de IT ni de RH.
 - [ ] Un administrador de área conserva la gestión de su propio departamento.
 - [ ] La interfaz muestra un selector de ámbito con General y el área propia; el administrador general ve los tres ámbitos.
+- [ ] El filtro **Todos** muestra General y el área propia para un usuario de área, nunca las demás áreas privadas.
+- [ ] El filtro **Todos** muestra los tres ámbitos para el administrador general.
+- [ ] En **Todos** no aparecen acciones de creación/edición/borrado; se debe elegir un ámbito concreto para administrar.
 - [ ] Los documentos muestran una etiqueta de ámbito (`General (global)`, `Sistemas` o `Recursos Humanos`).
 
 ## ZIP
@@ -34,6 +37,7 @@ Con un entorno aislado y perfiles de prueba:
 ## PDF
 
 - [ ] Un PDF autorizado se abre en el visor integrado sin descargarlo primero.
+- [ ] El visor PDF queda centrado y con el pie del modal visible, sin desplazarse fuera de la pantalla.
 - [ ] El botón Imprimir abre la impresión del visor o, si el navegador lo bloquea, abre el PDF en una pestaña.
 - [ ] El botón Descargar obtiene el archivo original.
 - [ ] Un PDF de un área no autorizada no aparece ni se puede previsualizar.

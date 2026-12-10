@@ -1877,6 +1877,8 @@
   function canManageLibraryDepartment(department) {
     return !!profile
       && profile.active === true
+      && !!department
+      && department !== 'all'
       && (
         (profile.role === 'admin' && profile.isSuperAdmin === true)
         || (
