@@ -3523,9 +3523,35 @@
 
   function safeLibraryDownloadName(name) {
     const clean = String(name || 'documento')
+      .normalize('NFC')
+      .replace(/[\u0000-\u001f\u007f]+/g, '_')
       .replace(/[\\/:*?"<>|]+/g, '_')
+      .replace(/[. ]+$/g, '')
       .trim();
     return clean || 'documento';
+  }
+
+  function saveLibraryBlob(blob, fileName) {
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 10000);
+  }
+
+  async function libraryVersionBlob(id) {
+    if (typeof DB.downloadLibraryVersionFile === 'function') {
+      const blob = await DB.downloadLibraryVersionFile(id);
+      if (blob) return blob;
+    }
+    const url = await DB.getLibraryVersionPreviewUrl(id);
+    const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+    if (!response.ok) throw new Error('No se pudo preparar la descarga.');
+    return response.blob();
   }
 
   async function downloadLibraryVersion(id) {
@@ -3537,20 +3563,11 @@
     const fileName = safeLibraryDownloadName(version.fileName);
 
     try {
-      const url = await DB.getLibraryVersionPreviewUrl(id);
-      const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
-      if (!response.ok) throw new Error('No se pudo preparar la descarga.');
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = fileName;
-      link.rel = 'noopener';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+      const blob = await libraryVersionBlob(id);
+      saveLibraryBlob(blob, fileName);
     } catch (err) {
+      // Respaldo: URL firmada con descarga. Si el navegador ignora el nombre
+      // por ser otro origen, Storage envía su propio Content-Disposition.
       try {
         const fallback = await DB.getLibraryVersionUrl(id);
         const link = document.createElement('a');
@@ -3579,11 +3596,10 @@
       let blobUrl = '';
 
       // Blob same-origin para que el visor nativo pueda imprimirse desde el
-      // portal. Si el navegador bloquea el fetch CORS, se usa la URL firmada.
+      // portal. Storage entrega el archivo directamente; si falla, se usa la
+      // URL firmada como respaldo.
       try {
-        const response = await fetch(signedUrl, { credentials: 'omit', cache: 'no-store' });
-        if (!response.ok) throw new Error('No se pudo preparar la vista previa.');
-        const blob = await response.blob();
+        const blob = await libraryVersionBlob(id);
         blobUrl = URL.createObjectURL(blob);
         previewUrl = blobUrl;
       } catch (error) {

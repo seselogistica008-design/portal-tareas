@@ -43,6 +43,16 @@ Con un entorno aislado y perfiles de prueba:
 - [ ] Un PDF de un área no autorizada no aparece ni se puede previsualizar.
 - [ ] Un DOC/DOCX/XLS/XLSX/PPT/PPTX sigue disponible para descarga, sin conversión.
 
+## Descargas y emojis
+
+- [ ] Descargar un archivo con tilde o «ñ» conserva el nombre original (por ejemplo, `Informe de gestión.pdf`).
+- [ ] Descargar un ZIP, Word, Excel o PowerPoint conserva el nombre y el archivo abre sin corromperse.
+- [ ] Si la descarga directa falla, el respaldo con URL firmada sigue entregando el archivo.
+- [ ] El icono de emojis es discreto, está abajo a la derecha del campo y abre el selector.
+- [ ] El selector muestra búsqueda, categorías y más de 300 emojis, sin scroll horizontal.
+- [ ] Buscar `corazon` encuentra corazones y buscar `nino` encuentra emojis de niño/niña.
+- [ ] Insertar un emoji lo agrega en la posición del cursor.
+
 ## Mi espacio
 
 - [ ] Todas las secciones de respuestas aparecen contraídas al cargar.
@@ -56,4 +66,5 @@ Con un entorno aislado y perfiles de prueba:
 
 - Las pruebas SQL/RLS requieren PostgreSQL local o un proyecto Supabase aislado.
 - Las pruebas de PDF y de la interfaz requieren navegador.
+- Tras actualizar el portal, recargar una vez o usar el aviso de nueva versión para que el service worker entregue el código nuevo.
 - No ejecutar este plan contra producción.

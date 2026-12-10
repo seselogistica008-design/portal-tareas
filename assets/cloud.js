@@ -2251,6 +2251,18 @@
     return result.data.signedUrl;
   }
 
+  // Descarga autenticada por la API de Storage. Evita depender de CORS sobre
+  // una URL firmada y permite conservar el nombre Unicode original.
+  async function downloadLibraryVersionFile(id) {
+    const version = getLibraryVersion(id);
+    if (!version) throw new Error('Versión no encontrada.');
+    const result = await client.storage
+      .from(LIBRARY_BUCKET)
+      .download(version.storagePath);
+    if (result.error) fail(result.error);
+    return result.data;
+  }
+
   function getTaskHistory(taskId) {
     return taskHistory
       .filter(function (entry) { return entry.taskId === taskId; })
@@ -2486,6 +2498,7 @@
     deleteLibraryDocument: deleteLibraryDocument,
     getLibraryVersionUrl: getLibraryVersionUrl,
     getLibraryVersionPreviewUrl: getLibraryVersionPreviewUrl,
+    downloadLibraryVersionFile: downloadLibraryVersionFile,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,
