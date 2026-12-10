@@ -54,7 +54,16 @@
     { text: 'Su amor por ti no es pasajero. Es un amor que permanece y te invita a descansar en él.', kind: 'Reflexión', ref: 'Inspirada en Jeremías 31:3 (NBLA)' },
     { text: 'La fuerza para seguir no tiene que venir solo de ti; también puedes apoyarte en Dios.', kind: 'Reflexión', ref: 'Inspirada en Filipenses 4:13 (NBLA)' },
     { text: 'La dignidad y la fortaleza no dependen de la aprobación de otros. Puedes caminar con seguridad.', kind: 'Reflexión', ref: 'Inspirada en Proverbios 31:25 (NBLA)' },
-    { text: 'Aun cuando todo se sienta inestable, hay una presencia que te da seguridad y te sostiene.', kind: 'Reflexión', ref: 'Inspirada en Salmos 46:5 (NBLA)' }
+    { text: 'Aun cuando todo se sienta inestable, hay una presencia que te da seguridad y te sostiene.', kind: 'Reflexión', ref: 'Inspirada en Salmos 46:5 (NBLA)' },
+    { text: 'El amor de Dios es paciente y bondadoso; no se rinde, no guarda rencor y se alegra con la verdad. Ese amor también te sostiene a ti.', kind: 'Reflexión', ref: 'Inspirada en 1 Corintios 13:4-7 (NBLA)' },
+    { text: 'Dios creó al hombre y a la mujer para acompañarse; ambos vienen de Él y tienen el mismo valor a sus ojos.', kind: 'Reflexión', ref: 'Inspirada en 1 Corintios 11:11-12 (NBLA)' },
+    { text: 'Dios es el Padre que consuela. En los días difíciles, Él puede darte fuerzas y acompañarte con su ternura.', kind: 'Reflexión', ref: 'Inspirada en 2 Corintios 1:3-4 (NBLA)' },
+    { text: 'No tienes que poder con todo por tu cuenta: la gracia de Dios se muestra fuerte incluso en tu debilidad.', kind: 'Reflexión', ref: 'Inspirada en 2 Corintios 12:9 (NBLA)' },
+    { text: 'A los ojos de Dios eres valiosa y honrada. Él te ama y te llama suya; tu valor no está en duda.', kind: 'Reflexión', ref: 'Inspirada en Isaías 43:4 (NBLA)' },
+    { text: 'Dios se alegra por ti. Su amor te rodea y encuentra descanso en ti con alegría.', kind: 'Reflexión', ref: 'Inspirada en Sofonías 3:17 (NBLA)' },
+    { text: 'Nada de lo alto ni de lo profundo, ni el pasado ni el futuro, puede separarte del amor de Dios.', kind: 'Reflexión', ref: 'Inspirada en Romanos 8:38-39 (NBLA)' },
+    { text: 'Eres una obra de Dios, creada con propósito para hacer cosas buenas que Él preparó para ti.', kind: 'Reflexión', ref: 'Inspirada en Efesios 2:10 (NBLA)' },
+    { text: 'Dios te creó a su imagen; hombre y mujer llevan su huella, y por eso tu dignidad tiene raíz divina.', kind: 'Reflexión', ref: 'Inspirada en Génesis 1:27 (NBLA)' }
   ];
   const EMOJI_GROUPS = [
     { id: 'caritas', label: 'Caritas', items: [
