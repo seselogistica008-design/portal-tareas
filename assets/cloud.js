@@ -47,14 +47,20 @@
   let taskHistory = [];
   let attachments = [];
   let privateSpaceEntries = [];
+  let privateSpaceImages = [];
   let ready = false;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
+  const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
   const AVATAR_URL_TTL = 60 * 60 * 24 * 7;
   const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+  const MAX_PRIVATE_SPACE_IMAGE_SIZE = 8 * 1024 * 1024;
+  const MAX_PRIVATE_SPACE_IMAGES = 6;
+  const PRIVATE_SPACE_IMAGE_MAX_SIDE = 1600;
+  const PRIVATE_SPACE_IMAGE_URL_TTL = 60 * 60;
   const ALLOWED_ATTACHMENT_TYPES = [
     'image/png',
     'image/jpeg',
@@ -276,6 +282,18 @@
     };
   }
 
+  function mapPrivateSpaceImage(row) {
+    return {
+      id: row.id,
+      entryId: row.entry_id,
+      storagePath: row.storage_path,
+      uploadedBy: row.uploaded_by || null,
+      createdAt: row.created_at,
+      signedUrl: '',
+      signedUrlExpiresAt: 0
+    };
+  }
+
   function normalizeUrl(value) {
     const raw = String(value || '').trim();
     if (!/^https?:\/\//i.test(raw)) throw new Error('La URL debe empezar por http:// o https://');
@@ -380,6 +398,7 @@
     taskHistory = [];
     attachments = [];
     privateSpaceEntries = [];
+    privateSpaceImages = [];
     ready = false;
   }
 
@@ -414,7 +433,8 @@
       client.from('task_history').select('*').order('created_at', { ascending: true }),
       client.from('task_attachments').select('*').order('created_at', { ascending: true }),
       client.from('resource_favorites').select('*'),
-      client.from('private_space_entries').select('*').order('updated_at', { ascending: false })
+      client.from('private_space_entries').select('*').order('updated_at', { ascending: false }),
+      client.from('private_space_images').select('*').order('created_at', { ascending: true })
     ]);
 
     results.forEach(function (result, index) {
@@ -432,6 +452,15 @@
     attachments.forEach(function (entry) {
       if (entry.signedUrl) {
         attachmentCache[entry.storagePath] = {
+          url: entry.signedUrl,
+          expires: entry.signedUrlExpiresAt || 0
+        };
+      }
+    });
+    const privateImageCache = {};
+    privateSpaceImages.forEach(function (entry) {
+      if (entry.signedUrl) {
+        privateImageCache[entry.storagePath] = {
           url: entry.signedUrl,
           expires: entry.signedUrlExpiresAt || 0
         };
@@ -456,10 +485,19 @@
     });
     resourceFavorites = (results[6].data || []).map(function (row) { return row.resource_id; });
     privateSpaceEntries = (results[7].data || []).map(mapPrivateSpaceEntry);
+    privateSpaceImages = (results[8].data || []).map(mapPrivateSpaceImage);
+    privateSpaceImages.forEach(function (entry) {
+      const cached = privateImageCache[entry.storagePath];
+      if (cached && cached.expires > Date.now() + 300000) {
+        entry.signedUrl = cached.url;
+        entry.signedUrlExpiresAt = cached.expires;
+      }
+    });
     sortPrivateSpaceEntries();
     rebuildComments();
     await hydrateAttachmentUrls();
     await hydrateAvatarUrls();
+    await hydratePrivateSpaceImageUrls();
 
     if (profile) {
       const fresh = profiles.find(function (p) { return p.id === profile.id; });
@@ -515,6 +553,32 @@
     }
   }
 
+  async function hydratePrivateSpaceImageUrls() {
+    const pending = privateSpaceImages.filter(function (entry) {
+      return !entry.signedUrl || !entry.signedUrlExpiresAt || entry.signedUrlExpiresAt < Date.now() + 300000;
+    });
+    if (!pending.length) return;
+    try {
+      const result = await client.storage
+        .from(PRIVATE_SPACE_IMAGE_BUCKET)
+        .createSignedUrls(pending.map(function (entry) { return entry.storagePath; }), PRIVATE_SPACE_IMAGE_URL_TTL);
+      if (result.error) return;
+      const byPath = {};
+      (result.data || []).forEach(function (item) {
+        if (item && item.signedUrl) byPath[item.path] = item.signedUrl;
+      });
+      const expiresAt = Date.now() + PRIVATE_SPACE_IMAGE_URL_TTL * 1000;
+      pending.forEach(function (entry) {
+        if (byPath[entry.storagePath]) {
+          entry.signedUrl = byPath[entry.storagePath];
+          entry.signedUrlExpiresAt = expiresAt;
+        }
+      });
+    } catch (error) {
+      /* Si el bucket aún no existe, la app sigue funcionando sin miniaturas. */
+    }
+  }
+
   function signature() {
     return JSON.stringify({
       profiles: profiles.map(function (profile) {
@@ -528,6 +592,13 @@
       resourceFavorites: resourceFavorites.slice().sort(),
       taskHistory: taskHistory,
       attachments: attachments.map(function (entry) {
+        const copy = Object.assign({}, entry);
+        delete copy.signedUrl;
+        delete copy.signedUrlExpiresAt;
+        return copy;
+      }),
+      privateSpaceEntries: privateSpaceEntries,
+      privateSpaceImages: privateSpaceImages.map(function (entry) {
         const copy = Object.assign({}, entry);
         delete copy.signedUrl;
         delete copy.signedUrlExpiresAt;
@@ -1338,9 +1409,161 @@
   }
 
   async function deletePrivateSpaceEntry(id) {
+    const photos = getPrivateSpaceImages(id);
     const result = await client.from('private_space_entries').delete().eq('id', id);
     if (result.error) fail(result.error);
+
     privateSpaceEntries = privateSpaceEntries.filter(function (entry) { return entry.id !== id; });
+    privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.entryId !== id; });
+
+    for (const photo of photos) {
+      try {
+        await client.storage.from(PRIVATE_SPACE_IMAGE_BUCKET).remove([photo.storagePath]);
+      } catch (error) {
+        /* La limpieza del archivo es best effort. */
+      }
+    }
+  }
+
+  function getPrivateSpaceImages(entryId) {
+    return privateSpaceImages
+      .filter(function (entry) { return entry.entryId === entryId; })
+      .slice()
+      .sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
+  }
+
+  function getPrivateSpaceImage(id) {
+    return privateSpaceImages.find(function (entry) { return entry.id === id; }) || null;
+  }
+
+  function newPrivateSpaceImageId() {
+    try { return crypto.randomUUID(); } catch (error) {
+      return 'img_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  function resizePrivateSpaceImage(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) return reject(new Error('Selecciona una foto.'));
+      if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
+        return reject(new Error('Usa una foto PNG, JPG o WebP.'));
+      }
+      if (file.size > MAX_PRIVATE_SPACE_IMAGE_SIZE) {
+        return reject(new Error('Cada foto puede pesar hasta 8 MB.'));
+      }
+
+      const objectUrl = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = function () {
+        try {
+          const maxSide = Math.max(image.width, image.height);
+          if (!maxSide) throw new Error('La foto no es válida.');
+          const scale = Math.min(1, PRIVATE_SPACE_IMAGE_MAX_SIDE / maxSide);
+          const width = Math.max(1, Math.round(image.width * scale));
+          const height = Math.max(1, Math.round(image.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('No se pudo procesar la foto.');
+          context.drawImage(image, 0, 0, width, height);
+          canvas.toBlob(function (blob) {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob) return reject(new Error('No se pudo procesar la foto.'));
+            resolve(blob);
+          }, 'image/webp', 0.84);
+        } catch (error) {
+          URL.revokeObjectURL(objectUrl);
+          reject(error);
+        }
+      };
+      image.onerror = function () {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('No se pudo leer la foto.'));
+      };
+      image.src = objectUrl;
+    });
+  }
+
+  async function uploadPrivateSpaceImage(entryId, file) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const entry = getPrivateSpaceEntry(entryId);
+    if (!entry) throw new Error('Entrada no encontrada.');
+    if (getPrivateSpaceImages(entryId).length >= MAX_PRIVATE_SPACE_IMAGES) {
+      throw new Error('Puedes guardar hasta 6 fotos por entrada.');
+    }
+
+    const blob = await resizePrivateSpaceImage(file);
+    const storagePath = entryId + '/' + newPrivateSpaceImageId() + '.webp';
+
+    const upload = await client.storage
+      .from(PRIVATE_SPACE_IMAGE_BUCKET)
+      .upload(storagePath, blob, {
+        contentType: blob.type || 'image/webp',
+        upsert: false,
+        cacheControl: '3600'
+      });
+    if (upload.error) fail(upload.error);
+
+    const result = await client
+      .from('private_space_images')
+      .insert({
+        entry_id: entryId,
+        storage_path: storagePath,
+        uploaded_by: profile.id
+      })
+      .select()
+      .single();
+
+    if (result.error) {
+      try { await client.storage.from(PRIVATE_SPACE_IMAGE_BUCKET).remove([storagePath]); } catch (error) { /* limpieza best effort */ }
+      fail(result.error);
+    }
+
+    const image = mapPrivateSpaceImage(result.data);
+    privateSpaceImages.push(image);
+
+    try {
+      const signed = await client.storage
+        .from(PRIVATE_SPACE_IMAGE_BUCKET)
+        .createSignedUrl(storagePath, PRIVATE_SPACE_IMAGE_URL_TTL);
+      if (!signed.error) {
+        image.signedUrl = signed.data.signedUrl;
+        image.signedUrlExpiresAt = Date.now() + PRIVATE_SPACE_IMAGE_URL_TTL * 1000;
+      }
+    } catch (error) {
+      /* La miniatura se puede regenerar después. */
+    }
+
+    return image;
+  }
+
+  async function deletePrivateSpaceImage(id) {
+    const image = getPrivateSpaceImage(id);
+    if (!image) throw new Error('Foto no encontrada.');
+
+    const result = await client.from('private_space_images').delete().eq('id', id);
+    if (result.error) fail(result.error);
+
+    privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.id !== id; });
+
+    try {
+      await client.storage.from(PRIVATE_SPACE_IMAGE_BUCKET).remove([image.storagePath]);
+    } catch (error) {
+      /* La limpieza del archivo es best effort. */
+    }
+  }
+
+  async function getPrivateSpaceImageUrl(id) {
+    const image = getPrivateSpaceImage(id);
+    if (!image) throw new Error('Foto no encontrada.');
+    const result = await client.storage
+      .from(PRIVATE_SPACE_IMAGE_BUCKET)
+      .createSignedUrl(image.storagePath, PRIVATE_SPACE_IMAGE_URL_TTL);
+    if (result.error) fail(result.error);
+    image.signedUrl = result.data.signedUrl;
+    image.signedUrlExpiresAt = Date.now() + PRIVATE_SPACE_IMAGE_URL_TTL * 1000;
+    return image.signedUrl;
   }
 
   function getTaskHistory(taskId) {
@@ -1500,6 +1723,8 @@
     STATUSES: STATUSES,
     PRIORITIES: PRIORITIES,
     AVATAR_COLORS: AVATAR_COLORS,
+    PRIVATE_SPACE_MAX_PHOTOS: MAX_PRIVATE_SPACE_IMAGES,
+    PRIVATE_SPACE_PHOTO_MAX_SIZE: MAX_PRIVATE_SPACE_IMAGE_SIZE,
     escapeHtml: escapeHtml,
 
     init: init,
@@ -1545,9 +1770,14 @@
 
     getPrivateSpaceEntries: getPrivateSpaceEntries,
     getPrivateSpaceEntry: getPrivateSpaceEntry,
+    getPrivateSpaceImages: getPrivateSpaceImages,
+    getPrivateSpaceImage: getPrivateSpaceImage,
     createPrivateSpaceEntry: createPrivateSpaceEntry,
     updatePrivateSpaceEntry: updatePrivateSpaceEntry,
     deletePrivateSpaceEntry: deletePrivateSpaceEntry,
+    uploadPrivateSpaceImage: uploadPrivateSpaceImage,
+    deletePrivateSpaceImage: deletePrivateSpaceImage,
+    getPrivateSpaceImageUrl: getPrivateSpaceImageUrl,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,
