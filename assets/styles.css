@@ -3368,3 +3368,167 @@ select {
 .private-entry-type.is-mensaje { background: var(--primary-soft); color: var(--primary-dark); }
 [data-theme="dark"] .private-entry-type { background: #232a35; color: #b9c4d3; }
 [data-theme="dark"] .private-entry-type.is-mensaje { background: var(--primary-soft); color: var(--primary-light); }
+/* Notita rapida y fotos de Mi espacio */
+.private-quick-note {
+  margin-bottom: 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--primary-soft), var(--accent-soft));
+}
+.private-quick-note-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.private-quick-note textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.private-quick-note textarea:focus {
+  outline: none;
+  border-color: var(--primary-light);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.13);
+}
+.private-quick-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+}
+.private-quick-note-foot .hint { color: var(--muted); font-size: 10.5px; }
+
+.field-optional { color: var(--faint); font-weight: 500; }
+.private-entry-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 7px;
+  margin-top: 14px;
+}
+.private-photo {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+.private-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.18s ease;
+}
+.private-photo:hover img { transform: scale(1.03); }
+.private-photo-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--faint);
+  background: var(--surface-2);
+}
+.private-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.private-photo-edit {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.private-photo-edit img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.private-photo-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(17, 24, 39, 0.72);
+  color: #fff;
+}
+.private-photo-remove:hover { background: #dc2626; }
+.private-photo-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  aspect-ratio: 1;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  text-align: center;
+  cursor: pointer;
+}
+.private-photo-add:hover {
+  border-color: var(--primary-light);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.private-photo-add .icon { color: var(--primary); }
+.private-photo-empty { grid-column: 1 / -1; margin: 0; color: var(--faint); font-size: 11.5px; }
+.private-photo-limit { grid-column: 1 / -1; margin: 0; color: var(--faint); font-size: 11px; }
+.private-photo-viewer { padding: 18px 22px 8px; text-align: center; }
+.private-photo-viewer img {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto;
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+}
+[data-theme="dark"] .private-quick-note { background: linear-gradient(135deg, var(--primary-soft), var(--accent-soft)); }
+[data-theme="dark"] .private-photo,
+[data-theme="dark"] .private-photo-edit { background: #151a22; }
+@media (max-width: 760px) {
+  .private-quick-note { padding: 14px 15px; }
+  .private-quick-note-foot { align-items: flex-start; flex-direction: column; }
+  .private-quick-note-foot .btn { width: 100%; justify-content: center; }
+  .private-photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .private-entry-photos { grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); }
+  .private-photo-viewer { padding: 14px 15px 6px; }
+}
+/* La etiqueta de agregar fotos vive dentro de .field: recuperar su layout. */
+.field .private-photo-add {
+  display: flex;
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+}
