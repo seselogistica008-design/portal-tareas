@@ -26,6 +26,58 @@
     '#65a30d': 'Verde oliva'
   };
 
+  const DEFAULT_APPEARANCE = { palette: 'sese', primary: '#0066f9', accent: '#00b8d9' };
+  const COLOR_PRESETS = [
+    { id: 'sese', name: 'Sesé', primary: '#0066f9', accent: '#00b8d9' },
+    { id: 'teal', name: 'Fresco', primary: '#0f766e', accent: '#f59e0b' },
+    { id: 'violet', name: 'Violeta', primary: '#6d28d9', accent: '#ec4899' },
+    { id: 'rose', name: 'Rosa', primary: '#be123c', accent: '#f59e0b' },
+    { id: 'forest', name: 'Bosque', primary: '#15803d', accent: '#0ea5e9' },
+    { id: 'graphite', name: 'Grafito', primary: '#334155', accent: '#f59e0b' }
+  ];
+  // Mismo UUID verificado que usa assets/splan.js para el detalle de SPLAN.
+  const SPECIAL_PROFILE_ID = '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780';
+  const REFLECTION_KEY = 'tareas-reflection-v1:' + SPECIAL_PROFILE_ID;
+  const REFLECTIONS = [
+    { text: 'Nunca olvides lo valiosa que eres. Tu presencia hace una diferencia muy bonita.', kind: 'Para ti' },
+    { text: 'Eres una persona muy especial. Espero que nunca dudes de lo mucho que vales.', kind: 'Para ti' },
+    { text: 'No olvides que hay alguien que te aprecia muchísimo y que desea verte feliz.', kind: 'Para ti' },
+    { text: 'Tu esfuerzo, tu corazón y tu forma de ser tienen un valor enorme.', kind: 'Para ti' },
+    { text: 'Que hoy recuerdes lo importante que eres, para Dios y para quienes te queremos.', kind: 'Para ti' },
+    { text: 'Dios te formó con cuidado y con propósito. Tu vida tiene un valor que no depende de lo que otros opinen.', kind: 'Reflexión', ref: 'Inspirada en Salmos 139:14 (NBLA)' },
+    { text: 'No estás sola: hay una presencia que te acompaña y te sostiene incluso cuando sientes miedo.', kind: 'Reflexión', ref: 'Inspirada en Isaías 41:10 (NBLA)' },
+    { text: 'Su amor por ti no es pasajero. Es un amor que permanece y te invita a descansar en él.', kind: 'Reflexión', ref: 'Inspirada en Jeremías 31:3 (NBLA)' },
+    { text: 'La fuerza para seguir no tiene que venir solo de ti; también puedes apoyarte en Dios.', kind: 'Reflexión', ref: 'Inspirada en Filipenses 4:13 (NBLA)' },
+    { text: 'La dignidad y la fortaleza no dependen de la aprobación de otros. Puedes caminar con seguridad.', kind: 'Reflexión', ref: 'Inspirada en Proverbios 31:25 (NBLA)' },
+    { text: 'Aun cuando todo se sienta inestable, hay una presencia que te da seguridad y te sostiene.', kind: 'Reflexión', ref: 'Inspirada en Salmos 46:5 (NBLA)' }
+  ];
+  const EMOJI_GROUPS = [
+    { id: 'caritas', label: 'Caritas', items: [
+      ['😀', 'feliz sonrisa'], ['😄', 'alegre sonrisa'], ['😊', 'tranquila feliz'], ['🙂', 'sonrisa'],
+      ['😉', 'guino complicidad'], ['🥰', 'amor carino'], ['😍', 'encanto amor'], ['🤗', 'abrazo']
+    ] },
+    { id: 'gestos', label: 'Gestos', items: [
+      ['👍', 'bien pulgar'], ['👏', 'aplauso'], ['🙌', 'celebracion manos'], ['🙏', 'gracias rezo'],
+      ['💪', 'fuerza'], ['👌', 'perfecto'], ['✌️', 'paz victoria'], ['🤝', 'acuerdo']
+    ] },
+    { id: 'corazones', label: 'Corazones', items: [
+      ['❤️', 'corazon rojo amor'], ['💙', 'corazon azul'], ['💚', 'corazon verde'], ['💛', 'corazon amarillo'],
+      ['💜', 'corazon morado'], ['🧡', 'corazon naranja'], ['💖', 'corazon brillante'], ['💫', 'brillo estrella']
+    ] },
+    { id: 'naturaleza', label: 'Naturaleza', items: [
+      ['🌷', 'tulipan flor'], ['🌸', 'flor cerezo'], ['🌻', 'girasol'], ['🌹', 'rosa flor'],
+      ['🌿', 'planta hoja'], ['☀️', 'sol dia'], ['🌈', 'arcoiris'], ['🦋', 'mariposa']
+    ] },
+    { id: 'fiesta', label: 'Fiesta', items: [
+      ['🎉', 'fiesta confeti'], ['✨', 'brillo'], ['🎊', 'celebracion'], ['🎈', 'globo'],
+      ['🥳', 'fiesta cara'], ['🎁', 'regalo'], ['⭐', 'estrella'], ['🌟', 'estrella brillante']
+    ] },
+    { id: 'simbolos', label: 'Símbolos', items: [
+      ['✅', 'check listo'], ['💡', 'idea'], ['📌', 'pin'], ['📎', 'clip'],
+      ['🔔', 'aviso'], ['🕊️', 'paloma paz'], ['☕', 'cafe pausa'], ['🍀', 'trebol suerte']
+    ] }
+  ];
+
   const state = {
     user: null,
     authMode: 'login',
@@ -35,7 +87,8 @@
     board: { q: '', assignee: 'all', priority: 'all' },
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
     resources: { q: '', category: 'all', favoritesOnly: false },
-    preferences: {}
+    preferences: {},
+    reflectionIndex: null
   };
 
   let fieldSeq = 0;
@@ -44,6 +97,9 @@
   let lastSyncAttempt = 0;
   let avatarPreviewUrl = null;
   let pendingAvatarFile = null;
+  let emojiTargetId = '';
+  let emojiCategoryId = 'caritas';
+  let emojiPickerEl = null;
 
   const appEl = document.getElementById('app');
   const modalRoot = document.getElementById('modal-root');
@@ -67,6 +123,85 @@
   let currentTheme = themePreference === 'system' ? systemTheme() : themePreference;
   document.documentElement.setAttribute('data-theme', currentTheme);
 
+  function normalizeHex(value, fallback) {
+    return /^#[0-9a-fA-F]{6}$/.test(String(value || '')) ? String(value).toLowerCase() : fallback;
+  }
+
+  function hexToRgb(hex) {
+    const value = String(hex || '').replace('#', '');
+    return {
+      r: parseInt(value.slice(0, 2), 16),
+      g: parseInt(value.slice(2, 4), 16),
+      b: parseInt(value.slice(4, 6), 16)
+    };
+  }
+
+  function rgbToHex(r, g, b) {
+    function part(value) {
+      return Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0');
+    }
+    return '#' + part(r) + part(g) + part(b);
+  }
+
+  function mixHex(first, second, weightFirst) {
+    const a = hexToRgb(first);
+    const b = hexToRgb(second);
+    const weight = Math.max(0, Math.min(1, weightFirst));
+    return rgbToHex(
+      a.r * weight + b.r * (1 - weight),
+      a.g * weight + b.g * (1 - weight),
+      a.b * weight + b.b * (1 - weight)
+    );
+  }
+
+  function shadeHex(hex, percent) {
+    const target = percent < 0 ? '#000000' : '#ffffff';
+    const weight = Math.min(1, Math.abs(percent) / 100);
+    return mixHex(hex, target, 1 - weight);
+  }
+
+  function relativeLuminance(hex) {
+    const rgb = hexToRgb(hex);
+    const channels = [rgb.r, rgb.g, rgb.b].map(function (value) {
+      const channel = value / 255;
+      return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  }
+
+  function contrastInk(hex) {
+    return relativeLuminance(hex) > 0.42 ? '#111827' : '#ffffff';
+  }
+
+  function colorPreset(id) {
+    return COLOR_PRESETS.find(function (preset) { return preset.id === id; }) || COLOR_PRESETS[0];
+  }
+
+  function applyColorPreferences(prefs) {
+    const source = prefs && typeof prefs === 'object' ? prefs : {};
+    const preset = colorPreset(source.palette);
+    const primary = normalizeHex(source.primary, preset.primary);
+    const accent = normalizeHex(source.accent, preset.accent);
+    const root = document.documentElement;
+    const dark = currentTheme === 'dark';
+    const surface = dark ? '#151a23' : '#ffffff';
+    const primaryRgb = hexToRgb(primary);
+    const accentRgb = hexToRgb(accent);
+
+    root.style.setProperty('--primary', primary);
+    root.style.setProperty('--primary-dark', shadeHex(primary, -18));
+    root.style.setProperty('--primary-light', shadeHex(primary, 22));
+    root.style.setProperty('--primary-strong', shadeHex(primary, -26));
+    root.style.setProperty('--primary-soft', mixHex(primary, surface, dark ? 0.16 : 0.10));
+    root.style.setProperty('--primary-line', mixHex(primary, surface, dark ? 0.32 : 0.22));
+    root.style.setProperty('--primary-rgb', primaryRgb.r + ', ' + primaryRgb.g + ', ' + primaryRgb.b);
+    root.style.setProperty('--on-primary', contrastInk(primary));
+    root.style.setProperty('--accent', accent);
+    root.style.setProperty('--accent-soft', mixHex(accent, surface, dark ? 0.18 : 0.12));
+    root.style.setProperty('--accent-rgb', accentRgb.r + ', ' + accentRgb.g + ', ' + accentRgb.b);
+    root.style.setProperty('--on-accent', contrastInk(accent));
+  }
+
   function themeButtonLabel() {
     if (themePreference === 'system') {
       return 'Tema automático (' + (currentTheme === 'dark' ? 'oscuro' : 'claro') + ')';
@@ -87,6 +222,7 @@
     themePreference = ['light', 'dark', 'system'].indexOf(preference) !== -1 ? preference : 'light';
     currentTheme = themePreference === 'system' ? systemTheme() : themePreference;
     document.documentElement.setAttribute('data-theme', currentTheme);
+    applyColorPreferences(state.preferences || {});
     if (persist !== false) {
       try { localStorage.setItem(THEME_KEY, themePreference); } catch (error) { /* sin almacenamiento */ }
     }
@@ -95,13 +231,20 @@
 
   function normalizePreferences(raw) {
     const prefs = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const allowedPalettes = ['custom'].concat(COLOR_PRESETS.map(function (preset) { return preset.id; }));
+    const palette = allowedPalettes.indexOf(prefs.palette) !== -1 ? prefs.palette : DEFAULT_APPEARANCE.palette;
+    const preset = colorPreset(palette);
+    const custom = palette === 'custom';
     return {
       theme: ['light', 'dark', 'system'].indexOf(prefs.theme) !== -1 ? prefs.theme : themePreference,
       density: prefs.density === 'compact' ? 'compact' : 'comfortable',
       sidebar: prefs.sidebar === 'compact' ? 'compact' : 'expanded',
       defaultView: ['dashboard', 'board', 'tasks', 'resources'].indexOf(prefs.defaultView) !== -1
         ? prefs.defaultView
-        : 'dashboard'
+        : 'dashboard',
+      palette: palette,
+      primary: custom ? normalizeHex(prefs.primary, preset.primary) : preset.primary,
+      accent: custom ? normalizeHex(prefs.accent, preset.accent) : preset.accent
     };
   }
 
@@ -229,6 +372,7 @@
   }
 
   function render() {
+    if (emojiPickerEl) closeEmojiPicker();
     state.user = DB.getSessionUser();
 
     if (!state.user) {
@@ -307,6 +451,7 @@
 
   function renderAuth() {
     const mode = state.authMode || 'login';
+    if (!state.user) applyColorPreferences({});
     document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Sesé';
 
     let card;
@@ -708,6 +853,30 @@
       '</section>';
   }
 
+  function reflectionCard() {
+    if (!state.user || state.user.id !== SPECIAL_PROFILE_ID) return '';
+    if (state.reflectionIndex === null) {
+      let index = 0;
+      try {
+        const last = parseInt(localStorage.getItem(REFLECTION_KEY), 10);
+        if (Number.isFinite(last)) index = (last + 1) % REFLECTIONS.length;
+        localStorage.setItem(REFLECTION_KEY, String(index));
+      } catch (error) {
+        /* Sin almacenamiento local: se muestra el primer mensaje. */
+      }
+      state.reflectionIndex = index;
+    }
+    const item = REFLECTIONS[state.reflectionIndex] || REFLECTIONS[0];
+    return '<section class="reflection-card" aria-label="Mensaje para ti">' +
+      '<span class="reflection-icon">' + icon('sparkles', 20) + '</span>' +
+      '<div>' +
+        '<p class="reflection-kind">' + esc(item.kind) + '</p>' +
+        '<p class="reflection-text">' + esc(item.text) + '</p>' +
+        (item.ref ? '<p class="reflection-ref">' + esc(item.ref) + '</p>' : '') +
+      '</div>' +
+    '</section>';
+  }
+
   function viewDashboard() {
     const me = state.user;
     const isAdmin = isSuperAdmin(me);
@@ -867,7 +1036,8 @@
             '</section>'
           : '') +
       '</div>' +
-    '</div>';
+    '</div>' +
+    reflectionCard();
   }
 
   function viewAreaDashboard(area) {
@@ -955,7 +1125,8 @@
             '<div class="card-body hr-resources-body">' + resourcesHTML + '</div>' +
           '</section>' +
         '</div>' +
-      '</div>';
+      '</div>' +
+      reflectionCard();
   }
 
   function statCard(iconName, tone, value, label, note, kind) {
@@ -1002,7 +1173,7 @@
     const total = tasks.length;
     if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
     const areas = [
-      { id: 'general', name: 'General', color: '#0066f9' },
+      { id: 'general', name: 'General', color: 'var(--primary)' },
       { id: 'it', name: 'Sistemas', color: '#0891b2' },
       { id: 'hr', name: 'Recursos Humanos', color: '#65a30d' }
     ];
@@ -1560,7 +1731,7 @@
             '<form class="comment-form" data-form="comment" data-id="' + task.id + '">' +
               avatar(me, 'sm') +
               '<div class="comment-entry">' +
-                '<div class="input-wrap"><textarea name="body" data-comment-input rows="2" maxlength="3000" required>' + esc(state.commentDrafts[task.id] || '') + '</textarea></div>' +
+                '<div class="input-wrap emoji-field"><textarea id="comment-body-' + task.id + '" name="body" data-comment-input rows="2" maxlength="3000" required>' + esc(state.commentDrafts[task.id] || '') + '</textarea>' + emojiButtonHTML('comment-body-' + task.id) + '</div>' +
                 '<div class="comment-actions"><span class="hint">Enter para enviar · Shift + Enter para nueva línea</span>' +
                 '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
               '</div>' +
@@ -1824,9 +1995,9 @@
       '</div>' +
       '<form data-form="resource" data-id="' + (editing ? resource.id : '') + '" novalidate>' +
         '<div class="modal-body">' +
-          fieldHTML({ label: 'Título', name: 'title', value: editing ? resource.title : '', required: true, maxlength: 120 }) +
+          fieldHTML({ label: 'Título', name: 'title', value: editing ? resource.title : '', required: true, maxlength: 120, emoji: true }) +
           fieldHTML({ label: 'URL', name: 'url', value: editing ? resource.url : '', required: true, autocomplete: 'url' }) +
-          textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? resource.description : '', rows: 3, maxlength: 500 }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? resource.description : '', rows: 3, maxlength: 500, emoji: true }) +
           selectFieldHTML({ label: 'Categoría', name: 'category', value: editing ? resource.category : 'General', options: categories.map(function (category) { return { value: category, label: category }; }) }) +
           audienceField +
           formErrorHTML() +
@@ -2162,6 +2333,13 @@
       ? '<button type="button" class="avatar-preview-trigger" data-action="preview-current-avatar" aria-label="Ver foto de perfil">' + avatar(me, 'xl') + '</button>'
       : avatar(me, 'xl');
     const prefs = normalizePreferences(me.preferences);
+    const paletteOptions = COLOR_PRESETS.map(function (preset) {
+      return '<label class="palette-option" style="--palette-primary:' + preset.primary + ';--palette-accent:' + preset.accent + '" title="' + esc(preset.name) + '">' +
+        '<input type="radio" name="palette" value="' + preset.id + '" data-palette' + (prefs.palette === preset.id ? ' checked' : '') + '>' +
+        '<span class="palette-dots"><i></i><i></i></span>' +
+        '<span>' + esc(preset.name) + '</span>' +
+      '</label>';
+    }).join('');
 
     return viewHead({
       title: 'Mi perfil',
@@ -2224,6 +2402,23 @@
               { value: 'resources', label: 'Recursos' }
             ] }) +
           '</div>' +
+          '<div class="appearance-block">' +
+            '<div class="appearance-head"><h3>Colores</h3><p class="field-help">Elige una combinación o ajusta tus propios colores. El cambio es solo para tu cuenta.</p></div>' +
+            '<div class="palette-grid">' + paletteOptions + '</div>' +
+            '<div class="color-custom">' +
+              '<label class="color-field"><span>Principal</span><input type="color" name="primary" value="' + prefs.primary + '" data-color-input="primary"></label>' +
+              '<label class="color-field"><span>Acento</span><input type="color" name="accent" value="' + prefs.accent + '" data-color-input="accent"></label>' +
+            '</div>' +
+            '<div class="appearance-preview" data-appearance-preview style="--preview-primary:' + prefs.primary + ';--preview-accent:' + prefs.accent + ';--preview-on:' + contrastInk(prefs.primary) + '">' +
+              '<div class="appearance-preview-head"><span class="preview-dot"></span><span class="preview-dot accent"></span><strong>Vista previa</strong></div>' +
+              '<div class="appearance-preview-body">' +
+                '<button type="button" class="btn btn-primary btn-sm">Botón principal</button>' +
+                '<span class="preview-chip">Etiqueta</span>' +
+                '<span class="preview-link">Enlace</span>' +
+              '</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="reset-colors">Restaurar colores predeterminados</button>' +
+          '</div>' +
           '<p class="field-help">La página inicial se aplica al entrar o recargar el portal.</p>' +
           formErrorHTML() +
           '<button type="submit" class="btn btn-primary">Guardar preferencias</button>' +
@@ -2264,24 +2459,34 @@
 
   // Formularios: campos y modales
 
+  function emojiButtonHTML(targetId) {
+    return '<button type="button" class="emoji-trigger" data-emoji-trigger data-emoji-target="' + targetId + '" aria-label="Insertar emoji" title="Insertar emoji">😊</button>';
+  }
+
   function fieldHTML(opts) {
     const id = 'fld-' + (++fieldSeq);
-    return '<div class="field">' +
-      '<label for="' + id + '">' + opts.label + '</label>' +
-      '<input id="' + id + '" name="' + opts.name + '" type="' + (opts.type || 'text') + '" value="' + esc(opts.value || '') + '"' +
+    const input = '<input id="' + id + '" name="' + opts.name + '" type="' + (opts.type || 'text') + '" value="' + esc(opts.value || '') + '"' +
         (opts.required ? ' required' : '') +
         ' autocomplete="' + (opts.autocomplete || 'off') + '"' +
-        (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' +
+        (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>';
+    return '<div class="field">' +
+      '<label for="' + id + '">' + opts.label + '</label>' +
+      (opts.emoji
+        ? '<div class="emoji-field">' + input + emojiButtonHTML(id) + '</div>'
+        : input) +
       (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
     '</div>';
   }
 
   function textareaFieldHTML(opts) {
     const id = 'fld-' + (++fieldSeq);
+    const textarea = '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '"' +
+        (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' + esc(opts.value || '') + '</textarea>';
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
-      '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '"' +
-        (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' + esc(opts.value || '') + '</textarea>' +
+      (opts.emoji
+        ? '<div class="emoji-field">' + textarea + emojiButtonHTML(id) + '</div>'
+        : textarea) +
     '</div>';
   }
 
@@ -2352,6 +2557,7 @@
   function closeModal() {
     modalRoot.innerHTML = '';
     document.body.classList.remove('modal-open');
+    if (emojiPickerEl) closeEmojiPicker();
     if (avatarPreviewUrl) {
       URL.revokeObjectURL(avatarPreviewUrl);
       avatarPreviewUrl = null;
@@ -2391,8 +2597,8 @@
       '</div>' +
       '<form data-form="task" data-id="' + (task ? task.id : '') + '" novalidate>' +
         '<div class="modal-body">' +
-          fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', required: true, maxlength: 200 }) +
-          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000 }) +
+          fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', required: true, maxlength: 200, emoji: true }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000, emoji: true }) +
           '<div class="form-grid">' +
             selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: statusOptions }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
@@ -2582,11 +2788,138 @@
 
   // Eventos: clic
 
+  function emojiPickerHTML() {
+    return '<div class="emoji-picker" data-emoji-picker role="dialog" aria-label="Selector de emojis">' +
+      '<div class="emoji-picker-head">' +
+        '<input type="search" data-emoji-search placeholder="Buscar emoji" aria-label="Buscar emoji" autocomplete="off">' +
+        '<button type="button" class="icon-btn" data-emoji-close aria-label="Cerrar selector de emojis">' + icon('x', 16) + '</button>' +
+      '</div>' +
+      '<div class="emoji-tabs" role="tablist" aria-label="Categorías de emojis">' +
+        EMOJI_GROUPS.map(function (group) {
+          return '<button type="button" class="emoji-tab' + (group.id === emojiCategoryId ? ' active' : '') + '" data-emoji-category="' + group.id + '" role="tab" aria-selected="' + (group.id === emojiCategoryId) + '">' + esc(group.label) + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div class="emoji-grid" data-emoji-grid></div>' +
+    '</div>';
+  }
+
+  function renderEmojiGrid() {
+    if (!emojiPickerEl) return;
+    const search = emojiPickerEl.querySelector('[data-emoji-search]');
+    const grid = emojiPickerEl.querySelector('[data-emoji-grid]');
+    if (!grid) return;
+    const query = String(search && search.value || '').trim().toLowerCase();
+    let items;
+    if (query) {
+      items = EMOJI_GROUPS.reduce(function (all, group) { return all.concat(group.items); }, []).filter(function (item) {
+        return item[1].indexOf(query) !== -1 || item[0].indexOf(query) !== -1;
+      });
+    } else {
+      const group = EMOJI_GROUPS.find(function (entry) { return entry.id === emojiCategoryId; }) || EMOJI_GROUPS[0];
+      items = group.items;
+    }
+    grid.innerHTML = items.length
+      ? items.map(function (item) {
+          return '<button type="button" class="emoji-item" data-emoji-value="' + item[0] + '" title="' + esc(item[1]) + '" aria-label="' + esc(item[1]) + '">' + item[0] + '</button>';
+        }).join('')
+      : '<p class="emoji-empty">Sin resultados.</p>';
+    emojiPickerEl.querySelectorAll('[data-emoji-category]').forEach(function (tab) {
+      const active = tab.getAttribute('data-emoji-category') === emojiCategoryId;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  function openEmojiPicker(button) {
+    if (!button) return;
+    emojiTargetId = button.getAttribute('data-emoji-target') || '';
+    if (!emojiTargetId) return;
+    if (!emojiPickerEl) {
+      emojiPickerEl = document.createElement('div');
+      emojiPickerEl.innerHTML = emojiPickerHTML();
+      emojiPickerEl = emojiPickerEl.firstElementChild;
+      document.body.appendChild(emojiPickerEl);
+    } else {
+      emojiPickerEl.hidden = false;
+      const search = emojiPickerEl.querySelector('[data-emoji-search]');
+      if (search) search.value = '';
+    }
+    emojiCategoryId = 'caritas';
+    renderEmojiGrid();
+
+    const rect = button.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 16);
+    emojiPickerEl.style.width = width + 'px';
+    emojiPickerEl.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
+    emojiPickerEl.style.top = '0px';
+    emojiPickerEl.style.visibility = 'hidden';
+    const height = emojiPickerEl.offsetHeight || 360;
+    const below = rect.bottom + 8;
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - height - 8);
+    emojiPickerEl.style.top = top + 'px';
+    emojiPickerEl.style.visibility = '';
+    button.setAttribute('aria-expanded', 'true');
+    const search = emojiPickerEl.querySelector('[data-emoji-search]');
+    if (search) setTimeout(function () { search.focus(); }, 30);
+  }
+
+  function closeEmojiPicker() {
+    if (!emojiPickerEl) return;
+    emojiPickerEl.hidden = true;
+    document.querySelectorAll('[data-emoji-trigger][aria-expanded="true"]').forEach(function (button) {
+      button.setAttribute('aria-expanded', 'false');
+    });
+    emojiTargetId = '';
+  }
+
+  function insertEmojiAtCursor(emoji) {
+    const input = emojiTargetId ? document.getElementById(emojiTargetId) : null;
+    if (!input) {
+      closeEmojiPicker();
+      return;
+    }
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
+    input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    const cursor = start + emoji.length;
+    if (typeof input.setSelectionRange === 'function') input.setSelectionRange(cursor, cursor);
+    closeEmojiPicker();
+  }
+
   async function onClick(event) {
     if (event.target.classList && event.target.classList.contains('modal-backdrop')) {
       closeModal();
       return;
     }
+
+    const emojiTrigger = event.target.closest('[data-emoji-trigger]');
+    if (emojiTrigger) {
+      event.preventDefault();
+      openEmojiPicker(emojiTrigger);
+      return;
+    }
+
+    if (event.target.closest('[data-emoji-close]')) {
+      closeEmojiPicker();
+      return;
+    }
+
+    const emojiValue = event.target.closest('[data-emoji-value]');
+    if (emojiValue) {
+      insertEmojiAtCursor(emojiValue.getAttribute('data-emoji-value'));
+      return;
+    }
+
+    const emojiCategory = event.target.closest('[data-emoji-category]');
+    if (emojiCategory) {
+      emojiCategoryId = emojiCategory.getAttribute('data-emoji-category');
+      renderEmojiGrid();
+      return;
+    }
+
+    if (emojiPickerEl && !event.target.closest('[data-emoji-picker]')) closeEmojiPicker();
 
     const target = event.target.closest('[data-action]');
     if (!target) return;
@@ -2787,6 +3120,8 @@
         state.authNotice = null;
         state.dashboardScope = 'mine';
         state.preferences = {};
+        state.reflectionIndex = null;
+        applyColorPreferences({});
         document.documentElement.setAttribute('data-density', 'comfortable');
         document.documentElement.setAttribute('data-sidebar', 'expanded');
         closeModal();
@@ -2871,6 +3206,12 @@
         } catch (err) {
           toast(err.message, 'error');
         }
+        break;
+      }
+
+      case 'reset-colors': {
+        const form = target.closest('form[data-form="preferences"]');
+        if (form) resetAppearance(form);
         break;
       }
 
@@ -3206,14 +3547,22 @@
 
   async function handlePreferences(form) {
     const data = new FormData(form);
+    const primary = String(data.get('primary') || '');
     const button = form.querySelector('button[type="submit"]');
+    if (!/^#[0-9a-f]{6}$/i.test(primary) || relativeLuminance(primary) > 0.30) {
+      showFormError(form, 'Elige un color principal más oscuro para mantener el contraste.');
+      return;
+    }
     setBusy(button, true);
     try {
       await DB.updatePreferences({
         theme: String(data.get('theme') || 'light'),
         density: String(data.get('density') || 'comfortable'),
         sidebar: String(data.get('sidebar') || 'expanded'),
-        defaultView: String(data.get('defaultView') || 'dashboard')
+        defaultView: String(data.get('defaultView') || 'dashboard'),
+        palette: String(data.get('palette') || 'custom'),
+        primary: String(data.get('primary') || ''),
+        accent: String(data.get('accent') || '')
       });
       state.user = DB.getUser(state.user.id) || state.user;
       applyUserPreferences(state.user);
@@ -3251,8 +3600,58 @@
 
   // Eventos: filtros, búsqueda y archivos
 
+  function updateAppearancePreview(form) {
+    if (!form) return;
+    const preview = form.querySelector('[data-appearance-preview]');
+    if (!preview) return;
+    const primary = form.querySelector('[name="primary"]');
+    const accent = form.querySelector('[name="accent"]');
+    preview.style.setProperty('--preview-primary', primary ? primary.value : DEFAULT_APPEARANCE.primary);
+    preview.style.setProperty('--preview-accent', accent ? accent.value : DEFAULT_APPEARANCE.accent);
+    preview.style.setProperty('--preview-on', contrastInk(primary ? primary.value : DEFAULT_APPEARANCE.primary));
+  }
+
+  function selectPalette(form, paletteId) {
+    const preset = COLOR_PRESETS.find(function (item) { return item.id === paletteId; });
+    if (!preset || !form) return;
+    const primary = form.querySelector('[name="primary"]');
+    const accent = form.querySelector('[name="accent"]');
+    if (primary) primary.value = preset.primary;
+    if (accent) accent.value = preset.accent;
+    updateAppearancePreview(form);
+  }
+
+  function markCustomPalette(form) {
+    if (!form) return;
+    form.querySelectorAll('[data-palette]').forEach(function (input) { input.checked = false; });
+    updateAppearancePreview(form);
+  }
+
+  function resetAppearance(form) {
+    if (!form) return;
+    const preset = colorPreset(DEFAULT_APPEARANCE.palette);
+    form.querySelectorAll('[data-palette]').forEach(function (input) {
+      input.checked = input.value === DEFAULT_APPEARANCE.palette;
+    });
+    const primary = form.querySelector('[name="primary"]');
+    const accent = form.querySelector('[name="accent"]');
+    if (primary) primary.value = preset.primary;
+    if (accent) accent.value = preset.accent;
+    updateAppearancePreview(form);
+  }
+
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('[data-palette]')) {
+      selectPalette(el.form, el.value);
+      return;
+    }
+
+    if (el.matches('[data-color-input]')) {
+      markCustomPalette(el.form);
+      return;
+    }
 
     if (el.matches('[data-avatar-input]')) {
       await handleAvatarUpload(el);
@@ -3289,6 +3688,14 @@
 
   function onInput(event) {
     const el = event.target;
+    if (el.matches('[data-color-input]')) {
+      updateAppearancePreview(el.form);
+      return;
+    }
+    if (el.matches('[data-emoji-search]')) {
+      renderEmojiGrid();
+      return;
+    }
     if (el.matches('textarea[data-comment-input]')) {
       const form = el.closest('form[data-form="comment"]');
       if (form) state.commentDrafts[form.dataset.id] = el.value;
@@ -3436,6 +3843,10 @@
 
   function onKeyDown(event) {
     if (event.key === 'Escape') {
+      if (emojiPickerEl && !emojiPickerEl.hidden) {
+        closeEmojiPicker();
+        return;
+      }
       if (modalRoot.querySelector('.modal-backdrop')) {
         closeModal();
         return;

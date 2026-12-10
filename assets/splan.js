@@ -8,6 +8,9 @@
     jspdf: 'assets/vendor/jspdf.umd.min.js'
   };
 
+  // Personalización visual e inmutable por UUID de la cuenta autenticada.
+  const SPECIAL_SPLAN_USER_ID = '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780';
+
   const PROCESSED_KEY = 'splan.processed.v2';
   const LEGACY_PROCESSED_KEY = 'splan.processed.v1';
 
@@ -1339,7 +1342,14 @@
       const suffix = qrFailures
         ? (qrFailures === 1 ? ' Pero 1 QR no se pudo dibujar; revisa ese correo.' : ' Pero ' + qrFailures + ' QR no se pudieron dibujar; revisa esos correos.')
         : '';
-      setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.' + suffix + ' Mueve los .eml usados a Splan/Procesados.', qrFailures ? 'warn' : 'ok');
+      const currentUser = window.DB && window.DB.getSessionUser ? window.DB.getSessionUser() : null;
+      const isSpecialUser = !!currentUser && currentUser.id === SPECIAL_SPLAN_USER_ID;
+      const okQrs = total - qrFailures;
+      if (isSpecialUser && qrFailures === 0) {
+        setStatus('Se generó tu PDF con ' + okQrs + ' ' + (okQrs === 1 ? 'QR' : 'QRs') + '. ¡Excelente trabajo, preciosa! ❤️ Mueve los .eml usados a Splan/Procesados.', 'ok');
+      } else {
+        setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.' + suffix + ' Mueve los .eml usados a Splan/Procesados.', qrFailures ? 'warn' : 'ok');
+      }
     } catch (error) {
       setStatus(error.message || 'No se pudo generar el PDF.', 'error');
     } finally {
