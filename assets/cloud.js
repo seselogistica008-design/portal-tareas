@@ -49,11 +49,18 @@
   let privateSpaceEntries = [];
   let privateSpaceImages = [];
   let privateSpaceReplies = [];
+  let libraryCategories = [];
+  let libraryFolders = [];
+  let libraryDocuments = [];
+  let libraryVersions = [];
   let ready = false;
+  let libraryCleanupRunning = false;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
+  const LIBRARY_BUCKET = 'library-documents';
+  const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
   const AVATAR_URL_TTL = 60 * 60 * 24 * 7;
@@ -62,6 +69,24 @@
   const MAX_PRIVATE_SPACE_IMAGES = 6;
   const PRIVATE_SPACE_IMAGE_MAX_SIDE = 1600;
   const PRIVATE_SPACE_IMAGE_URL_TTL = 60 * 60;
+  const MAX_LIBRARY_FILE_SIZE = 25 * 1024 * 1024;
+  const LIBRARY_URL_TTL = 60 * 60;
+  const LIBRARY_FILE_TYPES = {
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    txt: 'text/plain',
+    csv: 'text/csv',
+    rtf: 'application/rtf'
+  };
   const ALLOWED_ATTACHMENT_TYPES = [
     'image/png',
     'image/jpeg',
@@ -132,9 +157,9 @@
     }
     if (lower.indexOf('duplicate key') !== -1) return 'Ese registro ya existe.';
     if (lower.indexOf('violates check constraint') !== -1) return 'Revisa los datos: hay un valor que no es válido.';
-    if (lower.indexOf('payload too large') !== -1 || lower.indexOf('maximum allowed size') !== -1) return 'El archivo supera el límite de 10 MB.';
+    if (lower.indexOf('payload too large') !== -1 || lower.indexOf('maximum allowed size') !== -1) return 'El archivo supera el límite de tamaño permitido.';
     if (lower.indexOf('mime type') !== -1 && lower.indexOf('not supported') !== -1) return 'Ese tipo de archivo no está permitido.';
-    if (lower.indexOf('bucket not found') !== -1) return 'Falta crear el bucket de adjuntos en Supabase.';
+    if (lower.indexOf('bucket not found') !== -1) return 'Falta crear el bucket de Storage en Supabase.';
     if (lower.indexOf('no api key') !== -1) return 'La configuración de Supabase no es válida.';
     return message;
   }
@@ -306,6 +331,57 @@
     };
   }
 
+  function mapLibraryCategory(row) {
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      sortOrder: Number(row.sort_order) || 0,
+      createdAt: row.created_at
+    };
+  }
+
+  function mapLibraryFolder(row) {
+    return {
+      id: row.id,
+      department: row.department === 'it' ? 'it' : row.department === 'hr' ? 'hr' : 'general',
+      categoryId: row.category_id,
+      parentId: row.parent_id || null,
+      name: row.name,
+      createdBy: row.created_by || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  function mapLibraryDocument(row) {
+    return {
+      id: row.id,
+      department: row.department === 'it' ? 'it' : row.department === 'hr' ? 'hr' : 'general',
+      categoryId: row.category_id,
+      folderId: row.folder_id || null,
+      title: row.title,
+      description: row.description || '',
+      createdBy: row.created_by || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  function mapLibraryVersion(row) {
+    return {
+      id: row.id,
+      documentId: row.document_id,
+      versionNumber: Number(row.version_number) || 0,
+      storagePath: row.storage_path,
+      fileName: row.file_name,
+      mimeType: row.mime_type || '',
+      sizeBytes: Number(row.size_bytes) || 0,
+      uploadedBy: row.uploaded_by || null,
+      createdAt: row.created_at
+    };
+  }
+
   function normalizeUrl(value) {
     const raw = String(value || '').trim();
     if (!/^https?:\/\//i.test(raw)) throw new Error('La URL debe empezar por http:// o https://');
@@ -412,6 +488,10 @@
     privateSpaceEntries = [];
     privateSpaceImages = [];
     privateSpaceReplies = [];
+    libraryCategories = [];
+    libraryFolders = [];
+    libraryDocuments = [];
+    libraryVersions = [];
     ready = false;
   }
 
@@ -448,7 +528,11 @@
       client.from('resource_favorites').select('*'),
       client.from('private_space_entries').select('*').order('updated_at', { ascending: false }),
       client.from('private_space_images').select('*').order('created_at', { ascending: true }),
-      client.from('private_space_replies').select('*').order('created_at', { ascending: true })
+      client.from('private_space_replies').select('*').order('created_at', { ascending: true }),
+      client.from('library_categories').select('*').order('sort_order', { ascending: true }),
+      client.from('library_folders').select('*').order('name', { ascending: true }),
+      client.from('library_documents').select('*').order('updated_at', { ascending: false }),
+      client.from('library_document_versions').select('*').order('version_number', { ascending: false })
     ]);
 
     results.forEach(function (result, index) {
@@ -501,6 +585,10 @@
     privateSpaceEntries = (results[7].data || []).map(mapPrivateSpaceEntry);
     privateSpaceImages = (results[8].data || []).map(mapPrivateSpaceImage);
     privateSpaceReplies = (results[9].data || []).map(mapPrivateSpaceReply);
+    libraryCategories = (results[10].data || []).map(mapLibraryCategory);
+    libraryFolders = (results[11].data || []).map(mapLibraryFolder);
+    libraryDocuments = (results[12].data || []).map(mapLibraryDocument);
+    libraryVersions = (results[13].data || []).map(mapLibraryVersion);
     privateSpaceImages.forEach(function (entry) {
       const cached = privateImageCache[entry.storagePath];
       if (cached && cached.expires > Date.now() + 300000) {
@@ -519,6 +607,7 @@
       if (fresh) profile = fresh;
     }
 
+    await flushLibraryCleanupQueue();
     ready = true;
   }
 
@@ -619,7 +708,11 @@
         delete copy.signedUrlExpiresAt;
         return copy;
       }),
-      privateSpaceReplies: privateSpaceReplies
+      privateSpaceReplies: privateSpaceReplies,
+      libraryCategories: libraryCategories,
+      libraryFolders: libraryFolders,
+      libraryDocuments: libraryDocuments,
+      libraryVersions: libraryVersions
     });
   }
 
@@ -1674,6 +1767,476 @@
     return image.signedUrl;
   }
 
+  function getLibraryCategories() {
+    return libraryCategories;
+  }
+
+  function getLibraryCategory(id) {
+    return libraryCategories.find(function (category) { return category.id === id; }) || null;
+  }
+
+  function getLibraryFolders(department, categoryId) {
+    return libraryFolders
+      .filter(function (folder) {
+        return (!department || folder.department === department)
+          && (!categoryId || folder.categoryId === categoryId);
+      })
+      .slice()
+      .sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+  }
+
+  function getLibraryFolder(id) {
+    return libraryFolders.find(function (folder) { return folder.id === id; }) || null;
+  }
+
+  function sortLibraryDocuments() {
+    libraryDocuments.sort(function (a, b) {
+      return String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt));
+    });
+  }
+
+  function getLibraryDocuments() {
+    return libraryDocuments;
+  }
+
+  function getLibraryDocument(id) {
+    return libraryDocuments.find(function (document) { return document.id === id; }) || null;
+  }
+
+  function getLibraryVersions(documentId) {
+    return libraryVersions
+      .filter(function (version) { return version.documentId === documentId; })
+      .slice()
+      .sort(function (a, b) { return b.versionNumber - a.versionNumber; });
+  }
+
+  function getLibraryVersion(id) {
+    return libraryVersions.find(function (version) { return version.id === id; }) || null;
+  }
+
+  function getCurrentLibraryVersion(documentId) {
+    return getLibraryVersions(documentId)[0] || null;
+  }
+
+  function newLibraryId() {
+    try {
+      return crypto.randomUUID();
+    } catch (error) {
+      // La ruta de Storage exige un UUID en el segmento de versión.
+      const bytes = new Uint8Array(16);
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (let index = 0; index < bytes.length; index++) {
+          bytes[index] = Math.floor(Math.random() * 256);
+        }
+      }
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.prototype.map.call(bytes, function (byte) {
+        return byte.toString(16).padStart(2, '0');
+      }).join('');
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' +
+        hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+  }
+
+  function safeLibraryFileName(name) {
+    const clean = String(name || 'documento')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\w.\-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(-120);
+    return clean || 'documento';
+  }
+
+  function libraryFileInfo(file) {
+    if (!file) throw new Error('Selecciona un archivo.');
+    const original = String(file.name || 'documento').trim().slice(0, 200);
+    const dot = original.lastIndexOf('.');
+    const extension = dot === -1 ? '' : original.slice(dot + 1).toLowerCase();
+    const mimeType = LIBRARY_FILE_TYPES[extension];
+    if (!mimeType) {
+      throw new Error('Formato no permitido. Usa PDF, Word, Excel, PowerPoint, imagen, TXT, CSV o RTF.');
+    }
+    if (!file.size || file.size > MAX_LIBRARY_FILE_SIZE) {
+      throw new Error('El archivo debe pesar entre 1 byte y 25 MB.');
+    }
+    const base = dot === -1 ? original : original.slice(0, dot);
+    return {
+      fileName: original,
+      mimeType: mimeType,
+      sizeBytes: file.size,
+      extension: extension,
+      storageName: safeLibraryFileName(base) + '.' + extension
+    };
+  }
+
+  function canManageLibraryDepartment(department) {
+    return !!profile
+      && profile.active === true
+      && (
+        (profile.role === 'admin' && profile.isSuperAdmin === true)
+        || (
+          profile.role === 'admin'
+          && profile.isSuperAdmin === false
+          && profile.department === department
+        )
+      );
+  }
+
+  function isLibraryStorageNotFound(error) {
+    if (!error) return false;
+    const message = String(error.message || error.error || error || '');
+    if (/bucket\s+not\s+found/i.test(message)) return false;
+    if (String(error.statusCode || error.status || '') === '404') return true;
+    return /object\s+not\s+found|resource.*not\s+found|not_found|404/i.test(message);
+  }
+
+  function readLibraryCleanupQueue() {
+    try {
+      const raw = window.localStorage.getItem(LIBRARY_CLEANUP_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter(function (path) { return typeof path === 'string' && path; })
+        : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function writeLibraryCleanupQueue(paths) {
+    try {
+      const unique = [];
+      (paths || []).forEach(function (path) {
+        if (typeof path === 'string' && path && unique.indexOf(path) === -1) unique.push(path);
+      });
+      if (unique.length) {
+        window.localStorage.setItem(LIBRARY_CLEANUP_KEY, JSON.stringify(unique));
+      } else {
+        window.localStorage.removeItem(LIBRARY_CLEANUP_KEY);
+      }
+    } catch (error) {
+      /* La limpieza de Storage es best-effort. */
+    }
+  }
+
+  function queueLibraryCleanup(paths) {
+    writeLibraryCleanupQueue(readLibraryCleanupQueue().concat(paths || []));
+  }
+
+  function dequeueLibraryCleanup(paths) {
+    const remove = paths || [];
+    writeLibraryCleanupQueue(readLibraryCleanupQueue().filter(function (path) {
+      return remove.indexOf(path) === -1;
+    }));
+  }
+
+  async function tryRemoveLibraryStorageObjects(paths) {
+    const list = (paths || []).filter(Boolean);
+    const failed = [];
+
+    for (const path of list) {
+      try {
+        const result = await client.storage
+          .from(LIBRARY_BUCKET)
+          .remove([path]);
+        if (result.error && !isLibraryStorageNotFound(result.error)) failed.push(path);
+      } catch (error) {
+        failed.push(path);
+      }
+    }
+
+    return failed;
+  }
+
+  async function flushLibraryCleanupQueue() {
+    if (libraryCleanupRunning) return;
+    const queue = readLibraryCleanupQueue();
+    if (!queue.length) return;
+
+    libraryCleanupRunning = true;
+    try {
+      const failed = await tryRemoveLibraryStorageObjects(queue);
+      const succeeded = queue.filter(function (path) {
+        return failed.indexOf(path) === -1;
+      });
+      dequeueLibraryCleanup(succeeded);
+    } finally {
+      libraryCleanupRunning = false;
+    }
+  }
+
+  async function createLibraryFolder(fields) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const department = fields.department === 'it' ? 'it' : fields.department === 'hr' ? 'hr' : 'general';
+    if (!canManageLibraryDepartment(department)) {
+      throw new Error('No tienes permiso para administrar este departamento.');
+    }
+    const category = getLibraryCategory(fields.categoryId);
+    if (!category) throw new Error('Selecciona una categoría válida.');
+    const name = String(fields.name || '').trim();
+    if (!name) throw new Error('Escribe el nombre de la carpeta.');
+    let parentId = fields.parentId || null;
+    if (parentId) {
+      const parent = getLibraryFolder(parentId);
+      if (!parent || parent.department !== department || parent.categoryId !== category.id) {
+        throw new Error('La carpeta padre no corresponde al departamento y categoría.');
+      }
+    } else {
+      parentId = null;
+    }
+
+    const result = await client
+      .from('library_folders')
+      .insert({
+        department: department,
+        category_id: category.id,
+        parent_id: parentId,
+        name: name.slice(0, 120),
+        created_by: profile.id
+      })
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const folder = mapLibraryFolder(result.data);
+    libraryFolders.push(folder);
+    return folder;
+  }
+
+  async function createLibraryDocument(fields, file) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const department = fields.department === 'it' ? 'it' : fields.department === 'hr' ? 'hr' : 'general';
+    if (!canManageLibraryDepartment(department)) {
+      throw new Error('No tienes permiso para publicar en este departamento.');
+    }
+    const category = getLibraryCategory(fields.categoryId);
+    if (!category) throw new Error('Selecciona una categoría válida.');
+    const title = String(fields.title || '').trim();
+    if (!title) throw new Error('El título del documento es obligatorio.');
+    const description = String(fields.description || '').trim().slice(0, 2000);
+    let folderId = fields.folderId || null;
+    if (folderId) {
+      const folder = getLibraryFolder(folderId);
+      if (!folder || folder.department !== department || folder.categoryId !== category.id) {
+        throw new Error('La carpeta no corresponde al departamento y categoría.');
+      }
+    }
+    const info = libraryFileInfo(file);
+
+    const documentResult = await client
+      .from('library_documents')
+      .insert({
+        department: department,
+        category_id: category.id,
+        folder_id: folderId,
+        title: title.slice(0, 200),
+        description: description,
+        created_by: profile.id
+      })
+      .select()
+      .single();
+    if (documentResult.error) fail(documentResult.error);
+
+    const document = mapLibraryDocument(documentResult.data);
+    const versionId = newLibraryId();
+    const storagePath = document.department + '/' + document.id + '/' + versionId + '/' + info.storageName;
+
+    const upload = await client.storage
+      .from(LIBRARY_BUCKET)
+      .upload(storagePath, file, {
+        contentType: info.mimeType,
+        upsert: false,
+        cacheControl: '3600'
+      });
+
+    if (upload.error) {
+      try { await client.rpc('delete_library_document', { p_document_id: document.id }); } catch (error) { /* limpieza best effort */ }
+      queueLibraryCleanup([storagePath]);
+      const failedCleanup = await tryRemoveLibraryStorageObjects([storagePath]);
+      if (!failedCleanup.length) dequeueLibraryCleanup([storagePath]);
+      fail(upload.error);
+    }
+
+    const versionResult = await client
+      .from('library_document_versions')
+      .insert({
+        document_id: document.id,
+        storage_path: storagePath,
+        file_name: info.fileName,
+        mime_type: info.mimeType,
+        size_bytes: info.sizeBytes,
+        uploaded_by: profile.id
+      })
+      .select()
+      .single();
+
+    if (versionResult.error) {
+      // No hay fila de version: se borra primero el documento y luego el
+      // archivo. Si la RPC falla, la cola reintenta la limpieza del archivo.
+      try { await client.rpc('delete_library_document', { p_document_id: document.id }); } catch (error) { /* limpieza best effort */ }
+      queueLibraryCleanup([storagePath]);
+      const failedCleanup = await tryRemoveLibraryStorageObjects([storagePath]);
+      if (!failedCleanup.length) dequeueLibraryCleanup([storagePath]);
+      fail(versionResult.error);
+    }
+
+    const version = mapLibraryVersion(versionResult.data);
+    document.updatedAt = version.createdAt;
+    libraryDocuments.unshift(document);
+    libraryVersions.push(version);
+    sortLibraryDocuments();
+    return document;
+  }
+
+  async function updateLibraryDocument(id, fields) {
+    const document = getLibraryDocument(id);
+    if (!document) throw new Error('Documento no encontrado.');
+    if (!canManageLibraryDepartment(document.department)) {
+      throw new Error('No tienes permiso para editar este documento.');
+    }
+
+    const payload = {};
+    if (fields.title !== undefined) {
+      const title = String(fields.title || '').trim();
+      if (!title) throw new Error('El título del documento es obligatorio.');
+      payload.title = title.slice(0, 200);
+    }
+    if (fields.description !== undefined) payload.description = String(fields.description || '').trim().slice(0, 2000);
+    if (fields.categoryId !== undefined) {
+      const category = getLibraryCategory(fields.categoryId);
+      if (!category) throw new Error('Selecciona una categoría válida.');
+      payload.category_id = category.id;
+    }
+    if (fields.folderId !== undefined) {
+      const folderId = fields.folderId || null;
+      if (folderId) {
+        const folder = getLibraryFolder(folderId);
+        const nextCategory = payload.category_id || document.categoryId;
+        if (!folder || folder.department !== document.department || folder.categoryId !== nextCategory) {
+          throw new Error('La carpeta no corresponde al departamento y categoría del documento.');
+        }
+        payload.folder_id = folder.id;
+      } else {
+        payload.folder_id = null;
+      }
+    }
+
+    if (!Object.keys(payload).length) return document;
+
+    const result = await client
+      .from('library_documents')
+      .update(payload)
+      .eq('id', id)
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const updated = mapLibraryDocument(result.data);
+    const index = libraryDocuments.findIndex(function (entry) { return entry.id === id; });
+    if (index !== -1) libraryDocuments[index] = updated;
+    sortLibraryDocuments();
+    return updated;
+  }
+
+  async function uploadLibraryVersion(documentId, file) {
+    const document = getLibraryDocument(documentId);
+    if (!document) throw new Error('Documento no encontrado.');
+    if (!canManageLibraryDepartment(document.department)) {
+      throw new Error('No tienes permiso para publicar versiones de este documento.');
+    }
+    const info = libraryFileInfo(file);
+    const versionId = newLibraryId();
+    const storagePath = document.department + '/' + document.id + '/' + versionId + '/' + info.storageName;
+
+    const upload = await client.storage
+      .from(LIBRARY_BUCKET)
+      .upload(storagePath, file, {
+        contentType: info.mimeType,
+        upsert: false,
+        cacheControl: '3600'
+      });
+    if (upload.error) fail(upload.error);
+
+    const result = await client
+      .from('library_document_versions')
+      .insert({
+        document_id: document.id,
+        storage_path: storagePath,
+        file_name: info.fileName,
+        mime_type: info.mimeType,
+        size_bytes: info.sizeBytes,
+        uploaded_by: profile.id
+      })
+      .select()
+      .single();
+
+    if (result.error) {
+      queueLibraryCleanup([storagePath]);
+      const failedCleanup = await tryRemoveLibraryStorageObjects([storagePath]);
+      if (!failedCleanup.length) dequeueLibraryCleanup([storagePath]);
+      fail(result.error);
+    }
+
+    const version = mapLibraryVersion(result.data);
+    libraryVersions.push(version);
+    document.updatedAt = version.createdAt;
+    sortLibraryDocuments();
+    return version;
+  }
+
+  function parseLibraryCleanupPaths(data) {
+    let value = data;
+    if (typeof value === 'string') {
+      try {
+        value = JSON.parse(value);
+      } catch (error) {
+        return value.indexOf('/') !== -1 ? [value] : [];
+      }
+    }
+    return Array.isArray(value)
+      ? value.filter(function (path) { return typeof path === 'string' && path; })
+      : [];
+  }
+
+  async function deleteLibraryDocument(id) {
+    const document = getLibraryDocument(id);
+    if (!document) throw new Error('Documento no encontrado.');
+    if (!canManageLibraryDepartment(document.department)) {
+      throw new Error('No tienes permiso para eliminar este documento.');
+    }
+
+    // La RPC borra primero las filas (y sus versiones por cascade) y devuelve
+    // las rutas de Storage. Despues se limpian los archivos huerfanos.
+    const result = await client.rpc('delete_library_document', { p_document_id: id });
+    if (result.error) fail(result.error);
+
+    const paths = parseLibraryCleanupPaths(result.data);
+    libraryDocuments = libraryDocuments.filter(function (entry) { return entry.id !== id; });
+    libraryVersions = libraryVersions.filter(function (version) { return version.documentId !== id; });
+
+    if (!paths.length) return { cleanupPending: false };
+
+    queueLibraryCleanup(paths);
+    const failed = await tryRemoveLibraryStorageObjects(paths);
+    const succeeded = paths.filter(function (path) { return failed.indexOf(path) === -1; });
+    if (succeeded.length) dequeueLibraryCleanup(succeeded);
+
+    return { cleanupPending: failed.length > 0 };
+  }
+
+  async function getLibraryVersionUrl(id) {
+    const version = getLibraryVersion(id);
+    if (!version) throw new Error('Versión no encontrada.');
+    const result = await client.storage
+      .from(LIBRARY_BUCKET)
+      .createSignedUrl(version.storagePath, LIBRARY_URL_TTL, { download: version.fileName || true });
+    if (result.error) fail(result.error);
+    return result.data.signedUrl;
+  }
+
   function getTaskHistory(taskId) {
     return taskHistory
       .filter(function (entry) { return entry.taskId === taskId; })
@@ -1833,6 +2396,7 @@
     AVATAR_COLORS: AVATAR_COLORS,
     PRIVATE_SPACE_MAX_PHOTOS: MAX_PRIVATE_SPACE_IMAGES,
     PRIVATE_SPACE_PHOTO_MAX_SIZE: MAX_PRIVATE_SPACE_IMAGE_SIZE,
+    LIBRARY_MAX_FILE_SIZE: MAX_LIBRARY_FILE_SIZE,
     escapeHtml: escapeHtml,
 
     init: init,
@@ -1891,6 +2455,22 @@
     uploadPrivateSpaceImage: uploadPrivateSpaceImage,
     deletePrivateSpaceImage: deletePrivateSpaceImage,
     getPrivateSpaceImageUrl: getPrivateSpaceImageUrl,
+
+    getLibraryCategories: getLibraryCategories,
+    getLibraryCategory: getLibraryCategory,
+    getLibraryFolders: getLibraryFolders,
+    getLibraryFolder: getLibraryFolder,
+    getLibraryDocuments: getLibraryDocuments,
+    getLibraryDocument: getLibraryDocument,
+    getLibraryVersions: getLibraryVersions,
+    getLibraryVersion: getLibraryVersion,
+    getCurrentLibraryVersion: getCurrentLibraryVersion,
+    createLibraryFolder: createLibraryFolder,
+    createLibraryDocument: createLibraryDocument,
+    updateLibraryDocument: updateLibraryDocument,
+    uploadLibraryVersion: uploadLibraryVersion,
+    deleteLibraryDocument: deleteLibraryDocument,
+    getLibraryVersionUrl: getLibraryVersionUrl,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,

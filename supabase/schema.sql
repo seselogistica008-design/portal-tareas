@@ -1738,3 +1738,695 @@ revoke all on function public.enforce_private_space_image_limit() from service_r
 grant execute on function public.enforce_private_space_image_limit() to authenticated, service_role;
 
 
+-- ============================================================
+-- 12. Biblioteca de guias y documentacion
+-- ============================================================
+
+create table if not exists public.library_categories (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique check (slug ~ '^[a-z0-9-]{2,40}$'),
+  name text not null unique check (char_length(btrim(name)) between 1 and 80),
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists library_categories_order_idx
+  on public.library_categories(sort_order, name);
+
+insert into public.library_categories (slug, name, sort_order)
+values
+  ('guias', 'Guías', 10),
+  ('documentacion', 'Documentación', 20),
+  ('formatos', 'Formatos', 30),
+  ('inventarios', 'Inventarios', 40),
+  ('otros', 'Otros', 50)
+on conflict (slug) do nothing;
+
+create table if not exists public.library_folders (
+  id uuid primary key default gen_random_uuid(),
+  department text not null check (department in ('general', 'it', 'hr')),
+  category_id uuid not null references public.library_categories(id) on delete restrict,
+  parent_id uuid references public.library_folders(id) on delete restrict,
+  name text not null check (char_length(btrim(name)) between 1 and 120),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (parent_id is null or parent_id <> id)
+);
+
+create unique index if not exists library_folders_unique_name_idx
+  on public.library_folders (
+    department,
+    category_id,
+    coalesce(parent_id, '00000000-0000-0000-0000-000000000000'::uuid),
+    lower(btrim(name))
+  );
+
+create index if not exists library_folders_department_category_idx
+  on public.library_folders(department, category_id, parent_id);
+
+create table if not exists public.library_documents (
+  id uuid primary key default gen_random_uuid(),
+  department text not null check (department in ('general', 'it', 'hr')),
+  category_id uuid not null references public.library_categories(id) on delete restrict,
+  folder_id uuid references public.library_folders(id) on delete restrict,
+  title text not null check (char_length(btrim(title)) between 1 and 200),
+  description text not null default '' check (char_length(description) <= 2000),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists library_documents_department_idx
+  on public.library_documents(department, updated_at desc);
+
+create index if not exists library_documents_category_idx
+  on public.library_documents(department, category_id, updated_at desc);
+
+create index if not exists library_documents_folder_idx
+  on public.library_documents(folder_id, updated_at desc);
+
+create table if not exists public.library_document_versions (
+  id uuid primary key default gen_random_uuid(),
+  document_id uuid not null references public.library_documents(id) on delete cascade,
+  version_number integer not null check (version_number > 0),
+  storage_path text not null unique check (
+    char_length(storage_path) between 1 and 500
+    and storage_path ~ '^(general|it|hr)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[^/]+$'
+  ),
+  file_name text not null check (
+    char_length(file_name) between 1 and 200
+    and file_name ~* '\.(pdf|doc|docx|xls|xlsx|ppt|pptx|png|jpg|jpeg|webp|txt|csv|rtf)$'
+  ),
+  mime_type text not null check (mime_type in (
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'text/plain',
+    'text/csv',
+    'application/rtf'
+  )),
+  size_bytes bigint not null check (size_bytes > 0 and size_bytes <= 26214400),
+  uploaded_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  unique (document_id, version_number)
+);
+
+create index if not exists library_document_versions_document_idx
+  on public.library_document_versions(document_id, version_number desc);
+
+create index if not exists library_document_versions_author_idx
+  on public.library_document_versions(uploaded_by);
+
+-- Permisos de la biblioteca.
+create or replace function public.can_view_library_department(p_department text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.active = true
+      and (
+        (p.role = 'admin' and p.is_super_admin = true)
+        or p.department = p_department
+      )
+  );
+$$;
+
+create or replace function public.can_manage_library_department(p_department text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.active = true
+      and (
+        (p.role = 'admin' and p.is_super_admin = true)
+        or (
+          p.role = 'admin'
+          and p.is_super_admin = false
+          and p.department = p_department
+        )
+      )
+  );
+$$;
+
+-- MIME esperado segun la extension declarada. Evita combinaciones incoherentes.
+create or replace function public.library_expected_mime(p_file_name text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case lower(substring(coalesce(p_file_name, '') from '\.([^.]+)$'))
+    when 'pdf' then 'application/pdf'
+    when 'doc' then 'application/msword'
+    when 'docx' then 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    when 'xls' then 'application/vnd.ms-excel'
+    when 'xlsx' then 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    when 'ppt' then 'application/vnd.ms-powerpoint'
+    when 'pptx' then 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    when 'png' then 'image/png'
+    when 'jpg' then 'image/jpeg'
+    when 'jpeg' then 'image/jpeg'
+    when 'webp' then 'image/webp'
+    when 'txt' then 'text/plain'
+    when 'csv' then 'text/csv'
+    when 'rtf' then 'application/rtf'
+    else null
+  end;
+$$;
+
+-- Comprueba si una ruta de Storage ya pertenece a una version registrada.
+-- SECURITY DEFINER: la politica de Storage debe ver todas las versiones,
+-- no solo las que el usuario puede leer por RLS.
+create or replace function public.library_version_exists(p_storage_path text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.library_document_versions v
+    where v.storage_path = p_storage_path
+  );
+$$;
+
+-- Una ruta solo es visible si esta registrada como version y su documento
+-- pertenece a un departamento que el usuario puede consultar.
+create or replace function public.can_view_library_storage_path(p_storage_path text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.library_document_versions v
+    join public.library_documents d on d.id = v.document_id
+    where v.storage_path = p_storage_path
+      and d.department = split_part(p_storage_path, '/', 1)
+      and public.can_view_library_department(d.department)
+  );
+$$;
+
+-- Validacion de carpetas: ubicacion coherente e inmutable.
+create or replace function public.validate_library_folder()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_parent_department text;
+  v_parent_category uuid;
+begin
+  if new.parent_id is not null then
+    select f.department, f.category_id
+      into v_parent_department, v_parent_category
+      from public.library_folders f
+     where f.id = new.parent_id;
+
+    if not found then
+      raise exception 'La carpeta padre no existe.';
+    end if;
+
+    if v_parent_department <> new.department or v_parent_category <> new.category_id then
+      raise exception 'La carpeta debe pertenecer al mismo departamento y categoría que su carpeta padre.';
+    end if;
+  end if;
+
+  if tg_op = 'UPDATE' and (
+    new.id is distinct from old.id
+    or new.department is distinct from old.department
+    or new.category_id is distinct from old.category_id
+    or new.parent_id is distinct from old.parent_id
+    or new.created_by is distinct from old.created_by
+    or new.created_at is distinct from old.created_at
+  ) then
+    raise exception 'No puedes cambiar la ubicación ni el creador de la carpeta.';
+  end if;
+
+  return new;
+end;
+$$;
+
+-- Validacion de documentos: la carpeta debe corresponder al departamento/categoria.
+create or replace function public.validate_library_document()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_folder_department text;
+  v_folder_category uuid;
+begin
+  if new.folder_id is not null then
+    select f.department, f.category_id
+      into v_folder_department, v_folder_category
+      from public.library_folders f
+     where f.id = new.folder_id;
+
+    if not found then
+      raise exception 'La carpeta seleccionada no existe.';
+    end if;
+
+    if v_folder_department <> new.department or v_folder_category <> new.category_id then
+      raise exception 'El documento debe estar en una carpeta de su mismo departamento y categoría.';
+    end if;
+  end if;
+
+  if tg_op = 'UPDATE' and (
+    new.id is distinct from old.id
+    or new.department is distinct from old.department
+    or new.created_by is distinct from old.created_by
+    or new.created_at is distinct from old.created_at
+  ) then
+    raise exception 'No puedes cambiar el departamento, el creador ni la fecha de creación del documento.';
+  end if;
+
+  return new;
+end;
+$$;
+
+-- Numero de version consecutivo por documento, protegido ante concurrencia.
+create or replace function public.set_library_version_number()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_department text;
+begin
+  select d.department
+    into v_department
+    from public.library_documents d
+   where d.id = new.document_id
+   for update;
+
+  if v_department is null then
+    raise exception 'Documento no encontrado.';
+  end if;
+
+  if new.mime_type is distinct from public.library_expected_mime(new.file_name) then
+    raise exception 'El tipo MIME no corresponde a la extensión del archivo.';
+  end if;
+
+  if new.storage_path not like v_department || '/' || new.document_id::text || '/%' then
+    raise exception 'La ruta del archivo no corresponde al documento.';
+  end if;
+
+  select coalesce(max(v.version_number), 0) + 1
+    into new.version_number
+    from public.library_document_versions v
+   where v.document_id = new.document_id;
+
+  return new;
+end;
+$$;
+
+create or replace function public.touch_library_document()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.library_documents
+     set updated_at = now()
+   where id = new.document_id;
+  return new;
+end;
+$$;
+
+-- Eliminacion controlada de un documento completo.
+-- Borra primero las filas (y sus versiones por cascade) y devuelve las rutas
+-- de Storage que el cliente debe limpiar despues. Asi nunca quedan versiones
+-- apuntando a archivos ya eliminados.
+create or replace function public.delete_library_document(p_document_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_department text;
+  v_paths text[];
+begin
+  if auth.uid() is null then
+    raise exception 'No hay una sesión activa.';
+  end if;
+
+  select d.department
+    into v_department
+    from public.library_documents d
+   where d.id = p_document_id
+   for update;
+
+  if v_department is null then
+    raise exception 'Documento no encontrado.';
+  end if;
+
+  if not public.can_manage_library_department(v_department) then
+    raise exception 'No tienes permiso para eliminar este documento.';
+  end if;
+
+  select coalesce(array_agg(v.storage_path order by v.version_number), '{}'::text[])
+    into v_paths
+    from public.library_document_versions v
+   where v.document_id = p_document_id;
+
+  delete from public.library_documents d
+   where d.id = p_document_id;
+
+  return to_jsonb(v_paths);
+end;
+$$;
+
+drop trigger if exists library_folders_updated_at on public.library_folders;
+create trigger library_folders_updated_at
+  before update on public.library_folders
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists library_folders_validate on public.library_folders;
+create trigger library_folders_validate
+  before insert or update on public.library_folders
+  for each row execute function public.validate_library_folder();
+
+drop trigger if exists library_documents_updated_at on public.library_documents;
+create trigger library_documents_updated_at
+  before update on public.library_documents
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists library_documents_validate on public.library_documents;
+create trigger library_documents_validate
+  before insert or update on public.library_documents
+  for each row execute function public.validate_library_document();
+
+drop trigger if exists library_document_versions_number on public.library_document_versions;
+create trigger library_document_versions_number
+  before insert on public.library_document_versions
+  for each row execute function public.set_library_version_number();
+
+drop trigger if exists library_document_versions_touch on public.library_document_versions;
+create trigger library_document_versions_touch
+  after insert on public.library_document_versions
+  for each row execute function public.touch_library_document();
+
+-- Bucket privado de la biblioteca.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'library-documents',
+  'library-documents',
+  false,
+  26214400,
+  array[
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'text/plain',
+    'text/csv',
+    'application/rtf'
+  ]
+)
+on conflict (id) do update
+  set name = excluded.name,
+      public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+alter table public.library_categories enable row level security;
+alter table public.library_folders enable row level security;
+alter table public.library_documents enable row level security;
+alter table public.library_document_versions enable row level security;
+
+-- Categorias: visibles para el equipo activo; solo el admin general las administra.
+drop policy if exists "library_categories_select_active" on public.library_categories;
+create policy "library_categories_select_active"
+  on public.library_categories
+  for select
+  to authenticated
+  using (public.is_active());
+
+drop policy if exists "library_categories_manage_super_admin" on public.library_categories;
+create policy "library_categories_manage_super_admin"
+  on public.library_categories
+  for all
+  to authenticated
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+-- Carpetas: lectura por departamento; gestion solo de su area o admin general.
+drop policy if exists "library_folders_select_department" on public.library_folders;
+create policy "library_folders_select_department"
+  on public.library_folders
+  for select
+  to authenticated
+  using (public.can_view_library_department(department));
+
+drop policy if exists "library_folders_insert_managers" on public.library_folders;
+create policy "library_folders_insert_managers"
+  on public.library_folders
+  for insert
+  to authenticated
+  with check (
+    public.can_manage_library_department(department)
+    and created_by = auth.uid()
+  );
+
+drop policy if exists "library_folders_update_managers" on public.library_folders;
+create policy "library_folders_update_managers"
+  on public.library_folders
+  for update
+  to authenticated
+  using (public.can_manage_library_department(department))
+  with check (public.can_manage_library_department(department));
+
+drop policy if exists "library_folders_delete_managers" on public.library_folders;
+create policy "library_folders_delete_managers"
+  on public.library_folders
+  for delete
+  to authenticated
+  using (public.can_manage_library_department(department));
+
+-- Documentos: lectura por departamento; gestion de su area o admin general.
+drop policy if exists "library_documents_select_department" on public.library_documents;
+create policy "library_documents_select_department"
+  on public.library_documents
+  for select
+  to authenticated
+  using (public.can_view_library_department(department));
+
+drop policy if exists "library_documents_insert_managers" on public.library_documents;
+create policy "library_documents_insert_managers"
+  on public.library_documents
+  for insert
+  to authenticated
+  with check (
+    public.can_manage_library_department(department)
+    and created_by = auth.uid()
+  );
+
+drop policy if exists "library_documents_update_managers" on public.library_documents;
+create policy "library_documents_update_managers"
+  on public.library_documents
+  for update
+  to authenticated
+  using (public.can_manage_library_department(department))
+  with check (public.can_manage_library_department(department));
+
+-- El borrado de documentos no se concede a authenticated: se hace mediante
+-- public.delete_library_document(), que valida permisos y conserva la
+-- consistencia entre las filas y Storage. Se elimina la politica anterior
+-- para que una migracion sobre una base existente no conserve el borrado directo.
+drop policy if exists "library_documents_delete_managers" on public.library_documents;
+
+-- Versiones: solo lectura/insercion, nunca se sobrescriben.
+drop policy if exists "library_versions_select_department" on public.library_document_versions;
+create policy "library_versions_select_department"
+  on public.library_document_versions
+  for select
+  to authenticated
+  using (
+    exists (
+      select 1
+      from public.library_documents d
+      where d.id = document_id
+        and public.can_view_library_department(d.department)
+    )
+  );
+
+drop policy if exists "library_versions_insert_managers" on public.library_document_versions;
+create policy "library_versions_insert_managers"
+  on public.library_document_versions
+  for insert
+  to authenticated
+  with check (
+    uploaded_by = auth.uid()
+    and exists (
+      select 1
+      from public.library_documents d
+      where d.id = document_id
+        and public.can_manage_library_department(d.department)
+    )
+  );
+
+-- Storage de la biblioteca: ruta departamento/documento/version/archivo.
+-- Lectura: solo objetos registrados como version y visibles por departamento.
+drop policy if exists "library_documents_storage_read" on storage.objects;
+create policy "library_documents_storage_read"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'library-documents'
+    and public.is_active()
+    and (storage.foldername(name))[1] in ('general', 'it', 'hr')
+    and (storage.foldername(name))[2] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and (storage.foldername(name))[3] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and public.can_view_library_storage_path(name)
+  );
+
+-- Insercion: el objeto aun no tiene fila de version; se permite al gestor del
+-- documento, pero no se puede reutilizar una ruta ya registrada como version.
+drop policy if exists "library_documents_storage_insert" on storage.objects;
+create policy "library_documents_storage_insert"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (
+    bucket_id = 'library-documents'
+    and public.is_active()
+    and (storage.foldername(name))[1] in ('general', 'it', 'hr')
+    and (storage.foldername(name))[2] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and (storage.foldername(name))[3] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and not public.library_version_exists(name)
+    and exists (
+      select 1
+      from public.library_documents d
+      where d.id::text = (storage.foldername(name))[2]
+        and d.department = (storage.foldername(name))[1]
+        and public.can_manage_library_department(d.department)
+    )
+  );
+
+-- Borrado: solo objetos que ya no estan registrados como version. El borrado
+-- de un documento se hace primero en PostgreSQL mediante la RPC; despues el
+-- cliente limpia las rutas huerfanas. Un archivo de una version existente no
+-- se puede borrar individualmente.
+drop policy if exists "library_documents_storage_delete" on storage.objects;
+create policy "library_documents_storage_delete"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
+    bucket_id = 'library-documents'
+    and public.is_active()
+    and (storage.foldername(name))[1] in ('general', 'it', 'hr')
+    and (storage.foldername(name))[2] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and (storage.foldername(name))[3] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and public.can_manage_library_department((storage.foldername(name))[1])
+    and not public.library_version_exists(name)
+  );
+
+-- No se crea una politica de UPDATE: los objetos registrados no se sobrescriben.
+
+-- Permisos de tabla.
+revoke all on public.library_categories from public;
+revoke all on public.library_categories from anon;
+grant select, insert, update, delete on public.library_categories to authenticated;
+
+revoke all on public.library_folders from public;
+revoke all on public.library_folders from anon;
+grant select, insert, update, delete on public.library_folders to authenticated;
+
+revoke all on public.library_documents from public;
+revoke all on public.library_documents from anon;
+revoke all on public.library_documents from authenticated;
+grant select, insert, update on public.library_documents to authenticated;
+
+revoke all on public.library_document_versions from public;
+revoke all on public.library_document_versions from anon;
+grant select, insert on public.library_document_versions to authenticated;
+
+-- Permisos de funciones.
+revoke all on function public.can_view_library_department(text) from public;
+revoke all on function public.can_view_library_department(text) from anon;
+revoke all on function public.can_view_library_department(text) from service_role;
+grant execute on function public.can_view_library_department(text) to authenticated;
+
+revoke all on function public.can_manage_library_department(text) from public;
+revoke all on function public.can_manage_library_department(text) from anon;
+revoke all on function public.can_manage_library_department(text) from service_role;
+grant execute on function public.can_manage_library_department(text) to authenticated;
+
+revoke all on function public.library_expected_mime(text) from public;
+revoke all on function public.library_expected_mime(text) from anon;
+revoke all on function public.library_expected_mime(text) from service_role;
+grant execute on function public.library_expected_mime(text) to authenticated, service_role;
+
+revoke all on function public.library_version_exists(text) from public;
+revoke all on function public.library_version_exists(text) from anon;
+revoke all on function public.library_version_exists(text) from service_role;
+grant execute on function public.library_version_exists(text) to authenticated;
+
+revoke all on function public.can_view_library_storage_path(text) from public;
+revoke all on function public.can_view_library_storage_path(text) from anon;
+revoke all on function public.can_view_library_storage_path(text) from service_role;
+grant execute on function public.can_view_library_storage_path(text) to authenticated;
+
+revoke all on function public.validate_library_folder() from public;
+revoke all on function public.validate_library_folder() from anon;
+revoke all on function public.validate_library_folder() from service_role;
+grant execute on function public.validate_library_folder() to authenticated, service_role;
+
+revoke all on function public.validate_library_document() from public;
+revoke all on function public.validate_library_document() from anon;
+revoke all on function public.validate_library_document() from service_role;
+grant execute on function public.validate_library_document() to authenticated, service_role;
+
+revoke all on function public.set_library_version_number() from public;
+revoke all on function public.set_library_version_number() from anon;
+revoke all on function public.set_library_version_number() from service_role;
+grant execute on function public.set_library_version_number() to authenticated, service_role;
+
+revoke all on function public.touch_library_document() from public;
+revoke all on function public.touch_library_document() from anon;
+revoke all on function public.touch_library_document() from service_role;
+grant execute on function public.touch_library_document() to authenticated, service_role;
+
+revoke all on function public.delete_library_document(uuid) from public;
+revoke all on function public.delete_library_document(uuid) from anon;
+revoke all on function public.delete_library_document(uuid) from service_role;
+grant execute on function public.delete_library_document(uuid) to authenticated;
+
+

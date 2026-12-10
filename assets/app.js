@@ -104,6 +104,7 @@
     board: { q: '', assignee: 'all', priority: 'all' },
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
     resources: { q: '', category: 'all', favoritesOnly: false },
+    library: { q: '', category: 'all', department: '', folderId: null },
     preferences: {},
     reflectionIndex: null,
     privateRepliesOpen: {},
@@ -379,7 +380,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr', splan: 'splan', espacio: 'privateSpace' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -629,6 +630,7 @@
       admin: 'Administración',
       profile: 'Mi perfil',
       resources: 'Recursos',
+      library: 'Biblioteca',
       qr: 'QR a PDF',
       splan: 'Splan',
       privateSpace: 'Mi espacio'
@@ -659,6 +661,7 @@
           navItem('#/tablero', 'Tablero', 'board', 'board') +
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
+          navItem('#/biblioteca', 'Biblioteca', 'folder', 'library') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           ((isHrUser(me) || isSuperAdmin(me)) ? navItem('#/splan', 'Splan', 'mail', 'splan') : '') +
           (me.role === 'admin'
@@ -694,6 +697,7 @@
     else if (route.name === 'admin') content = viewAdmin();
     else if (route.name === 'profile') content = viewProfile();
     else if (route.name === 'resources') content = viewResources();
+    else if (route.name === 'library') content = viewLibrary();
     else if (route.name === 'qr') content = viewQr();
     else if (route.name === 'splan') content = viewSplan();
     else if (route.name === 'privateSpace') content = viewPrivateSpace();
@@ -2530,6 +2534,612 @@
     });
   }
 
+  // Vista: Biblioteca documental
+
+  function libraryDepartment() {
+    const me = state.user;
+    if (!me) return 'general';
+    if (isSuperAdmin(me)) {
+      const selected = state.library.department;
+      return selected === 'it' || selected === 'hr' || selected === 'general' ? selected : 'general';
+    }
+    return me.department === 'it' ? 'it' : me.department === 'hr' ? 'hr' : 'general';
+  }
+
+  function libraryDepartmentLabel(department) {
+    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General';
+  }
+
+  function canManageLibraryDepartment(user, department) {
+    if (!user || !user.active) return false;
+    if (isSuperAdmin(user)) return true;
+    return user.role === 'admin' && user.department === department;
+  }
+
+  function libraryFolderPath(folderId) {
+    const path = [];
+    let current = folderId ? DB.getLibraryFolder(folderId) : null;
+    let guard = 0;
+    while (current && guard < 20) {
+      path.unshift(current);
+      current = current.parentId ? DB.getLibraryFolder(current.parentId) : null;
+      guard++;
+    }
+    return path;
+  }
+
+  function libraryFolderOptionsHTML(department, categoryId, selectedId, rootLabel) {
+    const options = ['<option value="">' + esc(rootLabel || 'Sin carpeta') + '</option>'];
+    const all = DB.getLibraryFolders(department, categoryId);
+    const walk = function (parentId, depth) {
+      all.filter(function (folder) { return folder.parentId === parentId; }).forEach(function (folder) {
+        options.push(
+          '<option value="' + esc(folder.id) + '"' + (selectedId === folder.id ? ' selected' : '') + '>' +
+            '— '.repeat(Math.min(depth, 8)) + esc(folder.name) +
+          '</option>'
+        );
+        walk(folder.id, depth + 1);
+      });
+    };
+    walk(null, 0);
+    return options.join('');
+  }
+
+  function libraryDepartmentOptionsHTML(selected) {
+    return ['general', 'it', 'hr'].map(function (department) {
+      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryDepartmentLabel(department)) + '</option>';
+    }).join('');
+  }
+
+  function libraryCategoryOptionsHTML(selected) {
+    const categories = DB.getLibraryCategories();
+    if (!categories.length) return '<option value="">Sin categorías</option>';
+    return categories.map(function (category) {
+      return '<option value="' + esc(category.id) + '"' + (selected === category.id ? ' selected' : '') + '>' + esc(category.name) + '</option>';
+    }).join('');
+  }
+
+  function librarySelectFieldHTML(opts) {
+    const id = 'lib-fld-' + (++fieldSeq);
+    return '<div class="field">' +
+      '<label for="' + id + '">' + opts.label + '</label>' +
+      '<div class="select-wrap"><select id="' + id + '" name="' + opts.name + '"' + (opts.attrs ? ' ' + opts.attrs : '') + '>' + opts.options + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div>' +
+      (opts.help ? '<p class="field-help">' + opts.help + '</p>' : '') +
+    '</div>';
+  }
+
+  function refreshLibraryFolderSelect(form) {
+    if (!form) return;
+    const departmentSelect = form.querySelector('[data-library-department-select]');
+    const department = departmentSelect ? departmentSelect.value : (form.dataset.department || libraryDepartment());
+    const categorySelect = form.querySelector('[data-library-category-select]');
+    const categoryId = categorySelect ? categorySelect.value : '';
+    const folderSelect = form.querySelector('[data-library-folder-select]');
+    if (!folderSelect) return;
+    folderSelect.innerHTML = libraryFolderOptionsHTML(
+      department,
+      categoryId,
+      folderSelect.value,
+      folderSelect.dataset.rootLabel || 'Sin carpeta'
+    );
+  }
+
+  function refreshLibrary() {
+    const browser = document.getElementById('library-browser');
+    if (browser) browser.innerHTML = libraryBrowserHTML();
+  }
+
+  function libraryCategoryChipsHTML() {
+    let active = state.library.category;
+    if (active !== 'all' && !DB.getLibraryCategory(active)) active = 'all';
+    const chips = [{ id: 'all', name: 'Todas' }].concat(DB.getLibraryCategories());
+    return '<div class="library-categories" role="group" aria-label="Categorías de la biblioteca">' +
+      chips.map(function (category) {
+        return '<button type="button" class="library-chip' + (active === category.id ? ' active' : '') + '" data-action="library-category" data-category="' + esc(category.id) + '" aria-pressed="' + (active === category.id) + '">' + esc(category.name) + '</button>';
+      }).join('') +
+    '</div>';
+  }
+
+  function libraryBreadcrumbHTML(folderId) {
+    const path = libraryFolderPath(folderId);
+    return '<nav class="library-breadcrumb" aria-label="Ruta de carpetas">' +
+      '<button type="button" data-action="library-folder" data-id="">' + icon('folder', 14) + ' Biblioteca</button>' +
+      path.map(function (folder) {
+        return '<span class="library-crumb-sep">/</span><button type="button" data-action="library-folder" data-id="' + esc(folder.id) + '">' + esc(folder.name) + '</button>';
+      }).join('') +
+    '</nav>';
+  }
+
+  function libraryFolderCardsHTML(folders) {
+    return '<div class="library-folders">' +
+      folders.map(function (folder) {
+        const count = DB.getLibraryDocuments().filter(function (document) { return document.folderId === folder.id; }).length;
+        return '<button type="button" class="library-folder-card" data-action="library-folder" data-id="' + esc(folder.id) + '">' +
+          '<span class="library-folder-icon">' + icon('folder', 20) + '</span>' +
+          '<span class="library-folder-name">' + esc(folder.name) + '</span>' +
+          (count ? '<span class="count-pill">' + count + '</span>' : '') +
+        '</button>';
+      }).join('') +
+    '</div>';
+  }
+
+  function libraryDocumentHTML(doc) {
+    const me = state.user;
+    const version = DB.getCurrentLibraryVersion(doc.id);
+    const category = DB.getLibraryCategory(doc.categoryId);
+    const author = doc.createdBy ? userById(doc.createdBy) : null;
+    const manage = canManageLibraryDepartment(me, doc.department);
+    const folderPath = libraryFolderPath(doc.folderId).map(function (folder) { return folder.name; }).join(' / ');
+    const extension = version ? String(version.fileName || '').split('.').pop().toUpperCase().slice(0, 5) : 'DOC';
+    return '<article class="card library-doc">' +
+      '<div class="library-doc-icon"><span>' + esc(extension || 'DOC') + '</span>' + icon('fileText', 20) + '</div>' +
+      '<div class="library-doc-main">' +
+        '<div class="library-doc-title"><h2>' + esc(doc.title) + '</h2>' +
+          '<span class="library-doc-category">' + esc(category ? category.name : 'Sin categoría') + '</span>' +
+          (isSuperAdmin(me) ? '<span class="role-chip dept">' + esc(libraryDepartmentLabel(doc.department)) + '</span>' : '') +
+        '</div>' +
+        (doc.description ? '<p class="library-doc-desc">' + esc(doc.description) + '</p>' : '') +
+        '<p class="library-doc-meta">' + icon('user', 13) + ' ' + esc(author ? author.name : 'Alguien') + ' · ' + formatDateShort(doc.createdAt) + (folderPath ? ' · ' + esc(folderPath) : '') + '</p>' +
+        (version
+          ? '<p class="library-doc-version">' + icon('fileText', 13) + ' v' + version.versionNumber + ' · ' + esc(version.fileName) + ' · ' + formatBytes(version.sizeBytes) + '</p>'
+          : '<p class="library-doc-version is-empty">Sin versión publicada.</p>') +
+      '</div>' +
+      '<div class="library-doc-actions">' +
+        (version ? '<button type="button" class="icon-btn" data-action="download-library-version" data-id="' + esc(version.id) + '" title="Descargar versión vigente" aria-label="Descargar versión vigente">' + icon('download', 16) + '</button>' : '') +
+        '<button type="button" class="icon-btn" data-action="library-versions" data-id="' + esc(doc.id) + '" title="Historial de versiones" aria-label="Historial de versiones">' + icon('clock', 16) + '</button>' +
+        (manage
+          ? '<button type="button" class="icon-btn" data-action="new-library-version" data-id="' + esc(doc.id) + '" title="Subir nueva versión" aria-label="Subir nueva versión">' + icon('upload', 16) + '</button>' +
+            '<button type="button" class="icon-btn" data-action="edit-library-document" data-id="' + esc(doc.id) + '" title="Editar documento" aria-label="Editar documento">' + icon('edit', 16) + '</button>' +
+            '<button type="button" class="icon-btn btn-danger-text" data-action="delete-library-document" data-id="' + esc(doc.id) + '" title="Eliminar documento" aria-label="Eliminar documento">' + icon('trash', 16) + '</button>'
+          : '') +
+      '</div>' +
+    '</article>';
+  }
+
+  function libraryBrowserHTML() {
+    const me = state.user;
+    const department = libraryDepartment();
+    let categoryId = state.library.category;
+    if (categoryId !== 'all' && !DB.getLibraryCategory(categoryId)) categoryId = 'all';
+    const q = String(state.library.q || '').trim().toLowerCase();
+    let folderId = state.library.folderId;
+    if (categoryId === 'all' || q) folderId = null;
+    if (folderId) {
+      const folder = DB.getLibraryFolder(folderId);
+      if (!folder || folder.department !== department || folder.categoryId !== categoryId) folderId = null;
+    }
+    const currentFolder = folderId ? DB.getLibraryFolder(folderId) : null;
+    const canManage = canManageLibraryDepartment(me, department);
+    const folders = categoryId !== 'all' && !q
+      ? DB.getLibraryFolders(department, categoryId).filter(function (folder) {
+          return folder.parentId === (currentFolder ? currentFolder.id : null);
+        })
+      : [];
+
+    let documents = DB.getLibraryDocuments().filter(function (doc) { return doc.department === department; });
+    if (categoryId !== 'all') documents = documents.filter(function (doc) { return doc.categoryId === categoryId; });
+    if (q) {
+      documents = documents.filter(function (doc) {
+        const version = DB.getCurrentLibraryVersion(doc.id);
+        const haystack = doc.title + ' ' + doc.description + ' ' + (version ? version.fileName : '');
+        return haystack.toLowerCase().indexOf(q) !== -1;
+      });
+    } else if (categoryId !== 'all') {
+      documents = documents.filter(function (doc) {
+        return currentFolder ? doc.folderId === currentFolder.id : !doc.folderId;
+      });
+    }
+    documents.sort(function (a, b) {
+      return String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt));
+    });
+
+    const crumbs = categoryId !== 'all' && !q ? libraryBreadcrumbHTML(folderId) : '';
+    const folderCards = folders.length ? libraryFolderCardsHTML(folders) : '';
+    const docsHTML = documents.length ? '<div class="library-docs">' + documents.map(libraryDocumentHTML).join('') + '</div>' : '';
+    let empty = '';
+
+    if (!folders.length && !documents.length) {
+      if (q) {
+        empty = '<div class="card">' + emptyState({
+          compact: true,
+          iconName: 'search',
+          title: 'Sin resultados',
+          text: 'No hay documentos que coincidan con la búsqueda.',
+          action: '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-library-filters">Limpiar filtros</button>'
+        }) + '</div>';
+      } else {
+        empty = '<div class="card">' + emptyState({
+          compact: true,
+          iconName: 'folder',
+          title: categoryId === 'all' ? 'Todavía no hay documentos' : 'Esta ubicación está vacía',
+          text: categoryId === 'all'
+            ? 'Publica la primera guía, formato o documento del equipo.'
+            : 'Puedes publicar un documento aquí o entrar en otra carpeta.',
+          action: canManage
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="new-library-document">' + icon('plus', 15) + ' Publicar documento</button>'
+            : ''
+        }) + '</div>';
+      }
+    } else if (!documents.length && folders.length) {
+      empty = '<p class="library-empty-line">No hay documentos en esta ubicación; puedes entrar en una carpeta.</p>';
+    }
+
+    return crumbs + folderCards + docsHTML + empty;
+  }
+
+  function viewLibrary() {
+    const me = state.user;
+    const isSuper = isSuperAdmin(me);
+    const department = libraryDepartment();
+    const canManage = canManageLibraryDepartment(me, department);
+    const actions = canManage
+      ? '<button type="button" class="btn btn-ghost" data-action="new-library-folder">' + icon('folder', 16) + ' Nueva carpeta</button>' +
+        '<button type="button" class="btn btn-primary" data-action="new-library-document">' + icon('plus', 17) + ' Publicar documento</button>'
+      : '';
+    const departmentControl = isSuper
+      ? '<label class="library-dept-filter"><span>Departamento</span><select data-filter="library-department">' + libraryDepartmentOptionsHTML(department) + '</select></label>'
+      : '<span class="library-dept-label">' + icon('folder', 14) + ' ' + esc(libraryDepartmentLabel(department)) + '</span>';
+
+    return viewHead({
+      title: 'Biblioteca',
+      sub: isSuper ? 'Guías, documentación y formatos de todos los departamentos.' : 'Guías, documentación y formatos de ' + libraryDepartmentLabel(department) + '.',
+      actions: actions
+    }) +
+    '<div class="library-toolbar card">' +
+      '<div class="search-box">' + icon('search', 17) +
+        '<input type="search" data-search="library" value="' + esc(state.library.q) + '" placeholder="Buscar por nombre, archivo o descripción..." aria-label="Buscar documentos">' +
+      '</div>' +
+      '<div class="toolbar-filters">' + departmentControl + '</div>' +
+    '</div>' +
+    libraryCategoryChipsHTML() +
+    '<div id="library-browser">' + libraryBrowserHTML() + '</div>';
+  }
+
+  function openLibraryDocumentModal(doc) {
+    const editing = !!doc;
+    const me = state.user;
+    const isSuper = isSuperAdmin(me);
+    const categories = DB.getLibraryCategories();
+    if (!categories.length) {
+      toast('No hay categorías configuradas en la biblioteca.', 'error');
+      return;
+    }
+    const department = editing ? doc.department : libraryDepartment();
+    if (!canManageLibraryDepartment(me, department)) return;
+
+    const selectedCategory = editing
+      ? doc.categoryId
+      : (state.library.category !== 'all' && DB.getLibraryCategory(state.library.category) ? state.library.category : categories[0].id);
+    let selectedFolder = editing ? (doc.folderId || '') : (state.library.folderId || '');
+    const folder = selectedFolder ? DB.getLibraryFolder(selectedFolder) : null;
+    if (folder && (folder.department !== department || folder.categoryId !== selectedCategory)) selectedFolder = '';
+
+    const departmentField = (isSuper && !editing)
+      ? librarySelectFieldHTML({
+          label: 'Departamento',
+          name: 'department',
+          options: libraryDepartmentOptionsHTML(department),
+          attrs: 'data-library-department-select'
+        })
+      : '<div class="field"><label>Departamento</label><input type="text" value="' + esc(libraryDepartmentLabel(department)) + '" disabled></div>' +
+        '<input type="hidden" name="department" value="' + department + '">';
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + (editing ? 'Editar documento' : 'Publicar documento') + '</h2><p class="modal-sub">' + (editing ? 'Actualiza los datos del documento; las versiones anteriores se conservan.' : 'La primera versión queda guardada como archivo independiente.') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="library-document" data-id="' + (editing ? esc(doc.id) : '') + '" data-department="' + department + '" novalidate>' +
+        '<div class="modal-body">' +
+          departmentField +
+          fieldHTML({ label: 'Título', name: 'title', value: editing ? doc.title : '', required: true, maxlength: 200 }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: editing ? doc.description : '', rows: 3, maxlength: 2000 }) +
+          librarySelectFieldHTML({
+            label: 'Categoría',
+            name: 'categoryId',
+            options: libraryCategoryOptionsHTML(selectedCategory),
+            attrs: 'data-library-category-select'
+          }) +
+          librarySelectFieldHTML({
+            label: 'Carpeta',
+            name: 'folderId',
+            options: libraryFolderOptionsHTML(department, selectedCategory, selectedFolder, 'Sin carpeta'),
+            attrs: 'data-library-folder-select data-root-label="Sin carpeta"'
+          }) +
+          (editing ? '' :
+            '<div class="field">' +
+              '<label for="library-file">Archivo</label>' +
+              '<input id="library-file" type="file" data-library-file accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.csv,.rtf">' +
+              '<p class="field-help">PDF, Word, Excel, PowerPoint, imágenes, TXT, CSV o RTF. Máximo 25 MB.</p>' +
+            '</div>') +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">' + (editing ? 'Guardar cambios' : 'Publicar documento') + '</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+  }
+
+  async function handleLibraryDocumentForm(form) {
+    const id = form.dataset.id;
+    const editing = !!id;
+    const data = new FormData(form);
+    const departmentSelect = form.querySelector('[data-library-department-select]');
+    const department = departmentSelect ? departmentSelect.value : (form.dataset.department || 'general');
+    const title = String(data.get('title') || '').trim();
+    const description = String(data.get('description') || '').trim();
+    const categoryId = String(data.get('categoryId') || '');
+    const folderId = String(data.get('folderId') || '') || null;
+    const fileInput = form.querySelector('[data-library-file]');
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+
+    if (!title) {
+      showFormError(form, 'El título del documento es obligatorio.');
+      return;
+    }
+    if (!categoryId) {
+      showFormError(form, 'Selecciona una categoría.');
+      return;
+    }
+    if (!editing && !file) {
+      showFormError(form, 'Selecciona el archivo que quieres publicar.');
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, editing ? 'Guardando...' : 'Publicando...');
+    try {
+      if (editing) {
+        await DB.updateLibraryDocument(id, {
+          title: title,
+          description: description,
+          categoryId: categoryId,
+          folderId: folderId
+        });
+        closeModal();
+        toast('Documento actualizado');
+      } else {
+        await DB.createLibraryDocument({
+          department: department,
+          title: title,
+          description: description,
+          categoryId: categoryId,
+          folderId: folderId
+        }, file);
+        state.library.department = department;
+        state.library.category = categoryId;
+        state.library.folderId = folderId;
+        state.library.q = '';
+        closeModal();
+        toast('Documento publicado');
+      }
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo guardar el documento.');
+    }
+  }
+
+  function openLibraryFolderModal() {
+    const me = state.user;
+    const isSuper = isSuperAdmin(me);
+    const department = libraryDepartment();
+    if (!canManageLibraryDepartment(me, department)) return;
+    const categories = DB.getLibraryCategories();
+    if (!categories.length) {
+      toast('No hay categorías configuradas en la biblioteca.', 'error');
+      return;
+    }
+    const selectedCategory = state.library.category !== 'all' && DB.getLibraryCategory(state.library.category)
+      ? state.library.category
+      : categories[0].id;
+    const currentFolder = state.library.folderId ? DB.getLibraryFolder(state.library.folderId) : null;
+    const selectedParent = currentFolder && currentFolder.department === department && currentFolder.categoryId === selectedCategory
+      ? currentFolder.id
+      : '';
+    const departmentField = isSuper
+      ? librarySelectFieldHTML({
+          label: 'Departamento',
+          name: 'department',
+          options: libraryDepartmentOptionsHTML(department),
+          attrs: 'data-library-department-select'
+        })
+      : '<div class="field"><label>Departamento</label><input type="text" value="' + esc(libraryDepartmentLabel(department)) + '" disabled></div>' +
+        '<input type="hidden" name="department" value="' + department + '">';
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Nueva carpeta</h2><p class="modal-sub">Organiza los documentos dentro de una categoría.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="library-folder" data-department="' + department + '" novalidate>' +
+        '<div class="modal-body">' +
+          departmentField +
+          fieldHTML({ label: 'Nombre de la carpeta', name: 'name', required: true, maxlength: 120 }) +
+          librarySelectFieldHTML({
+            label: 'Categoría',
+            name: 'categoryId',
+            options: libraryCategoryOptionsHTML(selectedCategory),
+            attrs: 'data-library-category-select'
+          }) +
+          librarySelectFieldHTML({
+            label: 'Carpeta padre',
+            name: 'parentId',
+            options: libraryFolderOptionsHTML(department, selectedCategory, selectedParent, 'Carpeta raíz'),
+            attrs: 'data-library-folder-select data-root-label="Carpeta raíz"'
+          }) +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Crear carpeta</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+  }
+
+  async function handleLibraryFolderForm(form) {
+    const data = new FormData(form);
+    const departmentSelect = form.querySelector('[data-library-department-select]');
+    const department = departmentSelect ? departmentSelect.value : (form.dataset.department || 'general');
+    const name = String(data.get('name') || '').trim();
+    const categoryId = String(data.get('categoryId') || '');
+    const parentId = String(data.get('parentId') || '') || null;
+    if (!name) {
+      showFormError(form, 'Escribe el nombre de la carpeta.');
+      return;
+    }
+    if (!categoryId) {
+      showFormError(form, 'Selecciona una categoría.');
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Creando...');
+    try {
+      await DB.createLibraryFolder({
+        department: department,
+        categoryId: categoryId,
+        parentId: parentId,
+        name: name
+      });
+      state.library.department = department;
+      state.library.category = categoryId;
+      state.library.folderId = parentId;
+      state.library.q = '';
+      closeModal();
+      toast('Carpeta creada');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo crear la carpeta.');
+    }
+  }
+
+  function openLibraryVersionModal(doc) {
+    if (!doc || !canManageLibraryDepartment(state.user, doc.department)) return;
+    const current = DB.getCurrentLibraryVersion(doc.id);
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Nueva versión</h2><p class="modal-sub">' + esc(doc.title) + (current ? ' · versión vigente v' + current.versionNumber : '') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="library-version" data-id="' + esc(doc.id) + '" novalidate>' +
+        '<div class="modal-body">' +
+          '<div class="field">' +
+            '<label for="library-version-file">Archivo de la nueva versión</label>' +
+            '<input id="library-version-file" type="file" data-library-file accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt,.csv,.rtf">' +
+            '<p class="field-help">La versión anterior se conserva. Formatos permitidos: PDF, Word, Excel, PowerPoint, imágenes, TXT, CSV o RTF. Máximo 25 MB.</p>' +
+          '</div>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Publicar versión</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+  }
+
+  async function handleLibraryVersionForm(form) {
+    const documentId = form.dataset.id;
+    const input = form.querySelector('[data-library-file]');
+    const file = input && input.files ? input.files[0] : null;
+    if (!file) {
+      showFormError(form, 'Selecciona el archivo de la nueva versión.');
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Publicando...');
+    try {
+      await DB.uploadLibraryVersion(documentId, file);
+      closeModal();
+      toast('Nueva versión publicada');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo publicar la versión.');
+    }
+  }
+
+  function openLibraryVersionsModal(doc) {
+    if (!doc) return;
+    const versions = DB.getLibraryVersions(doc.id);
+    const manage = canManageLibraryDepartment(state.user, doc.department);
+    const currentId = versions.length ? versions[0].id : '';
+    const rows = versions.length
+      ? versions.map(function (version) {
+          const author = version.uploadedBy ? userById(version.uploadedBy) : null;
+          return '<div class="library-version-row">' +
+            '<span class="library-version-number">v' + version.versionNumber + '</span>' +
+            '<div class="library-version-main"><strong>' + esc(version.fileName) + '</strong><span>' + esc(author ? author.name : 'Alguien') + ' · ' + formatDateShort(version.createdAt) + ' · ' + formatBytes(version.sizeBytes) + '</span></div>' +
+            (version.id === currentId ? '<span class="role-chip dept">Vigente</span>' : '') +
+            '<button type="button" class="icon-btn" data-action="download-library-version" data-id="' + esc(version.id) + '" title="Descargar versión" aria-label="Descargar versión">' + icon('download', 16) + '</button>' +
+          '</div>';
+        }).join('')
+      : '<p class="library-version-empty">Todavía no hay versiones publicadas.</p>';
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Versiones</h2><p class="modal-sub">' + esc(doc.title) + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body"><div class="library-version-list">' + rows + '</div></div>' +
+      '<div class="modal-foot">' +
+        (manage ? '<button type="button" class="btn btn-ghost" data-action="new-library-version" data-id="' + esc(doc.id) + '">' + icon('upload', 15) + ' Subir nueva versión</button>' : '') +
+        '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button>' +
+      '</div>',
+      { wide: true }
+    );
+  }
+
+  async function downloadLibraryVersion(id) {
+    const version = DB.getLibraryVersion(id);
+    if (!version) {
+      toast('Versión no encontrada.', 'error');
+      return;
+    }
+    try {
+      const url = await DB.getLibraryVersionUrl(id);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = version.fileName || 'documento';
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      toast(err.message || 'No se pudo descargar el documento.', 'error');
+    }
+  }
+
+  function askDeleteLibraryDocument(doc) {
+    if (!doc || !canManageLibraryDepartment(state.user, doc.department)) return;
+    confirmDialog({
+      title: 'Eliminar documento',
+      message: 'Se eliminará <strong>«' + esc(doc.title) + '»</strong> y todas sus versiones. Esta acción no se puede deshacer.',
+      confirmLabel: 'Eliminar documento',
+      onConfirm: async function () {
+        try {
+          const result = await DB.deleteLibraryDocument(doc.id);
+          closeModal();
+          if (result && result.cleanupPending) {
+            toast('Documento eliminado. Quedaron archivos pendientes de limpieza; se reintentará automáticamente.', 'info');
+          } else {
+            toast('Documento eliminado', 'info');
+          }
+          render();
+        } catch (err) {
+          toast(err.message || 'No se pudo eliminar el documento.', 'error');
+        }
+      }
+    });
+  }
+
   // Vista: Mi espacio privado
 
   function privateSpaceReplyHTML(reply) {
@@ -3595,6 +4205,60 @@
         break;
       }
 
+      case 'library-category':
+        state.library.category = target.dataset.category || 'all';
+        state.library.folderId = null;
+        render();
+        break;
+
+      case 'library-folder':
+        state.library.folderId = target.dataset.id || null;
+        refreshLibrary();
+        break;
+
+      case 'clear-library-filters':
+        state.library.q = '';
+        state.library.category = 'all';
+        state.library.folderId = null;
+        render();
+        break;
+
+      case 'new-library-document':
+        openLibraryDocumentModal(null);
+        break;
+
+      case 'edit-library-document': {
+        const doc = DB.getLibraryDocument(target.dataset.id);
+        if (doc) openLibraryDocumentModal(doc);
+        break;
+      }
+
+      case 'delete-library-document': {
+        const doc = DB.getLibraryDocument(target.dataset.id);
+        if (doc) askDeleteLibraryDocument(doc);
+        break;
+      }
+
+      case 'new-library-folder':
+        openLibraryFolderModal();
+        break;
+
+      case 'new-library-version': {
+        const doc = DB.getLibraryDocument(target.dataset.id);
+        if (doc) openLibraryVersionModal(doc);
+        break;
+      }
+
+      case 'library-versions': {
+        const doc = DB.getLibraryDocument(target.dataset.id);
+        if (doc) openLibraryVersionsModal(doc);
+        break;
+      }
+
+      case 'download-library-version':
+        await downloadLibraryVersion(target.dataset.id);
+        break;
+
       case 'new-space-entry':
         openPrivateSpaceModal(null);
         break;
@@ -3786,6 +4450,7 @@
         state.reflectionIndex = null;
         state.privateRepliesOpen = {};
         state.privateReplyDrafts = {};
+        state.library = { q: '', category: 'all', department: '', folderId: null };
         applyColorPreferences({});
         document.documentElement.setAttribute('data-density', 'comfortable');
         document.documentElement.setAttribute('data-sidebar', 'expanded');
@@ -3963,6 +4628,9 @@
     if (kind === 'private-quick-note') return handlePrivateQuickNote(form);
     if (kind === 'private-space-reply') return handlePrivateSpaceReply(form);
     if (kind === 'private-space-reply-edit') return handlePrivateSpaceReplyEdit(form);
+    if (kind === 'library-document') return handleLibraryDocumentForm(form);
+    if (kind === 'library-folder') return handleLibraryFolderForm(form);
+    if (kind === 'library-version') return handleLibraryVersionForm(form);
   }
 
   async function handleLogin(form) {
@@ -4337,6 +5005,18 @@
       return;
     }
 
+    if (el.matches('[data-filter="library-department"]')) {
+      state.library.department = el.value;
+      state.library.folderId = null;
+      render();
+      return;
+    }
+
+    if (el.matches('[data-library-category-select]') || el.matches('[data-library-department-select]')) {
+      refreshLibraryFolderSelect(el.form);
+      return;
+    }
+
     if (el.matches('[data-filter]')) {
       applyFilter(el.dataset.filter, el.value);
       return;
@@ -4389,6 +5069,10 @@
     } else if (el.matches('[data-search="resources"]')) {
       state.resources.q = el.value;
       refreshResources();
+    } else if (el.matches('[data-search="library"]')) {
+      state.library.q = el.value;
+      state.library.folderId = null;
+      refreshLibrary();
     }
   }
 
