@@ -1394,6 +1394,18 @@ create table if not exists public.private_space_images (
 create index if not exists private_space_images_entry_idx
   on public.private_space_images(entry_id, created_at);
 
+do $$
+begin
+  if exists (
+    select 1
+    from public.private_space_images
+    group by entry_id
+    having count(*) > 6
+  ) then
+    raise exception 'Hay entradas con más de 6 fotos. Elimina las fotos sobrantes antes de aplicar el límite.';
+  end if;
+end $$;
+
 -- Bucket privado para las fotos de Mi espacio.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (

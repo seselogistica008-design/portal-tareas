@@ -1409,12 +1409,21 @@
   }
 
   async function deletePrivateSpaceEntry(id) {
-    const photos = getPrivateSpaceImages(id);
+    // Se consulta Storage desde la base y no solo desde la copia local:
+    // asi se limpian tambien fotos que no se hayan refrescado en pantalla.
+    const images = await client
+      .from('private_space_images')
+      .select('storage_path')
+      .eq('entry_id', id);
+
+    if (images.error && images.error.code !== 'PGRST205') fail(images.error);
+
+    await removePrivateSpaceImageObjects(
+      (images.data || []).map(function (image) { return image.storage_path; })
+    );
 
     // Primero se limpia Storage: si falla, la entrada y sus registros siguen
     // disponibles para reintentar la limpieza.
-    await removePrivateSpaceImageObjects(photos.map(function (photo) { return photo.storagePath; }));
-
     const result = await client.from('private_space_entries').delete().eq('id', id);
     if (result.error) fail(result.error);
 
