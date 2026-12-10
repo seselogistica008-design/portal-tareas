@@ -2691,10 +2691,11 @@
 
   function libraryDocumentHTML(doc) {
     const me = state.user;
+    const scope = libraryDepartment();
     const version = DB.getCurrentLibraryVersion(doc.id);
     const category = DB.getLibraryCategory(doc.categoryId);
     const author = doc.createdBy ? userById(doc.createdBy) : null;
-    const manage = canManageLibraryDepartment(me, doc.department);
+    const manage = scope !== 'all' && doc.department === scope && canManageLibraryDepartment(me, doc.department);
     const folderPath = libraryFolderPath(doc.folderId).map(function (folder) { return folder.name; }).join(' / ');
     const extension = version ? String(version.fileName || '').split('.').pop().toUpperCase().slice(0, 5) : 'DOC';
     return '<article class="card library-doc">' +
@@ -2845,12 +2846,15 @@
     const editing = !!doc;
     const me = state.user;
     const isSuper = isSuperAdmin(me);
+    const scope = libraryDepartment();
+    if (scope === 'all') return;
+    if (editing && doc.department !== scope) return;
     const categories = DB.getLibraryCategories();
     if (!categories.length) {
       toast('No hay categorías configuradas en la biblioteca.', 'error');
       return;
     }
-    const department = editing ? doc.department : libraryDepartment();
+    const department = editing ? doc.department : scope;
     if (!canManageLibraryDepartment(me, department)) return;
 
     const selectedCategory = editing
@@ -2910,6 +2914,7 @@
   }
 
   async function handleLibraryDocumentForm(form) {
+    if (libraryDepartment() === 'all') return;
     const id = form.dataset.id;
     const editing = !!id;
     const data = new FormData(form);
@@ -2973,7 +2978,7 @@
     const me = state.user;
     const isSuper = isSuperAdmin(me);
     const department = libraryDepartment();
-    if (!canManageLibraryDepartment(me, department)) return;
+    if (department === 'all' || !canManageLibraryDepartment(me, department)) return;
     const categories = DB.getLibraryCategories();
     if (!categories.length) {
       toast('No hay categorías configuradas en la biblioteca.', 'error');
@@ -3029,6 +3034,7 @@
   }
 
   async function handleLibraryFolderForm(form) {
+    if (libraryDepartment() === 'all') return;
     const data = new FormData(form);
     const departmentSelect = form.querySelector('[data-library-department-select]');
     const department = departmentSelect ? departmentSelect.value : (form.dataset.department || 'general');
@@ -3066,7 +3072,8 @@
   }
 
   function openLibraryVersionModal(doc) {
-    if (!doc || !canManageLibraryDepartment(state.user, doc.department)) return;
+    const scope = libraryDepartment();
+    if (!doc || scope === 'all' || doc.department !== scope || !canManageLibraryDepartment(state.user, doc.department)) return;
     const current = DB.getCurrentLibraryVersion(doc.id);
     openModal(
       '<div class="modal-head">' +
@@ -3092,6 +3099,7 @@
   }
 
   async function handleLibraryVersionForm(form) {
+    if (libraryDepartment() === 'all') return;
     const documentId = form.dataset.id;
     const input = form.querySelector('[data-library-file]');
     const file = input && input.files ? input.files[0] : null;
@@ -3114,8 +3122,9 @@
 
   function openLibraryVersionsModal(doc) {
     if (!doc) return;
+    const scope = libraryDepartment();
     const versions = DB.getLibraryVersions(doc.id);
-    const manage = canManageLibraryDepartment(state.user, doc.department);
+    const manage = scope !== 'all' && doc.department === scope && canManageLibraryDepartment(state.user, doc.department);
     const currentId = versions.length ? versions[0].id : '';
     const rows = versions.length
       ? versions.map(function (version) {
@@ -3243,7 +3252,8 @@
   }
 
   function askDeleteLibraryDocument(doc) {
-    if (!doc || !canManageLibraryDepartment(state.user, doc.department)) return;
+    const scope = libraryDepartment();
+    if (!doc || scope === 'all' || doc.department !== scope || !canManageLibraryDepartment(state.user, doc.department)) return;
     confirmDialog({
       title: 'Eliminar documento',
       message: 'Se eliminará <strong>«' + esc(doc.title) + '»</strong> y todas sus versiones. Esta acción no se puede deshacer.',
