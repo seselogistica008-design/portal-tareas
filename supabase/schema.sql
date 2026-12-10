@@ -564,6 +564,32 @@ create trigger tasks_protect
   before update on public.tasks
   for each row execute function public.protect_task_update();
 
+-- El creador y el identificador de un recurso no pueden cambiarse desde el cliente.
+create or replace function public.protect_resource_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is not null and not public.is_super_admin() then
+    if new.id is distinct from old.id then
+      raise exception 'No puedes cambiar el identificador del recurso.';
+    end if;
+    if new.created_by is distinct from old.created_by then
+      raise exception 'No puedes cambiar el creador del recurso.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists resources_protect on public.resources;
+create trigger resources_protect
+  before update on public.resources
+  for each row execute function public.protect_resource_update();
+
 -- El creador de una tarea siempre es el usuario autenticado.
 create or replace function public.set_task_creator()
 returns trigger
@@ -851,8 +877,7 @@ create policy "resources_insert_active"
     )
   );
 
--- Riesgo pendiente: estas políticas no protegen resources.created_by.
--- Un admin de área podría cambiar el creador; revisar en una tarea separada.
+-- El creador y el id de los recursos están protegidos por resources_protect.
 drop policy if exists "resources_update_owner_or_admin" on public.resources;
 create policy "resources_update_owner_or_admin"
   on public.resources
@@ -1016,6 +1041,7 @@ create index if not exists task_history_task_idx
 
 alter table public.task_history enable row level security;
 
+drop policy if exists "task_history_insert_visible" on public.task_history;
 drop policy if exists "task_history_select_visible" on public.task_history;
 create policy "task_history_select_visible"
   on public.task_history
@@ -1026,7 +1052,8 @@ create policy "task_history_select_visible"
     and public.can_view_task(task_id)
   );
 
-revoke all on public.task_history from anon;
+-- Solo lectura para el cliente. El historial lo escribe el trigger SECURITY DEFINER.
+revoke all on public.task_history from public, anon, authenticated;
 grant select on public.task_history to authenticated;
 
 create or replace function public.log_task_history()
