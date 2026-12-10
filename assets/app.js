@@ -2184,9 +2184,10 @@
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     const body = String(data.get('body') || '').trim();
+    const entryType = String(data.get('entryType') || '') === 'mensaje' ? 'mensaje' : 'nota';
 
     if (!title) {
-      showFormError(form, 'El título de la publicación es obligatorio.');
+      showFormError(form, 'El título de la entrada es obligatorio.');
       return;
     }
 
@@ -2194,17 +2195,17 @@
     setBusy(button, true, 'Guardando...');
     try {
       if (id) {
-        await DB.updatePrivateSpaceEntry(id, { title: title, body: body });
-        toast('Publicación actualizada');
+        await DB.updatePrivateSpaceEntry(id, { entryType: entryType, title: title, body: body });
+        toast('Entrada actualizada');
       } else {
-        await DB.createPrivateSpaceEntry({ title: title, body: body });
-        toast('Publicación creada');
+        await DB.createPrivateSpaceEntry({ entryType: entryType, title: title, body: body });
+        toast('Entrada creada');
       }
       closeModal();
       render();
     } catch (err) {
       setBusy(button, false);
-      showFormError(form, err.message || 'No se pudo guardar la publicación.');
+      showFormError(form, err.message || 'No se pudo guardar la entrada.');
     }
   }
 
@@ -2234,6 +2235,8 @@
       ? avatar(author, 'xs')
       : '<span class="avatar avatar-xs team-avatar" title="Persona autorizada">' + icon('user', 11) + '</span>';
     const authorName = author ? esc(author.name) : 'Persona autorizada';
+    const entryType = entry.entryType === 'mensaje' ? 'mensaje' : 'nota';
+    const typeLabel = entryType === 'mensaje' ? 'Mensaje' : 'Nota';
     const edited = entry.updatedAt && entry.createdAt &&
       (new Date(entry.updatedAt).getTime() - new Date(entry.createdAt).getTime() > 60000);
 
@@ -2242,14 +2245,15 @@
         '<div class="private-entry-title">' +
           '<h2>' + esc(entry.title) + '</h2>' +
           '<p class="private-entry-meta">' +
+            '<span class="private-entry-type is-' + entryType + '">' + icon(entryType === 'mensaje' ? 'message' : 'fileText', 12) + typeLabel + '</span>' +
             '<span class="private-entry-author">' + authorAvatar + '<span>' + authorName + '</span></span>' +
             '<span class="private-entry-sep">·</span>' +
             '<span>Creada el ' + formatDateShort(entry.createdAt) + '</span>' +
           '</p>' +
         '</div>' +
         '<div class="private-entry-actions">' +
-          '<button type="button" class="icon-btn" data-action="edit-space-entry" data-id="' + esc(entry.id) + '" title="Editar publicación" aria-label="Editar publicación">' + icon('edit', 16) + '</button>' +
-          '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-entry" data-id="' + esc(entry.id) + '" title="Eliminar publicación" aria-label="Eliminar publicación">' + icon('trash', 16) + '</button>' +
+          '<button type="button" class="icon-btn" data-action="edit-space-entry" data-id="' + esc(entry.id) + '" title="Editar entrada" aria-label="Editar entrada">' + icon('edit', 16) + '</button>' +
+          '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-entry" data-id="' + esc(entry.id) + '" title="Eliminar entrada" aria-label="Eliminar entrada">' + icon('trash', 16) + '</button>' +
         '</div>' +
       '</div>' +
       (entry.body
@@ -2264,15 +2268,15 @@
 
   function viewPrivateSpace() {
     const entries = DB.getPrivateSpaceEntries();
-    const actions = '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Nueva publicación</button>';
+    const actions = '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Nueva entrada</button>';
     const list = entries.length
-      ? '<p class="private-space-count">' + entries.length + ' ' + plural(entries.length, 'publicación', 'publicaciones') + '</p>' +
+      ? '<p class="private-space-count">' + entries.length + ' ' + plural(entries.length, 'entrada', 'entradas') + '</p>' +
         '<div class="private-space-list">' + entries.map(privateSpaceEntryHTML).join('') + '</div>'
       : '<div class="card">' + emptyState({
           iconName: 'lock',
           title: 'Tu espacio está en blanco',
-          text: 'Escribe la primera publicación. Solo las dos personas autorizadas podrán verla.',
-          action: '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Crear publicación</button>'
+          text: 'Escribe la primera nota o mensaje. Solo las dos personas autorizadas podrán verlo.',
+          action: '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Crear entrada</button>'
         }) + '</div>';
 
     return viewHead({
@@ -2288,21 +2292,31 @@
   function openPrivateSpaceModal(entry) {
     if (!isPrivateSpaceUser(state.user)) return;
     const editing = !!entry;
+    const entryType = editing && entry.entryType === 'mensaje' ? 'mensaje' : 'nota';
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>' + (editing ? 'Editar publicación' : 'Nueva publicación') + '</h2><p class="modal-sub">' + (editing ? 'Puedes cambiar el título y el contenido; el autor original se conserva.' : 'Este contenido solo será visible en Mi espacio.') + '</p></div>' +
+        '<div><h2>' + (editing ? 'Editar entrada' : 'Nueva entrada') + '</h2><p class="modal-sub">' + (editing ? 'Puedes cambiar el tipo, el título y el contenido; el autor original se conserva.' : 'Este contenido solo será visible en Mi espacio.') + '</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<form data-form="private-space" data-id="' + (editing ? esc(entry.id) : '') + '" novalidate>' +
         '<div class="modal-body">' +
           fieldHTML({ label: 'Título', name: 'title', value: editing ? entry.title : '', required: true, maxlength: 160 }) +
+          selectFieldHTML({
+            label: 'Tipo',
+            name: 'entryType',
+            value: entryType,
+            options: [
+              { value: 'nota', label: 'Nota' },
+              { value: 'mensaje', label: 'Mensaje' }
+            ]
+          }) +
           textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 10, maxlength: 20000 }) +
-          (editing ? '<p class="field-help">El autor original de la publicación se conserva al editar.</p>' : '') +
+          (editing ? '<p class="field-help">El autor original de la entrada se conserva al editar.</p>' : '') +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
           '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
-          '<button type="submit" class="btn btn-primary">' + (editing ? 'Guardar cambios' : 'Publicar') + '</button>' +
+          '<button type="submit" class="btn btn-primary">' + (editing ? 'Guardar cambios' : 'Crear entrada') + '</button>' +
         '</div>' +
       '</form>',
       { wide: true }
@@ -2312,14 +2326,14 @@
   function askDeletePrivateSpaceEntry(entry) {
     if (!isPrivateSpaceUser(state.user)) return;
     confirmDialog({
-      title: 'Eliminar publicación',
+      title: 'Eliminar entrada',
       message: 'Se eliminará <strong>«' + esc(entry.title) + '»</strong> de Mi espacio. Esta acción no se puede deshacer.',
-      confirmLabel: 'Eliminar publicación',
+      confirmLabel: 'Eliminar entrada',
       onConfirm: async function () {
         try {
           await DB.deletePrivateSpaceEntry(entry.id);
           closeModal();
-          toast('Publicación eliminada', 'info');
+          toast('Entrada eliminada', 'info');
           render();
         } catch (err) {
           toast(err.message, 'error');

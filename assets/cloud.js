@@ -260,10 +260,15 @@
     };
   }
 
+  function normalizePrivateSpaceEntryType(value) {
+    return value === 'mensaje' ? 'mensaje' : 'nota';
+  }
+
   function mapPrivateSpaceEntry(row) {
     return {
       id: row.id,
       authorId: row.author_id || null,
+      entryType: normalizePrivateSpaceEntryType(row.entry_type),
       title: row.title,
       body: row.body || '',
       createdAt: row.created_at,
@@ -1280,13 +1285,15 @@
   async function createPrivateSpaceEntry(fields) {
     if (!profile) throw new Error('No hay una sesión activa.');
     const title = String(fields.title || '').trim();
-    if (!title) throw new Error('El título de la publicación es obligatorio.');
+    if (!title) throw new Error('El título de la entrada es obligatorio.');
     const body = String(fields.body || '').trim();
+    const entryType = normalizePrivateSpaceEntryType(fields.entryType);
 
     const result = await client
       .from('private_space_entries')
       .insert({
         author_id: profile.id,
+        entry_type: entryType,
         title: title.slice(0, 160),
         body: body.slice(0, 20000)
       })
@@ -1302,12 +1309,13 @@
 
   async function updatePrivateSpaceEntry(id, fields) {
     const existing = getPrivateSpaceEntry(id);
-    if (!existing) throw new Error('Publicación no encontrada.');
+    if (!existing) throw new Error('Entrada no encontrada.');
 
     const payload = {};
+    if (fields.entryType !== undefined) payload.entry_type = normalizePrivateSpaceEntryType(fields.entryType);
     if (fields.title !== undefined) {
       const title = String(fields.title).trim();
-      if (!title) throw new Error('El título de la publicación es obligatorio.');
+      if (!title) throw new Error('El título de la entrada es obligatorio.');
       payload.title = title.slice(0, 160);
     }
     if (fields.body !== undefined) payload.body = String(fields.body || '').trim().slice(0, 20000);

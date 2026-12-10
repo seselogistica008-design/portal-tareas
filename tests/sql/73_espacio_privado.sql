@@ -48,6 +48,31 @@ begin
 
   if not exists (
     select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'private_space_entries'
+      and column_name = 'entry_type'
+      and data_type = 'text'
+      and is_nullable = 'NO'
+      and column_default like '''nota''%'
+  ) then
+    raise exception 'ESP-ACL-01: entry_type ausente, nullable o sin default nota';
+  end if;
+
+  if not exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'public.private_space_entries'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) like '%entry_type%'
+      and pg_get_constraintdef(oid) like '%nota%'
+      and pg_get_constraintdef(oid) like '%mensaje%'
+  ) then
+    raise exception 'ESP-ACL-01: falta el check de entry_type nota/mensaje';
+  end if;
+
+  if not exists (
+    select 1
     from pg_proc p
     where p.oid = 'public.is_private_space_member()'::regprocedure
       and p.prosecdef = true
@@ -228,7 +253,7 @@ update public.profiles
    set role = 'member', is_super_admin = false, active = true, department = 'general'
  where id = '44444444-4444-4444-8444-444444444444';
 
-\echo 'ESP-01: Berenice crea una publicacion y el autor es ella'
+\echo 'ESP-01: Berenice crea una entrada y el autor es ella'
 select tests.act_as('1eb0a42a-e1b2-4c40-9be9-fc1c0320f780');
 set local role authenticated;
 
@@ -252,6 +277,14 @@ begin
     where id = 'cccccccc-0000-4000-8000-000000000001'
   ) <> '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780' then
     raise exception 'ESP-01: author_id no es Berenice';
+  end if;
+
+  if (
+    select entry_type
+    from public.private_space_entries
+    where id = 'cccccccc-0000-4000-8000-000000000001'
+  ) <> 'nota' then
+    raise exception 'ESP-01: entry_type por defecto no es nota';
   end if;
 
   raise notice 'ESP-01 OK';
@@ -279,7 +312,7 @@ end $$;
 
 reset role;
 
-\echo 'ESP-03: el propietario ve y edita la publicacion de Berenice sin cambiar el autor'
+\echo 'ESP-03: el propietario ve y edita la entrada de Berenice sin cambiar el autor'
 select tests.act_as('c9881ce9-c55c-40fa-9cf0-12adcb67f62d');
 set local role authenticated;
 
@@ -290,7 +323,7 @@ begin
     from public.private_space_entries
     where id = 'cccccccc-0000-4000-8000-000000000001'
   ) <> 1 then
-    raise exception 'ESP-03: el propietario no ve la publicacion de Berenice';
+    raise exception 'ESP-03: el propietario no ve la entrada de Berenice';
   end if;
 end $$;
 
@@ -320,14 +353,15 @@ begin
   raise notice 'ESP-03 OK';
 end $$;
 
-\echo 'ESP-04: el propietario crea su propia publicacion'
+\echo 'ESP-04: el propietario crea un mensaje'
 insert into public.private_space_entries
-  (id, author_id, title, body, created_at, updated_at)
+  (id, author_id, entry_type, title, body, created_at, updated_at)
 values
   (
     'cccccccc-0000-4000-8000-000000000002',
     'c9881ce9-c55c-40fa-9cf0-12adcb67f62d',
-    'Nota del propietario',
+    'mensaje',
+    'Mensaje del propietario',
     'Contenido privado del propietario.',
     now() - interval '2 days',
     now() - interval '1 day'
@@ -343,24 +377,33 @@ begin
     raise exception 'ESP-04: author_id no es el propietario';
   end if;
 
+  if (
+    select entry_type
+    from public.private_space_entries
+    where id = 'cccccccc-0000-4000-8000-000000000002'
+  ) <> 'mensaje' then
+    raise exception 'ESP-04: entry_type explicito no es mensaje';
+  end if;
+
   raise notice 'ESP-04 OK';
 end $$;
 
 reset role;
 
-\echo 'ESP-05: Berenice ve las dos publicaciones y edita la del propietario'
+\echo 'ESP-05: Berenice ve las dos entradas y edita la del propietario'
 select tests.act_as('1eb0a42a-e1b2-4c40-9be9-fc1c0320f780');
 set local role authenticated;
 
 do $$
 begin
   if (select count(*) from public.private_space_entries) <> 2 then
-    raise exception 'ESP-05: Berenice no ve exactamente dos publicaciones';
+    raise exception 'ESP-05: Berenice no ve exactamente dos entradas';
   end if;
 end $$;
 
 update public.private_space_entries
-   set title = 'Nota del propietario editada',
+   set entry_type = 'nota',
+       title = 'Nota del propietario editada',
        body = 'Contenido editado por Berenice.'
  where id = 'cccccccc-0000-4000-8000-000000000002';
 
@@ -375,6 +418,14 @@ begin
   end if;
 
   if (
+    select entry_type
+    from public.private_space_entries
+    where id = 'cccccccc-0000-4000-8000-000000000002'
+  ) <> 'nota' then
+    raise exception 'ESP-05: Berenice no pudo cambiar entry_type a nota';
+  end if;
+
+  if (
     select title
     from public.private_space_entries
     where id = 'cccccccc-0000-4000-8000-000000000002'
@@ -383,6 +434,27 @@ begin
   end if;
 
   raise notice 'ESP-05 OK';
+end $$;
+
+\echo 'ESP-05B: un entry_type invalido es rechazado'
+do $$
+begin
+  begin
+    insert into public.private_space_entries
+      (id, author_id, entry_type, title)
+    values
+      (
+        'cccccccc-0000-4000-8000-000000000014',
+        '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780',
+        'otro',
+        'Tipo invalido'
+      );
+    raise exception 'ESP-05B: se acepto un entry_type invalido';
+  exception when check_violation then
+    null;
+  end;
+
+  raise notice 'ESP-05B OK';
 end $$;
 
 reset role;
@@ -394,7 +466,7 @@ set local role authenticated;
 do $$
 begin
   if exists (select 1 from public.private_space_entries) then
-    raise exception 'ESP-06: el superadmin ajeno ve publicaciones';
+    raise exception 'ESP-06: el superadmin ajeno ve entradas';
   end if;
 
   begin
@@ -438,7 +510,7 @@ set local role authenticated;
 do $$
 begin
   if exists (select 1 from public.private_space_entries) then
-    raise exception 'ESP-07: el miembro ajeno ve publicaciones';
+    raise exception 'ESP-07: el miembro ajeno ve entradas';
   end if;
 
   raise notice 'ESP-07 OK';
@@ -459,7 +531,7 @@ set local role authenticated;
 do $$
 begin
   if exists (select 1 from public.private_space_entries) then
-    raise exception 'ESP-08: el propietario inactivo ve publicaciones';
+    raise exception 'ESP-08: el propietario inactivo ve entradas';
   end if;
 
   begin
@@ -511,7 +583,7 @@ values
   (
     'cccccccc-0000-4000-8000-000000000003',
     'c9881ce9-c55c-40fa-9cf0-12adcb67f62d',
-    'Publicacion para proteccion',
+    'Entrada para proteccion',
     'Contenido inicial.',
     now() - interval '5 days',
     now() - interval '2 days'
@@ -580,7 +652,7 @@ end $$;
 
 reset role;
 
-\echo 'ESP-10: cualquiera de las dos personas puede eliminar publicaciones'
+\echo 'ESP-10: cualquiera de las dos personas puede eliminar entradas'
 select tests.act_as('1eb0a42a-e1b2-4c40-9be9-fc1c0320f780');
 set local role authenticated;
 
@@ -594,7 +666,7 @@ begin
     from public.private_space_entries
     where id = 'cccccccc-0000-4000-8000-000000000002'
   ) then
-    raise exception 'ESP-10: Berenice no pudo eliminar la publicacion del propietario';
+    raise exception 'ESP-10: Berenice no pudo eliminar la entrada del propietario';
   end if;
 end $$;
 
@@ -613,7 +685,7 @@ begin
     from public.private_space_entries
     where id = 'cccccccc-0000-4000-8000-000000000001'
   ) then
-    raise exception 'ESP-10: el propietario no pudo eliminar la publicacion de Berenice';
+    raise exception 'ESP-10: el propietario no pudo eliminar la entrada de Berenice';
   end if;
 
   raise notice 'ESP-10 OK';

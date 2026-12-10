@@ -1350,11 +1350,32 @@ grant execute on function public.admin_delete_user(uuid) to authenticated;
 create table if not exists public.private_space_entries (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references public.profiles(id) on delete cascade,
+  entry_type text not null default 'nota'
+    constraint private_space_entries_entry_type_check
+    check (entry_type in ('nota', 'mensaje')),
   title text not null check (char_length(btrim(title)) between 1 and 160),
   body text not null default '' check (char_length(body) <= 20000),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Compatibilidad con una instalacion que ya tenia la tabla sin entry_type.
+alter table public.private_space_entries
+  add column if not exists entry_type text not null default 'nota';
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'public.private_space_entries'::regclass
+      and conname = 'private_space_entries_entry_type_check'
+  ) then
+    alter table public.private_space_entries
+      add constraint private_space_entries_entry_type_check
+      check (entry_type in ('nota', 'mensaje'));
+  end if;
+end $$;
 
 create index if not exists private_space_entries_updated_idx
   on public.private_space_entries(updated_at desc);
