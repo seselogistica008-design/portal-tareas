@@ -103,7 +103,9 @@
     list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
     resources: { q: '', category: 'all', favoritesOnly: false },
     preferences: {},
-    reflectionIndex: null
+    reflectionIndex: null,
+    privateRepliesOpen: {},
+    privateReplyDrafts: {}
   };
 
   let fieldSeq = 0;
@@ -2209,6 +2211,98 @@
     }
   }
 
+  async function handlePrivateSpaceReply(form) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    const entryId = form.dataset.id;
+    const textarea = form.querySelector('textarea[name="body"]');
+    const body = String(textarea && textarea.value || '').trim();
+    if (!body) {
+      showFormError(form, 'Escribe una respuesta antes de enviarla.');
+      if (textarea) textarea.focus();
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Enviando...');
+    try {
+      await DB.createPrivateSpaceReply(entryId, body);
+      delete state.privateReplyDrafts[entryId];
+      state.privateRepliesOpen[entryId] = true;
+      toast('Respuesta enviada');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo enviar la respuesta.');
+    }
+  }
+
+  function openPrivateSpaceReplyModal(reply) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Editar respuesta</h2><p class="modal-sub">El autor original y la fecha de creación se conservan.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="private-space-reply-edit" data-id="' + esc(reply.id) + '" data-entry-id="' + esc(reply.entryId) + '" novalidate>' +
+        '<div class="modal-body">' +
+          textareaFieldHTML({ label: 'Respuesta', name: 'body', value: reply.body, rows: 5, maxlength: 4000 }) +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Guardar respuesta</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+  }
+
+  async function handlePrivateSpaceReplyEdit(form) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    const id = form.dataset.id;
+    const entryId = form.dataset.entryId;
+    const data = new FormData(form);
+    const body = String(data.get('body') || '').trim();
+    if (!body) {
+      showFormError(form, 'Escribe una respuesta antes de guardarla.');
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Guardando...');
+    try {
+      await DB.updatePrivateSpaceReply(id, body);
+      if (entryId) state.privateRepliesOpen[entryId] = true;
+      closeModal();
+      toast('Respuesta actualizada');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo actualizar la respuesta.');
+    }
+  }
+
+  function askDeletePrivateSpaceReply(reply) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    const author = reply.authorId ? userById(reply.authorId) : null;
+    confirmDialog({
+      title: 'Eliminar respuesta',
+      message: 'Se eliminará la respuesta de <strong>' + esc(author ? author.name : 'una persona autorizada') + '</strong>: «' + esc(truncate(reply.body, 120)) + '».',
+      confirmLabel: 'Eliminar respuesta',
+      onConfirm: async function () {
+        try {
+          await DB.deletePrivateSpaceReply(reply.id);
+          state.privateRepliesOpen[reply.entryId] = true;
+          closeModal();
+          toast('Respuesta eliminada', 'info');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+  }
+
   function askDeleteResource(resource) {
     confirmDialog({
       title: 'Eliminar recurso',
@@ -2228,6 +2322,100 @@
   }
 
   // Vista: Mi espacio privado
+
+  function privateSpaceReplyHTML(reply) {
+    const author = reply.authorId ? userById(reply.authorId) : null;
+    const authorAvatar = author
+      ? avatar(author, 'xs')
+      : '<span class="avatar avatar-xs team-avatar" title="Persona autorizada">' + icon('user', 11) + '</span>';
+    const authorName = author ? esc(author.name) : 'Persona autorizada';
+    const own = reply.authorId === state.user.id;
+    const edited = reply.updatedAt && reply.createdAt &&
+      (new Date(reply.updatedAt).getTime() - new Date(reply.createdAt).getTime() > 60000);
+
+    return '<article class="private-reply' + (own ? ' is-own' : '') + '" data-reply-id="' + esc(reply.id) + '">' +
+      authorAvatar +
+      '<div class="private-reply-main">' +
+        '<div class="private-reply-head">' +
+          '<strong>' + authorName + '</strong>' +
+          (own ? '<span class="you-tag">Tú</span>' : '') +
+          '<time class="private-reply-time" datetime="' + esc(reply.createdAt || '') + '" title="' + esc(formatDateShort(reply.createdAt)) + '">' + timeAgo(reply.createdAt) + '</time>' +
+          (edited ? '<span class="private-reply-edited">Editada</span>' : '') +
+          '<div class="private-reply-actions">' +
+            '<button type="button" class="icon-btn" data-action="edit-space-reply" data-id="' + esc(reply.id) + '" title="Editar respuesta" aria-label="Editar respuesta">' + icon('edit', 14) + '</button>' +
+            '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-reply" data-id="' + esc(reply.id) + '" title="Eliminar respuesta" aria-label="Eliminar respuesta">' + icon('trash', 14) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<p class="private-reply-body">' + esc(reply.body) + '</p>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function privateSpaceRepliesSectionHTML(entry) {
+    const replies = DB.getPrivateSpaceReplies(entry.id);
+    const open = state.privateRepliesOpen[entry.id] !== undefined
+      ? state.privateRepliesOpen[entry.id]
+      : replies.length <= 2;
+    const bodyId = 'private-replies-' + entry.id;
+    const draft = state.privateReplyDrafts[entry.id] || '';
+    const repliesHTML = replies.length
+      ? replies.map(privateSpaceReplyHTML).join('')
+      : '<p class="private-replies-empty">Todavía no hay respuestas. Escribe la primera.</p>';
+
+    return '<section class="private-replies" data-replies-section="' + esc(entry.id) + '">' +
+      '<div class="private-replies-head">' +
+        '<button type="button" class="private-replies-toggle" data-action="toggle-space-replies" data-id="' + esc(entry.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + bodyId + '">' +
+          icon('message', 14) +
+          '<span>Respuestas</span>' +
+          '<span class="count-pill">' + replies.length + '</span>' +
+          icon('chevronDown', 14, 'replies-chevron') +
+        '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="reply-space-entry" data-id="' + esc(entry.id) + '">' + icon('send', 14) + ' Responder</button>' +
+      '</div>' +
+      '<div class="private-replies-body" id="' + bodyId + '"' + (open ? '' : ' hidden') + '>' +
+        '<div class="private-reply-list">' + repliesHTML + '</div>' +
+        '<form class="private-reply-form" data-form="private-space-reply" data-id="' + esc(entry.id) + '" novalidate>' +
+          avatar(state.user, 'xs') +
+          '<div class="private-reply-form-entry">' +
+            '<textarea name="body" data-space-reply-input data-entry-id="' + esc(entry.id) + '" rows="2" maxlength="4000" placeholder="Escribe una respuesta..." aria-label="Escribe una respuesta" required>' + esc(draft) + '</textarea>' +
+            '<div class="private-reply-form-foot">' +
+              '<span class="hint">Solo ustedes dos pueden verlo.</span>' +
+              '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Enviar</button>' +
+            '</div>' +
+            '<p class="form-error" data-error hidden></p>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+    '</section>';
+  }
+
+  function setPrivateSpaceRepliesOpen(entryId, open) {
+    const section = document.querySelector('[data-replies-section="' + entryId + '"]');
+    if (!section) return;
+    const body = section.querySelector('.private-replies-body');
+    const toggle = section.querySelector('[data-action="toggle-space-replies"]');
+    state.privateRepliesOpen[entryId] = !!open;
+    if (body) body.hidden = !open;
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function togglePrivateSpaceReplies(entryId) {
+    const section = document.querySelector('[data-replies-section="' + entryId + '"]');
+    if (!section) return;
+    const body = section.querySelector('.private-replies-body');
+    const open = body ? body.hidden : !state.privateRepliesOpen[entryId];
+    setPrivateSpaceRepliesOpen(entryId, open);
+  }
+
+  function focusPrivateSpaceReply(entryId) {
+    setPrivateSpaceRepliesOpen(entryId, true);
+    const section = document.querySelector('[data-replies-section="' + entryId + '"]');
+    const textarea = section ? section.querySelector('textarea[data-space-reply-input]') : null;
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    }
+  }
 
   function privateSpaceEntryHTML(entry) {
     const author = entry.authorId ? userById(entry.authorId) : null;
@@ -2263,6 +2451,7 @@
         '<span>' + icon('lock', 12) + ' Solo para las personas autorizadas</span>' +
         '<span>' + (edited ? 'Editada ' + timeAgo(entry.updatedAt) : 'Sin cambios desde su creación') + '</span>' +
       '</div>' +
+      privateSpaceRepliesSectionHTML(entry) +
     '</article>';
   }
 
@@ -2332,6 +2521,8 @@
       onConfirm: async function () {
         try {
           await DB.deletePrivateSpaceEntry(entry.id);
+          delete state.privateReplyDrafts[entry.id];
+          delete state.privateRepliesOpen[entry.id];
           closeModal();
           toast('Entrada eliminada', 'info');
           render();
@@ -3173,6 +3364,26 @@
         break;
       }
 
+      case 'toggle-space-replies':
+        togglePrivateSpaceReplies(target.dataset.id);
+        break;
+
+      case 'reply-space-entry':
+        focusPrivateSpaceReply(target.dataset.id);
+        break;
+
+      case 'edit-space-reply': {
+        const reply = DB.getPrivateSpaceReply(target.dataset.id);
+        if (reply) openPrivateSpaceReplyModal(reply);
+        break;
+      }
+
+      case 'delete-space-reply': {
+        const reply = DB.getPrivateSpaceReply(target.dataset.id);
+        if (reply) askDeletePrivateSpaceReply(reply);
+        break;
+      }
+
       case 'open-task':
         if (Date.now() < suppressOpenUntil) break;
         go('#/tarea/' + target.dataset.taskId);
@@ -3314,6 +3525,8 @@
         state.dashboardScope = 'mine';
         state.preferences = {};
         state.reflectionIndex = null;
+        state.privateRepliesOpen = {};
+        state.privateReplyDrafts = {};
         applyColorPreferences({});
         document.documentElement.setAttribute('data-density', 'comfortable');
         document.documentElement.setAttribute('data-sidebar', 'expanded');
@@ -3488,6 +3701,8 @@
     if (kind === 'preferences') return handlePreferences(form);
     if (kind === 'resource') return handleResourceForm(form);
     if (kind === 'private-space') return handlePrivateSpaceForm(form);
+    if (kind === 'private-space-reply') return handlePrivateSpaceReply(form);
+    if (kind === 'private-space-reply-edit') return handlePrivateSpaceReplyEdit(form);
   }
 
   async function handleLogin(form) {
@@ -3888,6 +4103,11 @@
     }
     if (el.matches('[data-emoji-search]')) {
       renderEmojiGrid();
+      return;
+    }
+    if (el.matches('textarea[data-space-reply-input]')) {
+      const entryId = el.dataset.entryId;
+      if (entryId) state.privateReplyDrafts[entryId] = el.value;
       return;
     }
     if (el.matches('textarea[data-comment-input]')) {

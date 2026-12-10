@@ -3368,3 +3368,123 @@ select {
 .private-entry-type.is-mensaje { background: var(--primary-soft); color: var(--primary-dark); }
 [data-theme="dark"] .private-entry-type { background: #232a35; color: #b9c4d3; }
 [data-theme="dark"] .private-entry-type.is-mensaje { background: var(--primary-soft); color: var(--primary-light); }
+/* Respuestas de Mi espacio */
+.private-replies {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.private-replies-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.private-replies-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.private-replies-toggle:hover { color: var(--primary); }
+.private-replies-toggle .replies-chevron { transition: transform 0.18s ease; }
+.private-replies-toggle[aria-expanded="true"] .replies-chevron { transform: rotate(180deg); }
+.private-replies-toggle .count-pill { height: 18px; min-width: 18px; font-size: 10px; }
+.private-replies-body { margin-top: 10px; }
+.private-reply-list { display: flex; flex-direction: column; gap: 9px; }
+.private-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.private-reply.is-own {
+  border-color: rgba(var(--primary-rgb), 0.18);
+  background: linear-gradient(135deg, var(--primary-soft), var(--surface));
+}
+.private-reply-main { flex: 1; min-width: 0; }
+.private-reply-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+}
+.private-reply-head strong { color: var(--text); font-size: 12px; font-weight: 700; }
+.private-reply-time { color: var(--faint); font-size: 10.5px; }
+.private-reply-edited { color: var(--faint); font-size: 10px; font-style: italic; }
+.private-reply-actions { display: flex; align-items: center; gap: 0; margin-left: auto; }
+.private-reply-actions .icon-btn { width: 24px; height: 24px; }
+.private-reply-body {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.private-replies-empty {
+  margin: 0 0 10px;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-style: italic;
+}
+.private-reply-form {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line-soft);
+}
+.private-reply-form-entry { flex: 1; min-width: 0; }
+.private-reply-form textarea {
+  width: 100%;
+  min-height: 54px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.private-reply-form textarea:focus {
+  outline: none;
+  border-color: var(--primary-light);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.13);
+}
+.private-reply-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.private-reply-form-foot .hint { color: var(--faint); font-size: 10px; }
+.private-reply-form .form-error { margin-top: 6px; }
+[data-theme="dark"] .private-reply { background: #1c232e; border-color: var(--line); }
+[data-theme="dark"] .private-reply.is-own {
+  background: linear-gradient(135deg, var(--primary-soft), #151a22);
+}
+@media (max-width: 760px) {
+  .private-replies-head { align-items: flex-start; }
+  .private-replies-toggle { flex-wrap: wrap; }
+  .private-reply { padding: 9px 10px; gap: 7px; }
+  .private-reply-time { flex-basis: 100%; margin-left: 0; }
+  .private-reply-actions { margin-left: auto; }
+  .private-reply-form > .avatar { display: none; }
+  .private-reply-form-foot { align-items: flex-start; flex-direction: column; }
+  .private-reply-form-foot .btn { width: 100%; justify-content: center; }
+}
