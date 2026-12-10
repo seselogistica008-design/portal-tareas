@@ -35,7 +35,9 @@
     { id: 'forest', name: 'Bosque', primary: '#15803d', accent: '#0ea5e9' },
     { id: 'graphite', name: 'Grafito', primary: '#334155', accent: '#f59e0b' }
   ];
-  const REFLECTION_KEY = 'tareas-reflection-v1';
+  // Mismo UUID verificado que usa assets/splan.js para el detalle de SPLAN.
+  const SPECIAL_PROFILE_ID = '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780';
+  const REFLECTION_KEY = 'tareas-reflection-v1:' + SPECIAL_PROFILE_ID;
   const REFLECTIONS = [
     { text: 'Nunca olvides lo valiosa que eres. Tu presencia hace una diferencia muy bonita.', kind: 'Para ti' },
     { text: 'Eres una persona muy especial. Espero que nunca dudes de lo mucho que vales.', kind: 'Para ti' },
@@ -852,6 +854,7 @@
   }
 
   function reflectionCard() {
+    if (!state.user || state.user.id !== SPECIAL_PROFILE_ID) return '';
     if (state.reflectionIndex === null) {
       let index = 0;
       try {
@@ -1170,7 +1173,7 @@
     const total = tasks.length;
     if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
     const areas = [
-      { id: 'general', name: 'General', color: '#0066f9' },
+      { id: 'general', name: 'General', color: 'var(--primary)' },
       { id: 'it', name: 'Sistemas', color: '#0891b2' },
       { id: 'hr', name: 'Recursos Humanos', color: '#65a30d' }
     ];
@@ -3544,7 +3547,12 @@
 
   async function handlePreferences(form) {
     const data = new FormData(form);
+    const primary = String(data.get('primary') || '');
     const button = form.querySelector('button[type="submit"]');
+    if (!/^#[0-9a-f]{6}$/i.test(primary) || relativeLuminance(primary) > 0.30) {
+      showFormError(form, 'Elige un color principal más oscuro para mantener el contraste.');
+      return;
+    }
     setBusy(button, true);
     try {
       await DB.updatePreferences({
