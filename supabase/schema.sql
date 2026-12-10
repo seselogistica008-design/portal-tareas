@@ -1394,6 +1394,18 @@ create table if not exists public.private_space_images (
 create index if not exists private_space_images_entry_idx
   on public.private_space_images(entry_id, created_at);
 
+create table if not exists public.private_space_replies (
+  id uuid primary key default gen_random_uuid(),
+  entry_id uuid not null references public.private_space_entries(id) on delete cascade,
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  body text not null check (char_length(btrim(body)) between 1 and 4000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists private_space_replies_entry_idx
+  on public.private_space_replies(entry_id, created_at);
+
 do $$
 begin
   if exists (
@@ -1461,6 +1473,26 @@ begin
 end;
 $$;
 
+create or replace function public.protect_private_space_reply_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is not null and (
+    new.id is distinct from old.id
+    or new.entry_id is distinct from old.entry_id
+    or new.author_id is distinct from old.author_id
+    or new.created_at is distinct from old.created_at
+  ) then
+    raise exception 'No puedes cambiar el autor, la entrada ni la fecha de creación de la respuesta.';
+  end if;
+
+  return new;
+end;
+$$;
+
 -- Limite de seis fotos por entrada, tambien para inserciones directas.
 -- El advisory lock serializa los cambios y evita carreras entre peticiones.
 create or replace function public.enforce_private_space_image_limit()
@@ -1507,7 +1539,18 @@ create trigger private_space_entries_protect
   before update on public.private_space_entries
   for each row execute function public.protect_private_space_entry_update();
 
+drop trigger if exists private_space_replies_updated_at on public.private_space_replies;
+create trigger private_space_replies_updated_at
+  before update on public.private_space_replies
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists private_space_replies_protect on public.private_space_replies;
+create trigger private_space_replies_protect
+  before update on public.private_space_replies
+  for each row execute function public.protect_private_space_reply_update();
+
 alter table public.private_space_entries enable row level security;
+alter table public.private_space_replies enable row level security;
 
 drop policy if exists "private_space_entries_select_members" on public.private_space_entries;
 create policy "private_space_entries_select_members"
@@ -1537,6 +1580,38 @@ create policy "private_space_entries_update_members"
 drop policy if exists "private_space_entries_delete_members" on public.private_space_entries;
 create policy "private_space_entries_delete_members"
   on public.private_space_entries
+  for delete
+  to authenticated
+  using (public.is_private_space_member());
+
+drop policy if exists "private_space_replies_select_members" on public.private_space_replies;
+create policy "private_space_replies_select_members"
+  on public.private_space_replies
+  for select
+  to authenticated
+  using (public.is_private_space_member());
+
+drop policy if exists "private_space_replies_insert_members" on public.private_space_replies;
+create policy "private_space_replies_insert_members"
+  on public.private_space_replies
+  for insert
+  to authenticated
+  with check (
+    public.is_private_space_member()
+    and author_id = auth.uid()
+  );
+
+drop policy if exists "private_space_replies_update_members" on public.private_space_replies;
+create policy "private_space_replies_update_members"
+  on public.private_space_replies
+  for update
+  to authenticated
+  using (public.is_private_space_member())
+  with check (public.is_private_space_member());
+
+drop policy if exists "private_space_replies_delete_members" on public.private_space_replies;
+create policy "private_space_replies_delete_members"
+  on public.private_space_replies
   for delete
   to authenticated
   using (public.is_private_space_member());
@@ -1607,6 +1682,10 @@ revoke all on public.private_space_entries from public;
 revoke all on public.private_space_entries from anon;
 grant select, insert, update, delete on public.private_space_entries to authenticated;
 
+revoke all on public.private_space_replies from public;
+revoke all on public.private_space_replies from anon;
+grant select, insert, update, delete on public.private_space_replies to authenticated;
+
 revoke all on public.private_space_images from public;
 revoke all on public.private_space_images from anon;
 grant select, insert, delete on public.private_space_images to authenticated;
@@ -1620,6 +1699,11 @@ revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;
 revoke all on function public.protect_private_space_entry_update() from service_role;
 grant execute on function public.protect_private_space_entry_update() to authenticated, service_role;
+
+revoke all on function public.protect_private_space_reply_update() from public;
+revoke all on function public.protect_private_space_reply_update() from anon;
+revoke all on function public.protect_private_space_reply_update() from service_role;
+grant execute on function public.protect_private_space_reply_update() to authenticated, service_role;
 
 revoke all on function public.enforce_private_space_image_limit() from public;
 revoke all on function public.enforce_private_space_image_limit() from anon;
