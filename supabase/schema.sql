@@ -2333,7 +2333,7 @@ create policy "library_documents_storage_insert"
     and exists (
       select 1
       from public.library_documents d
-      where d.id = ((storage.foldername(name))[2])::uuid
+      where d.id::text = (storage.foldername(name))[2]
         and d.department = (storage.foldername(name))[1]
         and public.can_manage_library_department(d.department)
     )
