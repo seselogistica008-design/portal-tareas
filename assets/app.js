@@ -1017,6 +1017,7 @@
         });
 
     return head +
+    reflectionCard() +
     stats +
     '<div class="dashboard-charts">' +
       chartCardHTML(isAdmin ? (scopeAll ? 'Estado global' : 'Mis tareas') : 'Mis tareas', 'Por estado', statusBarsHTML(scopeTasks)) +
@@ -1048,8 +1049,7 @@
             '</section>'
           : '') +
       '</div>' +
-    '</div>' +
-    reflectionCard();
+    '</div>';
   }
 
   function viewAreaDashboard(area) {
@@ -1116,6 +1116,7 @@
           '<span class="hr-hero-tag">' + areaLabel + '</span>' +
         '</div>' +
       '</section>' +
+      reflectionCard() +
       stats +
       '<div class="dashboard-charts">' +
         chartCardHTML(admin ? 'Tareas del área' : 'Mis tareas', 'Por estado', statusBarsHTML(mine)) +
@@ -1137,8 +1138,7 @@
             '<div class="card-body hr-resources-body">' + resourcesHTML + '</div>' +
           '</section>' +
         '</div>' +
-      '</div>' +
-      reflectionCard();
+      '</div>';
   }
 
   function statCard(iconName, tone, value, label, note, kind) {
