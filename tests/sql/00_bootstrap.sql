@@ -6,7 +6,7 @@
 --
 -- NO ejecutar en Supabase. No es una migración.
 -- Orden local:
---   00 -> supabase/schema.sql -> 05 -> 10 -> 20 -> 30 -> 40 -> 50 -> 60
+--   00 -> supabase/schema.sql -> 05 -> 10 -> 20 -> 30 -> 40 -> 50 -> 60 -> 70
 -- ============================================================
 
 \set ON_ERROR_STOP on

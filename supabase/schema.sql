@@ -478,6 +478,12 @@ begin
     raise exception 'Tu cuenta está inactiva.';
   end if;
 
+  -- Solo el administrador general puede aprobar una cuenta pendiente.
+  -- Un admin de área conserva la desactivación, pero no la activación.
+  if new.active = true and old.active = false and not public.is_super_admin() then
+    raise exception 'Solo un administrador general puede aprobar cuentas pendientes.';
+  end if;
+
   if new.id is distinct from old.id then
     raise exception 'No puedes cambiar el identificador del perfil.';
   end if;
