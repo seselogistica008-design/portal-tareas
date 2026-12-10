@@ -600,16 +600,32 @@
       }
 
       session = result.data.session;
+
+      // La cuenta de Auth ya se creó. Si el perfil aún no es visible
+      // (RLS lo oculta hasta activarlo) o está inactivo, no es un error
+      // de registro: se cierra la sesión y se muestra la confirmación.
+      let access = null;
+      try {
+        access = await fetchAccessState();
+      } catch (error) {
+        access = null;
+      }
+
+      if (access && access.active === false) {
+        const pending = pendingProfile(access);
+        await logout();
+        return { status: 'created', email: cleanEmail, profile: pending };
+      }
+
       profile = await fetchProfileWithRetry(session.user.id);
       if (!profile) {
-        return {
-          status: 'error',
-          error: 'La cuenta se creó, pero el perfil aún no está disponible. Intenta iniciar sesión en unos segundos.'
-        };
+        await logout();
+        return { status: 'created', email: cleanEmail, profile: null };
       }
       if (!profile.active) {
-        clearData();
-        return { status: 'pending', profile: profile };
+        const pending = pendingProfile(profile);
+        await logout();
+        return { status: 'created', email: cleanEmail, profile: pending };
       }
 
       await loadData();
@@ -851,16 +867,29 @@
       payload.is_super_admin = !!patch.isSuperAdmin;
     }
     if (patch.active !== undefined) {
+      const nextActive = !!patch.active;
+      if (nextActive && !target.active) {
+        if (!profile || !profile.isSuperAdmin) {
+          throw new Error('Solo un administrador general puede aprobar cuentas pendientes.');
+        }
+        if (patch.role === undefined || patch.department === undefined || patch.isSuperAdmin !== false) {
+          throw new Error('La aprobación requiere área, rol y nivel de administración.');
+        }
+      }
       const canToggle = profile && (
         profile.isSuperAdmin ||
         (profile.role === 'admin' && target.department === profile.department)
       );
       if (!canToggle) throw new Error('No puedes activar o desactivar cuentas de otra área.');
-      payload.active = !!patch.active;
+      payload.active = nextActive;
     }
     if (patch.department !== undefined) {
       if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede cambiar el área.');
-      payload.department = patch.department === 'hr' ? 'hr' : patch.department === 'it' ? 'it' : 'general';
+      const department = String(patch.department);
+      if (['general', 'it', 'hr'].indexOf(department) === -1) {
+        throw new Error('Selecciona un área válida.');
+      }
+      payload.department = department;
     }
 
     if (!Object.keys(payload).length) return target;
@@ -902,7 +931,39 @@
     return replaceProfile(mapProfile(result.data));
   }
 
+  async function approveUser(id, options) {
+    if (!profile || !profile.isSuperAdmin) {
+      throw new Error('Solo un administrador general puede aprobar cuentas.');
+    }
+    const target = profiles.find(function (p) { return p.id === id; });
+    if (!target) throw new Error('Usuario no encontrado.');
+    if (target.active) throw new Error('La cuenta ya está activa.');
+    if (target.role === 'admin' && target.isSuperAdmin) {
+      throw new Error('No puedes aprobar una cuenta de administrador general.');
+    }
+
+    const department = options && options.department;
+    const role = options && options.role;
+    if (['general', 'it', 'hr'].indexOf(String(department)) === -1) {
+      throw new Error('Selecciona un área válida.');
+    }
+    if (role !== 'member' && role !== 'admin_area') {
+      throw new Error('Selecciona un rol válido.');
+    }
+
+    return updateUser(id, {
+      role: role === 'admin_area' ? 'admin' : 'member',
+      isSuperAdmin: false,
+      department: String(department),
+      active: true
+    });
+  }
+
   async function setUserActive(id, active) {
+    const target = profiles.find(function (p) { return p.id === id; });
+    if (active && target && !target.active) {
+      throw new Error('Usa el flujo de aprobación para activar una cuenta pendiente.');
+    }
     return updateUser(id, { active: !!active });
   }
 
@@ -1361,6 +1422,7 @@
     updateUser: updateUser,
     updatePreferences: updatePreferences,
     setUserActive: setUserActive,
+    approveUser: approveUser,
     deleteUser: deleteUser,
     changeOwnPassword: changeOwnPassword,
     uploadAvatar: uploadAvatar,

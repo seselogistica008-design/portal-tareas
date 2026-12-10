@@ -400,7 +400,7 @@
         '<button type="submit" class="btn btn-primary btn-block btn-lg">Crear cuenta</button>' +
       '</form>' +
       '<p class="auth-switch">¿Ya tienes cuenta? <button type="button" class="link-button" data-action="show-login">Inicia sesión</button></p>' +
-      '<p class="auth-help">La primera cuenta del portal queda como administrador. Las demás deben ser activadas desde Administración.</p>'
+      '<p class="auth-help">El administrador general revisará tu solicitud y aprobará tu acceso.</p>'
     );
   }
 
@@ -2058,19 +2058,22 @@
     const areaName = isHrUser(state.user) ? 'RH' : 'IT';
 
     const pendingList = pending.map(function (user) {
+      const action = superAdmin
+        ? '<button type="button" class="btn btn-ghost btn-sm btn-success-text" data-action="approve-user" data-id="' + user.id + '">' + icon('check', 14) + ' Aprobar</button>'
+        : '<span class="muted-text">Solo el administrador general</span>';
       return '<div class="pending-row">' + avatar(user, 'sm') +
         '<div class="pending-user"><strong>' + esc(user.name) + '</strong><span>' + esc(user.email) + '</span></div>' +
-        '<button type="button" class="btn btn-ghost btn-sm btn-success-text" data-action="approve-user" data-id="' + user.id + '">' + icon('check', 14) + ' Activar</button>' +
+        action +
       '</div>';
     }).join('');
 
     const pendingSection = pending.length
       ? '<section class="card admin-section pending-section">' +
-          '<div class="card-head"><div><h2>Cuentas pendientes</h2><p class="card-sub">' + pending.length + ' ' + plural(pending.length, 'persona espera', 'personas esperan') + ' que las actives</p></div><span class="count-pill">' + pending.length + '</span></div>' +
+          '<div class="card-head"><div><h2>Cuentas pendientes</h2><p class="card-sub">' + pending.length + ' ' + plural(pending.length, 'persona espera', 'personas esperan') + ' aprobación</p></div><span class="count-pill">' + pending.length + '</span></div>' +
           '<div class="pending-list">' + pendingList + '</div>' +
           '<p class="pending-help">' + (superAdmin
-            ? 'Comparte el enlace del portal y activa aquí a cada persona. Mientras estén inactivas no podrán ver las tareas.'
-            : 'Activa aquí a las personas de tu área. Mientras estén inactivas no podrán ver las tareas.') + '</p>' +
+            ? 'Revisa cada solicitud y asigna área y rol antes de activar la cuenta. Mientras esté inactiva no podrá ver las tareas.'
+            : 'Solo el administrador general puede aprobar cuentas y asignar área o rol.') + '</p>' +
         '</section>'
       : '';
 
@@ -2085,9 +2088,15 @@
         (superAdmin ? '<div class="admin-tasks">' + open + ' ' + plural(open, 'abierta', 'abiertas') + '</div>' : '') +
         '<div class="admin-actions">' +
           '<button type="button" class="btn btn-ghost btn-xs" data-action="edit-user" data-id="' + user.id + '">' + icon('edit', 14) + ' Editar</button>' +
-          '<button type="button" class="btn btn-ghost btn-xs ' + (user.active ? 'btn-danger-text' : 'btn-success-text') + '" data-action="toggle-user-active" data-id="' + user.id + '" data-next="' + (user.active ? '0' : '1') + '">' +
-            icon('power', 14) + ' ' + (user.active ? 'Desactivar' : 'Activar') +
-          '</button>' +
+          (user.active
+            ? '<button type="button" class="btn btn-ghost btn-xs btn-danger-text" data-action="toggle-user-active" data-id="' + user.id + '" data-next="0">' +
+                icon('power', 14) + ' Desactivar' +
+              '</button>'
+            : superAdmin
+              ? '<button type="button" class="btn btn-ghost btn-xs btn-success-text" data-action="approve-user" data-id="' + user.id + '">' +
+                  icon('check', 14) + ' Aprobar' +
+                '</button>'
+              : '<span class="muted-text">Pendiente del administrador general</span>') +
           (superAdmin && user.id !== state.user.id ? '<button type="button" class="btn btn-ghost btn-xs btn-danger-text" data-action="delete-user" data-id="' + user.id + '">' + icon('trash', 14) + ' Eliminar</button>' : '') +
         '</div>' +
       '</div>';
@@ -2437,6 +2446,39 @@
         '<div class="modal-foot">' +
           '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
           '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
+        '</div>' +
+      '</form>'
+    );
+  }
+
+  function openApproveUserModal(user) {
+    if (!user || user.active || !isSuperAdmin(state.user)) return;
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Aprobar cuenta</h2><p class="modal-sub">Asigna el área y el rol antes de activar el acceso.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="approve-user" data-id="' + user.id + '" novalidate>' +
+        '<div class="modal-body">' +
+          '<p class="confirm-copy"><strong>' + esc(user.name) + '</strong><br>' + esc(user.email) + '</p>' +
+          selectFieldHTML({ label: 'Área', name: 'department', value: '', options: [
+            { value: '', label: 'Selecciona un área' },
+            { value: 'it', label: 'Sistemas' },
+            { value: 'hr', label: 'Recursos Humanos' },
+            { value: 'general', label: 'General' }
+          ] }) +
+          selectFieldHTML({ label: 'Rol', name: 'role', value: '', options: [
+            { value: '', label: 'Selecciona un rol' },
+            { value: 'member', label: 'Miembro' },
+            { value: 'admin_area', label: 'Administrador de área' }
+          ] }) +
+          '<p class="field-help">El nivel de Administrador general no se otorga desde este flujo.</p>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Confirmar aprobación</button>' +
         '</div>' +
       '</form>'
     );
@@ -2804,26 +2846,33 @@
         break;
       }
 
-      case 'approve-user':
-        try {
-          await DB.setUserActive(target.dataset.id, true);
-          toast('Cuenta activada');
-          render();
-        } catch (err) {
-          toast(err.message, 'error');
+      case 'approve-user': {
+        if (!isSuperAdmin(state.user)) {
+          toast('Solo el administrador general puede aprobar cuentas.', 'error');
+          break;
         }
+        const user = DB.getUser(target.dataset.id);
+        if (user && !user.active) openApproveUserModal(user);
         break;
+      }
 
-      case 'toggle-user-active':
+      case 'toggle-user-active': {
+        const user = DB.getUser(target.dataset.id);
+        if (!user) break;
+        if (target.dataset.next === '1') {
+          if (isSuperAdmin(state.user) && !user.active) openApproveUserModal(user);
+          else toast('Solo el administrador general puede aprobar cuentas.', 'error');
+          break;
+        }
         try {
-          const activate = target.dataset.next === '1';
-          await DB.setUserActive(target.dataset.id, activate);
-          toast(activate ? 'Usuario activado' : 'Usuario desactivado');
+          await DB.setUserActive(user.id, false);
+          toast('Usuario desactivado');
           render();
         } catch (err) {
           toast(err.message, 'error');
         }
         break;
+      }
 
       case 'export-data':
         downloadBackup();
@@ -2899,6 +2948,7 @@
     if (kind === 'task') return handleTaskForm(form);
     if (kind === 'comment') return handleComment(form);
     if (kind === 'user') return handleUserForm(form);
+    if (kind === 'approve-user') return handleApproveUser(form);
     if (kind === 'profile') return handleProfile(form);
     if (kind === 'profile-pass') return handleProfilePassword(form);
     if (kind === 'preferences') return handlePreferences(form);
@@ -2973,6 +3023,20 @@
         title: 'Confirma tu cuenta',
         icon: 'mail',
         text: 'Te enviamos un enlace de confirmación a <strong>' + esc(result.email) + '</strong>.<br>Abre el enlace y después inicia sesión.'
+      };
+      renderAuth();
+      return;
+    }
+
+    if (result.status === 'created') {
+      state.user = null;
+      state.authMode = 'login';
+      state.authNotice = {
+        eyebrow: 'Cuenta creada',
+        title: 'Solicitud registrada',
+        icon: 'check',
+        text: 'Su cuenta se creó correctamente. El administrador podrá revisar tu solicitud y aprobar tu acceso.' +
+          '<br>No es necesario registrarse de nuevo; podrás iniciar sesión cuando tu cuenta esté activa.'
       };
       renderAuth();
       return;
@@ -3094,6 +3158,34 @@
     } catch (err) {
       setBusy(button, false);
       showFormError(form, err.message || 'No se pudo guardar el usuario.');
+    }
+  }
+
+  async function handleApproveUser(form) {
+    const id = form.dataset.id;
+    const data = new FormData(form);
+    const department = String(data.get('department') || '');
+    const role = String(data.get('role') || '');
+    const button = form.querySelector('button[type="submit"]');
+
+    if (!department) {
+      showFormError(form, 'Selecciona el área.');
+      return;
+    }
+    if (!role) {
+      showFormError(form, 'Selecciona el rol.');
+      return;
+    }
+
+    setBusy(button, true);
+    try {
+      await DB.approveUser(id, { department: department, role: role });
+      closeModal();
+      toast('Cuenta aprobada');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo aprobar la cuenta.');
     }
   }
 
