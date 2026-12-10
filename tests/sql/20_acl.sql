@@ -97,3 +97,51 @@ begin
   end if;
 end $$;
 rollback;
+
+-- 5. Las funciones de autorización conservan su ACL: solo authenticated.
+\echo 'ACL-8: ACL de las funciones de autorización'
+do $$
+declare
+  v_sig text;
+  v_public int;
+  v_signatures text[] := array[
+    'public.admin_delete_user(uuid)',
+    'public.can_create_task(text,uuid)',
+    'public.can_view_task(uuid)',
+    'public.can_view_task_row(text,uuid)',
+    'public.current_department()',
+    'public.get_my_access_state()',
+    'public.is_active()',
+    'public.is_admin()',
+    'public.is_area_admin()',
+    'public.is_hr()',
+    'public.is_it()',
+    'public.is_super_admin()'
+  ];
+begin
+  foreach v_sig in array v_signatures loop
+    if not has_function_privilege('authenticated', v_sig, 'EXECUTE') then
+      raise exception 'ACL-8: authenticated sin EXECUTE en %', v_sig;
+    end if;
+    if has_function_privilege('anon', v_sig, 'EXECUTE') then
+      raise exception 'ACL-8: anon conserva EXECUTE en %', v_sig;
+    end if;
+    if has_function_privilege('service_role', v_sig, 'EXECUTE') then
+      raise exception 'ACL-8: service_role conserva EXECUTE en %', v_sig;
+    end if;
+
+    select count(*) into v_public
+    from pg_proc p
+    cross join lateral aclexplode(
+      coalesce(p.proacl, acldefault('f', p.proowner))
+    ) a
+    where p.oid = v_sig::regprocedure
+      and a.grantee = 0;
+
+    if v_public > 0 then
+      raise exception 'ACL-8: PUBLIC conserva EXECUTE en %', v_sig;
+    end if;
+  end loop;
+
+  raise notice 'ACL-8 OK: 12 funciones de autorización';
+end $$;
