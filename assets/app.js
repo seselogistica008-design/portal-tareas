@@ -2540,7 +2540,7 @@
     const authorName = author ? esc(author.name) : 'Persona autorizada';
     const own = reply.authorId === state.user.id;
     const edited = reply.updatedAt && reply.createdAt &&
-      (new Date(reply.updatedAt).getTime() - new Date(reply.createdAt).getTime() > 60000);
+      (new Date(reply.updatedAt).getTime() - new Date(reply.createdAt).getTime() > 1000);
 
     return '<article class="private-reply' + (own ? ' is-own' : '') + '" data-reply-id="' + esc(reply.id) + '">' +
       authorAvatar +

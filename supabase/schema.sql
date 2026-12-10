@@ -1406,6 +1406,9 @@ create table if not exists public.private_space_replies (
 create index if not exists private_space_replies_entry_idx
   on public.private_space_replies(entry_id, created_at);
 
+create index if not exists private_space_replies_author_idx
+  on public.private_space_replies(author_id);
+
 do $$
 begin
   if exists (
@@ -1493,6 +1496,20 @@ begin
 end;
 $$;
 
+-- Las fechas de una respuesta nueva las fija el servidor.
+create or replace function public.set_private_space_reply_created_at()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.created_at := now();
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
 -- Limite de seis fotos por entrada, tambien para inserciones directas.
 -- El advisory lock serializa los cambios y evita carreras entre peticiones.
 create or replace function public.enforce_private_space_image_limit()
@@ -1538,6 +1555,11 @@ drop trigger if exists private_space_entries_protect on public.private_space_ent
 create trigger private_space_entries_protect
   before update on public.private_space_entries
   for each row execute function public.protect_private_space_entry_update();
+
+drop trigger if exists private_space_replies_created_at on public.private_space_replies;
+create trigger private_space_replies_created_at
+  before insert on public.private_space_replies
+  for each row execute function public.set_private_space_reply_created_at();
 
 drop trigger if exists private_space_replies_updated_at on public.private_space_replies;
 create trigger private_space_replies_updated_at
@@ -1704,6 +1726,11 @@ revoke all on function public.protect_private_space_reply_update() from public;
 revoke all on function public.protect_private_space_reply_update() from anon;
 revoke all on function public.protect_private_space_reply_update() from service_role;
 grant execute on function public.protect_private_space_reply_update() to authenticated, service_role;
+
+revoke all on function public.set_private_space_reply_created_at() from public;
+revoke all on function public.set_private_space_reply_created_at() from anon;
+revoke all on function public.set_private_space_reply_created_at() from service_role;
+grant execute on function public.set_private_space_reply_created_at() to authenticated, service_role;
 
 revoke all on function public.enforce_private_space_image_limit() from public;
 revoke all on function public.enforce_private_space_image_limit() from anon;
