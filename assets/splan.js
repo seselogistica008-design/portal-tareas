@@ -837,7 +837,7 @@
       '<p class="splan-block" data-splan-block hidden></p>' +
       '<div class="splan-list" data-splan-list></div>' +
       '<p class="splan-note">' + icon('shield', 15) +
-        ' Los correos y los QR se procesan en tu equipo. Al terminar, marca los correos como procesados y muévelos a <strong>Splan/Procesados</strong> para no repetirlos.' +
+        ' Los correos y los QR se procesan en tu equipo. Al terminar, marca los correos como procesados para no repetirlos.' +
         ' <button type="button" class="splan-link" data-splan-action="forget-processed">Olvidar historial</button>' +
       '</p>' +
     '</div>';
@@ -929,7 +929,7 @@
       return true;
     });
     if (!files.length) {
-      setStatus('No se encontraron correos .eml pendientes. La carpeta Procesados se ignora.', 'warn');
+      setStatus('No se encontraron correos .eml pendientes.', 'warn');
       return;
     }
     if (state.busy) return;
@@ -1346,9 +1346,9 @@
       const isSpecialUser = !!currentUser && currentUser.id === SPECIAL_SPLAN_USER_ID;
       const okQrs = total - qrFailures;
       if (isSpecialUser && qrFailures === 0) {
-        setStatus('Se generó tu PDF con ' + okQrs + ' ' + (okQrs === 1 ? 'QR' : 'QRs') + '. ¡Excelente trabajo, preciosa! ❤️ Mueve los .eml usados a Splan/Procesados.', 'ok');
+        setStatus('Se generó tu PDF con ' + okQrs + ' ' + (okQrs === 1 ? 'QR' : 'QRs') + '. ¡Excelente trabajo, preciosa! ❤️', 'ok');
       } else {
-        setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.' + suffix + ' Mueve los .eml usados a Splan/Procesados.', qrFailures ? 'warn' : 'ok');
+        setStatus('PDF generado con ' + total + ' ' + (total === 1 ? 'página' : 'páginas') + '.' + suffix, qrFailures ? 'warn' : 'ok');
       }
     } catch (error) {
       setStatus(error.message || 'No se pudo generar el PDF.', 'error');
