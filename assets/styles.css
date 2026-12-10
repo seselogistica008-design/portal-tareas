@@ -3652,7 +3652,6 @@ select {
   .private-reply-form-foot { align-items: flex-start; flex-direction: column; }
   .private-reply-form-foot .btn { width: 100%; justify-content: center; }
 }
-}
 /* Biblioteca documental */
 .library-toolbar {
   display: flex;
@@ -3891,3 +3890,4 @@ select {
 @media (max-width: 760px) {
   .library-doc { flex-wrap: wrap; }
   .library-doc-actions { width: 100%; justify-content: flex-end; }
+}
