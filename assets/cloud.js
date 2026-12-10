@@ -1410,19 +1410,16 @@
 
   async function deletePrivateSpaceEntry(id) {
     const photos = getPrivateSpaceImages(id);
+
+    // Primero se limpia Storage: si falla, la entrada y sus registros siguen
+    // disponibles para reintentar la limpieza.
+    await removePrivateSpaceImageObjects(photos.map(function (photo) { return photo.storagePath; }));
+
     const result = await client.from('private_space_entries').delete().eq('id', id);
     if (result.error) fail(result.error);
 
     privateSpaceEntries = privateSpaceEntries.filter(function (entry) { return entry.id !== id; });
     privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.entryId !== id; });
-
-    for (const photo of photos) {
-      try {
-        await client.storage.from(PRIVATE_SPACE_IMAGE_BUCKET).remove([photo.storagePath]);
-      } catch (error) {
-        /* La limpieza del archivo es best effort. */
-      }
-    }
   }
 
   function getPrivateSpaceImages(entryId) {
@@ -1439,6 +1436,28 @@
   function newPrivateSpaceImageId() {
     try { return crypto.randomUUID(); } catch (error) {
       return 'img_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  function isPrivateSpaceStorageNotFound(error) {
+    if (!error) return false;
+    const message = String(error.message || error.error || error || '');
+    if (/bucket\s+not\s+found/i.test(message)) return false;
+    if (String(error.statusCode || error.status || '') === '404') return true;
+    return /object\s+not\s+found|resource.*not\s+found|not_found|404/i.test(message);
+  }
+
+  async function removePrivateSpaceImageObjects(paths) {
+    const list = (paths || []).filter(Boolean);
+
+    for (const path of list) {
+      const result = await client.storage
+        .from(PRIVATE_SPACE_IMAGE_BUCKET)
+        .remove([path]);
+
+      if (result.error && !isPrivateSpaceStorageNotFound(result.error)) {
+        fail(result.error);
+      }
     }
   }
 
@@ -1516,7 +1535,14 @@
       .single();
 
     if (result.error) {
-      try { await client.storage.from(PRIVATE_SPACE_IMAGE_BUCKET).remove([storagePath]); } catch (error) { /* limpieza best effort */ }
+      try {
+        await removePrivateSpaceImageObjects([storagePath]);
+      } catch (cleanupError) {
+        throw new Error(
+          friendlyError(result.error) +
+          ' Además, no se pudo limpiar el archivo de Storage; revisa el bucket antes de reintentar.'
+        );
+      }
       fail(result.error);
     }
 
@@ -1542,16 +1568,13 @@
     const image = getPrivateSpaceImage(id);
     if (!image) throw new Error('Foto no encontrada.');
 
+    // Si Storage falla, el registro queda para poder reintentar.
+    await removePrivateSpaceImageObjects([image.storagePath]);
+
     const result = await client.from('private_space_images').delete().eq('id', id);
     if (result.error) fail(result.error);
 
     privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.id !== id; });
-
-    try {
-      await client.storage.from(PRIVATE_SPACE_IMAGE_BUCKET).remove([image.storagePath]);
-    } catch (error) {
-      /* La limpieza del archivo es best effort. */
-    }
   }
 
   async function getPrivateSpaceImageUrl(id) {

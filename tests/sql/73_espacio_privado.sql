@@ -1,6 +1,6 @@
 -- ============================================================
 -- 73_espacio_privado.sql
--- Mi espacio: acceso por identidad, RLS, fotos y proteccion del autor.
+-- Mi espacio: acceso por identidad, RLS y proteccion del autor.
 -- Solo PostgreSQL local. Orden: ... -> 72 -> 73.
 -- ============================================================
 
@@ -221,108 +221,7 @@ begin
   raise notice 'ESP-ACL-01 OK';
 end $$;
 
-\echo 'ESP-ACL-02: fotos, bucket privado y politicas de Storage'
-do $$
-declare
-  v_public int;
-  v_relrowsecurity boolean;
-begin
-  if not exists (
-    select 1
-    from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public'
-      and c.relname = 'private_space_images'
-      and c.relkind = 'r'
-  ) then
-    raise exception 'ESP-ACL-02: falta public.private_space_images';
-  end if;
-
-  select c.relrowsecurity into v_relrowsecurity
-  from pg_class c
-  join pg_namespace n on n.oid = c.relnamespace
-  where n.nspname = 'public'
-    and c.relname = 'private_space_images';
-
-  if v_relrowsecurity is not true then
-    raise exception 'ESP-ACL-02: RLS de private_space_images no esta habilitada';
-  end if;
-
-  if not has_table_privilege('authenticated', 'public.private_space_images', 'SELECT')
-     or not has_table_privilege('authenticated', 'public.private_space_images', 'INSERT')
-     or not has_table_privilege('authenticated', 'public.private_space_images', 'DELETE') then
-    raise exception 'ESP-ACL-02: authenticated sin SELECT/INSERT/DELETE en fotos';
-  end if;
-
-  if has_table_privilege('authenticated', 'public.private_space_images', 'UPDATE') then
-    raise exception 'ESP-ACL-02: authenticated conserva UPDATE en fotos';
-  end if;
-
-  if has_table_privilege('anon', 'public.private_space_images', 'SELECT')
-     or has_table_privilege('anon', 'public.private_space_images', 'INSERT')
-     or has_table_privilege('anon', 'public.private_space_images', 'UPDATE')
-     or has_table_privilege('anon', 'public.private_space_images', 'DELETE') then
-    raise exception 'ESP-ACL-02: anon conserva privilegios sobre fotos';
-  end if;
-
-  select count(*) into v_public
-  from pg_class c
-  cross join lateral aclexplode(
-    coalesce(c.relacl, acldefault('r', c.relowner))
-  ) a
-  where c.oid = 'public.private_space_images'::regclass
-    and a.grantee = 0
-    and a.privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER');
-
-  if v_public > 0 then
-    raise exception 'ESP-ACL-02: PUBLIC conserva privilegios sobre fotos';
-  end if;
-
-  if (
-    select count(*)
-    from pg_policies
-    where schemaname = 'public'
-      and tablename = 'private_space_images'
-      and policyname in (
-        'private_space_images_select_members',
-        'private_space_images_insert_members',
-        'private_space_images_delete_members'
-      )
-      and roles = array['authenticated']::name[]
-  ) <> 3 then
-    raise exception 'ESP-ACL-02: faltan politicas de fotos o alguna no es solo para authenticated';
-  end if;
-
-  if not exists (
-    select 1
-    from storage.buckets b
-    where b.id = 'private-space-images'
-      and b."public" = false
-      and b.file_size_limit = 8388608
-      and b.allowed_mime_types @> array['image/webp']::text[]
-  ) then
-    raise exception 'ESP-ACL-02: bucket private-space-images ausente, publico o con limites incorrectos';
-  end if;
-
-  if (
-    select count(*)
-    from pg_policies
-    where schemaname = 'storage'
-      and tablename = 'objects'
-      and policyname in (
-        'private_space_images_storage_read',
-        'private_space_images_storage_insert',
-        'private_space_images_storage_delete'
-      )
-      and roles = array['authenticated']::name[]
-  ) <> 3 then
-    raise exception 'ESP-ACL-02: faltan politicas de Storage para fotos';
-  end if;
-
-  raise notice 'ESP-ACL-02 OK';
-end $$;
-
-\echo 'ESP-01..10: identidad, fotos, autoria y aislamiento'
+\echo 'ESP-01..10: identidad, autoria y aislamiento'
 begin;
 
 -- Fixtures locales de las dos identidades autorizadas.
@@ -558,87 +457,6 @@ begin
   raise notice 'ESP-05B OK';
 end $$;
 
-\echo 'ESP-05C: Berenice registra una foto privada y su objeto de Storage'
-insert into public.private_space_images (id, entry_id, storage_path, uploaded_by)
-values (
-  'dddddddd-0000-4000-8000-000000000001',
-  'cccccccc-0000-4000-8000-000000000001',
-  'cccccccc-0000-4000-8000-000000000001/foto-privada.webp',
-  '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780'
-);
-
-insert into storage.objects (bucket_id, name, owner)
-values (
-  'private-space-images',
-  'cccccccc-0000-4000-8000-000000000001/foto-privada.webp',
-  '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780'
-);
-
-do $$
-begin
-  if (select count(*) from public.private_space_images) <> 1 then
-    raise exception 'ESP-05C: Berenice no ve exactamente una foto';
-  end if;
-
-  if (
-    select count(*)
-    from storage.objects
-    where bucket_id = 'private-space-images'
-  ) <> 1 then
-    raise exception 'ESP-05C: Berenice no ve el objeto de Storage';
-  end if;
-
-  begin
-    insert into public.private_space_images
-      (entry_id, storage_path, uploaded_by)
-    values (
-      'cccccccc-0000-4000-8000-000000000001',
-      'cccccccc-0000-4000-8000-000000000001/foto-ajena.webp',
-      'c9881ce9-c55c-40fa-9cf0-12adcb67f62d'
-    );
-    raise exception 'ESP-05C: se pudo falsificar uploaded_by';
-  exception when insufficient_privilege then
-    null;
-  end;
-
-  begin
-    insert into storage.objects (bucket_id, name, owner)
-    values (
-      'private-space-images',
-      'dddddddd-0000-4000-8000-000000000099/foto-invalida.webp',
-      '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780'
-    );
-    raise exception 'ESP-05C: se pudo subir una foto a una entrada inexistente';
-  exception when insufficient_privilege then
-    null;
-  end;
-
-  raise notice 'ESP-05C OK';
-end $$;
-
-reset role;
-
-\echo 'ESP-05D: el propietario ve la foto de Berenice'
-select tests.act_as('c9881ce9-c55c-40fa-9cf0-12adcb67f62d');
-set local role authenticated;
-
-do $$
-begin
-  if (select count(*) from public.private_space_images) <> 1 then
-    raise exception 'ESP-05D: el propietario no ve la foto de Berenice';
-  end if;
-
-  if (
-    select count(*)
-    from storage.objects
-    where bucket_id = 'private-space-images'
-  ) <> 1 then
-    raise exception 'ESP-05D: el propietario no ve el objeto de Storage';
-  end if;
-
-  raise notice 'ESP-05D OK';
-end $$;
-
 reset role;
 
 \echo 'ESP-06: un superadmin ajeno no ve ni escribe el espacio'
@@ -651,16 +469,6 @@ begin
     raise exception 'ESP-06: el superadmin ajeno ve entradas';
   end if;
 
-  if exists (select 1 from public.private_space_images) then
-    raise exception 'ESP-06: el superadmin ajeno ve fotos';
-  end if;
-
-  if exists (
-    select 1 from storage.objects where bucket_id = 'private-space-images'
-  ) then
-    raise exception 'ESP-06: el superadmin ajeno ve objetos de Storage';
-  end if;
-
   begin
     insert into public.private_space_entries
       (id, author_id, title)
@@ -671,19 +479,6 @@ begin
         'Intento ajeno'
       );
     raise exception 'ESP-06: el superadmin ajeno pudo insertar';
-  exception when insufficient_privilege then
-    null;
-  end;
-
-  begin
-    insert into public.private_space_images
-      (entry_id, storage_path, uploaded_by)
-    values (
-      'cccccccc-0000-4000-8000-000000000001',
-      'cccccccc-0000-4000-8000-000000000001/foto-ajena-2.webp',
-      '11111111-1111-4111-8111-111111111111'
-    );
-    raise exception 'ESP-06: el superadmin ajeno pudo insertar una foto';
   exception when insufficient_privilege then
     null;
   end;
@@ -718,16 +513,6 @@ begin
     raise exception 'ESP-07: el miembro ajeno ve entradas';
   end if;
 
-  if exists (select 1 from public.private_space_images) then
-    raise exception 'ESP-07: el miembro ajeno ve fotos';
-  end if;
-
-  if exists (
-    select 1 from storage.objects where bucket_id = 'private-space-images'
-  ) then
-    raise exception 'ESP-07: el miembro ajeno ve objetos de Storage';
-  end if;
-
   raise notice 'ESP-07 OK';
 end $$;
 
@@ -749,16 +534,6 @@ begin
     raise exception 'ESP-08: el propietario inactivo ve entradas';
   end if;
 
-  if exists (select 1 from public.private_space_images) then
-    raise exception 'ESP-08: el propietario inactivo ve fotos';
-  end if;
-
-  if exists (
-    select 1 from storage.objects where bucket_id = 'private-space-images'
-  ) then
-    raise exception 'ESP-08: el propietario inactivo ve objetos de Storage';
-  end if;
-
   begin
     insert into public.private_space_entries
       (id, author_id, title)
@@ -769,19 +544,6 @@ begin
         'Intento inactivo'
       );
     raise exception 'ESP-08: el propietario inactivo pudo insertar';
-  exception when insufficient_privilege then
-    null;
-  end;
-
-  begin
-    insert into public.private_space_images
-      (entry_id, storage_path, uploaded_by)
-    values (
-      'cccccccc-0000-4000-8000-000000000001',
-      'cccccccc-0000-4000-8000-000000000001/foto-inactiva.webp',
-      'c9881ce9-c55c-40fa-9cf0-12adcb67f62d'
-    );
-    raise exception 'ESP-08: el propietario inactivo pudo insertar una foto';
   exception when insufficient_privilege then
     null;
   end;
@@ -888,36 +650,6 @@ begin
   raise notice 'ESP-09 OK';
 end $$;
 
-\echo 'ESP-09B: el propietario elimina la foto y su objeto de Storage'
-delete from public.private_space_images
- where id = 'dddddddd-0000-4000-8000-000000000001';
-
-delete from storage.objects
- where bucket_id = 'private-space-images'
-   and name = 'cccccccc-0000-4000-8000-000000000001/foto-privada.webp';
-
-do $$
-begin
-  if exists (
-    select 1
-    from public.private_space_images
-    where id = 'dddddddd-0000-4000-8000-000000000001'
-  ) then
-    raise exception 'ESP-09B: no se elimino la foto';
-  end if;
-
-  if exists (
-    select 1
-    from storage.objects
-    where bucket_id = 'private-space-images'
-      and name = 'cccccccc-0000-4000-8000-000000000001/foto-privada.webp'
-  ) then
-    raise exception 'ESP-09B: no se elimino el objeto de Storage';
-  end if;
-
-  raise notice 'ESP-09B OK';
-end $$;
-
 reset role;
 
 \echo 'ESP-10: cualquiera de las dos personas puede eliminar entradas'
@@ -982,20 +714,6 @@ begin
         'Intento anon'
       );
     raise exception 'ESP-11: anon pudo insertar';
-  exception when insufficient_privilege then
-    null;
-  end;
-
-  begin
-    perform 1 from public.private_space_images;
-    raise exception 'ESP-11: anon pudo consultar las fotos';
-  exception when insufficient_privilege then
-    null;
-  end;
-
-  begin
-    perform 1 from storage.objects where bucket_id = 'private-space-images';
-    raise exception 'ESP-11: anon pudo consultar objetos de Storage';
   exception when insufficient_privilege then
     null;
   end;

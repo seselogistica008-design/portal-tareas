@@ -1449,6 +1449,42 @@ begin
 end;
 $$;
 
+-- Limite de seis fotos por entrada, tambien para inserciones directas.
+-- El advisory lock serializa los cambios y evita carreras entre peticiones.
+create or replace function public.enforce_private_space_image_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('private_space_images_limit')::bigint
+  );
+
+  if exists (
+    select 1
+    from public.private_space_images i
+    group by i.entry_id
+    having count(*) > 6
+  ) then
+    raise exception 'Cada entrada puede tener como máximo 6 fotos.';
+  end if;
+
+  return null;
+end;
+$$;
+
+drop trigger if exists private_space_images_limit on public.private_space_images;
+create trigger private_space_images_limit
+  after insert on public.private_space_images
+  for each statement execute function public.enforce_private_space_image_limit();
+
+drop trigger if exists private_space_images_limit_update on public.private_space_images;
+create trigger private_space_images_limit_update
+  after update of entry_id on public.private_space_images
+  for each statement execute function public.enforce_private_space_image_limit();
+
 drop trigger if exists private_space_entries_updated_at on public.private_space_entries;
 create trigger private_space_entries_updated_at
   before update on public.private_space_entries
@@ -1572,5 +1608,10 @@ revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;
 revoke all on function public.protect_private_space_entry_update() from service_role;
 grant execute on function public.protect_private_space_entry_update() to authenticated, service_role;
+
+revoke all on function public.enforce_private_space_image_limit() from public;
+revoke all on function public.enforce_private_space_image_limit() from anon;
+revoke all on function public.enforce_private_space_image_limit() from service_role;
+grant execute on function public.enforce_private_space_image_limit() to authenticated, service_role;
 
 
