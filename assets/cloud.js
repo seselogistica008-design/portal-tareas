@@ -46,6 +46,7 @@
   let resourceFavorites = [];
   let taskHistory = [];
   let attachments = [];
+  let privateSpaceEntries = [];
   let ready = false;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
@@ -259,6 +260,22 @@
     };
   }
 
+  function normalizePrivateSpaceEntryType(value) {
+    return value === 'mensaje' ? 'mensaje' : 'nota';
+  }
+
+  function mapPrivateSpaceEntry(row) {
+    return {
+      id: row.id,
+      authorId: row.author_id || null,
+      entryType: normalizePrivateSpaceEntryType(row.entry_type),
+      title: row.title,
+      body: row.body || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
   function normalizeUrl(value) {
     const raw = String(value || '').trim();
     if (!/^https?:\/\//i.test(raw)) throw new Error('La URL debe empezar por http:// o https://');
@@ -362,6 +379,7 @@
     resourceFavorites = [];
     taskHistory = [];
     attachments = [];
+    privateSpaceEntries = [];
     ready = false;
   }
 
@@ -395,7 +413,8 @@
       client.from('resources').select('*').order('created_at', { ascending: false }),
       client.from('task_history').select('*').order('created_at', { ascending: true }),
       client.from('task_attachments').select('*').order('created_at', { ascending: true }),
-      client.from('resource_favorites').select('*')
+      client.from('resource_favorites').select('*'),
+      client.from('private_space_entries').select('*').order('updated_at', { ascending: false })
     ]);
 
     results.forEach(function (result, index) {
@@ -436,6 +455,8 @@
       }
     });
     resourceFavorites = (results[6].data || []).map(function (row) { return row.resource_id; });
+    privateSpaceEntries = (results[7].data || []).map(mapPrivateSpaceEntry);
+    sortPrivateSpaceEntries();
     rebuildComments();
     await hydrateAttachmentUrls();
     await hydrateAvatarUrls();
@@ -1247,6 +1268,81 @@
     resources = resources.filter(function (r) { return r.id !== id; });
   }
 
+  function sortPrivateSpaceEntries() {
+    privateSpaceEntries.sort(function (a, b) {
+      return String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt));
+    });
+  }
+
+  function getPrivateSpaceEntries() {
+    return privateSpaceEntries;
+  }
+
+  function getPrivateSpaceEntry(id) {
+    return privateSpaceEntries.find(function (entry) { return entry.id === id; }) || null;
+  }
+
+  async function createPrivateSpaceEntry(fields) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    const title = String(fields.title || '').trim();
+    if (!title) throw new Error('El título de la entrada es obligatorio.');
+    const body = String(fields.body || '').trim();
+    const entryType = normalizePrivateSpaceEntryType(fields.entryType);
+
+    const result = await client
+      .from('private_space_entries')
+      .insert({
+        author_id: profile.id,
+        entry_type: entryType,
+        title: title.slice(0, 160),
+        body: body.slice(0, 20000)
+      })
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const entry = mapPrivateSpaceEntry(result.data);
+    privateSpaceEntries.push(entry);
+    sortPrivateSpaceEntries();
+    return entry;
+  }
+
+  async function updatePrivateSpaceEntry(id, fields) {
+    const existing = getPrivateSpaceEntry(id);
+    if (!existing) throw new Error('Entrada no encontrada.');
+
+    const payload = {};
+    if (fields.entryType !== undefined) payload.entry_type = normalizePrivateSpaceEntryType(fields.entryType);
+    if (fields.title !== undefined) {
+      const title = String(fields.title).trim();
+      if (!title) throw new Error('El título de la entrada es obligatorio.');
+      payload.title = title.slice(0, 160);
+    }
+    if (fields.body !== undefined) payload.body = String(fields.body || '').trim().slice(0, 20000);
+
+    if (!Object.keys(payload).length) return existing;
+
+    const result = await client
+      .from('private_space_entries')
+      .update(payload)
+      .eq('id', id)
+      .select()
+      .single();
+    if (result.error) fail(result.error);
+
+    const updated = mapPrivateSpaceEntry(result.data);
+    const index = privateSpaceEntries.findIndex(function (entry) { return entry.id === id; });
+    if (index !== -1) privateSpaceEntries[index] = updated;
+    sortPrivateSpaceEntries();
+    return updated;
+  }
+
+  async function deletePrivateSpaceEntry(id) {
+    const result = await client.from('private_space_entries').delete().eq('id', id);
+    if (result.error) fail(result.error);
+    privateSpaceEntries = privateSpaceEntries.filter(function (entry) { return entry.id !== id; });
+  }
+
   function getTaskHistory(taskId) {
     return taskHistory
       .filter(function (entry) { return entry.taskId === taskId; })
@@ -1446,6 +1542,12 @@
     createResource: createResource,
     updateResource: updateResource,
     deleteResource: deleteResource,
+
+    getPrivateSpaceEntries: getPrivateSpaceEntries,
+    getPrivateSpaceEntry: getPrivateSpaceEntry,
+    createPrivateSpaceEntry: createPrivateSpaceEntry,
+    updatePrivateSpaceEntry: updatePrivateSpaceEntry,
+    deletePrivateSpaceEntry: deletePrivateSpaceEntry,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,

@@ -37,6 +37,9 @@
   ];
   // Mismo UUID verificado que usa assets/splan.js para el detalle de SPLAN.
   const SPECIAL_PROFILE_ID = '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780';
+  const PRIVATE_SPACE_OWNER_ID = 'c9881ce9-c55c-40fa-9cf0-12adcb67f62d';
+  // Solo controla la entrada visible; RLS valida el acceso real en Supabase.
+  const PRIVATE_SPACE_IDS = [SPECIAL_PROFILE_ID, PRIVATE_SPACE_OWNER_ID];
   const REFLECTION_KEY = 'tareas-reflection-v1:' + SPECIAL_PROFILE_ID;
   const REFLECTIONS = [
     { text: 'Nunca olvides lo valiosa que eres. Tu presencia hace una diferencia muy bonita.', kind: 'Para ti' },
@@ -370,7 +373,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr', splan: 'splan' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', qr: 'qr', splan: 'splan', espacio: 'privateSpace' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -416,6 +419,10 @@
       return;
     }
     if (route.name === 'splan' && !isHrUser(state.user) && !isSuperAdmin(state.user)) {
+      location.hash = '#/';
+      return;
+    }
+    if (route.name === 'privateSpace' && !isPrivateSpaceUser(state.user)) {
       location.hash = '#/';
       return;
     }
@@ -617,13 +624,19 @@
       profile: 'Mi perfil',
       resources: 'Recursos',
       qr: 'QR a PDF',
-      splan: 'Splan'
+      splan: 'Splan',
+      privateSpace: 'Mi espacio'
     };
 
     const navItem = function (hash, label, iconName, key) {
       return '<a class="nav-item' + (activeKey === key ? ' active' : '') + '" href="' + hash + '">' +
         icon(iconName, 18) + '<span>' + label + '</span></a>';
     };
+
+    const privateSpaceLink = isPrivateSpaceUser(me)
+      ? '<a class="sidebar-space' + (activeKey === 'privateSpace' ? ' active' : '') + '" href="#/espacio" title="Mi espacio privado">' +
+          icon('lock', 15) + '<span>Mi espacio</span></a>'
+      : '';
 
     const sidebar =
       '<aside class="sidebar" id="sidebar">' +
@@ -648,7 +661,8 @@
               navItem('#/admin', isSuperAdmin(me) ? 'Administración' : 'Administración ' + (isHrUser(me) ? 'RH' : 'IT'), 'sliders', 'admin')
             : '') +
         '</nav>' +
-        '<div class="sidebar-foot">' +
+        '<div class="sidebar-foot' + (privateSpaceLink ? ' has-private' : '') + '">' +
+          privateSpaceLink +
           '<a class="sidebar-user" href="#/perfil" title="Mi perfil">' +
             avatar(me, 'sm') +
             '<span class="sidebar-user-text"><strong>' + esc(me.name) + '</strong><span>' + roleLabel(me) + (me.department && !isSuperAdmin(me) ? ' · ' + departmentLabel(me) : '') + '</span></span>' +
@@ -676,6 +690,7 @@
     else if (route.name === 'resources') content = viewResources();
     else if (route.name === 'qr') content = viewQr();
     else if (route.name === 'splan') content = viewSplan();
+    else if (route.name === 'privateSpace') content = viewPrivateSpace();
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -715,6 +730,10 @@
 
   function isSuperAdmin(user) {
     return !!user && user.role === 'admin' && user.isSuperAdmin === true;
+  }
+
+  function isPrivateSpaceUser(user) {
+    return !!user && PRIVATE_SPACE_IDS.indexOf(user.id) !== -1;
   }
 
   function isAreaAdmin(user) {
@@ -2159,6 +2178,37 @@
     }
   }
 
+  async function handlePrivateSpaceForm(form) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    const id = form.dataset.id;
+    const data = new FormData(form);
+    const title = String(data.get('title') || '').trim();
+    const body = String(data.get('body') || '').trim();
+    const entryType = String(data.get('entryType') || '') === 'mensaje' ? 'mensaje' : 'nota';
+
+    if (!title) {
+      showFormError(form, 'El título de la entrada es obligatorio.');
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Guardando...');
+    try {
+      if (id) {
+        await DB.updatePrivateSpaceEntry(id, { entryType: entryType, title: title, body: body });
+        toast('Entrada actualizada');
+      } else {
+        await DB.createPrivateSpaceEntry({ entryType: entryType, title: title, body: body });
+        toast('Entrada creada');
+      }
+      closeModal();
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      showFormError(form, err.message || 'No se pudo guardar la entrada.');
+    }
+  }
+
   function askDeleteResource(resource) {
     confirmDialog({
       title: 'Eliminar recurso',
@@ -2169,6 +2219,121 @@
           await DB.deleteResource(resource.id);
           closeModal();
           toast('Recurso eliminado', 'info');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+  }
+
+  // Vista: Mi espacio privado
+
+  function privateSpaceEntryHTML(entry) {
+    const author = entry.authorId ? userById(entry.authorId) : null;
+    const authorAvatar = author
+      ? avatar(author, 'xs')
+      : '<span class="avatar avatar-xs team-avatar" title="Persona autorizada">' + icon('user', 11) + '</span>';
+    const authorName = author ? esc(author.name) : 'Persona autorizada';
+    const entryType = entry.entryType === 'mensaje' ? 'mensaje' : 'nota';
+    const typeLabel = entryType === 'mensaje' ? 'Mensaje' : 'Nota';
+    const edited = entry.updatedAt && entry.createdAt &&
+      (new Date(entry.updatedAt).getTime() - new Date(entry.createdAt).getTime() > 60000);
+
+    return '<article class="card private-entry">' +
+      '<div class="private-entry-head">' +
+        '<div class="private-entry-title">' +
+          '<h2>' + esc(entry.title) + '</h2>' +
+          '<p class="private-entry-meta">' +
+            '<span class="private-entry-type is-' + entryType + '">' + icon(entryType === 'mensaje' ? 'message' : 'fileText', 12) + typeLabel + '</span>' +
+            '<span class="private-entry-author">' + authorAvatar + '<span>' + authorName + '</span></span>' +
+            '<span class="private-entry-sep">·</span>' +
+            '<span>Creada el ' + formatDateShort(entry.createdAt) + '</span>' +
+          '</p>' +
+        '</div>' +
+        '<div class="private-entry-actions">' +
+          '<button type="button" class="icon-btn" data-action="edit-space-entry" data-id="' + esc(entry.id) + '" title="Editar entrada" aria-label="Editar entrada">' + icon('edit', 16) + '</button>' +
+          '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-entry" data-id="' + esc(entry.id) + '" title="Eliminar entrada" aria-label="Eliminar entrada">' + icon('trash', 16) + '</button>' +
+        '</div>' +
+      '</div>' +
+      (entry.body
+        ? '<div class="private-entry-body">' + esc(entry.body) + '</div>'
+        : '<p class="private-entry-empty">Sin contenido.</p>') +
+      '<div class="private-entry-foot">' +
+        '<span>' + icon('lock', 12) + ' Solo para las personas autorizadas</span>' +
+        '<span>' + (edited ? 'Editada ' + timeAgo(entry.updatedAt) : 'Sin cambios desde su creación') + '</span>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function viewPrivateSpace() {
+    const entries = DB.getPrivateSpaceEntries();
+    const actions = '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Nueva entrada</button>';
+    const list = entries.length
+      ? '<p class="private-space-count">' + entries.length + ' ' + plural(entries.length, 'entrada', 'entradas') + '</p>' +
+        '<div class="private-space-list">' + entries.map(privateSpaceEntryHTML).join('') + '</div>'
+      : '<div class="card">' + emptyState({
+          iconName: 'lock',
+          title: 'Tu espacio está en blanco',
+          text: 'Escribe la primera nota o mensaje. Solo las dos personas autorizadas podrán verlo.',
+          action: '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Crear entrada</button>'
+        }) + '</div>';
+
+    return viewHead({
+      eyebrow: 'Privado',
+      title: 'Mi espacio',
+      sub: 'Un rincón reservado para las dos personas autorizadas.',
+      actions: actions
+    }) +
+    '<p class="private-space-note">' + icon('lock', 14) + ' Este contenido no aparece en el resto del portal.</p>' +
+    list;
+  }
+
+  function openPrivateSpaceModal(entry) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    const editing = !!entry;
+    const entryType = editing && entry.entryType === 'mensaje' ? 'mensaje' : 'nota';
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>' + (editing ? 'Editar entrada' : 'Nueva entrada') + '</h2><p class="modal-sub">' + (editing ? 'Puedes cambiar el tipo, el título y el contenido; el autor original se conserva.' : 'Este contenido solo será visible en Mi espacio.') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="private-space" data-id="' + (editing ? esc(entry.id) : '') + '" novalidate>' +
+        '<div class="modal-body">' +
+          fieldHTML({ label: 'Título', name: 'title', value: editing ? entry.title : '', required: true, maxlength: 160 }) +
+          selectFieldHTML({
+            label: 'Tipo',
+            name: 'entryType',
+            value: entryType,
+            options: [
+              { value: 'nota', label: 'Nota' },
+              { value: 'mensaje', label: 'Mensaje' }
+            ]
+          }) +
+          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 10, maxlength: 20000 }) +
+          (editing ? '<p class="field-help">El autor original de la entrada se conserva al editar.</p>' : '') +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">' + (editing ? 'Guardar cambios' : 'Crear entrada') + '</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+  }
+
+  function askDeletePrivateSpaceEntry(entry) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    confirmDialog({
+      title: 'Eliminar entrada',
+      message: 'Se eliminará <strong>«' + esc(entry.title) + '»</strong> de Mi espacio. Esta acción no se puede deshacer.',
+      confirmLabel: 'Eliminar entrada',
+      onConfirm: async function () {
+        try {
+          await DB.deletePrivateSpaceEntry(entry.id);
+          closeModal();
+          toast('Entrada eliminada', 'info');
           render();
         } catch (err) {
           toast(err.message, 'error');
@@ -2992,6 +3157,22 @@
         break;
       }
 
+      case 'new-space-entry':
+        openPrivateSpaceModal(null);
+        break;
+
+      case 'edit-space-entry': {
+        const entry = DB.getPrivateSpaceEntry(target.dataset.id);
+        if (entry) openPrivateSpaceModal(entry);
+        break;
+      }
+
+      case 'delete-space-entry': {
+        const entry = DB.getPrivateSpaceEntry(target.dataset.id);
+        if (entry) askDeletePrivateSpaceEntry(entry);
+        break;
+      }
+
       case 'open-task':
         if (Date.now() < suppressOpenUntil) break;
         go('#/tarea/' + target.dataset.taskId);
@@ -3306,6 +3487,7 @@
     if (kind === 'profile-pass') return handleProfilePassword(form);
     if (kind === 'preferences') return handlePreferences(form);
     if (kind === 'resource') return handleResourceForm(form);
+    if (kind === 'private-space') return handlePrivateSpaceForm(form);
   }
 
   async function handleLogin(form) {
