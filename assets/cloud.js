@@ -920,6 +920,21 @@
       if (['dashboard', 'board', 'tasks', 'resources'].indexOf(patch.defaultView) === -1) throw new Error('Vista inicial no válida.');
       next.defaultView = patch.defaultView;
     }
+    if (patch.palette !== undefined) {
+      const palette = String(patch.palette);
+      if (!/^[a-z0-9_-]{1,20}$/i.test(palette)) throw new Error('Paleta de colores no válida.');
+      next.palette = palette;
+    }
+    if (patch.primary !== undefined) {
+      const primary = String(patch.primary);
+      if (!/^#[0-9a-f]{6}$/i.test(primary)) throw new Error('Color principal no válido.');
+      next.primary = primary.toLowerCase();
+    }
+    if (patch.accent !== undefined) {
+      const accent = String(patch.accent);
+      if (!/^#[0-9a-f]{6}$/i.test(accent)) throw new Error('Color de acento no válido.');
+      next.accent = accent.toLowerCase();
+    }
 
     const result = await client
       .from('profiles')
