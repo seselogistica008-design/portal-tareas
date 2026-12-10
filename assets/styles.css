@@ -3936,3 +3936,58 @@ select {
     max-height: calc(100vh - 20px);
   }
 }
+/* Altura efectiva del visor PDF */
+.modal.modal-pdf { height: min(88vh, 900px); }
+@media (max-width: 760px) {
+  .modal.modal-pdf { height: calc(100vh - 20px); }
+}
+/* Ajustes del selector de emojis */
+.emoji-trigger {
+  top: auto;
+  right: 6px;
+  bottom: 6px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.72;
+}
+.emoji-trigger:hover,
+.emoji-trigger[aria-expanded="true"] {
+  border: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  opacity: 1;
+}
+.emoji-field input + .emoji-trigger {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.emoji-field textarea + .emoji-trigger {
+  top: auto;
+  bottom: 6px;
+  transform: none;
+}
+.emoji-picker {
+  width: min(380px, calc(100vw - 16px));
+  max-height: min(460px, calc(100vh - 16px));
+  overflow-x: hidden;
+}
+.emoji-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+}
+.emoji-tab { flex: 0 0 auto; }
+.emoji-grid {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  max-height: 320px;
+  overflow-x: hidden;
+}
+.emoji-item { font-size: 20px; }
+@media (max-width: 480px) {
+  .emoji-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}

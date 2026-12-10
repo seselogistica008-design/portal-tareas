@@ -22,7 +22,7 @@ Con un entorno aislado y perfiles de prueba:
 - [ ] El filtro **Todos** muestra General y el área propia para un usuario de área, nunca las demás áreas privadas.
 - [ ] El filtro **Todos** muestra los tres ámbitos para el administrador general.
 - [ ] En **Todos** no aparecen acciones de creación/edición/borrado; se debe elegir un ámbito concreto para administrar.
-- [ ] Los documentos muestran una etiqueta de ámbito (`General (global)`, `Sistemas` o `Recursos Humanos`).
+- [ ] Los documentos muestran una etiqueta de ámbito (`General`, `Sistemas` o `Recursos Humanos`).
 
 ## ZIP
 

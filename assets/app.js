@@ -68,31 +68,400 @@
     { text: 'Nada de lo alto ni de lo profundo, ni el pasado ni el futuro, puede separarte del amor de Dios. ❤️', kind: 'Reflexión', ref: 'Inspirada en Romanos 8:38-39 (NBLA)' },
     { text: 'Eres una obra de Dios, creada con propósito para hacer cosas buenas que Él preparó para ti. 💕', kind: 'Reflexión', ref: 'Inspirada en Efesios 2:10 (NBLA)' }
   ];
+  function emojiItems(raw) {
+    return raw.trim().split(/\r?\n/).map(function (line) {
+      const parts = line.split('|');
+      return [parts[0].trim(), parts.slice(1).join('|').trim()];
+    }).filter(function (item) { return item[0]; });
+  }
+
+  function normalizeEmojiText(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
   const EMOJI_GROUPS = [
-    { id: 'caritas', label: 'Caritas', items: [
-      ['😀', 'feliz sonrisa'], ['😄', 'alegre sonrisa'], ['😊', 'tranquila feliz'], ['🙂', 'sonrisa'],
-      ['😉', 'guino complicidad'], ['🥰', 'amor carino'], ['😍', 'encanto amor'], ['🤗', 'abrazo']
-    ] },
-    { id: 'gestos', label: 'Gestos', items: [
-      ['👍', 'bien pulgar'], ['👏', 'aplauso'], ['🙌', 'celebracion manos'], ['🙏', 'gracias rezo'],
-      ['💪', 'fuerza'], ['👌', 'perfecto'], ['✌️', 'paz victoria'], ['🤝', 'acuerdo']
-    ] },
-    { id: 'corazones', label: 'Corazones', items: [
-      ['❤️', 'corazon rojo amor'], ['💙', 'corazon azul'], ['💚', 'corazon verde'], ['💛', 'corazon amarillo'],
-      ['💜', 'corazon morado'], ['🧡', 'corazon naranja'], ['💖', 'corazon brillante'], ['💫', 'brillo estrella']
-    ] },
-    { id: 'naturaleza', label: 'Naturaleza', items: [
-      ['🌷', 'tulipan flor'], ['🌸', 'flor cerezo'], ['🌻', 'girasol'], ['🌹', 'rosa flor'],
-      ['🌿', 'planta hoja'], ['☀️', 'sol dia'], ['🌈', 'arcoiris'], ['🦋', 'mariposa']
-    ] },
-    { id: 'fiesta', label: 'Fiesta', items: [
-      ['🎉', 'fiesta confeti'], ['✨', 'brillo'], ['🎊', 'celebracion'], ['🎈', 'globo'],
-      ['🥳', 'fiesta cara'], ['🎁', 'regalo'], ['⭐', 'estrella'], ['🌟', 'estrella brillante']
-    ] },
-    { id: 'simbolos', label: 'Símbolos', items: [
-      ['✅', 'check listo'], ['💡', 'idea'], ['📌', 'pin'], ['📎', 'clip'],
-      ['🔔', 'aviso'], ['🕊️', 'paloma paz'], ['☕', 'cafe pausa'], ['🍀', 'trebol suerte']
-    ] }
+    { id: 'caritas', label: 'Caritas', items: emojiItems(`
+😀|feliz sonrisa
+😃|alegre sonrisa
+😄|sonrisa abierta
+😁|sonrisa brillante
+😆|risa
+😅|risa nerviosa
+😂|llorar de risa
+🤣|risa suelo
+😊|tranquilo feliz
+🙂|sonrisa
+🙃|sonrisa invertida
+😉|guiño complicidad
+😍|encanto amor
+🥰|amor cariño
+😘|beso
+😗|beso suave
+😙|beso sonrisa
+😚|beso cerrado
+😋|delicioso
+😛|lengua
+😜|lengua guiño
+🤪|loco
+🤨|ceja incredulidad
+🧐|monóculo
+🤓|nerd
+😎|genial gafas
+🥳|fiesta
+😏|pícaro
+😒|molesto
+😞|decepción
+😔|triste
+😟|preocupado
+😕|confundido
+🙁|triste
+😣|frustrado
+😖|frustrado
+😫|cansado
+😩|agotado
+🥺|por favor
+😢|llorar
+😭|llorar fuerte
+😤|orgullo
+😠|enojado
+😡|furioso
+🤯|explosivo
+😳|sonrojado
+🥵|calor
+🥶|frío
+😱|miedo
+😨|asustado
+😰|ansioso
+😥|aliviado triste
+😓|sudor
+🤗|abrazo
+🤔|pensando
+🤭|sorpresa risa
+🤫|silencio
+🤥|mentira
+😶|sin palabras
+😐|neutral
+😑|inexpresivo
+😬|incómodo
+🙄|ojo blanco
+😯|sorprendido
+😦|sorprendido
+😧|angustiado
+😮|sorprendido
+😲|asombrado
+🥱|bostezo
+😴|dormido
+🤤|babear
+😪|somnoliento
+😵|mareado
+🤐|callado
+🥴|mareado
+🤢|asco
+🤮|vomitar
+🤧|estornudo
+😷|mascarilla
+🤒|enfermo
+🤕|herido
+🤑|dinero
+🤠|vaquero
+😈|diablillo
+👿|diablo
+👻|fantasma
+💀|calavera
+🤖|robot
+🎃|calabaza
+`) },
+    { id: 'gestos', label: 'Gestos', items: emojiItems(`
+👍|bien pulgar
+👎|mal pulgar
+👏|aplauso
+🙌|celebración manos
+🙏|gracias rezo
+💪|fuerza
+👌|perfecto
+✌️|paz victoria
+🤝|acuerdo
+🤞|suerte dedos
+🤟|te quiero
+🤘|rock
+👋|hola saludo
+🤙|llamada
+🖐️|mano abierta
+✋|alto
+👊|puño
+🤛|puño izquierdo
+🤜|puño derecho
+👈|señalar izquierda
+👉|señalar derecha
+👆|arriba
+👇|abajo
+☝️|índice arriba
+✍️|escribir
+🙋|levantar mano
+🙆|okay
+🙅|no
+🤷|no sé
+🤦|palmada cara
+🙇|reverencia
+💁|información
+🙋‍♀️|mujer mano
+🙋‍♂️|hombre mano
+🧑‍💻|programador
+👩‍💻|mujer programadora
+👨‍💻|hombre programador
+`) },
+    { id: 'corazones', label: 'Corazones', items: emojiItems(`
+❤️|corazón rojo amor
+🧡|corazón naranja
+💛|corazón amarillo
+💚|corazón verde
+💙|corazón azul
+💜|corazón morado
+🖤|corazón negro
+🤍|corazón blanco
+🤎|corazón marrón
+💔|corazón roto
+❣️|exclamación corazón
+💕|dos corazones
+💞|corazones girando
+💓|latido
+💗|corazón creciente
+💖|corazón brillante
+💘|flecha amor
+💝|regalo amor
+💟|decoración corazón
+♥️|corazón
+`) },
+    { id: 'animales', label: 'Animales', items: emojiItems(`
+🐶|perro
+🐱|gato
+🐭|ratón
+🐹|hámster
+🐰|conejo
+🦊|zorro
+🐻|oso
+🐼|panda
+🐨|koala
+🐯|tigre
+🦁|león
+🐮|vaca
+🐷|cerdo
+🐸|rana
+🐵|mono
+🐔|gallina
+🐧|pingüino
+🐦|pájaro
+🐤|pollito
+🦆|pato
+🦅|águila
+🦉|búho
+🦄|unicornio
+🐝|abeja
+🦋|mariposa
+🐢|tortuga
+🐍|serpiente
+🐙|pulpo
+🐬|delfín
+🐳|ballena
+🐘|elefante
+🦒|jirafa
+🐕|perro
+🐈|gato
+`) },
+    { id: 'naturaleza', label: 'Naturaleza', items: emojiItems(`
+🌷|tulipán
+🌸|flor cerezo
+🌻|girasol
+🌹|rosa
+🌺|hibisco
+🌼|flor
+🌿|planta hoja
+🍀|trébol suerte
+🌱|brote
+🌳|árbol
+🌴|palmera
+🌵|cactus
+🍁|hoja otoño
+🍂|hojas
+🌾|espiga
+☀️|sol día
+🌤️|sol nubes
+⛅|nublado
+☁️|nube
+🌧️|lluvia
+🌈|arcoíris
+❄️|nieve
+🔥|fuego
+💧|gota
+🌊|ola mar
+⛰️|montaña
+🌋|volcán
+🏔️|montaña nieve
+`) },
+    { id: 'comida', label: 'Comida', items: emojiItems(`
+🍎|manzana
+🍐|pera
+🍊|naranja
+🍋|limón
+🍌|plátano
+🍉|sandía
+🍇|uvas
+🍓|fresa
+🫐|arándanos
+🍒|cereza
+🍑|melocotón
+🥭|mango
+🍍|piña
+🥥|coco
+🥝|kiwi
+🍅|tomate
+🥑|aguacate
+🥦|brócoli
+🥕|zanahoria
+🌽|maíz
+🍞|pan
+🧀|queso
+🍕|pizza
+🍔|hamburguesa
+🍟|patatas
+🌮|taco
+🌯|burrito
+🍣|sushi
+🍩|donut
+🍪|galleta
+🎂|pastel
+☕|café
+🍵|té
+🥤|refresco
+🍺|cerveza
+🍷|vino
+`) },
+    { id: 'actividades', label: 'Actividades', items: emojiItems(`
+⚽|fútbol
+🏀|baloncesto
+🏈|fútbol americano
+⚾|béisbol
+🎾|tenis
+🏐|voleibol
+🏓|ping pong
+🏸|bádminton
+🥊|boxeo
+🎯|diana
+🎳|bolos
+🎮|videojuego
+🎲|dado
+🧩|puzzle
+🎨|arte
+🎤|cantar
+🎧|música
+🎸|guitarra
+🎹|piano
+🥁|batería
+📚|libros
+✏️|lápiz
+🖌️|pincel
+🎬|cine
+📷|foto
+🏆|trofeo
+🏅|medalla
+🎉|fiesta confeti
+🎊|celebración
+🎈|globo
+🎁|regalo
+`) },
+    { id: 'viajes', label: 'Viajes', items: emojiItems(`
+✈️|avión
+🚗|coche
+🚕|taxi
+🚌|autobús
+🚎|tranvía
+🚓|policía
+🚑|ambulancia
+🚒|bomberos
+🚲|bicicleta
+🏍️|moto
+🚂|tren
+🚆|tren
+🚇|metro
+🚀|cohete
+🚁|helicóptero
+⛵|velero
+🚢|barco
+🏖️|playa
+🏝️|isla
+🏕️|campamento
+🏠|casa
+🏢|edificio
+🗺️|mapa
+🧭|brújula
+`) },
+    { id: 'objetos', label: 'Objetos', items: emojiItems(`
+💡|idea bombilla
+📌|pin
+📎|clip
+🔔|campana
+📢|megáfono
+📣|altavoz
+🔑|llave
+🔒|candado
+🔓|abierto
+🛠️|herramientas
+🔧|llave inglesa
+🔨|martillo
+🪛|destornillador
+🧰|caja herramientas
+💻|portátil
+🖥️|monitor
+⌨️|teclado
+🖱️|ratón
+📱|móvil
+☎️|teléfono
+📞|teléfono
+📧|correo
+✉️|sobre
+📝|nota
+📋|portapapeles
+📁|carpeta
+📂|carpeta abierta
+📅|calendario
+⏰|reloj
+⌛|reloj arena
+`) },
+    { id: 'simbolos', label: 'Símbolos', items: emojiItems(`
+✅|check listo
+☑️|casilla
+✔️|check
+❌|cruz
+❎|cruz cuadro
+⛔|prohibido
+🚫|no
+⚠️|advertencia
+❗|exclamación
+❓|interrogación
+💯|cien
+⭐|estrella
+🌟|estrella brillante
+✨|brillo
+💫|destello
+⚡|rayo
+💥|explosión
+🔴|rojo
+🟠|naranja
+🟡|amarillo
+🟢|verde
+🔵|azul
+🟣|morado
+⚫|negro
+⚪|blanco
+🟤|marrón
+🔺|triángulo
+🔻|triángulo
+🔶|rombo
+🔷|rombo
+♻️|reciclar
+🕊️|paloma paz
+🍀|trébol suerte
+`) }
   ];
 
   const state = {
@@ -2555,12 +2924,11 @@
   }
 
   function libraryDepartmentLabel(department) {
-    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General (global)';
+    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General';
   }
 
-  function libraryScopeLabel(department, user) {
-    if (department !== 'all') return libraryDepartmentLabel(department);
-    return isSuperAdmin(user) ? 'Todos los ámbitos' : 'Todos (General y mi área)';
+  function libraryScopeLabel(department) {
+    return department === 'all' ? 'Todos' : libraryDepartmentLabel(department);
   }
 
   function canManageLibraryDepartment(user, department) {
@@ -2606,10 +2974,10 @@
     }).join('');
   }
 
-  function libraryScopeOptionsHTML(selected, allowed, user) {
+  function libraryScopeOptionsHTML(selected, allowed) {
     const list = allowed.length > 1 ? ['all'].concat(allowed) : allowed;
     return list.map(function (department) {
-      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department, user)) + '</option>';
+      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department)) + '</option>';
     }).join('');
   }
 
@@ -2819,13 +3187,13 @@
         '<button type="button" class="btn btn-primary" data-action="new-library-document">' + icon('plus', 17) + ' Publicar documento</button>'
       : '';
     const departmentControl = allowed.length > 1
-      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryScopeOptionsHTML(department, allowed, me) + '</select></label>'
+      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryScopeOptionsHTML(department, allowed) + '</select></label>'
       : '<span class="library-dept-label">' + icon('folder', 14) + ' ' + esc(libraryDepartmentLabel(department)) + '</span>';
     const sub = isSuper
-      ? 'Guías, documentación y formatos de todos los ámbitos.'
+      ? 'Guías, documentación y formatos de todas las áreas.'
       : ownLabel
         ? 'Guías, documentación y formatos de General y ' + ownLabel + '.'
-        : 'Guías, documentación y formatos de General (global).';
+        : 'Guías, documentación y formatos de General.';
 
     return viewHead({
       title: 'Biblioteca',
@@ -3153,23 +3521,48 @@
     );
   }
 
+  function safeLibraryDownloadName(name) {
+    const clean = String(name || 'documento')
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .trim();
+    return clean || 'documento';
+  }
+
   async function downloadLibraryVersion(id) {
     const version = DB.getLibraryVersion(id);
     if (!version) {
       toast('Versión no encontrada.', 'error');
       return;
     }
+    const fileName = safeLibraryDownloadName(version.fileName);
+
     try {
-      const url = await DB.getLibraryVersionUrl(id);
+      const url = await DB.getLibraryVersionPreviewUrl(id);
+      const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+      if (!response.ok) throw new Error('No se pudo preparar la descarga.');
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = url;
-      link.download = version.fileName || 'documento';
+      link.href = objectUrl;
+      link.download = fileName;
       link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
       link.remove();
+      setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
     } catch (err) {
-      toast(err.message || 'No se pudo descargar el documento.', 'error');
+      try {
+        const fallback = await DB.getLibraryVersionUrl(id);
+        const link = document.createElement('a');
+        link.href = fallback;
+        link.download = fileName;
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } catch (fallbackError) {
+        toast(err.message || 'No se pudo descargar el documento.', 'error');
+      }
     }
   }
 
@@ -3811,7 +4204,7 @@
   // Formularios: campos y modales
 
   function emojiButtonHTML(targetId) {
-    return '<button type="button" class="emoji-trigger" data-emoji-trigger data-emoji-target="' + targetId + '" aria-label="Insertar emoji" title="Insertar emoji">😊</button>';
+    return '<button type="button" class="emoji-trigger" data-emoji-trigger data-emoji-target="' + targetId + '" aria-label="Insertar emoji" title="Insertar emoji">' + icon('smile', 18) + '</button>';
   }
 
   function fieldHTML(opts) {
@@ -4173,11 +4566,12 @@
     const search = emojiPickerEl.querySelector('[data-emoji-search]');
     const grid = emojiPickerEl.querySelector('[data-emoji-grid]');
     if (!grid) return;
-    const query = String(search && search.value || '').trim().toLowerCase();
+    const rawQuery = String(search && search.value || '').trim();
+    const query = normalizeEmojiText(rawQuery);
     let items;
     if (query) {
       items = EMOJI_GROUPS.reduce(function (all, group) { return all.concat(group.items); }, []).filter(function (item) {
-        return item[1].indexOf(query) !== -1 || item[0].indexOf(query) !== -1;
+        return normalizeEmojiText(item[1]).indexOf(query) !== -1 || item[0].indexOf(rawQuery) !== -1;
       });
     } else {
       const group = EMOJI_GROUPS.find(function (entry) { return entry.id === emojiCategoryId; }) || EMOJI_GROUPS[0];
@@ -4213,7 +4607,7 @@
     renderEmojiGrid();
 
     const rect = button.getBoundingClientRect();
-    const width = Math.min(320, window.innerWidth - 16);
+    const width = Math.min(380, window.innerWidth - 16);
     emojiPickerEl.style.width = width + 'px';
     emojiPickerEl.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
     emojiPickerEl.style.top = '0px';
