@@ -565,6 +565,11 @@ create trigger tasks_protect
   for each row execute function public.protect_task_update();
 
 -- El creador y el identificador de un recurso no pueden cambiarse desde el cliente.
+-- SECURITY DEFINER: llama a public.is_super_admin(), cuyo EXECUTE está
+-- restringido a authenticated. Con INVOKER, service_role u otros roles
+-- sin EXECUTE podrían fallar al actualizar resources si se evalúa
+-- is_super_admin(). search_path='' y referencias cualificadas limitan el
+-- alcance; no accede a tablas ni usa SQL dinámico.
 create or replace function public.protect_resource_update()
 returns trigger
 language plpgsql

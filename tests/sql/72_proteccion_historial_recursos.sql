@@ -22,6 +22,8 @@ begin
 end $$;
 
 \echo 'HIS-ACL-01: task_history solo SELECT para authenticated'
+-- has_table_privilege evalúa privilegios efectivos, incluida la herencia
+-- de roles y los grants a PUBLIC.
 do $$
 declare
   v_public int;
@@ -37,7 +39,10 @@ begin
 
   if has_table_privilege('anon', 'public.task_history', 'INSERT')
      or has_table_privilege('anon', 'public.task_history', 'UPDATE')
-     or has_table_privilege('anon', 'public.task_history', 'DELETE') then
+     or has_table_privilege('anon', 'public.task_history', 'DELETE')
+     or has_table_privilege('anon', 'public.task_history', 'TRUNCATE')
+     or has_table_privilege('anon', 'public.task_history', 'REFERENCES')
+     or has_table_privilege('anon', 'public.task_history', 'TRIGGER') then
     raise exception 'HIS-ACL-01: anon conserva privilegios de escritura';
   end if;
 
@@ -356,7 +361,10 @@ end $$;
 reset role;
 rollback;
 
-\echo 'REC-05: auth.uid() NULL puede cambiar created_by e id'
+-- REC-05 se ejecuta como postgres: no se asume el rol authenticated.
+-- auth.uid() es NULL y RLS no aplica al rol privilegiado; esta prueba
+-- verifica la excepción del trigger, no un bypass de RLS para el cliente.
+\echo 'REC-05: contexto de mantenimiento con auth.uid() NULL; cambia created_by/id'
 begin;
 select set_config('request.jwt.claim.sub', '', true);
 select set_config('request.jwt.claims', '', true);
@@ -391,6 +399,53 @@ begin
       and created_by = '44444444-4444-4444-8444-444444444444'
   ) then
     raise exception 'REC-05: no se guardaron id/created_by con auth.uid() NULL';
+  end if;
+end $$;
+
+rollback;
+
+-- REC-06: rol authenticated con claims vacíos. El trigger permite la
+-- actualización por auth.uid() NULL, pero RLS sigue filtrando la fila:
+-- el cliente no puede modificar el recurso aunque el trigger no lo bloquee.
+\echo 'REC-06: authenticated sin identidad no puede actualizar (RLS)'
+begin;
+insert into public.resources (id, title, url, audience, created_by)
+values (
+  'bbbbbbbb-0000-4000-8000-00000000000a',
+  'R-NULL-auth',
+  'https://example.test/r-null-auth',
+  'it',
+  '22222222-2222-4222-8222-222222222222'
+);
+
+select set_config('request.jwt.claim.sub', '', true);
+select set_config('request.jwt.claims', '', true);
+set local role authenticated;
+
+do $$
+declare
+  v_rows int;
+begin
+  update public.resources
+     set title = 'R-NULL-auth-edit'
+   where id = 'bbbbbbbb-0000-4000-8000-00000000000a';
+
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'REC-06: RLS permitió actualizar sin identidad (%)', v_rows;
+  end if;
+end $$;
+
+reset role;
+
+do $$
+begin
+  if (
+    select title
+    from public.resources
+    where id = 'bbbbbbbb-0000-4000-8000-00000000000a'
+  ) <> 'R-NULL-auth' then
+    raise exception 'REC-06: la fila cambió a pesar de RLS';
   end if;
 end $$;
 
