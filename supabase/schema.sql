@@ -1340,3 +1340,124 @@ revoke all on function public.admin_delete_user(uuid) from anon;
 grant execute on function public.admin_delete_user(uuid) to authenticated;
 
 
+-- ============================================================
+-- 11. Mi espacio privado (Berenice y propietario)
+-- ============================================================
+-- El acceso se concede por identidad, nunca por rol. Los dos UUID de
+-- abajo son los únicos autorizados; la interfaz solo oculta la entrada.
+-- RLS es la fuente de verdad y exige ademas que el perfil este activo.
+
+create table if not exists public.private_space_entries (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null check (char_length(btrim(title)) between 1 and 160),
+  body text not null default '' check (char_length(body) <= 20000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists private_space_entries_updated_idx
+  on public.private_space_entries(updated_at desc);
+
+create index if not exists private_space_entries_author_idx
+  on public.private_space_entries(author_id);
+
+create or replace function public.is_private_space_member()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.active = true
+      and p.id in (
+        '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780'::uuid,
+        'c9881ce9-c55c-40fa-9cf0-12adcb67f62d'::uuid
+      )
+  );
+$$;
+
+-- El autor, el id y la fecha de creación no se pueden reescribir.
+-- Cualquiera de las dos personas autorizadas puede editar el contenido.
+create or replace function public.protect_private_space_entry_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is not null and (
+    new.id is distinct from old.id
+    or new.author_id is distinct from old.author_id
+    or new.created_at is distinct from old.created_at
+  ) then
+    raise exception 'No puedes cambiar el autor, el identificador ni la fecha de creación de la publicación.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists private_space_entries_updated_at on public.private_space_entries;
+create trigger private_space_entries_updated_at
+  before update on public.private_space_entries
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists private_space_entries_protect on public.private_space_entries;
+create trigger private_space_entries_protect
+  before update on public.private_space_entries
+  for each row execute function public.protect_private_space_entry_update();
+
+alter table public.private_space_entries enable row level security;
+
+drop policy if exists "private_space_entries_select_members" on public.private_space_entries;
+create policy "private_space_entries_select_members"
+  on public.private_space_entries
+  for select
+  to authenticated
+  using (public.is_private_space_member());
+
+drop policy if exists "private_space_entries_insert_members" on public.private_space_entries;
+create policy "private_space_entries_insert_members"
+  on public.private_space_entries
+  for insert
+  to authenticated
+  with check (
+    public.is_private_space_member()
+    and author_id = auth.uid()
+  );
+
+drop policy if exists "private_space_entries_update_members" on public.private_space_entries;
+create policy "private_space_entries_update_members"
+  on public.private_space_entries
+  for update
+  to authenticated
+  using (public.is_private_space_member())
+  with check (public.is_private_space_member());
+
+drop policy if exists "private_space_entries_delete_members" on public.private_space_entries;
+create policy "private_space_entries_delete_members"
+  on public.private_space_entries
+  for delete
+  to authenticated
+  using (public.is_private_space_member());
+
+revoke all on public.private_space_entries from public;
+revoke all on public.private_space_entries from anon;
+grant select, insert, update, delete on public.private_space_entries to authenticated;
+
+revoke all on function public.is_private_space_member() from public;
+revoke all on function public.is_private_space_member() from anon;
+revoke all on function public.is_private_space_member() from service_role;
+grant execute on function public.is_private_space_member() to authenticated;
+
+revoke all on function public.protect_private_space_entry_update() from public;
+revoke all on function public.protect_private_space_entry_update() from anon;
+revoke all on function public.protect_private_space_entry_update() from service_role;
+grant execute on function public.protect_private_space_entry_update() to authenticated, service_role;
+
+
