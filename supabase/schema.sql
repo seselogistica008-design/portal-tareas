@@ -1383,6 +1383,44 @@ create index if not exists private_space_entries_updated_idx
 create index if not exists private_space_entries_author_idx
   on public.private_space_entries(author_id);
 
+create table if not exists public.private_space_images (
+  id uuid primary key default gen_random_uuid(),
+  entry_id uuid not null references public.private_space_entries(id) on delete cascade,
+  storage_path text not null unique check (char_length(storage_path) between 1 and 300),
+  uploaded_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists private_space_images_entry_idx
+  on public.private_space_images(entry_id, created_at);
+
+do $$
+begin
+  if exists (
+    select 1
+    from public.private_space_images
+    group by entry_id
+    having count(*) > 6
+  ) then
+    raise exception 'Hay entradas con más de 6 fotos. Elimina las fotos sobrantes antes de aplicar el límite.';
+  end if;
+end $$;
+
+-- Bucket privado para las fotos de Mi espacio.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'private-space-images',
+  'private-space-images',
+  false,
+  8388608,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+  set name = excluded.name,
+      public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
 create or replace function public.is_private_space_member()
 returns boolean
 language sql
@@ -1422,6 +1460,42 @@ begin
   return new;
 end;
 $$;
+
+-- Limite de seis fotos por entrada, tambien para inserciones directas.
+-- El advisory lock serializa los cambios y evita carreras entre peticiones.
+create or replace function public.enforce_private_space_image_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('private_space_images_limit')::bigint
+  );
+
+  if exists (
+    select 1
+    from public.private_space_images i
+    group by i.entry_id
+    having count(*) > 6
+  ) then
+    raise exception 'Cada entrada puede tener como máximo 6 fotos.';
+  end if;
+
+  return null;
+end;
+$$;
+
+drop trigger if exists private_space_images_limit on public.private_space_images;
+create trigger private_space_images_limit
+  after insert on public.private_space_images
+  for each statement execute function public.enforce_private_space_image_limit();
+
+drop trigger if exists private_space_images_limit_update on public.private_space_images;
+create trigger private_space_images_limit_update
+  after update of entry_id on public.private_space_images
+  for each statement execute function public.enforce_private_space_image_limit();
 
 drop trigger if exists private_space_entries_updated_at on public.private_space_entries;
 create trigger private_space_entries_updated_at
@@ -1467,9 +1541,75 @@ create policy "private_space_entries_delete_members"
   to authenticated
   using (public.is_private_space_member());
 
+alter table public.private_space_images enable row level security;
+
+drop policy if exists "private_space_images_select_members" on public.private_space_images;
+create policy "private_space_images_select_members"
+  on public.private_space_images
+  for select
+  to authenticated
+  using (public.is_private_space_member());
+
+drop policy if exists "private_space_images_insert_members" on public.private_space_images;
+create policy "private_space_images_insert_members"
+  on public.private_space_images
+  for insert
+  to authenticated
+  with check (
+    public.is_private_space_member()
+    and uploaded_by = auth.uid()
+  );
+
+drop policy if exists "private_space_images_delete_members" on public.private_space_images;
+create policy "private_space_images_delete_members"
+  on public.private_space_images
+  for delete
+  to authenticated
+  using (public.is_private_space_member());
+
+drop policy if exists "private_space_images_storage_read" on storage.objects;
+create policy "private_space_images_storage_read"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'private-space-images'
+    and public.is_private_space_member()
+  );
+
+drop policy if exists "private_space_images_storage_insert" on storage.objects;
+create policy "private_space_images_storage_insert"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (
+    bucket_id = 'private-space-images'
+    and public.is_private_space_member()
+    and (storage.foldername(name))[1] ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and exists (
+      select 1
+      from public.private_space_entries e
+      where e.id = ((storage.foldername(name))[1])::uuid
+    )
+  );
+
+drop policy if exists "private_space_images_storage_delete" on storage.objects;
+create policy "private_space_images_storage_delete"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
+    bucket_id = 'private-space-images'
+    and public.is_private_space_member()
+  );
+
 revoke all on public.private_space_entries from public;
 revoke all on public.private_space_entries from anon;
 grant select, insert, update, delete on public.private_space_entries to authenticated;
+
+revoke all on public.private_space_images from public;
+revoke all on public.private_space_images from anon;
+grant select, insert, delete on public.private_space_images to authenticated;
 
 revoke all on function public.is_private_space_member() from public;
 revoke all on function public.is_private_space_member() from anon;
@@ -1480,5 +1620,10 @@ revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;
 revoke all on function public.protect_private_space_entry_update() from service_role;
 grant execute on function public.protect_private_space_entry_update() to authenticated, service_role;
+
+revoke all on function public.enforce_private_space_image_limit() from public;
+revoke all on function public.enforce_private_space_image_limit() from anon;
+revoke all on function public.enforce_private_space_image_limit() from service_role;
+grant execute on function public.enforce_private_space_image_limit() to authenticated, service_role;
 
 

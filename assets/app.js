@@ -10,6 +10,8 @@
   const STATUSES = DB.STATUSES;
   const PRIORITIES = DB.PRIORITIES;
   const AVATAR_COLORS = DB.AVATAR_COLORS;
+  const PRIVATE_SPACE_MAX_PHOTOS = DB.PRIVATE_SPACE_MAX_PHOTOS || 6;
+  const PRIVATE_SPACE_PHOTO_MAX_SIZE = DB.PRIVATE_SPACE_PHOTO_MAX_SIZE || 8 * 1024 * 1024;
   const STATUS_MAP = {};
   const PRIORITY_MAP = {};
   STATUSES.forEach(function (s) { STATUS_MAP[s.id] = s; });
@@ -112,6 +114,8 @@
   let lastSyncAttempt = 0;
   let avatarPreviewUrl = null;
   let pendingAvatarFile = null;
+  let pendingPrivateSpacePhotos = [];
+  let privateSpacePhotosToRemove = [];
   let emojiTargetId = '';
   let emojiCategoryId = 'caritas';
   let emojiPickerEl = null;
@@ -2180,7 +2184,8 @@
 
   async function handlePrivateSpaceForm(form) {
     if (!isPrivateSpaceUser(state.user)) return;
-    const id = form.dataset.id;
+    const wasEditing = !!form.dataset.id;
+    let entryId = form.dataset.id;
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     const body = String(data.get('body') || '').trim();
@@ -2194,19 +2199,223 @@
     const button = form.querySelector('button[type="submit"]');
     setBusy(button, true, 'Guardando...');
     try {
-      if (id) {
-        await DB.updatePrivateSpaceEntry(id, { entryType: entryType, title: title, body: body });
-        toast('Entrada actualizada');
+      if (entryId) {
+        await DB.updatePrivateSpaceEntry(entryId, { entryType: entryType, title: title, body: body });
       } else {
-        await DB.createPrivateSpaceEntry({ entryType: entryType, title: title, body: body });
-        toast('Entrada creada');
+        const entry = await DB.createPrivateSpaceEntry({ entryType: entryType, title: title, body: body });
+        entryId = entry.id;
+        form.dataset.id = entryId;
       }
+
+      for (const imageId of privateSpacePhotosToRemove.slice()) {
+        await DB.deletePrivateSpaceImage(imageId);
+        privateSpacePhotosToRemove = privateSpacePhotosToRemove.filter(function (id) { return id !== imageId; });
+      }
+
+      if (pendingPrivateSpacePhotos.length) setBusy(button, true, 'Subiendo fotos...');
+      while (pendingPrivateSpacePhotos.length) {
+        const photo = pendingPrivateSpacePhotos[0];
+        await DB.uploadPrivateSpaceImage(entryId, photo.file);
+        URL.revokeObjectURL(photo.previewUrl);
+        pendingPrivateSpacePhotos.shift();
+        renderPrivateSpacePhotoGrid();
+      }
+
       closeModal();
+      toast(wasEditing ? 'Entrada actualizada' : 'Entrada creada');
       render();
     } catch (err) {
       setBusy(button, false);
-      showFormError(form, err.message || 'No se pudo guardar la entrada.');
+      showFormError(form, err.message || 'No se pudo guardar la entrada. Si ya se creó, vuelve a intentar las fotos.');
+      renderPrivateSpacePhotoGrid();
     }
+  }
+
+  async function handlePrivateQuickNote(form) {
+    if (!isPrivateSpaceUser(state.user)) return;
+    const textarea = form.querySelector('textarea[name="body"]');
+    const text = String(textarea && textarea.value || '').trim();
+    if (!text) {
+      if (textarea) textarea.focus();
+      return;
+    }
+
+    const lines = text.split(/\r?\n/);
+    let title = lines.shift().trim();
+    let body = lines.join('\n').trim();
+    if (title.length > 160) {
+      body = [title.slice(160).trim(), body].filter(Boolean).join('\n');
+      title = title.slice(0, 160).trim();
+    }
+    if (!title) title = 'Nota rápida';
+
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Guardando...');
+    try {
+      await DB.createPrivateSpaceEntry({ entryType: 'nota', title: title, body: body });
+      toast('Notita guardada');
+      render();
+    } catch (err) {
+      setBusy(button, false);
+      toast(err.message || 'No se pudo guardar la notita.', 'error');
+    }
+  }
+
+  function privateSpacePhotoTileHTML(image) {
+    return '<button type="button" class="private-photo" data-action="preview-space-photo" data-id="' + esc(image.id) + '" aria-label="Ver foto">' +
+      (image.signedUrl
+        ? '<img src="' + esc(image.signedUrl) + '" alt="" loading="lazy">'
+        : '<span class="private-photo-placeholder">' + icon('image', 20) + '</span>') +
+    '</button>';
+  }
+
+  function privateSpacePhotoEditTileHTML(opts) {
+    return '<div class="private-photo-edit">' +
+      (opts.url
+        ? '<img src="' + esc(opts.url) + '" alt="' + esc(opts.alt || 'Foto') + '">'
+        : '<span class="private-photo-placeholder">' + icon('image', 20) + '</span>') +
+      '<button type="button" class="private-photo-remove" data-action="remove-space-photo" data-photo-kind="' + opts.kind + '"' +
+        (opts.kind === 'pending'
+          ? ' data-photo-index="' + opts.index + '"'
+          : ' data-photo-id="' + esc(opts.id) + '"') +
+        ' title="Quitar foto" aria-label="Quitar foto">' + icon('x', 13) + '</button>' +
+    '</div>';
+  }
+
+  function privateSpacePhotoGridHTML(entryId) {
+    const existing = entryId
+      ? DB.getPrivateSpaceImages(entryId).filter(function (image) {
+          return privateSpacePhotosToRemove.indexOf(image.id) === -1;
+        })
+      : [];
+    const total = existing.length + pendingPrivateSpacePhotos.length;
+    const items = existing.map(function (image) {
+      return privateSpacePhotoEditTileHTML({
+        kind: 'existing',
+        id: image.id,
+        url: image.signedUrl,
+        alt: 'Foto guardada'
+      });
+    }).join('') + pendingPrivateSpacePhotos.map(function (photo, index) {
+      return privateSpacePhotoEditTileHTML({
+        kind: 'pending',
+        index: index,
+        url: photo.previewUrl,
+        alt: photo.file.name
+      });
+    }).join('');
+
+    const add = total < PRIVATE_SPACE_MAX_PHOTOS
+      ? '<label class="private-photo-add" title="Agregar fotos">' +
+          icon('image', 20) +
+          '<span>Agregar fotos</span>' +
+          '<input type="file" data-space-photo-input accept="image/png,image/jpeg,image/webp" multiple hidden>' +
+        '</label>'
+      : '<p class="private-photo-limit">Máximo ' + PRIVATE_SPACE_MAX_PHOTOS + ' fotos.</p>';
+
+    return (items || '<p class="private-photo-empty">Aún no hay fotos.</p>') + add;
+  }
+
+  function renderPrivateSpacePhotoGrid() {
+    const grid = document.getElementById('private-space-photo-grid');
+    if (!grid) return;
+    const form = grid.closest('form[data-form="private-space"]');
+    const entryId = form ? form.dataset.id : '';
+    grid.innerHTML = privateSpacePhotoGridHTML(entryId);
+    const count = document.getElementById('private-space-photo-count');
+    if (count) {
+      const existing = entryId
+        ? DB.getPrivateSpaceImages(entryId).filter(function (image) {
+            return privateSpacePhotosToRemove.indexOf(image.id) === -1;
+          }).length
+        : 0;
+      count.textContent = ' (' + (existing + pendingPrivateSpacePhotos.length) + '/' + PRIVATE_SPACE_MAX_PHOTOS + ')';
+    }
+  }
+
+  function handlePrivateSpacePhotoInput(input) {
+    const form = input.closest('form[data-form="private-space"]');
+    const files = Array.from(input.files || []);
+    input.value = '';
+    if (!form || !files.length) return;
+
+    const entryId = form.dataset.id || '';
+    const existing = entryId
+      ? DB.getPrivateSpaceImages(entryId).filter(function (image) {
+          return privateSpacePhotosToRemove.indexOf(image.id) === -1;
+        }).length
+      : 0;
+    const available = PRIVATE_SPACE_MAX_PHOTOS - existing - pendingPrivateSpacePhotos.length;
+    if (available <= 0) {
+      toast('Ya tienes el máximo de ' + PRIVATE_SPACE_MAX_PHOTOS + ' fotos.', 'info');
+      return;
+    }
+
+    let added = 0;
+    for (const file of files) {
+      if (added >= available) {
+        toast('Solo puedes guardar hasta ' + PRIVATE_SPACE_MAX_PHOTOS + ' fotos por entrada.', 'info');
+        break;
+      }
+      if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
+        toast('Usa fotos PNG, JPG o WebP.', 'error');
+        continue;
+      }
+      if (file.size > PRIVATE_SPACE_PHOTO_MAX_SIZE) {
+        toast('Cada foto puede pesar hasta ' + Math.round(PRIVATE_SPACE_PHOTO_MAX_SIZE / (1024 * 1024)) + ' MB.', 'error');
+        continue;
+      }
+      pendingPrivateSpacePhotos.push({ file: file, previewUrl: URL.createObjectURL(file) });
+      added++;
+    }
+
+    renderPrivateSpacePhotoGrid();
+  }
+
+  function removePrivateSpacePendingPhoto(index) {
+    const photo = pendingPrivateSpacePhotos[index];
+    if (!photo) return;
+    if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl);
+    pendingPrivateSpacePhotos.splice(index, 1);
+    renderPrivateSpacePhotoGrid();
+  }
+
+  function markPrivateSpacePhotoForRemoval(id) {
+    if (!id) return;
+    if (privateSpacePhotosToRemove.indexOf(id) === -1) privateSpacePhotosToRemove.push(id);
+    renderPrivateSpacePhotoGrid();
+  }
+
+  async function openPrivateSpacePhoto(id) {
+    const image = DB.getPrivateSpaceImage(id);
+    if (!image) {
+      toast('Foto no encontrada.', 'error');
+      return;
+    }
+
+    let url = image.signedUrl;
+    if (!url || !image.signedUrlExpiresAt || image.signedUrlExpiresAt < Date.now() + 60000) {
+      try {
+        url = await DB.getPrivateSpaceImageUrl(id);
+      } catch (err) {
+        toast(err.message || 'No se pudo abrir la foto.', 'error');
+        return;
+      }
+    }
+
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Foto de Mi espacio</h2><p class="modal-sub">Solo ustedes dos pueden verla.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body private-photo-viewer">' +
+        '<img src="' + esc(url) + '" alt="Foto de Mi espacio">' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button>' +
+      '</div>',
+      { wide: true }
+    );
   }
 
   function askDeleteResource(resource) {
@@ -2237,6 +2446,10 @@
     const authorName = author ? esc(author.name) : 'Persona autorizada';
     const entryType = entry.entryType === 'mensaje' ? 'mensaje' : 'nota';
     const typeLabel = entryType === 'mensaje' ? 'Mensaje' : 'Nota';
+    const photos = DB.getPrivateSpaceImages(entry.id);
+    const photosHTML = photos.length
+      ? '<div class="private-entry-photos">' + photos.map(privateSpacePhotoTileHTML).join('') + '</div>'
+      : '';
     const edited = entry.updatedAt && entry.createdAt &&
       (new Date(entry.updatedAt).getTime() - new Date(entry.createdAt).getTime() > 60000);
 
@@ -2258,44 +2471,60 @@
       '</div>' +
       (entry.body
         ? '<div class="private-entry-body">' + esc(entry.body) + '</div>'
-        : '<p class="private-entry-empty">Sin contenido.</p>') +
+        : (photos.length ? '' : '<p class="private-entry-empty">Sin contenido.</p>')) +
+      photosHTML +
       '<div class="private-entry-foot">' +
-        '<span>' + icon('lock', 12) + ' Solo para las personas autorizadas</span>' +
+        '<span>' + icon('lock', 12) + ' Solo ustedes dos pueden verlo</span>' +
         '<span>' + (edited ? 'Editada ' + timeAgo(entry.updatedAt) : 'Sin cambios desde su creación') + '</span>' +
       '</div>' +
     '</article>';
   }
 
+  function privateSpaceQuickNoteHTML() {
+    return '<form class="private-quick-note" data-form="private-quick-note">' +
+      '<div class="private-quick-note-head">' + icon('sparkles', 16) + '<span>Notita rápida</span></div>' +
+      '<textarea name="body" rows="2" maxlength="20000" placeholder="Escribe una notita rápida..." aria-label="Notita rápida" required></textarea>' +
+      '<div class="private-quick-note-foot">' +
+        '<span class="hint">La primera línea será el título.</span>' +
+        '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Guardar notita</button>' +
+      '</div>' +
+    '</form>';
+  }
+
   function viewPrivateSpace() {
     const entries = DB.getPrivateSpaceEntries();
-    const actions = '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Nueva entrada</button>';
+    const actions = entries.length
+      ? '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Nueva entrada</button>'
+      : '';
     const list = entries.length
       ? '<p class="private-space-count">' + entries.length + ' ' + plural(entries.length, 'entrada', 'entradas') + '</p>' +
         '<div class="private-space-list">' + entries.map(privateSpaceEntryHTML).join('') + '</div>'
       : '<div class="card">' + emptyState({
           iconName: 'lock',
-          title: 'Tu espacio está en blanco',
-          text: 'Escribe la primera nota o mensaje. Solo las dos personas autorizadas podrán verlo.',
-          action: '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Crear entrada</button>'
+          title: 'Aquí empieza lo bonito',
+          text: 'Déjate una notita rápida o comparte una foto. Solo ustedes dos pueden ver lo que se guarda aquí.',
+          action: '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Crear la primera entrada</button>'
         }) + '</div>';
 
     return viewHead({
       eyebrow: 'Privado',
       title: 'Mi espacio',
-      sub: 'Un rincón reservado para las dos personas autorizadas.',
+      sub: 'Un rincón reservado para las dos personitas especiales.',
       actions: actions
     }) +
-    '<p class="private-space-note">' + icon('lock', 14) + ' Este contenido no aparece en el resto del portal.</p>' +
+    '<p class="private-space-note">' + icon('lock', 14) + ' Solo ustedes dos pueden ver lo que se guarda aquí.</p>' +
+    privateSpaceQuickNoteHTML() +
     list;
   }
 
   function openPrivateSpaceModal(entry) {
     if (!isPrivateSpaceUser(state.user)) return;
+    clearPrivateSpacePhotoState();
     const editing = !!entry;
     const entryType = editing && entry.entryType === 'mensaje' ? 'mensaje' : 'nota';
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>' + (editing ? 'Editar entrada' : 'Nueva entrada') + '</h2><p class="modal-sub">' + (editing ? 'Puedes cambiar el tipo, el título y el contenido; el autor original se conserva.' : 'Este contenido solo será visible en Mi espacio.') + '</p></div>' +
+        '<div><h2>' + (editing ? 'Editar entrada' : 'Nueva entrada') + '</h2><p class="modal-sub">' + (editing ? 'Puedes cambiar el tipo, el título, el contenido y las fotos; el autor original se conserva.' : 'Este contenido solo será visible en Mi espacio.') + '</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<form data-form="private-space" data-id="' + (editing ? esc(entry.id) : '') + '" novalidate>' +
@@ -2310,7 +2539,12 @@
               { value: 'mensaje', label: 'Mensaje' }
             ]
           }) +
-          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 10, maxlength: 20000 }) +
+          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 8, maxlength: 20000 }) +
+          '<div class="field">' +
+            '<label>Fotos <span class="field-optional" id="private-space-photo-count"></span></label>' +
+            '<div class="private-photo-grid" id="private-space-photo-grid"></div>' +
+            '<p class="field-help">Hasta ' + PRIVATE_SPACE_MAX_PHOTOS + ' fotos. Se optimizan al guardar.</p>' +
+          '</div>' +
           (editing ? '<p class="field-help">El autor original de la entrada se conserva al editar.</p>' : '') +
           formErrorHTML() +
         '</div>' +
@@ -2321,6 +2555,7 @@
       '</form>',
       { wide: true }
     );
+    renderPrivateSpacePhotoGrid();
   }
 
   function askDeletePrivateSpaceEntry(entry) {
@@ -2506,6 +2741,9 @@
         '<input type="radio" name="color" value="' + color + '" aria-label="' + esc(COLOR_NAMES[color] || 'Color de avatar') + '"' + (me.color === color ? ' checked' : '') + '>' +
         '<span></span></label>';
     }).join('');
+    const colorField = (me.avatarPath || me.avatarUrl)
+      ? ''
+      : '<div class="field"><label>Color de avatar</label><div class="color-row">' + colors + '</div></div>';
     const avatarHeader = me.avatarUrl
       ? '<button type="button" class="avatar-preview-trigger" data-action="preview-current-avatar" aria-label="Ver foto de perfil">' + avatar(me, 'xl') + '</button>'
       : avatar(me, 'xl');
@@ -2539,7 +2777,7 @@
           '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(me.email) + '" disabled></div>' +
           fieldHTML({ label: 'Correo para Teams (opcional)', name: 'teams_email', type: 'email', value: me.teamsEmail || '', autocomplete: 'email', maxlength: 254, help: 'Si lo dejas vacío, se usará el correo de tu cuenta. Debe coincidir con el correo con el que apareces en Teams.' }) +
-          '<div class="field"><label>Color de avatar</label><div class="color-row">' + colors + '</div></div>' +
+          colorField +
           '<p class="form-error" data-error hidden></p>' +
           '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
         '</form>' +
@@ -2731,6 +2969,14 @@
     if (first) setTimeout(function () { first.focus(); }, 40);
   }
 
+  function clearPrivateSpacePhotoState() {
+    pendingPrivateSpacePhotos.forEach(function (photo) {
+      if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl);
+    });
+    pendingPrivateSpacePhotos = [];
+    privateSpacePhotosToRemove = [];
+  }
+
   function closeModal() {
     modalRoot.innerHTML = '';
     document.body.classList.remove('modal-open');
@@ -2740,6 +2986,7 @@
       avatarPreviewUrl = null;
     }
     pendingAvatarFile = null;
+    clearPrivateSpacePhotoState();
   }
 
   function openTaskModal(opts) {
@@ -3173,6 +3420,18 @@
         break;
       }
 
+      case 'remove-space-photo':
+        if (target.dataset.photoKind === 'pending') {
+          removePrivateSpacePendingPhoto(Number(target.dataset.photoIndex));
+        } else {
+          markPrivateSpacePhotoForRemoval(target.dataset.photoId);
+        }
+        break;
+
+      case 'preview-space-photo':
+        await openPrivateSpacePhoto(target.dataset.id);
+        break;
+
       case 'open-task':
         if (Date.now() < suppressOpenUntil) break;
         go('#/tarea/' + target.dataset.taskId);
@@ -3488,6 +3747,7 @@
     if (kind === 'preferences') return handlePreferences(form);
     if (kind === 'resource') return handleResourceForm(form);
     if (kind === 'private-space') return handlePrivateSpaceForm(form);
+    if (kind === 'private-quick-note') return handlePrivateQuickNote(form);
   }
 
   async function handleLogin(form) {
@@ -3844,6 +4104,11 @@
 
     if (el.matches('[data-color-input]')) {
       markCustomPalette(el.form);
+      return;
+    }
+
+    if (el.matches('[data-space-photo-input]')) {
+      handlePrivateSpacePhotoInput(el);
       return;
     }
 
