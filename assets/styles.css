@@ -3975,3 +3975,28 @@ select {
 .emoji-picker { max-height: min(520px, calc(100vh - 16px)); }
 .emoji-field textarea + .emoji-trigger { top: auto; bottom: 4px; }
 [data-theme="dark"] .assignee-chip-remove:hover { background: rgba(255, 255, 255, 0.14); }
+
+/* --- Ajustes revisión: PDF, emojis y responsables --- */
+.modal.modal-pdf { height: min(88vh, 900px); }
+.modal.modal-pdf .modal-body { min-height: 0; }
+@media (max-width: 760px) {
+  .modal.modal-pdf { height: calc(100vh - 20px); }
+}
+.emoji-picker { overflow-x: hidden; }
+.emoji-grid { overflow-x: hidden; }
+.emoji-item { min-width: 0; padding: 0; }
+.assignee-option { margin: 0; font-weight: 500; }
+.assignee-option input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  accent-color: var(--primary);
+}
+.assignee-option .avatar { flex: 0 0 auto; }
