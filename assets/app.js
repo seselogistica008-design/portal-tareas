@@ -410,6 +410,13 @@
       return;
     }
 
+    if (route.name === 'library' && location.hash !== lastRenderedHash) {
+      state.library.q = '';
+      state.library.department = 'all';
+      state.library.category = 'all';
+      state.library.folderId = null;
+    }
+
     renderShell(route);
 
     if (location.hash !== lastRenderedHash) {
@@ -2578,17 +2585,17 @@
     const selected = state.library.department;
     if (selected === 'all' && allowed.length > 1) return 'all';
     if (allowed.indexOf(selected) !== -1) return selected;
-    if (isSuperAdmin(me)) return 'general';
-    return me && allowed.indexOf(me.department) !== -1 ? me.department : 'general';
+    if (allowed.length > 1) return 'all';
+    return allowed[0] || 'general';
   }
 
   function libraryDepartmentLabel(department) {
-    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General (global)';
+    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General';
   }
 
-  function libraryScopeLabel(department, user) {
+  function libraryScopeLabel(department) {
     if (department !== 'all') return libraryDepartmentLabel(department);
-    return isSuperAdmin(user) ? 'Todos los ámbitos' : 'Todos (General y mi área)';
+    return 'Todos';
   }
 
   function canManageLibraryDepartment(user, department) {
@@ -2634,10 +2641,10 @@
     }).join('');
   }
 
-  function libraryScopeOptionsHTML(selected, allowed, user) {
+  function libraryScopeOptionsHTML(selected, allowed) {
     const list = allowed.length > 1 ? ['all'].concat(allowed) : allowed;
     return list.map(function (department) {
-      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department, user)) + '</option>';
+      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department)) + '</option>';
     }).join('');
   }
 
@@ -2837,23 +2844,17 @@
 
   function viewLibrary() {
     const me = state.user;
-    const isSuper = isSuperAdmin(me);
     const allowed = libraryAllowedDepartments(me);
     const department = libraryDepartment();
     const canManage = canManageLibraryDepartment(me, department);
-    const ownLabel = me && me.department && me.department !== 'general' ? libraryDepartmentLabel(me.department) : '';
     const actions = canManage
       ? '<button type="button" class="btn btn-ghost" data-action="new-library-folder">' + icon('folder', 16) + ' Nueva carpeta</button>' +
         '<button type="button" class="btn btn-primary" data-action="new-library-document">' + icon('plus', 17) + ' Publicar documento</button>'
       : '';
     const departmentControl = allowed.length > 1
-      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryScopeOptionsHTML(department, allowed, me) + '</select></label>'
+      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryScopeOptionsHTML(department, allowed) + '</select></label>'
       : '<span class="library-dept-label">' + icon('folder', 14) + ' ' + esc(libraryDepartmentLabel(department)) + '</span>';
-    const sub = isSuper
-      ? 'Guías, documentación y formatos de todos los ámbitos.'
-      : ownLabel
-        ? 'Guías, documentación y formatos de General y ' + ownLabel + '.'
-        : 'Guías, documentación y formatos de General (global).';
+    const sub = 'Guías, documentación y formatos del equipo.';
 
     return viewHead({
       title: 'Biblioteca',
@@ -3845,7 +3846,8 @@
       candidates = users.filter(function (user) { return user.department === me.department; });
     }
     return candidates.filter(function (user) {
-      return user.active !== false && (!department || user.department === department);
+      const includeSelf = isSuperAdmin(me) && user.id === me.id;
+      return user.active !== false && (includeSelf || !department || user.department === department);
     });
   }
 
@@ -3855,6 +3857,25 @@
       avatar(user, 'xs') +
       '<span>' + esc(user.name) + '</span>' +
     '</label>';
+  }
+
+  function assigneeTeamHTML(checked) {
+    return '<label class="assignee-option assignee-option-team">' +
+      '<input type="checkbox" data-assignee-team' + (checked ? ' checked' : '') + '>' +
+      '<span class="assignee-team-icon">' + icon('users', 13) + '</span>' +
+      '<span>Todo el equipo</span>' +
+    '</label>';
+  }
+
+  function assigneeOptionsHTML(users, selectedIds) {
+    if (!users.length) return '<p class="field-help">No hay personas activas en esta área.</p>';
+    const selectedSet = {};
+    selectedIds.forEach(function (id) { selectedSet[id] = true; });
+    const selectedCount = users.filter(function (user) { return selectedSet[user.id]; }).length;
+    const team = users.length > 1 ? assigneeTeamHTML(selectedCount === users.length) : '';
+    return team + users.map(function (user) {
+      return assigneeCheckboxHTML(user, !!selectedSet[user.id]);
+    }).join('');
   }
 
   function assigneeChipHTML(user) {
@@ -3876,9 +3897,10 @@
     const options = picker.querySelector('[data-assignee-options]');
     const chips = picker.querySelector('[data-assignee-selected]');
     if (options && refreshOptions !== false) {
-      options.innerHTML = users.length
-        ? users.map(function (user) { return assigneeCheckboxHTML(user, !!selectedSet[user.id]); }).join('')
-        : '<p class="field-help">No hay personas activas en esta área.</p>';
+      options.innerHTML = assigneeOptionsHTML(users, selectedIds);
+    } else if (options) {
+      const team = options.querySelector('[data-assignee-team]');
+      if (team) team.checked = users.length > 1 && selectedUsers.length === users.length;
     }
     if (chips) {
       chips.innerHTML = selectedUsers.length
@@ -4061,9 +4083,7 @@
               : '<span class="assignee-empty">Selecciona una o varias personas.</span>') +
           '</div>' +
           '<div class="assignee-options" data-assignee-options>' +
-            (initialUsers.length
-              ? initialUsers.map(function (user) { return assigneeCheckboxHTML(user, initialAssigneeIds.indexOf(user.id) !== -1); }).join('')
-              : '<p class="field-help">No hay personas activas en esta área.</p>') +
+            assigneeOptionsHTML(initialUsers, initialAssigneeIds) +
           '</div>' +
         '</div>' +
         '<p class="field-help">Solo se muestran personas activas del área seleccionada.</p>' +
@@ -5297,13 +5317,28 @@
       const form = el.form;
       const picker = form && form.querySelector('[data-assignee-picker]');
       if (picker) {
+        const team = picker.querySelector('[data-assignee-team]');
+        const teamWasSelected = !!(team && team.checked);
         picker.setAttribute('data-department', el.value);
         const includeAreaMembers = picker.getAttribute('data-include-area-members') === 'true';
         const users = assignableUsersFor(el.value, includeAreaMembers);
-        const selected = selectedAssigneeIds(form).filter(function (id) {
+        let selected = selectedAssigneeIds(form).filter(function (id) {
           return users.some(function (user) { return user.id === id; });
         });
+        if (teamWasSelected) selected = users.map(function (user) { return user.id; });
         updateAssigneePicker(picker, selected);
+      }
+      return;
+    }
+
+    if (el.matches('[data-assignee-team]')) {
+      const form = el.form;
+      const picker = form && form.querySelector('[data-assignee-picker]');
+      if (picker) {
+        picker.querySelectorAll('input[name="assigneeIds"]').forEach(function (input) {
+          input.checked = el.checked;
+        });
+        updateAssigneePicker(picker, selectedAssigneeIds(form), false);
       }
       return;
     }

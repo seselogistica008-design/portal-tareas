@@ -918,6 +918,7 @@ begin
     join public.profiles p on p.id = assigned.uid
     where p.active = true
       and p.department <> new.department
+      and not (p.role = 'admin' and p.is_super_admin = true)
   ) then
     raise exception 'Los responsables deben pertenecer al área de la tarea.'
       using errcode = '42501';
