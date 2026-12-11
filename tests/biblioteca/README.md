@@ -3,7 +3,7 @@
 Este documento es un plan de pruebas manuales. No se ejecuta automáticamente y
 no modifica `tests/sql/**`.
 
-## General global
+## General
 
 Con un entorno aislado y perfiles de prueba:
 
@@ -18,11 +18,13 @@ Con un entorno aislado y perfiles de prueba:
 - [ ] Un usuario de RH no puede consultar documentos de IT.
 - [ ] Un usuario de General no puede consultar documentos de IT ni de RH.
 - [ ] Un administrador de área conserva la gestión de su propio departamento.
-- [ ] La interfaz muestra un selector de ámbito con General y el área propia; el administrador general ve los tres ámbitos.
+- [ ] La interfaz muestra un selector de ámbito con Todos, General y el área propia; el administrador general ve Todos, General, Sistemas y Recursos Humanos.
 - [ ] El filtro **Todos** muestra General y el área propia para un usuario de área, nunca las demás áreas privadas.
 - [ ] El filtro **Todos** muestra los tres ámbitos para el administrador general.
 - [ ] En **Todos** no aparecen acciones de creación/edición/borrado; se debe elegir un ámbito concreto para administrar.
-- [ ] Los documentos muestran una etiqueta de ámbito (`General (global)`, `Sistemas` o `Recursos Humanos`).
+- [ ] Los documentos muestran una etiqueta de ámbito (`General`, `Sistemas` o `Recursos Humanos`).
+- [ ] Al entrar a Biblioteca, el filtro de ámbito inicia en **Todos** y el de categorías en **Todas**.
+- [ ] Al salir y volver a Biblioteca, ambos filtros vuelven a iniciar en **Todos** / **Todas**.
 
 ## ZIP
 

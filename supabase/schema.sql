@@ -410,6 +410,16 @@ as $$
             or not exists (
               select 1
               from unnest(p_assignee_ids) as assigned(uid)
+              join public.profiles p on p.id = assigned.uid
+              where p.role = 'admin'
+                and p.is_super_admin = true
+            )
+          )
+          and (
+            coalesce(cardinality(p_assignee_ids), 0) = 0
+            or not exists (
+              select 1
+              from unnest(p_assignee_ids) as assigned(uid)
               where not exists (
                 select 1
                 from public.profiles p
@@ -905,7 +915,28 @@ begin
       using errcode = '42501';
   end if;
 
+  -- Un actor que no es admin general solo puede conservar a un admin general
+  -- que ya estaba asignado; no puede agregarlo por primera vez.
+  if not exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.role = 'admin'
+      and me.is_super_admin = true
+  ) and exists (
+    select 1
+    from unnest(new.assignee_ids) as assigned(uid)
+    join public.profiles p on p.id = assigned.uid
+    where p.role = 'admin'
+      and p.is_super_admin = true
+      and not (assigned.uid = any(coalesce(old.assignee_ids, '{}'::uuid[])))
+  ) then
+    raise exception 'Solo el admin general puede agregar a un administrador general como responsable.'
+      using errcode = '42501';
+  end if;
+
   -- Salvo el admin general, los responsables deben ser del área de la tarea.
+  -- La excepción de arriba permite conservar a un admin general ya asignado.
   if not exists (
     select 1
     from public.profiles me
@@ -918,6 +949,7 @@ begin
     join public.profiles p on p.id = assigned.uid
     where p.active = true
       and p.department <> new.department
+      and not (p.role = 'admin' and p.is_super_admin = true)
   ) then
     raise exception 'Los responsables deben pertenecer al área de la tarea.'
       using errcode = '42501';

@@ -410,6 +410,13 @@
       return;
     }
 
+    if (route.name === 'library' && location.hash !== lastRenderedHash) {
+      state.library.q = '';
+      state.library.department = 'all';
+      state.library.category = 'all';
+      state.library.folderId = null;
+    }
+
     renderShell(route);
 
     if (location.hash !== lastRenderedHash) {
@@ -2578,17 +2585,17 @@
     const selected = state.library.department;
     if (selected === 'all' && allowed.length > 1) return 'all';
     if (allowed.indexOf(selected) !== -1) return selected;
-    if (isSuperAdmin(me)) return 'general';
-    return me && allowed.indexOf(me.department) !== -1 ? me.department : 'general';
+    if (allowed.length > 1) return 'all';
+    return allowed[0] || 'general';
   }
 
   function libraryDepartmentLabel(department) {
-    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General (global)';
+    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General';
   }
 
-  function libraryScopeLabel(department, user) {
+  function libraryScopeLabel(department) {
     if (department !== 'all') return libraryDepartmentLabel(department);
-    return isSuperAdmin(user) ? 'Todos los ámbitos' : 'Todos (General y mi área)';
+    return 'Todos';
   }
 
   function canManageLibraryDepartment(user, department) {
@@ -2634,10 +2641,10 @@
     }).join('');
   }
 
-  function libraryScopeOptionsHTML(selected, allowed, user) {
+  function libraryScopeOptionsHTML(selected, allowed) {
     const list = allowed.length > 1 ? ['all'].concat(allowed) : allowed;
     return list.map(function (department) {
-      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department, user)) + '</option>';
+      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department)) + '</option>';
     }).join('');
   }
 
@@ -2837,23 +2844,17 @@
 
   function viewLibrary() {
     const me = state.user;
-    const isSuper = isSuperAdmin(me);
     const allowed = libraryAllowedDepartments(me);
     const department = libraryDepartment();
     const canManage = canManageLibraryDepartment(me, department);
-    const ownLabel = me && me.department && me.department !== 'general' ? libraryDepartmentLabel(me.department) : '';
     const actions = canManage
       ? '<button type="button" class="btn btn-ghost" data-action="new-library-folder">' + icon('folder', 16) + ' Nueva carpeta</button>' +
         '<button type="button" class="btn btn-primary" data-action="new-library-document">' + icon('plus', 17) + ' Publicar documento</button>'
       : '';
     const departmentControl = allowed.length > 1
-      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryScopeOptionsHTML(department, allowed, me) + '</select></label>'
+      ? '<label class="library-dept-filter"><span>Ámbito</span><select data-filter="library-department">' + libraryScopeOptionsHTML(department, allowed) + '</select></label>'
       : '<span class="library-dept-label">' + icon('folder', 14) + ' ' + esc(libraryDepartmentLabel(department)) + '</span>';
-    const sub = isSuper
-      ? 'Guías, documentación y formatos de todos los ámbitos.'
-      : ownLabel
-        ? 'Guías, documentación y formatos de General y ' + ownLabel + '.'
-        : 'Guías, documentación y formatos de General (global).';
+    const sub = 'Guías, documentación y formatos del equipo.';
 
     return viewHead({
       title: 'Biblioteca',
@@ -3844,8 +3845,11 @@
       // Un creador miembro puede editar responsables de su misma área.
       candidates = users.filter(function (user) { return user.department === me.department; });
     }
+    const actorIsSuperAdmin = isSuperAdmin(me);
     return candidates.filter(function (user) {
-      return user.active !== false && (!department || user.department === department);
+      if (!actorIsSuperAdmin && isSuperAdmin(user)) return false;
+      const includeSelf = actorIsSuperAdmin && user.id === me.id;
+      return user.active !== false && (includeSelf || !department || user.department === department);
     });
   }
 
@@ -3857,11 +3861,33 @@
     '</label>';
   }
 
-  function assigneeChipHTML(user) {
-    return '<span class="assignee-chip" data-assignee-chip="' + user.id + '">' +
+  function assigneeTeamHTML(checked) {
+    return '<label class="assignee-option assignee-option-team">' +
+      '<input type="checkbox" data-assignee-team' + (checked ? ' checked' : '') + '>' +
+      '<span class="assignee-team-icon">' + icon('users', 13) + '</span>' +
+      '<span>Todo el equipo</span>' +
+    '</label>';
+  }
+
+  function assigneeOptionsHTML(users, selectedIds) {
+    if (!users.length) return '<p class="field-help">No hay personas activas en esta área.</p>';
+    const selectedSet = {};
+    selectedIds.forEach(function (id) { selectedSet[id] = true; });
+    const selectedCount = users.filter(function (user) { return selectedSet[user.id]; }).length;
+    const team = users.length > 1 ? assigneeTeamHTML(selectedCount === users.length) : '';
+    return team + users.map(function (user) {
+      return assigneeCheckboxHTML(user, !!selectedSet[user.id]);
+    }).join('');
+  }
+
+  function assigneeChipHTML(user, removable) {
+    return '<span class="assignee-chip" data-assignee-chip="' + user.id + '"' +
+      (removable === false ? ' title="Responsable histórico; no seleccionable"' : '') + '>' +
       avatar(user, 'xs') +
       '<span>' + esc(user.name) + '</span>' +
-      '<button type="button" class="assignee-chip-remove" data-action="remove-assignee" data-id="' + user.id + '" aria-label="Quitar a ' + esc(user.name) + '">' + icon('x', 12) + '</button>' +
+      (removable === false
+        ? ''
+        : '<button type="button" class="assignee-chip-remove" data-action="remove-assignee" data-id="' + user.id + '" aria-label="Quitar a ' + esc(user.name) + '">' + icon('x', 12) + '</button>') +
     '</span>';
   }
 
@@ -3873,16 +3899,23 @@
     const selectedSet = {};
     selectedIds.forEach(function (id) { selectedSet[id] = true; });
     const selectedUsers = users.filter(function (user) { return selectedSet[user.id]; });
+    const lockedIds = String(picker.getAttribute('data-locked-assignees') || '').split(',').filter(Boolean);
+    const lockedUsers = lockedIds.map(function (id) {
+      return taskUserById(id) || { id: id, name: 'Usuario no disponible', active: false, color: '#64748b' };
+    });
     const options = picker.querySelector('[data-assignee-options]');
     const chips = picker.querySelector('[data-assignee-selected]');
     if (options && refreshOptions !== false) {
-      options.innerHTML = users.length
-        ? users.map(function (user) { return assigneeCheckboxHTML(user, !!selectedSet[user.id]); }).join('')
-        : '<p class="field-help">No hay personas activas en esta área.</p>';
+      options.innerHTML = assigneeOptionsHTML(users, selectedIds);
+    } else if (options) {
+      const team = options.querySelector('[data-assignee-team]');
+      if (team) team.checked = users.length > 1 && selectedUsers.length === users.length;
     }
     if (chips) {
-      chips.innerHTML = selectedUsers.length
-        ? selectedUsers.map(assigneeChipHTML).join('')
+      const selectedChips = selectedUsers.map(function (user) { return assigneeChipHTML(user); }).join('');
+      const lockedChips = lockedUsers.map(function (user) { return assigneeChipHTML(user, false); }).join('');
+      chips.innerHTML = (selectedUsers.length || lockedUsers.length)
+        ? selectedChips + lockedChips
         : '<span class="assignee-empty">Selecciona una o varias personas.</span>';
     }
   }
@@ -4047,26 +4080,33 @@
     const departmentValue = task ? task.department : (isSuperAdmin(me) ? 'general' : me.department);
     const initialUsers = assignableUsersFor(departmentValue, !!task);
     const initialAssigneeIds = task
-      ? taskAssigneeIds(task).filter(function (id) { return initialUsers.some(function (u) { return u.id === id; }); })
+      ? taskAssigneeIds(task)
       : (!isSuperAdmin(me) && !isAreaAdmin(me) ? [me.id] : []);
     const selectedInitialUsers = initialUsers.filter(function (u) { return initialAssigneeIds.indexOf(u.id) !== -1; });
+    const lockedAssigneeIds = task
+      ? initialAssigneeIds.filter(function (id) { return !initialUsers.some(function (u) { return u.id === id; }); })
+      : [];
+    const lockedAssigneeUsers = lockedAssigneeIds.map(function (id) {
+      return taskUserById(id) || { id: id, name: 'Usuario no disponible', active: false, color: '#64748b' };
+    });
     const canPickAssignees = !task || canChangeTaskAssignees(task, me);
     const assigneePickerHTML = canPickAssignees
       ? '<div class="field assignee-field">' +
         '<label>Responsables</label>' +
-        '<div class="assignee-picker" data-assignee-picker data-department="' + departmentValue + '" data-include-area-members="' + (task ? 'true' : 'false') + '">' +
+        '<div class="assignee-picker" data-assignee-picker data-department="' + departmentValue + '" data-include-area-members="' + (task ? 'true' : 'false') + '" data-locked-assignees="' + esc(lockedAssigneeIds.join(',')) + '">' +
           '<div class="assignee-selected" data-assignee-selected>' +
-            (selectedInitialUsers.length
-              ? selectedInitialUsers.map(assigneeChipHTML).join('')
+            (selectedInitialUsers.length || lockedAssigneeUsers.length
+              ? selectedInitialUsers.map(function (user) { return assigneeChipHTML(user); }).join('') +
+                lockedAssigneeUsers.map(function (user) { return assigneeChipHTML(user, false); }).join('')
               : '<span class="assignee-empty">Selecciona una o varias personas.</span>') +
           '</div>' +
           '<div class="assignee-options" data-assignee-options>' +
-            (initialUsers.length
-              ? initialUsers.map(function (user) { return assigneeCheckboxHTML(user, initialAssigneeIds.indexOf(user.id) !== -1); }).join('')
-              : '<p class="field-help">No hay personas activas en esta área.</p>') +
+            assigneeOptionsHTML(initialUsers, initialAssigneeIds) +
           '</div>' +
         '</div>' +
-        '<p class="field-help">Solo se muestran personas activas del área seleccionada.</p>' +
+        '<p class="field-help">' + (lockedAssigneeUsers.length
+          ? 'Solo se muestran personas activas del área seleccionada. Los responsables históricos se conservan.'
+          : 'Solo se muestran personas activas del área seleccionada.') + '</p>' +
       '</div>'
       : '<div class="field"><label>Responsables</label><div class="assignee-readonly">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></div></div>';
     const departmentField = isSuperAdmin(me)
@@ -5297,13 +5337,30 @@
       const form = el.form;
       const picker = form && form.querySelector('[data-assignee-picker]');
       if (picker) {
+        const team = picker.querySelector('[data-assignee-team]');
+        const teamWasSelected = !!(team && team.checked);
+        const previousDepartment = picker.getAttribute('data-department') || '';
         picker.setAttribute('data-department', el.value);
+        if (el.value !== previousDepartment) picker.setAttribute('data-locked-assignees', '');
         const includeAreaMembers = picker.getAttribute('data-include-area-members') === 'true';
         const users = assignableUsersFor(el.value, includeAreaMembers);
-        const selected = selectedAssigneeIds(form).filter(function (id) {
+        let selected = selectedAssigneeIds(form).filter(function (id) {
           return users.some(function (user) { return user.id === id; });
         });
+        if (teamWasSelected) selected = users.map(function (user) { return user.id; });
         updateAssigneePicker(picker, selected);
+      }
+      return;
+    }
+
+    if (el.matches('[data-assignee-team]')) {
+      const form = el.form;
+      const picker = form && form.querySelector('[data-assignee-picker]');
+      if (picker) {
+        picker.querySelectorAll('input[name="assigneeIds"]').forEach(function (input) {
+          input.checked = el.checked;
+        });
+        updateAssigneePicker(picker, selectedAssigneeIds(form), false);
       }
       return;
     }
