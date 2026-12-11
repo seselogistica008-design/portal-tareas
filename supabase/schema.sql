@@ -228,6 +228,7 @@ as $$
       and (
         public.is_super_admin()
         or auth.uid() = any(t.assignee_ids)
+        or t.created_by = auth.uid()
         or (public.is_area_admin() and t.department = public.current_department())
         or (
           not public.is_area_admin()
@@ -276,7 +277,8 @@ $$;
 
 create or replace function public.can_view_task_row_ids(
   p_department text,
-  p_assignee_ids uuid[]
+  p_assignee_ids uuid[],
+  p_created_by uuid
 )
 returns boolean
 language sql
@@ -292,6 +294,7 @@ as $$
       and (
         (me.role = 'admin' and me.is_super_admin = true)
         or auth.uid() = any(p_assignee_ids)
+        or p_created_by = auth.uid()
         or (
           me.role = 'admin'
           and me.is_super_admin = false
@@ -1081,7 +1084,7 @@ create policy "tasks_select_visible"
   on public.tasks
   for select
   to authenticated
-  using (public.can_view_task_row_ids(department, assignee_ids));
+  using (public.can_view_task_row_ids(department, assignee_ids, created_by));
 
 drop policy if exists "tasks_insert_active" on public.tasks;
 drop policy if exists "tasks_insert_visible" on public.tasks;
@@ -1105,6 +1108,13 @@ create policy "tasks_update_visible"
     public.is_active()
     and (
       public.is_super_admin()
+      or (
+        created_by = auth.uid()
+        and not (
+          public.current_department() = 'hr'
+          and coalesce(cardinality(assignee_ids), 0) = 0
+        )
+      )
       or (
         public.is_area_admin()
         and department = public.current_department()
@@ -1366,9 +1376,9 @@ revoke execute on function public.can_view_task(uuid) from public;
 revoke execute on function public.can_view_task_row(text, uuid) from public;
 revoke execute on function public.can_view_task_row(text, uuid) from anon;
 revoke execute on function public.can_view_task_row(text, uuid) from service_role;
-revoke execute on function public.can_view_task_row_ids(text, uuid[]) from public;
-revoke execute on function public.can_view_task_row_ids(text, uuid[]) from anon;
-revoke execute on function public.can_view_task_row_ids(text, uuid[]) from service_role;
+revoke execute on function public.can_view_task_row_ids(text, uuid[], uuid) from public;
+revoke execute on function public.can_view_task_row_ids(text, uuid[], uuid) from anon;
+revoke execute on function public.can_view_task_row_ids(text, uuid[], uuid) from service_role;
 revoke execute on function public.can_create_task(text, uuid) from public;
 revoke execute on function public.can_create_task(text, uuid) from anon;
 revoke execute on function public.can_create_task(text, uuid) from service_role;
@@ -1396,7 +1406,7 @@ grant execute on function public.is_hr() to authenticated;
 grant execute on function public.is_it() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
 grant execute on function public.can_view_task_row(text, uuid) to authenticated;
-grant execute on function public.can_view_task_row_ids(text, uuid[]) to authenticated;
+grant execute on function public.can_view_task_row_ids(text, uuid[], uuid) to authenticated;
 grant execute on function public.can_create_task(text, uuid) to authenticated;
 grant execute on function public.can_create_task(text, uuid[]) to authenticated;
 grant execute on function public.get_my_access_state() to authenticated;
