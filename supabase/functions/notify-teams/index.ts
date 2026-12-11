@@ -14,14 +14,16 @@
 // para poder responder también al preflight CORS del navegador.
 
 type AppUser = { id: string; email?: string };
-type Task = { id: string; title: string; status: string; priority: string; department: string; assignee_id: string | null; created_by: string | null };
+type Task = { id: string; title: string; status: string; priority: string; department: string; assignee_id: string | null; assignee_ids: string[] | null; created_by: string | null };
 type Comment = { id: string; task_id: string; user_id: string | null; body: string };
 type Profile = { id: string; name: string; email: string; teams_email?: string; role: string; is_super_admin?: boolean; department?: string; active: boolean };
 type Fact = { title: string; value: string; color?: string };
 type Mention = { id: string; name: string };
+type TaskNotificationProfile = { id: string; name: string; mention_email: string | null };
 
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const TEAMS_WEBHOOK_URL = Deno.env.get('TEAMS_WEBHOOK_URL') || '';
 const PORTAL_URL = (Deno.env.get('PORTAL_URL') || 'https://seselogistica008-design.github.io/portal-tareas').replace(/\/+$/, '');
 const PORTAL_ORIGIN = (() => {
@@ -102,6 +104,25 @@ async function selectAsUser<T>(table: string, query: string, authorization: stri
   return await response.json() as T[];
 }
 
+async function rpcAsService<T>(fn: string, payload: unknown): Promise<T[]> {
+  if (!SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('Falta SUPABASE_SERVICE_ROLE_KEY');
+  }
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase rpc ${fn} respondió ${response.status}`);
+  }
+  return await response.json() as T[];
+}
+
 async function getUser(authorization: string): Promise<AppUser | null> {
   if (!authorization) return null;
   const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
@@ -126,20 +147,27 @@ async function getProfile(userId: string, authorization: string): Promise<Profil
 async function getTask(taskId: string, authorization: string): Promise<Task | null> {
   const rows = await selectAsUser<Task>(
     'tasks',
-    `select=id,title,status,priority,department,assignee_id,created_by&id=eq.${encodeURIComponent(taskId)}&limit=1`,
+    `select=id,title,status,priority,department,assignee_id,assignee_ids,created_by&id=eq.${encodeURIComponent(taskId)}&limit=1`,
     authorization
   );
   return rows[0] || null;
 }
 
-function mentionFor(profile: Profile | null): Mention | null {
-  const email = String(profile?.teams_email || profile?.email || '').trim();
+async function getTaskNotificationProfiles(taskId: string, requesterId: string): Promise<TaskNotificationProfile[]> {
+  return await rpcAsService<TaskNotificationProfile>(
+    'get_task_notification_profiles',
+    { p_task_id: taskId, p_requested_by: requesterId }
+  );
+}
+
+function mentionFor(profile: TaskNotificationProfile | null): Mention | null {
+  const email = String(profile?.mention_email || '').trim();
   if (!profile || !email) return null;
   const name = String(profile.name || '').replace(/[<>]/g, '').trim();
   return name && email ? { id: email, name: name } : null;
 }
 
-function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string, mention?: Mention | null): unknown {
+function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string, mentions: Mention[] | null = []): unknown {
   const content: Record<string, unknown> = {
     $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     type: 'AdaptiveCard',
@@ -166,15 +194,13 @@ function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string
     ]
   };
 
-  if (mention) {
+  if (mentions && mentions.length) {
     content.msteams = {
-      entities: [
-        {
-          type: 'mention',
-          text: '<at>' + mention.name + '</at>',
-          mentioned: { id: mention.id, name: mention.name }
-        }
-      ]
+      entities: mentions.map((mention) => ({
+        type: 'mention',
+        text: '<at>' + mention.name + '</at>',
+        mentioned: { id: mention.id, name: mention.name }
+      }))
     };
   }
 
@@ -224,19 +250,26 @@ Deno.serve(async (request) => {
 
     if (event === 'task_assigned' && payload.taskId) {
       const task = await getTask(payload.taskId, authorization);
-      if (!task || !task.assignee_id) return new Response(null, { status: 204, headers: CORS });
+      const assigneeIds = task
+        ? (Array.isArray(task.assignee_ids) && task.assignee_ids.length
+          ? task.assignee_ids
+          : (task.assignee_id ? [task.assignee_id] : []))
+        : [];
+      if (!task || !assigneeIds.length) return new Response(null, { status: 204, headers: CORS });
 
       const canNotify = profile.is_super_admin === true ||
         (profile.role === 'admin' && profile.department === task.department) ||
-        task.assignee_id === user.id ||
+        assigneeIds.indexOf(user.id) !== -1 ||
         task.created_by === user.id;
       if (!canNotify) return json({ error: 'Sin permiso' }, 403);
 
-      const assignee = await getProfile(task.assignee_id, authorization);
-      const mention = mentionFor(assignee);
+      const notificationProfiles = await getTaskNotificationProfiles(task.id, user.id);
+      const names = notificationProfiles.map((assignee) => assignee.name).filter(Boolean);
+      const mentions = notificationProfiles.map(mentionFor).filter((mention): mention is Mention => mention !== null);
+      const mentionText = mentions.map((mention) => '<at>' + mention.name + '</at>').join(', ');
       const card = adaptiveCard(
         'Nueva tarea asignada',
-        `${mention ? '<at>' + mention.name + '</at>' : (assignee?.name || 'Una persona')} recibió la tarea «${task.title}».`,
+        `${mentionText || names[0] || 'Una persona'} recibió la tarea «${task.title}».`,
         [
           {
             title: 'Estado',
@@ -248,10 +281,10 @@ Deno.serve(async (request) => {
             value: (PRIORITY_DOTS[task.priority] || '') + ' ' + (PRIORITY_LABELS[task.priority] || task.priority),
             color: PRIORITY_COLORS[task.priority] || 'Default'
           },
-          { title: 'Asignada a', value: assignee?.name || 'Todo el equipo' }
+          { title: 'Asignada a', value: names.length ? names.join(', ') : 'Sin responsable' }
         ],
         task.id,
-        mention
+        mentions
       );
       await sendTeams(card);
       return json({ ok: true });
@@ -269,16 +302,20 @@ Deno.serve(async (request) => {
 
       const task = await getTask(comment.task_id, authorization);
       if (!task) return new Response(null, { status: 204, headers: CORS });
-      const assignee = task.assignee_id ? await getProfile(task.assignee_id, authorization) : null;
-      const commenterIsAssignee = !!task.assignee_id && task.assignee_id === user.id;
-      // Si el autor del comentario es el responsable, no hace falta mencionarse a sí mismo.
-      const mention = commenterIsAssignee ? null : mentionFor(assignee);
+      const notificationProfiles = await getTaskNotificationProfiles(task.id, user.id);
+      const assigneeNames = notificationProfiles.map((assignee) => assignee.name).filter(Boolean);
+      // Se mencionan todos los responsables salvo quien escribe el comentario.
+      const mentions = notificationProfiles
+        .filter((assignee) => assignee.id !== user.id)
+        .map(mentionFor)
+        .filter((mention): mention is Mention => mention !== null);
+      const mentionText = mentions.map((mention) => '<at>' + mention.name + '</at>').join(', ');
       const card = adaptiveCard(
         'Nuevo comentario',
-        `${mention ? '<at>' + mention.name + '</at>, ' : ''}${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,
+        `${mentionText ? mentionText + ', ' : ''}${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,
         [
           { title: 'Tarea', value: task.title },
-          { title: 'Responsable', value: assignee?.name || 'Todo el equipo' },
+          { title: 'Responsables', value: assigneeNames.length ? assigneeNames.join(', ') : 'Sin responsable' },
           {
             title: 'Estado',
             value: (STATUS_DOTS[task.status] || '') + ' ' + (STATUS_LABELS[task.status] || task.status),
@@ -286,7 +323,7 @@ Deno.serve(async (request) => {
           }
         ],
         task.id,
-        mention
+        mentions
       );
       await sendTeams(card);
       return json({ ok: true });

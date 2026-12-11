@@ -68,32 +68,7 @@
     { text: 'Nada de lo alto ni de lo profundo, ni el pasado ni el futuro, puede separarte del amor de Dios. ❤️', kind: 'Reflexión', ref: 'Inspirada en Romanos 8:38-39 (NBLA)' },
     { text: 'Eres una obra de Dios, creada con propósito para hacer cosas buenas que Él preparó para ti. 💕', kind: 'Reflexión', ref: 'Inspirada en Efesios 2:10 (NBLA)' }
   ];
-  const EMOJI_GROUPS = [
-    { id: 'caritas', label: 'Caritas', items: [
-      ['😀', 'feliz sonrisa'], ['😄', 'alegre sonrisa'], ['😊', 'tranquila feliz'], ['🙂', 'sonrisa'],
-      ['😉', 'guino complicidad'], ['🥰', 'amor carino'], ['😍', 'encanto amor'], ['🤗', 'abrazo']
-    ] },
-    { id: 'gestos', label: 'Gestos', items: [
-      ['👍', 'bien pulgar'], ['👏', 'aplauso'], ['🙌', 'celebracion manos'], ['🙏', 'gracias rezo'],
-      ['💪', 'fuerza'], ['👌', 'perfecto'], ['✌️', 'paz victoria'], ['🤝', 'acuerdo']
-    ] },
-    { id: 'corazones', label: 'Corazones', items: [
-      ['❤️', 'corazon rojo amor'], ['💙', 'corazon azul'], ['💚', 'corazon verde'], ['💛', 'corazon amarillo'],
-      ['💜', 'corazon morado'], ['🧡', 'corazon naranja'], ['💖', 'corazon brillante'], ['💫', 'brillo estrella']
-    ] },
-    { id: 'naturaleza', label: 'Naturaleza', items: [
-      ['🌷', 'tulipan flor'], ['🌸', 'flor cerezo'], ['🌻', 'girasol'], ['🌹', 'rosa flor'],
-      ['🌿', 'planta hoja'], ['☀️', 'sol dia'], ['🌈', 'arcoiris'], ['🦋', 'mariposa']
-    ] },
-    { id: 'fiesta', label: 'Fiesta', items: [
-      ['🎉', 'fiesta confeti'], ['✨', 'brillo'], ['🎊', 'celebracion'], ['🎈', 'globo'],
-      ['🥳', 'fiesta cara'], ['🎁', 'regalo'], ['⭐', 'estrella'], ['🌟', 'estrella brillante']
-    ] },
-    { id: 'simbolos', label: 'Símbolos', items: [
-      ['✅', 'check listo'], ['💡', 'idea'], ['📌', 'pin'], ['📎', 'clip'],
-      ['🔔', 'aviso'], ['🕊️', 'paloma paz'], ['☕', 'cafe pausa'], ['🍀', 'trebol suerte']
-    ] }
-  ];
+  const EMOJI_GROUPS = window.EMOJI_GROUPS || [];
 
   const state = {
     user: null,
@@ -774,7 +749,7 @@
   function avatar(user, size) {
     const cls = 'avatar avatar-' + (size || 'md');
     if (!user) {
-      return '<span class="' + cls + ' team-avatar" title="Todo el equipo">' + icon('users', size === 'xs' ? 11 : 13) + '</span>';
+      return '<span class="' + cls + ' team-avatar" title="Sin responsable">' + icon('users', size === 'xs' ? 11 : 13) + '</span>';
     }
     if (user.avatarUrl) {
       return '<img class="' + cls + ' avatar-photo' + (user.active === false ? ' is-muted' : '') + '" src="' + esc(user.avatarUrl) + '" alt="' + esc(user.name) + '" title="' + esc(user.name) + '" decoding="async">';
@@ -794,6 +769,68 @@
 
   function userById(id) {
     return DB.getUser(id);
+  }
+
+  function taskAssigneeIds(task) {
+    if (!task) return [];
+    const ids = Array.isArray(task.assigneeIds) ? task.assigneeIds.filter(Boolean) : [];
+    if (ids.length) return ids;
+    return task.assigneeId ? [task.assigneeId] : [];
+  }
+
+  function taskUserById(id) {
+    return DB.getUser(id) || (DB.getTaskUser ? DB.getTaskUser(id) : null);
+  }
+
+  function taskHasAssignee(task, userId) {
+    return taskAssigneeIds(task).indexOf(userId) !== -1;
+  }
+
+  function taskAssigneeUsers(task) {
+    return taskAssigneeIds(task).map(taskUserById).filter(Boolean);
+  }
+
+  function taskAssigneeLabel(task) {
+    const assignees = taskAssigneeUsers(task);
+    if (!assignees.length) return 'Sin responsable';
+    return assignees.map(function (user) { return user.name; }).join(', ');
+  }
+
+  function taskAssigneeAvatars(task, size) {
+    const assignees = taskAssigneeUsers(task);
+    if (!assignees.length) return avatar(null, size || 'xs');
+    return '<span class="avatar-stack">' + assignees.map(function (user) { return avatar(user, size || 'xs'); }).join('') + '</span>';
+  }
+
+  function canChangeTaskAssignees(task, user) {
+    if (!task || !user) return false;
+    if (isSuperAdmin(user)) return true;
+    if (isAreaAdmin(user) && task.department === user.department) return true;
+    return task.createdBy === user.id;
+  }
+
+  function canDeleteTask(task, user) {
+    if (!task || !user) return false;
+    if (isSuperAdmin(user)) return true;
+    // El admin de área solo elimina dentro de su departamento.
+    if (isAreaAdmin(user)) return task.department === user.department;
+    if (task.createdBy !== user.id) return false;
+    const ids = taskAssigneeIds(task);
+    if (isHrWorkspace(user)) return ids.length === 1 && ids[0] === user.id;
+    return ids.length === 0 || (ids.length === 1 && ids[0] === user.id);
+  }
+
+  function canEditTaskFields(task, user) {
+    if (!task || !user) return false;
+    // El admin general conserva permisos generales.
+    if (isSuperAdmin(user)) return true;
+    // El admin de área conserva la edición completa solo en su departamento.
+    if (isAreaAdmin(user) && task.department === user.department) return true;
+    // El creador conserva la edición completa que permiten RLS y los triggers.
+    if (task.createdBy === user.id) return true;
+    // Las tareas sin responsable mantienen la edición anterior para quien pueda verlas.
+    // Un responsable que no creó la tarea solo cambia estado/prioridad desde el detalle.
+    return taskAssigneeIds(task).length === 0;
   }
 
   function plural(n, one, many) {
@@ -925,7 +962,7 @@
     if (isHrWorkspace(me)) return viewAreaDashboard('hr');
     if (isItWorkspace(me)) return viewAreaDashboard('it');
     const all = DB.getTasks();
-    const mine = all.filter(function (t) { return t.assigneeId === me.id; });
+    const mine = all.filter(function (t) { return taskHasAssignee(t, me.id); });
     const scopeAll = isAdmin && state.dashboardScope === 'all';
     const scopeTasks = scopeAll ? all : mine;
     const openTasks = sortForView(scopeTasks.filter(function (t) { return t.status !== 'done'; }));
@@ -965,9 +1002,9 @@
         });
 
     const teamTasks = sortForView(all.filter(function (t) {
-      return t.status !== 'done' && !t.assigneeId;
+      return t.status !== 'done' && taskAssigneeIds(t).length === 0;
     })).slice(0, 5);
-    const teamChartTasks = isAdmin ? all : all.filter(function (t) { return !t.assigneeId; });
+    const teamChartTasks = isAdmin ? all : all.filter(function (t) { return taskAssigneeIds(t).length === 0; });
 
     const teamTasksHTML = teamTasks.length
       ? teamTasks.map(function (t) {
@@ -979,7 +1016,7 @@
             avatar(null, 'sm') +
           '</a>';
         }).join('')
-      : '<p class="panel-empty">No hay tareas asignadas a todo el equipo.</p>';
+      : '<p class="panel-empty">No hay tareas sin responsable.</p>';
 
     const activeUsers = DB.getUsers().filter(function (u) { return u.active; }).slice().sort(function (a, b) {
       return a.name.localeCompare(b.name, 'es');
@@ -987,7 +1024,7 @@
     const teamCounts = activeUsers.map(function (u) {
       return {
         user: u,
-        open: all.filter(function (t) { return t.assigneeId === u.id && t.status !== 'done'; }).length
+        open: all.filter(function (t) { return taskHasAssignee(t, u.id) && t.status !== 'done'; }).length
       };
     });
     const maxOpen = Math.max.apply(null, [1].concat(teamCounts.map(function (c) { return c.open; })));
@@ -1010,7 +1047,7 @@
       const creator = userById(t.createdBy);
       events.push({ at: t.createdAt, kind: 'created', user: creator, task: t });
       if (t.completedAt) {
-        events.push({ at: t.completedAt, kind: 'done', user: userById(t.assigneeId), task: t });
+        events.push({ at: t.completedAt, kind: 'done', user: taskAssigneeUsers(t)[0] || null, task: t });
       }
       t.comments.forEach(function (c) {
         events.push({ at: c.createdAt, kind: 'comment', user: userById(c.userId), task: t, body: c.body });
@@ -1069,7 +1106,7 @@
       '</div>' +
       '<div class="stack">' +
         '<section class="card">' +
-          '<div class="card-head"><h2>Tareas del equipo</h2><span class="count-pill">' + teamTasks.length + '</span></div>' +
+          '<div class="card-head"><h2>Tareas sin responsable</h2><span class="count-pill">' + teamTasks.length + '</span></div>' +
           '<div class="card-body">' + teamTasksHTML + '</div>' +
         '</section>' +
         (isAdmin
@@ -1088,7 +1125,7 @@
     const areaLabel = area === 'hr' ? 'Recursos Humanos' : 'Sistemas';
     const areaShort = area === 'hr' ? 'RH' : 'IT';
     const areaTasks = DB.getTasks().filter(function (t) { return t.department === area; });
-    const mine = admin ? areaTasks : areaTasks.filter(function (t) { return t.assigneeId === me.id; });
+    const mine = admin ? areaTasks : areaTasks.filter(function (t) { return taskHasAssignee(t, me.id); });
     const openTasks = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
     const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
     const review = mine.filter(function (t) { return t.status === 'review'; }).length;
@@ -1275,7 +1312,7 @@
       ? all
       : areaAdmin
         ? all.filter(function (t) { return t.department === me.department; })
-        : all.filter(function (t) { return t.assigneeId === me.id; });
+        : all.filter(function (t) { return taskHasAssignee(t, me.id); });
     let tasks = [];
 
     if (kind === 'open') tasks = base.filter(function (t) { return t.status !== 'done'; });
@@ -1297,11 +1334,11 @@
       ? tasks.map(function (task) {
           const status = STATUS_MAP[task.status] || STATUS_MAP.todo;
           const priority = PRIORITY_MAP[task.priority] || PRIORITY_MAP.medium;
-          const assignee = userById(task.assigneeId);
+          const assigneeLabel = taskAssigneeLabel(task);
           return '<a class="stat-task-row" href="#/tarea/' + task.id + '" data-action="close-modal">' +
             '<span class="stat-task-main">' +
               '<strong>' + esc(task.title) + '</strong>' +
-              '<span class="stat-task-meta">' + status.name + ' · ' + priority.name + (assignee ? ' · ' + esc(assignee.name) : '') + '</span>' +
+              '<span class="stat-task-meta">' + status.name + ' · ' + priority.name + ' · ' + esc(assigneeLabel) + '</span>' +
             '</span>' +
             icon('arrowRight', 15) +
           '</a>';
@@ -1324,14 +1361,13 @@
   }
 
   function miniTaskRow(task) {
-    const user = userById(task.assigneeId);
     return '<div class="mini-task">' +
       '<button type="button" class="check-round" data-action="quick-done" data-id="' + task.id + '" title="Marcar como completada" aria-label="Completar ' + esc(task.title) + '">' + icon('check', 13) + '</button>' +
       '<div class="mini-task-main">' +
         '<a class="mini-task-title" href="#/tarea/' + task.id + '">' + esc(task.title) + '</a>' +
         '<div class="mini-task-meta">' + statusBadge(task.status) + priorityBadge(task.priority) + '</div>' +
       '</div>' +
-      avatar(user, 'xs') +
+      taskAssigneeAvatars(task, 'xs') +
     '</div>';
   }
 
@@ -1389,13 +1425,12 @@
   }
 
   function taskCardHTML(task) {
-    const user = userById(task.assigneeId);
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
       '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
       '<div class="task-card-foot">' +
-        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
+        '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
       '</div>' +
     '</article>';
@@ -1480,10 +1515,8 @@
           '<span>Tarea</span><span>Estado</span><span>Prioridad</span><span>Responsable</span><span class="head-comments" title="Comentarios">' + icon('message', 13) + '</span>' +
         '</div>' +
         tasks.map(function (t) {
-          const user = userById(t.assigneeId);
           const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
-          const hr = isHrUser(state.user) && state.user.role !== 'admin';
-          const canDelete = state.user.role === 'admin' || (t.createdBy === state.user.id && (!hr || t.assigneeId === state.user.id));
+          const canDelete = canDeleteTask(t, state.user);
           return '<div class="task-row-wrap">' +
             '<a class="task-row" href="#/tarea/' + t.id + '">' +
               '<span class="cell-title">' +
@@ -1494,7 +1527,7 @@
               '</span>' +
               '<span class="cell">' + statusBadge(t.status) + '</span>' +
               '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
-              '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
+              '<span class="cell cell-assignee">' + taskAssigneeAvatars(t, 'xs') + '<span>' + esc(taskAssigneeLabel(t)) + '</span></span>' +
               '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
             '</a>' +
             (canDelete ? '<button type="button" class="row-delete" data-action="delete-task" data-id="' + t.id + '" title="Eliminar tarea" aria-label="Eliminar tarea">' + icon('trash', 15) + '</button>' : '') +
@@ -1533,8 +1566,8 @@
 
   function matchesAssignee(task, value) {
     if (value === 'all') return true;
-    if (value === 'none') return !task.assigneeId;
-    return task.assigneeId === value;
+    if (value === 'none') return taskAssigneeIds(task).length === 0;
+    return taskHasAssignee(task, value);
   }
 
   function matchesQuery(task, query) {
@@ -1553,7 +1586,7 @@
 
   function historyValueLabel(action, value) {
     if (value === null || value === undefined || value === '') {
-      return action === 'assignee' ? 'Todo el equipo' : '—';
+      return action === 'assignee' ? 'Sin responsable' : '—';
     }
     if (action === 'status') {
       const status = STATUS_MAP[value];
@@ -1564,8 +1597,11 @@
       return priority ? priority.name : String(value);
     }
     if (action === 'assignee') {
-      const user = userById(value);
-      return user ? user.name : 'Usuario eliminado';
+      const names = String(value).split(',').map(function (id) { return id.trim(); }).filter(Boolean).map(function (id) {
+        const user = userById(id);
+        return user ? user.name : 'Usuario eliminado';
+      });
+      return names.length ? names.join(', ') : 'Sin responsable';
     }
     return String(value);
   }
@@ -1579,7 +1615,7 @@
       return 'cambió la prioridad de ' + priorityBadge(entry.oldValue || 'medium') + ' a ' + priorityBadge(entry.newValue || 'medium');
     }
     if (entry.action === 'assignee') {
-      return 'cambió el responsable de <strong>' + esc(historyValueLabel('assignee', entry.oldValue)) + '</strong> a <strong>' + esc(historyValueLabel('assignee', entry.newValue)) + '</strong>';
+      return 'cambió los responsables de <strong>' + esc(historyValueLabel('assignee', entry.oldValue)) + '</strong> a <strong>' + esc(historyValueLabel('assignee', entry.newValue)) + '</strong>';
     }
     if (entry.action === 'title') {
       return 'cambió el título de «' + esc(truncate(entry.oldValue, 42)) + '» a «' + esc(truncate(entry.newValue, 42)) + '»';
@@ -1704,10 +1740,7 @@
 
     const me = state.user;
     const creator = userById(task.createdBy);
-    const assignee = userById(task.assigneeId);
-    const hr = isHrWorkspace(me);
-    const allowNone = !hr || isAreaAdmin(me);
-    const canDelete = me.role === 'admin' || (task.createdBy === me.id && (!hr || task.assigneeId === me.id));
+    const canDelete = canDeleteTask(task, me);
     const comments = task.comments.slice().sort(function (a, b) {
       return String(a.createdAt).localeCompare(String(b.createdAt));
     });
@@ -1724,11 +1757,6 @@
           '</div>';
         }).join('')
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
-
-    const assigneeOptionsHTML = (allowNone ? '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' : '') +
-      assignableUsers().map(function (u) {
-        return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
-      }).join('');
 
     const history = DB.getTaskHistory(task.id);
     const files = DB.getAttachments(task.id);
@@ -1752,7 +1780,7 @@
           '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + formatDateShort(task.createdAt) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
         '</div>' +
         '<div class="view-actions">' +
-          '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' +
+          (canEditTaskFields(task, me) ? '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' : '') +
           (canDelete ? '<button type="button" class="btn btn-ghost btn-danger-text" data-action="delete-task" data-id="' + task.id + '">' + icon('trash', 16) + ' Eliminar</button>' : '') +
         '</div>' +
       '</div>' +
@@ -1788,7 +1816,7 @@
           '<section class="card side-card">' +
             '<div class="card-head"><h2>Detalles</h2></div>' +
             '<div class="side-fields">' +
-              '<div class="side-field"><label for="detail-assignee">Responsable</label><div class="select-wrap"><select id="detail-assignee" data-task-field="assigneeId" data-task-id="' + task.id + '">' + assigneeOptionsHTML + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
+              '<div class="side-field"><label>Responsables</label><div class="assignee-readonly">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></div></div>' +
               '<div class="side-field"><label for="detail-status">Estado</label><div class="select-wrap"><select id="detail-status" data-task-field="status" data-task-id="' + task.id + '">' +
                 STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (task.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
               '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
@@ -1801,7 +1829,7 @@
           '<section class="card side-card">' +
             '<div class="card-head"><h2>Información</h2></div>' +
             '<dl class="meta-list">' +
-              '<div><dt>Responsable</dt><dd>' + (assignee ? esc(assignee.name) : 'Todo el equipo') + '</dd></div>' +
+              '<div><dt>Responsables</dt><dd>' + esc(taskAssigneeLabel(task)) + '</dd></div>' +
               '<div><dt>Creada por</dt><dd>' + esc(creator ? creator.name : '—') + '</dd></div>' +
               '<div><dt>Fecha de creación</dt><dd>' + formatDateShort(task.createdAt) + '</dd></div>' +
               '<div><dt>Última actualización</dt><dd>' + timeAgo(task.updatedAt) + '</dd></div>' +
@@ -2302,7 +2330,7 @@
       '</div>' +
       '<form data-form="private-space-reply-edit" data-id="' + esc(reply.id) + '" data-entry-id="' + esc(reply.entryId) + '" novalidate>' +
         '<div class="modal-body">' +
-          textareaFieldHTML({ label: 'Respuesta', name: 'body', value: reply.body, rows: 5, maxlength: 4000 }) +
+          textareaFieldHTML({ label: 'Respuesta', name: 'body', value: reply.body, rows: 5, maxlength: 4000, emoji: true }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -2504,7 +2532,7 @@
 
     openModal(
       '<div class="modal-head">' +
-        '<div><h2>Foto de Mi espacio</h2><p class="modal-sub">Solo ustedes dos pueden verla.</p></div>' +
+        '<div><h2>Foto de Mi espacio</h2></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<div class="modal-body private-photo-viewer">' +
@@ -3278,7 +3306,7 @@
   // Vista: Mi espacio privado
 
   function privateSpaceReplyHTML(reply) {
-    const author = reply.authorId ? userById(reply.authorId) : null;
+    const author = reply.authorId ? (DB.getPrivateSpaceUser(reply.authorId) || userById(reply.authorId)) : null;
     const authorAvatar = author
       ? avatar(author, 'xs')
       : '<span class="avatar avatar-xs team-avatar" title="Persona autorizada">' + icon('user', 11) + '</span>';
@@ -3331,9 +3359,11 @@
         '<form class="private-reply-form" data-form="private-space-reply" data-id="' + esc(entry.id) + '" novalidate>' +
           avatar(state.user, 'xs') +
           '<div class="private-reply-form-entry">' +
-            '<textarea name="body" data-space-reply-input data-entry-id="' + esc(entry.id) + '" rows="2" maxlength="4000" placeholder="Escribe una respuesta..." aria-label="Escribe una respuesta" required>' + esc(draft) + '</textarea>' +
+            '<div class="emoji-field private-reply-field">' +
+              '<textarea id="private-reply-body-' + esc(entry.id) + '" name="body" data-space-reply-input data-entry-id="' + esc(entry.id) + '" rows="2" maxlength="4000" placeholder="Escribe una respuesta..." aria-label="Escribe una respuesta" required>' + esc(draft) + '</textarea>' +
+              emojiButtonHTML('private-reply-body-' + esc(entry.id)) +
+            '</div>' +
             '<div class="private-reply-form-foot">' +
-              '<span class="hint">Solo ustedes dos pueden verlo.</span>' +
               '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Enviar</button>' +
             '</div>' +
             '<p class="form-error" data-error hidden></p>' +
@@ -3372,7 +3402,7 @@
   }
 
   function privateSpaceEntryHTML(entry) {
-    const author = entry.authorId ? userById(entry.authorId) : null;
+    const author = entry.authorId ? (DB.getPrivateSpaceUser(entry.authorId) || userById(entry.authorId)) : null;
     const authorAvatar = author
       ? avatar(author, 'xs')
       : '<span class="avatar avatar-xs team-avatar" title="Persona autorizada">' + icon('user', 11) + '</span>';
@@ -3407,7 +3437,6 @@
         : (photos.length ? '' : '<p class="private-entry-empty">Sin contenido.</p>')) +
       photosHTML +
       '<div class="private-entry-foot">' +
-        '<span>' + icon('lock', 12) + ' Solo ustedes dos pueden verlo</span>' +
         '<span>' + (edited ? 'Editada ' + timeAgo(entry.updatedAt) : 'Sin cambios desde su creación') + '</span>' +
       '</div>' +
       privateSpaceRepliesSectionHTML(entry) +
@@ -3417,7 +3446,10 @@
   function privateSpaceQuickNoteHTML() {
     return '<form class="private-quick-note" data-form="private-quick-note">' +
       '<div class="private-quick-note-head">' + icon('sparkles', 16) + '<span>Notita rápida</span></div>' +
-      '<textarea name="body" rows="2" maxlength="20000" placeholder="Escribe una notita rápida..." aria-label="Notita rápida" required></textarea>' +
+      '<div class="emoji-field">' +
+        '<textarea id="private-quick-note-body" name="body" rows="2" maxlength="20000" placeholder="Escribe una notita rápida..." aria-label="Notita rápida" required></textarea>' +
+        emojiButtonHTML('private-quick-note-body') +
+      '</div>' +
       '<div class="private-quick-note-foot">' +
         '<span class="hint">La primera línea será el título.</span>' +
         '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Guardar notita</button>' +
@@ -3436,7 +3468,7 @@
       : '<div class="card">' + emptyState({
           iconName: 'lock',
           title: 'Aquí empieza lo bonito',
-          text: 'Déjate una notita rápida o comparte una foto. Solo ustedes dos pueden ver lo que se guarda aquí.',
+          text: 'Déjate una notita rápida o comparte una foto.',
           action: '<button type="button" class="btn btn-primary" data-action="new-space-entry">' + icon('plus', 17) + ' Crear la primera entrada</button>'
         }) + '</div>';
 
@@ -3446,7 +3478,6 @@
       sub: 'Un rincón reservado para las dos personitas especiales.',
       actions: actions
     }) +
-    '<p class="private-space-note">' + icon('lock', 14) + ' Solo ustedes dos pueden ver lo que se guarda aquí.</p>' +
     privateSpaceQuickNoteHTML() +
     list;
   }
@@ -3473,7 +3504,7 @@
               { value: 'mensaje', label: 'Mensaje' }
             ]
           }) +
-          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 8, maxlength: 20000 }) +
+          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 8, maxlength: 20000, emoji: true }) +
           '<div class="field">' +
             '<label>Fotos <span class="field-optional" id="private-space-photo-count"></span></label>' +
             '<div class="private-photo-grid" id="private-space-photo-grid"></div>' +
@@ -3527,7 +3558,7 @@
       : '';
 
     const cards = users.map(function (user) {
-      const own = tasks.filter(function (t) { return t.assigneeId === user.id; });
+      const own = tasks.filter(function (t) { return taskHasAssignee(t, user.id); });
       const open = own.filter(function (t) { return t.status !== 'done'; }).length;
       const doing = own.filter(function (t) { return t.status === 'doing'; }).length;
       const done = own.filter(function (t) { return t.status === 'done'; }).length;
@@ -3597,7 +3628,7 @@
       : '';
 
     const rows = users.map(function (user) {
-      const open = tasks.filter(function (t) { return t.assigneeId === user.id && t.status !== 'done'; }).length;
+      const open = tasks.filter(function (t) { return taskHasAssignee(t, user.id) && t.status !== 'done'; }).length;
       return '<div class="admin-row">' +
         '<div class="admin-user">' + avatar(user, 'sm') +
           '<div><strong>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
@@ -3789,11 +3820,72 @@
     return users.filter(function (u) { return u.id === me.id; });
   }
 
+  function assignableUsersFor(department, includeAreaMembers) {
+    const me = state.user;
+    const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    let candidates = assignableUsers();
+    if (
+      includeAreaMembers
+      && !isSuperAdmin(me)
+      && !isAreaAdmin(me)
+      && department
+      && department === me.department
+    ) {
+      // Un creador miembro puede editar responsables de su misma área.
+      candidates = users.filter(function (user) { return user.department === me.department; });
+    }
+    return candidates.filter(function (user) {
+      return user.active !== false && (!department || user.department === department);
+    });
+  }
+
+  function assigneeCheckboxHTML(user, checked) {
+    return '<label class="assignee-option">' +
+      '<input type="checkbox" name="assigneeIds" value="' + user.id + '"' + (checked ? ' checked' : '') + '>' +
+      avatar(user, 'xs') +
+      '<span>' + esc(user.name) + '</span>' +
+    '</label>';
+  }
+
+  function assigneeChipHTML(user) {
+    return '<span class="assignee-chip" data-assignee-chip="' + user.id + '">' +
+      avatar(user, 'xs') +
+      '<span>' + esc(user.name) + '</span>' +
+      '<button type="button" class="assignee-chip-remove" data-action="remove-assignee" data-id="' + user.id + '" aria-label="Quitar a ' + esc(user.name) + '">' + icon('x', 12) + '</button>' +
+    '</span>';
+  }
+
+  function updateAssigneePicker(picker, selectedIds, refreshOptions) {
+    if (!picker) return;
+    const department = picker.getAttribute('data-department') || '';
+    const includeAreaMembers = picker.getAttribute('data-include-area-members') === 'true';
+    const users = assignableUsersFor(department, includeAreaMembers);
+    const selectedSet = {};
+    selectedIds.forEach(function (id) { selectedSet[id] = true; });
+    const selectedUsers = users.filter(function (user) { return selectedSet[user.id]; });
+    const options = picker.querySelector('[data-assignee-options]');
+    const chips = picker.querySelector('[data-assignee-selected]');
+    if (options && refreshOptions !== false) {
+      options.innerHTML = users.length
+        ? users.map(function (user) { return assigneeCheckboxHTML(user, !!selectedSet[user.id]); }).join('')
+        : '<p class="field-help">No hay personas activas en esta área.</p>';
+    }
+    if (chips) {
+      chips.innerHTML = selectedUsers.length
+        ? selectedUsers.map(assigneeChipHTML).join('')
+        : '<span class="assignee-empty">Selecciona una o varias personas.</span>';
+    }
+  }
+
+  function selectedAssigneeIds(form) {
+    return Array.from(form.querySelectorAll('input[name="assigneeIds"]:checked')).map(function (input) { return input.value; });
+  }
+
   function assigneeOptions(selected, allLabel) {
     const allowNone = !isHrUser(state.user) || isAreaAdmin(state.user);
     let html = '<option value="all"' + (selected === 'all' ? ' selected' : '') + '>' + esc(allLabel || 'Todas las personas') + '</option>';
     if (allowNone) {
-      html += '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Todo el equipo</option>';
+      html += '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Sin responsable</option>';
     }
     assignableUsers().forEach(function (u) {
       html += '<option value="' + u.id + '"' + (selected === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
@@ -3811,7 +3903,7 @@
   // Formularios: campos y modales
 
   function emojiButtonHTML(targetId) {
-    return '<button type="button" class="emoji-trigger" data-emoji-trigger data-emoji-target="' + targetId + '" aria-label="Insertar emoji" title="Insertar emoji">😊</button>';
+    return '<button type="button" class="emoji-trigger" data-emoji-trigger data-emoji-target="' + targetId + '" aria-label="Insertar emoji" title="Insertar emoji" aria-expanded="false">' + icon('smile', 19) + '</button>';
   }
 
   function fieldHTML(opts) {
@@ -3933,26 +4025,46 @@
   function openTaskModal(opts) {
     const task = opts && opts.task ? opts.task : null;
     const me = state.user;
+    if (task && !canEditTaskFields(task, me)) {
+      toast('Como responsable solo puedes cambiar el estado y la prioridad.', 'info');
+      return;
+    }
     const requestedStatus = task ? task.status : ((opts && opts.status) || 'todo');
     const status = !task && requestedStatus === 'done' ? 'todo' : requestedStatus;
     const statusOptions = STATUSES.filter(function (s) { return task || s.id !== 'done'; }).map(function (s) {
       return { value: s.id, label: s.name };
     });
-    const users = assignableUsers();
-    const hr = isHrWorkspace(me);
-    const allowNone = !hr || isAreaAdmin(me);
     const departmentValue = task ? task.department : (isSuperAdmin(me) ? 'general' : me.department);
-    const assigneeValue = task ? (task.assigneeId || '') : (hr && !isAreaAdmin(me) ? me.id : '');
-
-    const assigneeOptions = (allowNone ? [{ value: '', label: 'Todo el equipo' }] : []).concat(users.map(function (u) {
-      return { value: u.id, label: u.name + (u.active ? '' : ' (inactivo)') };
-    }));
+    const initialUsers = assignableUsersFor(departmentValue, !!task);
+    const initialAssigneeIds = task
+      ? taskAssigneeIds(task).filter(function (id) { return initialUsers.some(function (u) { return u.id === id; }); })
+      : (!isSuperAdmin(me) && !isAreaAdmin(me) ? [me.id] : []);
+    const selectedInitialUsers = initialUsers.filter(function (u) { return initialAssigneeIds.indexOf(u.id) !== -1; });
+    const canPickAssignees = !task || canChangeTaskAssignees(task, me);
+    const assigneePickerHTML = canPickAssignees
+      ? '<div class="field assignee-field">' +
+        '<label>Responsables</label>' +
+        '<div class="assignee-picker" data-assignee-picker data-department="' + departmentValue + '" data-include-area-members="' + (task ? 'true' : 'false') + '">' +
+          '<div class="assignee-selected" data-assignee-selected>' +
+            (selectedInitialUsers.length
+              ? selectedInitialUsers.map(assigneeChipHTML).join('')
+              : '<span class="assignee-empty">Selecciona una o varias personas.</span>') +
+          '</div>' +
+          '<div class="assignee-options" data-assignee-options>' +
+            (initialUsers.length
+              ? initialUsers.map(function (user) { return assigneeCheckboxHTML(user, initialAssigneeIds.indexOf(user.id) !== -1); }).join('')
+              : '<p class="field-help">No hay personas activas en esta área.</p>') +
+          '</div>' +
+        '</div>' +
+        '<p class="field-help">Solo se muestran personas activas del área seleccionada.</p>' +
+      '</div>'
+      : '<div class="field"><label>Responsables</label><div class="assignee-readonly">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></div></div>';
     const departmentField = isSuperAdmin(me)
-      ? selectFieldHTML({ label: 'Área', name: 'department', value: departmentValue, options: [
-          { value: 'general', label: 'General' },
-          { value: 'it', label: 'Sistemas' },
-          { value: 'hr', label: 'Recursos Humanos' }
-        ] })
+      ? '<div class="field"><label for="task-department">Área</label><div class="select-wrap"><select id="task-department" name="department" data-task-department>' +
+          [{ value: 'general', label: 'General' }, { value: 'it', label: 'Sistemas' }, { value: 'hr', label: 'Recursos Humanos' }].map(function (option) {
+            return '<option value="' + option.value + '"' + (departmentValue === option.value ? ' selected' : '') + '>' + option.label + '</option>';
+          }).join('') +
+        '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>'
       : '<input type="hidden" name="department" value="' + departmentValue + '">';
 
     openModal(
@@ -3969,7 +4081,7 @@
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
           departmentField +
-          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, options: assigneeOptions }) +
+          assigneePickerHTML +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -4168,20 +4280,29 @@
     '</div>';
   }
 
+  function emojiSearchValue(value) {
+    return String(value || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/^:+|:+$/g, '')
+      .trim();
+  }
+
   function renderEmojiGrid() {
     if (!emojiPickerEl) return;
     const search = emojiPickerEl.querySelector('[data-emoji-search]');
     const grid = emojiPickerEl.querySelector('[data-emoji-grid]');
     if (!grid) return;
-    const query = String(search && search.value || '').trim().toLowerCase();
+    const query = emojiSearchValue(search && search.value);
     let items;
     if (query) {
       items = EMOJI_GROUPS.reduce(function (all, group) { return all.concat(group.items); }, []).filter(function (item) {
-        return item[1].indexOf(query) !== -1 || item[0].indexOf(query) !== -1;
+        return emojiSearchValue(item[1]).indexOf(query) !== -1 || item[0].indexOf(query) !== -1;
       });
     } else {
       const group = EMOJI_GROUPS.find(function (entry) { return entry.id === emojiCategoryId; }) || EMOJI_GROUPS[0];
-      items = group.items;
+      items = group ? group.items : [];
     }
     grid.innerHTML = items.length
       ? items.map(function (item) {
@@ -4197,6 +4318,9 @@
 
   function openEmojiPicker(button) {
     if (!button) return;
+    document.querySelectorAll('[data-emoji-trigger][aria-expanded="true"]').forEach(function (openButton) {
+      openButton.setAttribute('aria-expanded', 'false');
+    });
     emojiTargetId = button.getAttribute('data-emoji-target') || '';
     if (!emojiTargetId) return;
     if (!emojiPickerEl) {
@@ -4213,7 +4337,7 @@
     renderEmojiGrid();
 
     const rect = button.getBoundingClientRect();
-    const width = Math.min(320, window.innerWidth - 16);
+    const width = Math.min(380, window.innerWidth - 16);
     emojiPickerEl.style.width = width + 'px';
     emojiPickerEl.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
     emojiPickerEl.style.top = '0px';
@@ -4687,6 +4811,16 @@
         break;
       }
 
+      case 'remove-assignee': {
+        const form = target.closest('form');
+        if (!form) break;
+        const checkbox = form.querySelector('input[name="assigneeIds"][value="' + target.dataset.id + '"]');
+        if (checkbox) checkbox.checked = false;
+        const picker = form.querySelector('[data-assignee-picker]');
+        if (picker) updateAssigneePicker(picker, selectedAssigneeIds(form), false);
+        break;
+      }
+
       case 'reset-colors': {
         const form = target.closest('form[data-form="preferences"]');
         if (form) resetAppearance(form);
@@ -4909,14 +5043,35 @@
       return;
     }
 
+    const picker = form.querySelector('[data-assignee-picker]');
+    const assigneeIds = data.getAll('assigneeIds').map(function (value) { return String(value); }).filter(Boolean);
+    const existingTask = id ? DB.getTask(id) : null;
+    const formDepartment = String(data.get('department') || (existingTask ? existingTask.department : 'general'));
+    if (picker && existingTask && formDepartment === existingTask.department) {
+      // Conserva responsables ya asignados que no aparecen en el selector
+      // (inactivos o fuera del área) para no borrarlos al editar otros campos.
+      const selectableIds = assignableUsersFor(formDepartment, !!existingTask).map(function (user) { return user.id; });
+      taskAssigneeIds(existingTask).forEach(function (assigneeId) {
+        if (selectableIds.indexOf(assigneeId) === -1 && assigneeIds.indexOf(assigneeId) === -1) {
+          assigneeIds.push(assigneeId);
+        }
+      });
+    }
+    if (picker && !assigneeIds.length) {
+      showFormError(form, 'Selecciona al menos un responsable.');
+      return;
+    }
+
     const payload = {
       title: title,
       description: String(data.get('description') || ''),
       status: String(data.get('status') || 'todo'),
-      priority: String(data.get('priority') || 'medium'),
-      department: String(data.get('department') || 'general'),
-      assigneeId: String(data.get('assigneeId') || '') || null
+      priority: String(data.get('priority') || 'medium')
     };
+    // En edición solo se envía el área cuando la persona puede elegir responsables;
+    // así un responsable no administrador no altera la lista sin querer.
+    if (!id || picker) payload.department = formDepartment;
+    if (picker) payload.assigneeIds = assigneeIds;
 
     try {
       if (id) {
@@ -5127,6 +5282,28 @@
 
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('[data-task-department]')) {
+      const form = el.form;
+      const picker = form && form.querySelector('[data-assignee-picker]');
+      if (picker) {
+        picker.setAttribute('data-department', el.value);
+        const includeAreaMembers = picker.getAttribute('data-include-area-members') === 'true';
+        const users = assignableUsersFor(el.value, includeAreaMembers);
+        const selected = selectedAssigneeIds(form).filter(function (id) {
+          return users.some(function (user) { return user.id === id; });
+        });
+        updateAssigneePicker(picker, selected);
+      }
+      return;
+    }
+
+    if (el.matches('input[name="assigneeIds"]')) {
+      const form = el.form;
+      const picker = form && form.querySelector('[data-assignee-picker]');
+      if (picker) updateAssigneePicker(picker, selectedAssigneeIds(form), false);
+      return;
+    }
 
     if (el.matches('[data-palette]')) {
       selectPalette(el.form, el.value);
