@@ -410,6 +410,16 @@ as $$
             or not exists (
               select 1
               from unnest(p_assignee_ids) as assigned(uid)
+              join public.profiles p on p.id = assigned.uid
+              where p.role = 'admin'
+                and p.is_super_admin = true
+            )
+          )
+          and (
+            coalesce(cardinality(p_assignee_ids), 0) = 0
+            or not exists (
+              select 1
+              from unnest(p_assignee_ids) as assigned(uid)
               where not exists (
                 select 1
                 from public.profiles p
