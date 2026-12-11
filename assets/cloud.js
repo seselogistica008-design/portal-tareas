@@ -1975,6 +1975,19 @@
     };
   }
 
+  function libraryUploadFile(file, info) {
+    // storage-js ignora `contentType` cuando el cuerpo es un File/Blob y deja
+    // que el navegador ponga el MIME. Windows reporta algunos .zip como
+    // application/x-zip-compressed; el bucket solo admite application/zip.
+    if (typeof File === 'function') {
+      return new File([file], info.fileName, {
+        type: info.mimeType,
+        lastModified: file.lastModified || Date.now()
+      });
+    }
+    return new Blob([file], { type: info.mimeType });
+  }
+
   function canManageLibraryDepartment(department) {
     return !!profile
       && profile.active === true
@@ -2151,7 +2164,7 @@
 
     const upload = await client.storage
       .from(LIBRARY_BUCKET)
-      .upload(storagePath, file, {
+      .upload(storagePath, libraryUploadFile(file, info), {
         contentType: info.mimeType,
         upsert: false,
         cacheControl: '3600'
@@ -2258,7 +2271,7 @@
 
     const upload = await client.storage
       .from(LIBRARY_BUCKET)
-      .upload(storagePath, file, {
+      .upload(storagePath, libraryUploadFile(file, info), {
         contentType: info.mimeType,
         upsert: false,
         cacheControl: '3600'
