@@ -5,6 +5,8 @@
 
   if (!('serviceWorker' in navigator)) return;
 
+  let hadController = !!navigator.serviceWorker.controller;
+
   function showUpdateBanner() {
     if (document.querySelector('.pwa-update')) return;
     const button = document.createElement('button');
@@ -16,8 +18,14 @@
     document.body.appendChild(button);
   }
 
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (hadController) showUpdateBanner();
+    hadController = true;
+  });
+
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw.js').then(function (registration) {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (registration) {
+      registration.update().catch(function () { /* sin conexión o sin cambios */ });
       if (registration.waiting && navigator.serviceWorker.controller) showUpdateBanner();
       registration.addEventListener('updatefound', function () {
         const worker = registration.installing;
