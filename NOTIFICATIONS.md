@@ -29,8 +29,9 @@ En Supabase:
 |---|---|
 | `TEAMS_WEBHOOK_URL` | URL del workflow de Teams |
 | `PORTAL_URL` | `https://seselogistica008-design.github.io/portal-tareas` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Clave service_role, solo como secreto de la Edge Function; nunca en el frontend ni en `config.js` |
 
-`SUPABASE_URL` y `SUPABASE_ANON_KEY` los inyecta Supabase automáticamente.
+`SUPABASE_URL` y `SUPABASE_ANON_KEY` los inyecta Supabase automáticamente. La función usa la service_role únicamente para leer los correos mínimos de los responsables mediante `get_task_notification_profiles`; el navegador no recibe esa clave ni puede ejecutar esa RPC.
 
 Con la CLI sería:
 
