@@ -3188,7 +3188,16 @@
       return;
     }
     try {
-      const url = await DB.getLibraryVersionUrl(id);
+      let url = '';
+      let revoke = false;
+      if (DB.downloadLibraryVersionFile) {
+        const blob = await DB.downloadLibraryVersionFile(id);
+        url = URL.createObjectURL(blob);
+        revoke = true;
+      } else {
+        url = await DB.getLibraryVersionUrl(id);
+      }
+
       const link = document.createElement('a');
       link.href = url;
       link.download = version.fileName || 'documento';
@@ -3196,6 +3205,7 @@
       document.body.appendChild(link);
       link.click();
       link.remove();
+      if (revoke) setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
     } catch (err) {
       toast(err.message || 'No se pudo descargar el documento.', 'error');
     }
