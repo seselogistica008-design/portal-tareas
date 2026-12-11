@@ -41,6 +41,7 @@
   let profile = null;
   let profiles = [];
   let tasks = [];
+  let taskAssignees = [];
   let comments = [];
   let resources = [];
   let resourceFavorites = [];
@@ -162,6 +163,9 @@
     if (lower.indexOf('mime type') !== -1 && lower.indexOf('not supported') !== -1) return 'Ese tipo de archivo no está permitido.';
     if (lower.indexOf('bucket not found') !== -1) return 'Falta crear el bucket de Storage en Supabase.';
     if (lower.indexOf('no api key') !== -1) return 'La configuración de Supabase no es válida.';
+    if (lower.indexOf('task_assignees') !== -1 || lower.indexOf('set_task_assignees') !== -1) {
+      return 'Falta aplicar la migración de varios responsables en Supabase.';
+    }
     return message;
   }
 
@@ -233,12 +237,21 @@
       priority: row.priority || 'medium',
       department: row.department === 'hr' ? 'hr' : row.department === 'it' ? 'it' : 'general',
       assigneeId: row.assignee_id || null,
+      assigneeIds: row.assignee_id ? [row.assignee_id] : [],
       createdBy: row.created_by || null,
       dueDate: row.due_date || '',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       completedAt: row.completed_at || null,
       comments: []
+    };
+  }
+
+  function mapTaskAssignee(row) {
+    return {
+      taskId: row.task_id,
+      userId: row.user_id,
+      position: Number(row.position) || 0
     };
   }
 
@@ -481,6 +494,7 @@
   function clearData() {
     profiles = [];
     tasks = [];
+    taskAssignees = [];
     comments = [];
     resources = [];
     resourceFavorites = [];
@@ -533,7 +547,8 @@
       client.from('library_categories').select('*').order('sort_order', { ascending: true }),
       client.from('library_folders').select('*').order('name', { ascending: true }),
       client.from('library_documents').select('*').order('updated_at', { ascending: false }),
-      client.from('library_document_versions').select('*').order('version_number', { ascending: false })
+      client.from('library_document_versions').select('*').order('version_number', { ascending: false }),
+      client.from('task_assignees').select('*').order('position', { ascending: true })
     ]);
 
     results.forEach(function (result, index) {
@@ -590,6 +605,21 @@
     libraryFolders = (results[11].data || []).map(mapLibraryFolder);
     libraryDocuments = (results[12].data || []).map(mapLibraryDocument);
     libraryVersions = (results[13].data || []).map(mapLibraryVersion);
+    taskAssignees = (results[14].data || []).map(mapTaskAssignee);
+    const assigneesByTask = {};
+    taskAssignees.forEach(function (entry) {
+      if (!assigneesByTask[entry.taskId]) assigneesByTask[entry.taskId] = [];
+      assigneesByTask[entry.taskId].push(entry);
+    });
+    tasks.forEach(function (task) {
+      const rows = (assigneesByTask[task.id] || []).slice().sort(function (a, b) {
+        return a.position - b.position;
+      });
+      // Compatibilidad mientras la migración hace el backfill.
+      task.assigneeIds = rows.length
+        ? rows.map(function (entry) { return entry.userId; })
+        : (task.assigneeId ? [task.assigneeId] : []);
+    });
     privateSpaceImages.forEach(function (entry) {
       const cached = privateImageCache[entry.storagePath];
       if (cached && cached.expires > Date.now() + 300000) {
@@ -692,6 +722,7 @@
         return copy;
       }),
       tasks: tasks,
+      taskAssignees: taskAssignees,
       comments: comments,
       resources: resources,
       resourceFavorites: resourceFavorites.slice().sort(),
@@ -909,6 +940,61 @@
     }
   }
 
+  function replaceTaskAssignees(id, userIds) {
+    taskAssignees = taskAssignees.filter(function (entry) { return entry.taskId !== id; });
+    userIds.forEach(function (userId, index) {
+      taskAssignees.push({ taskId: id, userId: userId, position: index });
+    });
+  }
+
+  function normalizeAssigneeIds(values) {
+    const list = Array.isArray(values) ? values : (values ? [values] : []);
+    const ids = [];
+    list.forEach(function (value) {
+      const id = String(value || '');
+      if (id && ids.indexOf(id) === -1) ids.push(id);
+    });
+    return ids;
+  }
+
+  function currentAssigneeIds(task) {
+    if (!task) return [];
+    if (Array.isArray(task.assigneeIds) && task.assigneeIds.length) return task.assigneeIds.slice();
+    return task.assigneeId ? [task.assigneeId] : [];
+  }
+
+  function primaryAssigneeId(ids) {
+    for (let i = 0; i < ids.length; i++) {
+      const user = getUser(ids[i]);
+      if (user && user.active) return ids[i];
+    }
+    return null;
+  }
+
+  async function rpcSetTaskAssignees(id, userIds) {
+    const result = await client.rpc('set_task_assignees', {
+      p_task_id: id,
+      p_user_ids: userIds
+    });
+    if (result.error) fail(result.error);
+  }
+
+  async function setTaskAssignees(id, userIds) {
+    const task = tasks.find(function (t) { return t.id === id; });
+    if (!task) throw new Error('Tarea no encontrada.');
+    const ids = normalizeAssigneeIds(userIds);
+    const previous = currentAssigneeIds(task);
+    const added = ids.filter(function (userId) { return previous.indexOf(userId) === -1; });
+    await rpcSetTaskAssignees(id, ids);
+    task.assigneeIds = ids.slice();
+    task.assigneeId = primaryAssigneeId(ids);
+    task.updatedAt = new Date().toISOString();
+    replaceTaskAssignees(id, ids);
+    await fetchTaskHistory(id);
+    if (added.length) notifyTeams('task_assigned', { taskId: id });
+    return task;
+  }
+
   async function createTask(fields, userId) {
     const title = String(fields.title || '').trim();
     if (!title) throw new Error('El título de la tarea es obligatorio.');
@@ -921,11 +1007,43 @@
     }
     const authUserId = authResult.data.user.id;
 
-    const assignee = fields.assigneeId ? getUser(fields.assigneeId) : null;
+    const assigneeIds = normalizeAssigneeIds(
+      fields.assigneeIds !== undefined
+        ? fields.assigneeIds
+        : (fields.assigneeId ? [fields.assigneeId] : [])
+    );
+    const invalidAssignee = assigneeIds.some(function (id) {
+      const user = getUser(id);
+      return !user || !user.active;
+    });
+    if (invalidAssignee) throw new Error('Uno de los responsables no está activo.');
+
+    const primaryId = primaryAssigneeId(assigneeIds);
+    const primaryAssignee = primaryId ? getUser(primaryId) : null;
     const requestedDepartment = fields.department === 'hr' ? 'hr' : fields.department === 'it' ? 'it' : 'general';
     const department = fields.department
       ? requestedDepartment
-      : (assignee ? assignee.department : (profile ? profile.department : 'general'));
+      : (primaryAssignee ? primaryAssignee.department : (profile ? profile.department : 'general'));
+
+    const crossAreaAllowed = department === 'general' && profile && isSuperAdmin(profile);
+    if (assigneeIds.some(function (id) {
+      const user = getUser(id);
+      return !user || (!crossAreaAllowed && user.department !== department);
+    })) {
+      throw new Error('Los responsables deben pertenecer al área de la tarea.');
+    }
+
+    if (profile && !isSuperAdmin(profile) && department !== profile.department) {
+      throw new Error('No puedes crear tareas fuera de tu área.');
+    }
+    if (profile && !isSuperAdmin(profile) && !isAreaAdmin(profile)) {
+      if (assigneeIds.some(function (id) { return id !== authUserId; })) {
+        throw new Error('Solo puedes asignarte a ti mismo.');
+      }
+      if (profile.department === 'hr' && !assigneeIds.length) {
+        throw new Error('En RH la tarea debe tener un responsable.');
+      }
+    }
 
     const row = {
       title: title.slice(0, 200),
@@ -933,7 +1051,7 @@
       status: status,
       priority: priority,
       department: department,
-      assignee_id: fields.assigneeId || null,
+      assignee_id: primaryId,
       created_by: authUserId,
       due_date: fields.dueDate || null,
       completed_at: status === 'done' ? new Date().toISOString() : null
@@ -949,16 +1067,37 @@
       body: JSON.stringify(row)
     });
     const task = mapTask(Array.isArray(data) ? data[0] : data);
+    task.assigneeIds = assigneeIds.slice();
+    task.assigneeId = primaryId;
     task.comments = [];
     tasks.push(task);
+
+    if (assigneeIds.length) {
+      try {
+        await rpcSetTaskAssignees(task.id, assigneeIds);
+        replaceTaskAssignees(task.id, assigneeIds);
+      } catch (error) {
+        // Evita dejar una tarea a medias si la migración o el permiso fallan.
+        try { await client.from('tasks').delete().eq('id', task.id); } catch (cleanupError) { /* queda para revisión */ }
+        tasks = tasks.filter(function (t) { return t.id !== task.id; });
+        throw error;
+      }
+    }
+
     await fetchTaskHistory(task.id);
-    if (task.assigneeId) notifyTeams('task_assigned', { taskId: task.id });
+    if (assigneeIds.length) notifyTeams('task_assigned', { taskId: task.id });
     return task;
   }
 
   async function updateTask(id, patch) {
     const existing = tasks.find(function (t) { return t.id === id; });
     if (!existing) throw new Error('Tarea no encontrada.');
+
+    const oldAssigneeIds = currentAssigneeIds(existing);
+    let hasAssigneeIds = patch.assigneeIds !== undefined || patch.assigneeId !== undefined;
+    let requestedAssigneeIds = hasAssigneeIds
+      ? normalizeAssigneeIds(patch.assigneeIds !== undefined ? patch.assigneeIds : (patch.assigneeId ? [patch.assigneeId] : []))
+      : oldAssigneeIds.slice();
 
     const payload = {};
     if (patch.title !== undefined) {
@@ -968,19 +1107,20 @@
     }
     if (patch.description !== undefined) payload.description = String(patch.description || '').trim().slice(0, 8000);
     if (patch.priority !== undefined && PRIORITIES.some(function (p) { return p.id === patch.priority; })) payload.priority = patch.priority;
-    const assigneeChanged = patch.assigneeId !== undefined && (patch.assigneeId || null) !== existing.assigneeId;
     const hasDepartment = patch.department !== undefined;
     if (hasDepartment) {
       payload.department = patch.department === 'hr' ? 'hr' : patch.department === 'it' ? 'it' : 'general';
-      const existingAssignee = existing.assigneeId ? getUser(existing.assigneeId) : null;
-      if (!assigneeChanged && existingAssignee && existingAssignee.department !== payload.department) {
-        payload.assignee_id = null;
+      if (!hasAssigneeIds) {
+        // Si cambia el área sin elegir responsables, conserva solo los válidos.
+        const allowed = requestedAssigneeIds.filter(function (userId) {
+          const user = getUser(userId);
+          return !!user && (payload.department === 'general' || user.department === payload.department);
+        });
+        if (allowed.length !== requestedAssigneeIds.length) {
+          requestedAssigneeIds = allowed;
+          hasAssigneeIds = true;
+        }
       }
-    }
-    if (patch.assigneeId !== undefined) {
-      payload.assignee_id = patch.assigneeId || null;
-      const assignee = patch.assigneeId ? getUser(patch.assigneeId) : null;
-      if (assignee && assigneeChanged && !hasDepartment) payload.department = assignee.department;
     }
     if (patch.dueDate !== undefined) payload.due_date = patch.dueDate || null;
     if (patch.status !== undefined && STATUSES.some(function (s) { return s.id === patch.status; })) {
@@ -990,17 +1130,59 @@
         : null;
     }
 
-    if (!Object.keys(payload).length) return existing;
-
-    const result = await client.from('tasks').update(payload).eq('id', id).select().single();
-    if (result.error) fail(result.error);
-    const updated = mapTask(result.data);
-    updated.comments = existing.comments || [];
-    replaceTask(updated);
-    await fetchTaskHistory(id);
-    if (patch.assigneeId !== undefined && updated.assigneeId && updated.assigneeId !== existing.assigneeId) {
-      notifyTeams('task_assigned', { taskId: id });
+    if (hasAssigneeIds) {
+      const invalidAssignee = requestedAssigneeIds.some(function (userId) {
+        // Un responsable inactivo que ya estaba asignado se puede conservar
+        // o retirar; lo que no se permite es agregar uno nuevo inactivo.
+        if (oldAssigneeIds.indexOf(userId) !== -1) return false;
+        const user = getUser(userId);
+        return !user || !user.active;
+      });
+      if (invalidAssignee) throw new Error('Uno de los responsables no está activo.');
     }
+    if (hasDepartment && hasAssigneeIds) {
+      const requiresDepartmentMatch = payload.department !== 'general' || (profile && isAreaAdmin(profile));
+      const invalidForDepartment = requestedAssigneeIds.some(function (userId) {
+        const user = getUser(userId);
+        return !user || (requiresDepartmentMatch && user.department !== payload.department);
+      });
+      if (invalidForDepartment) throw new Error('Los responsables deben pertenecer al área de la tarea.');
+    }
+
+    const assigneesChanged = hasAssigneeIds && JSON.stringify(requestedAssigneeIds) !== JSON.stringify(oldAssigneeIds);
+    if (!Object.keys(payload).length && !assigneesChanged) return existing;
+
+    // Los administradores pueden corregir el principal en la misma fila para
+    // cumplir la política del área. Los miembros dejan que la RPC lo ajuste.
+    if (hasDepartment && hasAssigneeIds && profile && (isAreaAdmin(profile) || isSuperAdmin(profile))) {
+      payload.assignee_id = primaryAssigneeId(requestedAssigneeIds);
+    }
+
+    let updated = existing;
+    if (Object.keys(payload).length) {
+      const result = await client.from('tasks').update(payload).eq('id', id).select().single();
+      if (result.error) fail(result.error);
+      updated = mapTask(result.data);
+      updated.comments = existing.comments || [];
+      updated.assigneeIds = hasAssigneeIds ? requestedAssigneeIds.slice() : oldAssigneeIds.slice();
+      updated.assigneeId = primaryAssigneeId(updated.assigneeIds);
+      replaceTask(updated);
+    }
+
+    if (assigneesChanged) {
+      const added = requestedAssigneeIds.filter(function (userId) {
+        return oldAssigneeIds.indexOf(userId) === -1;
+      });
+      await rpcSetTaskAssignees(id, requestedAssigneeIds);
+      updated.assigneeIds = requestedAssigneeIds.slice();
+      updated.assigneeId = primaryAssigneeId(requestedAssigneeIds);
+      updated.updatedAt = new Date().toISOString();
+      replaceTaskAssignees(id, requestedAssigneeIds);
+      replaceTask(updated);
+      if (added.length) notifyTeams('task_assigned', { taskId: id });
+    }
+
+    await fetchTaskHistory(id);
     return updated;
   }
 
@@ -1013,6 +1195,7 @@
     const result = await client.from('tasks').delete().eq('id', id);
     if (result.error) fail(result.error);
     tasks = tasks.filter(function (t) { return t.id !== id; });
+    taskAssignees = taskAssignees.filter(function (entry) { return entry.taskId !== id; });
     comments = comments.filter(function (c) { return c.taskId !== id; });
     taskHistory = taskHistory.filter(function (entry) { return entry.taskId !== id; });
     attachments = attachments.filter(function (entry) { return entry.taskId !== id; });
@@ -1190,8 +1373,18 @@
     const result = await client.rpc('admin_delete_user', { target_id: id });
     if (result.error) fail(result.error);
     profiles = profiles.filter(function (p) { return p.id !== id; });
+    taskAssignees = taskAssignees.filter(function (entry) { return entry.userId !== id; });
     tasks.forEach(function (task) {
-      if (task.assigneeId === id) task.assigneeId = null;
+      if (Array.isArray(task.assigneeIds)) {
+        task.assigneeIds = task.assigneeIds.filter(function (userId) { return userId !== id; });
+        const activeIds = task.assigneeIds.filter(function (userId) {
+          const user = getUser(userId);
+          return !!user && user.active;
+        });
+        task.assigneeId = activeIds[0] || null;
+      } else if (task.assigneeId === id) {
+        task.assigneeId = null;
+      }
       if (task.createdBy === id) task.createdBy = null;
     });
     comments.forEach(function (comment) {
@@ -2389,6 +2582,7 @@
         delete copy.comments;
         return copy;
       }),
+      taskAssignees: taskAssignees,
       comments: comments,
       resources: resources,
       resourceFavorites: resourceFavorites.slice(),
@@ -2436,6 +2630,7 @@
 
     createTask: createTask,
     updateTask: updateTask,
+    setTaskAssignees: setTaskAssignees,
     deleteTask: deleteTask,
     addComment: addComment,
 

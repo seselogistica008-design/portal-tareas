@@ -3904,3 +3904,73 @@ select {
 @media (max-width: 760px) {
   .library-pdf-frame { height: 60vh; min-height: 320px; }
 }
+/* Varios responsables por tarea */
+.assignee-picker {
+  max-height: 270px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.assignee-picker-list { display: flex; flex-direction: column; }
+.assignee-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.assignee-option:last-child { border-bottom: 0; }
+.assignee-option:hover { background: var(--surface-2); }
+.assignee-option input {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.assignee-option-none { background: var(--surface-2); }
+.assignee-option-main { display: flex; flex-direction: column; min-width: 0; }
+.assignee-option-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assignee-option-sub { color: var(--faint); font-size: 10.5px; }
+.assignee-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.assignee-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px 3px 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+}
+.assignee-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assignee-edit-btn { margin-top: 7px; }
+.side-field-label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--faint);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.avatar-stack { display: inline-flex; align-items: center; }
+.avatar-stack .avatar { margin-left: -6px; border: 2px solid var(--surface); }
+.avatar-stack .avatar:first-child { margin-left: 0; }
+.task-assignee .avatar-stack { margin-right: 4px; }
+.assignee-option.is-inactive { opacity: 0.6; }
+.assignee-option.is-inactive input:disabled { cursor: not-allowed; }
+.cell-assignee > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assignee-option.is-locked { opacity: 0.78; cursor: default; background: var(--surface-2); }
+.assignee-option.is-locked input:disabled { cursor: default; }

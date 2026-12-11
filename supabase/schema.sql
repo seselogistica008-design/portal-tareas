@@ -77,6 +77,25 @@ create index if not exists tasks_department_idx on public.tasks(department);
 create index if not exists tasks_department_status_idx on public.tasks(department, status);
 create index if not exists tasks_assignee_status_idx on public.tasks(assignee_id, status);
 create index if not exists tasks_updated_idx on public.tasks(updated_at desc);
+
+-- Responsables múltiples. tasks.assignee_id se conserva como responsable
+-- principal para compatibilidad con el código y los avisos existentes.
+create table if not exists public.task_assignees (
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  position integer not null default 0 check (position >= 0),
+  created_at timestamptz not null default clock_timestamp(),
+  primary key (task_id, user_id)
+);
+create index if not exists task_assignees_user_idx
+  on public.task_assignees(user_id, task_id);
+
+insert into public.task_assignees (task_id, user_id, position)
+select id, assignee_id, 0
+from public.tasks
+where assignee_id is not null
+on conflict (task_id, user_id) do nothing;
+
 create index if not exists comments_task_idx on public.comments(task_id);
 create index if not exists comments_task_created_idx on public.comments(task_id, created_at);
 create index if not exists profiles_active_idx on public.profiles(active);
@@ -226,20 +245,35 @@ as $$
       and (
         public.is_super_admin()
         or t.assignee_id = auth.uid()
+        or exists (
+          select 1
+          from public.task_assignees ta
+          where ta.task_id = t.id
+            and ta.user_id = auth.uid()
+        )
         or (public.is_area_admin() and t.department = public.current_department())
         or (
           not public.is_area_admin()
           and public.current_department() <> 'hr'
           and t.department = public.current_department()
           and t.assignee_id is null
+          and not exists (
+            select 1
+            from public.task_assignees ta
+            where ta.task_id = t.id
+          )
         )
       )
   );
 $$;
 
--- Visibilidad evaluada con las columnas de la fila, sin releer public.tasks.
+-- Visibilidad evaluada con las columnas de la fila y sus responsables.
 -- Esto permite INSERT ... RETURNING con la fila recién creada.
+drop policy if exists "tasks_select_visible" on public.tasks;
+drop function if exists public.can_view_task_row(text, uuid);
+
 create or replace function public.can_view_task_row(
+  p_task_id uuid,
   p_department text,
   p_assignee_id uuid
 )
@@ -257,6 +291,12 @@ as $$
       and (
         (me.role = 'admin' and me.is_super_admin = true)
         or p_assignee_id = auth.uid()
+        or exists (
+          select 1
+          from public.task_assignees ta
+          where ta.task_id = p_task_id
+            and ta.user_id = auth.uid()
+        )
         or (
           me.role = 'admin'
           and me.is_super_admin = false
@@ -267,6 +307,11 @@ as $$
           and me.department = p_department
           and p_assignee_id is null
           and me.department <> 'hr'
+          and not exists (
+            select 1
+            from public.task_assignees ta
+            where ta.task_id = p_task_id
+          )
         )
       )
   );
@@ -708,7 +753,7 @@ create policy "tasks_select_visible"
   on public.tasks
   for select
   to authenticated
-  using (public.can_view_task_row(department, assignee_id));
+  using (public.can_view_task_row(id, department, assignee_id));
 
 drop policy if exists "tasks_insert_active" on public.tasks;
 drop policy if exists "tasks_insert_visible" on public.tasks;
@@ -747,12 +792,40 @@ create policy "tasks_update_visible"
       )
       or (
         not public.is_area_admin()
-        and department = public.current_department()
+        and (department = public.current_department() or department = 'general')
+        and (
+          exists (
+            select 1
+            from public.task_assignees ta
+            where ta.task_id = id
+              and ta.user_id = auth.uid()
+          )
+          or (
+            assignee_id is null
+            and public.current_department() <> 'hr'
+            and not exists (
+              select 1
+              from public.task_assignees ta
+              where ta.task_id = id
+            )
+          )
+        )
         and (
           assignee_id = auth.uid()
           or (
             assignee_id is null
             and public.current_department() <> 'hr'
+            and not exists (
+              select 1
+              from public.task_assignees ta
+              where ta.task_id = id
+            )
+          )
+          or exists (
+            select 1
+            from public.task_assignees ta
+            where ta.task_id = id
+              and ta.user_id = assignee_id
           )
         )
       )
@@ -778,16 +851,50 @@ create policy "tasks_delete_visible"
         not public.is_area_admin()
         and created_by = auth.uid()
         and public.current_department() <> 'hr'
-        and (assignee_id = auth.uid() or assignee_id is null)
+        and (
+          exists (
+            select 1
+            from public.task_assignees ta
+            where ta.task_id = id
+              and ta.user_id = auth.uid()
+          )
+          or (
+            assignee_id is null
+            and not exists (
+              select 1
+              from public.task_assignees ta
+              where ta.task_id = id
+            )
+          )
+        )
       )
       or (
         not public.is_area_admin()
         and public.current_department() = 'hr'
         and created_by = auth.uid()
-        and assignee_id = auth.uid()
+        and exists (
+          select 1
+          from public.task_assignees ta
+          where ta.task_id = id
+            and ta.user_id = auth.uid()
+        )
       )
     )
   );
+
+-- Responsables: lectura según la visibilidad de la tarea. La escritura se
+-- hace únicamente por la RPC set_task_assignees.
+alter table public.task_assignees enable row level security;
+
+drop policy if exists "task_assignees_select_visible" on public.task_assignees;
+create policy "task_assignees_select_visible"
+  on public.task_assignees
+  for select
+  to authenticated
+  using (public.is_active() and public.can_view_task(task_id));
+
+revoke all on public.task_assignees from public, anon, authenticated;
+grant select on public.task_assignees to authenticated;
 
 -- Comentarios: solo de tareas visibles para el usuario.
 drop policy if exists "comments_select_active" on public.comments;
@@ -1000,9 +1107,9 @@ revoke execute on function public.is_area_admin() from public;
 revoke execute on function public.is_hr() from public;
 revoke execute on function public.is_it() from public;
 revoke execute on function public.can_view_task(uuid) from public;
-revoke execute on function public.can_view_task_row(text, uuid) from public;
-revoke execute on function public.can_view_task_row(text, uuid) from anon;
-revoke execute on function public.can_view_task_row(text, uuid) from service_role;
+revoke execute on function public.can_view_task_row(uuid, text, uuid) from public;
+revoke execute on function public.can_view_task_row(uuid, text, uuid) from anon;
+revoke execute on function public.can_view_task_row(uuid, text, uuid) from service_role;
 revoke execute on function public.can_create_task(text, uuid) from public;
 revoke execute on function public.can_create_task(text, uuid) from anon;
 revoke execute on function public.can_create_task(text, uuid) from service_role;
@@ -1022,7 +1129,7 @@ grant execute on function public.is_area_admin() to authenticated;
 grant execute on function public.is_hr() to authenticated;
 grant execute on function public.is_it() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
-grant execute on function public.can_view_task_row(text, uuid) to authenticated;
+grant execute on function public.can_view_task_row(uuid, text, uuid) to authenticated;
 grant execute on function public.can_create_task(text, uuid) to authenticated;
 grant execute on function public.get_my_access_state() to authenticated;
 grant execute on function public.set_task_creator() to authenticated;
@@ -1084,11 +1191,6 @@ begin
     values (new.id, auth.uid(), 'priority', old.priority, new.priority);
   end if;
 
-  if new.assignee_id is distinct from old.assignee_id then
-    insert into public.task_history (task_id, user_id, action, old_value, new_value)
-    values (new.id, auth.uid(), 'assignee', old.assignee_id::text, new.assignee_id::text);
-  end if;
-
   if new.title is distinct from old.title then
     insert into public.task_history (task_id, user_id, action, old_value, new_value)
     values (new.id, auth.uid(), 'title', old.title, new.title);
@@ -1102,6 +1204,154 @@ drop trigger if exists tasks_history on public.tasks;
 create trigger tasks_history
   after insert or update on public.tasks
   for each row execute function public.log_task_history();
+
+-- ============================================================
+-- 8.1. Responsables múltiples (RPC)
+-- ============================================================
+
+create or replace function public.set_task_assignees(
+  p_task_id uuid,
+  p_user_ids uuid[]
+)
+returns uuid[]
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_task public.tasks;
+  v_ids uuid[] := '{}'::uuid[];
+  v_old_ids uuid[] := '{}'::uuid[];
+  v_user_id uuid;
+  v_primary uuid;
+begin
+  if not public.is_active() then
+    raise exception 'Tu cuenta no está activa.' using errcode = '42501';
+  end if;
+
+  select * into v_task
+  from public.tasks
+  where id = p_task_id
+  for update;
+
+  if not found then
+    raise exception 'Tarea no encontrada.' using errcode = 'P0002';
+  end if;
+
+  if not public.is_super_admin() and not public.can_view_task(p_task_id) then
+    raise exception 'No tienes permiso para cambiar los responsables.' using errcode = '42501';
+  end if;
+
+  select coalesce(array_agg(ta.user_id order by ta.position, ta.user_id), '{}'::uuid[])
+  into v_old_ids
+  from public.task_assignees ta
+  where ta.task_id = p_task_id;
+
+  -- Deduplicar conservando el orden elegido.
+  foreach v_user_id in array coalesce(p_user_ids, '{}'::uuid[]) loop
+    if v_user_id is not null and not (v_user_id = any(v_ids)) then
+      v_ids := array_append(v_ids, v_user_id);
+    end if;
+  end loop;
+
+  if not public.is_super_admin() then
+    if public.is_area_admin() then
+      if v_task.department <> public.current_department() then
+        raise exception 'No tienes permiso para cambiar los responsables.' using errcode = '42501';
+      end if;
+    elsif v_task.department <> public.current_department() and v_task.department <> 'general' then
+      raise exception 'No tienes permiso para cambiar los responsables.' using errcode = '42501';
+    end if;
+
+    if not public.is_area_admin() then
+      -- Un miembro puede agregarse o quitarse a sí mismo, pero no cambiar
+      -- la asignación de otras personas.
+      if exists (
+        select 1
+        from unnest(v_ids) as x(id)
+        where x.id <> auth.uid()
+          and not (x.id = any(v_old_ids))
+      ) then
+        raise exception 'Solo puedes asignarte a ti mismo.' using errcode = '42501';
+      end if;
+      if exists (
+        select 1
+        from unnest(v_old_ids) as x(id)
+        where x.id <> auth.uid()
+          and not (x.id = any(v_ids))
+      ) then
+        raise exception 'No puedes quitar a otros responsables.' using errcode = '42501';
+      end if;
+      if public.current_department() = 'hr' and cardinality(v_ids) = 0 then
+        raise exception 'En RH la tarea debe tener un responsable.' using errcode = '23514';
+      end if;
+    end if;
+  end if;
+
+  if exists (
+    select 1
+    from unnest(v_ids) as x(id)
+    left join public.profiles p on p.id = x.id
+    where (p.id is null or p.active = false)
+      and not (x.id = any(v_old_ids))
+  ) then
+    raise exception 'Uno de los responsables no está activo o no existe.' using errcode = '23514';
+  end if;
+
+  -- Un admin de área solo asigna personas de su propia área. El admin general
+  -- puede asignar cualquier usuario activo en General; en IT/RH también se
+  -- limita al área de la tarea. Los miembros conservan a los responsables
+  -- existentes y solo pueden agregarse o quitarse a sí mismos.
+  if (v_task.department <> 'general' or (not public.is_super_admin() and public.is_area_admin())) and exists (
+    select 1
+    from unnest(v_ids) as x(id)
+    join public.profiles p on p.id = x.id
+    where p.department <> v_task.department
+  ) then
+    raise exception 'Los responsables deben pertenecer al área de la tarea.' using errcode = '23514';
+  end if;
+
+  v_primary := (
+    select x.id
+    from unnest(v_ids) with ordinality as x(id, ord)
+    join public.profiles p on p.id = x.id
+    where p.active = true
+    order by x.ord
+    limit 1
+  );
+
+  if v_old_ids = v_ids and v_task.assignee_id is not distinct from v_primary then
+    return v_ids;
+  end if;
+
+  delete from public.task_assignees where task_id = p_task_id;
+
+  if cardinality(v_ids) > 0 then
+    insert into public.task_assignees (task_id, user_id, position)
+    select p_task_id, x.id, (x.ord - 1)::integer
+    from unnest(v_ids) with ordinality as x(id, ord);
+  end if;
+
+  update public.tasks
+  set assignee_id = v_primary
+  where id = p_task_id;
+
+  insert into public.task_history (task_id, user_id, action, old_value, new_value)
+  values (
+    p_task_id,
+    auth.uid(),
+    'assignee',
+    array_to_string(v_old_ids, ','),
+    array_to_string(v_ids, ',')
+  );
+
+  return v_ids;
+end;
+$$;
+
+revoke all on function public.set_task_assignees(uuid, uuid[]) from public;
+revoke all on function public.set_task_assignees(uuid, uuid[]) from anon;
+grant execute on function public.set_task_assignees(uuid, uuid[]) to authenticated;
 
 -- ============================================================
 -- 9. Adjuntos (Storage)
@@ -1330,6 +1580,20 @@ begin
   ) then
     raise exception 'Debe quedar al menos un administrador general activo.';
   end if;
+
+  -- Promover al siguiente responsable antes de que el cascade borre sus filas.
+  update public.tasks t
+  set assignee_id = (
+    select ta.user_id
+    from public.task_assignees ta
+    join public.profiles p on p.id = ta.user_id
+    where ta.task_id = t.id
+      and ta.user_id <> target_id
+      and p.active = true
+    order by ta.position, ta.user_id
+    limit 1
+  )
+  where t.assignee_id = target_id;
 
   delete from auth.users where id = target_id;
 end;

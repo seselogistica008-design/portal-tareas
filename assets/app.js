@@ -925,7 +925,7 @@
     if (isHrWorkspace(me)) return viewAreaDashboard('hr');
     if (isItWorkspace(me)) return viewAreaDashboard('it');
     const all = DB.getTasks();
-    const mine = all.filter(function (t) { return t.assigneeId === me.id; });
+    const mine = all.filter(function (t) { return taskHasAssignee(t, me.id); });
     const scopeAll = isAdmin && state.dashboardScope === 'all';
     const scopeTasks = scopeAll ? all : mine;
     const openTasks = sortForView(scopeTasks.filter(function (t) { return t.status !== 'done'; }));
@@ -965,9 +965,9 @@
         });
 
     const teamTasks = sortForView(all.filter(function (t) {
-      return t.status !== 'done' && !t.assigneeId;
+      return t.status !== 'done' && taskHasNoAssignees(t);
     })).slice(0, 5);
-    const teamChartTasks = isAdmin ? all : all.filter(function (t) { return !t.assigneeId; });
+    const teamChartTasks = isAdmin ? all : all.filter(taskHasNoAssignees);
 
     const teamTasksHTML = teamTasks.length
       ? teamTasks.map(function (t) {
@@ -987,7 +987,7 @@
     const teamCounts = activeUsers.map(function (u) {
       return {
         user: u,
-        open: all.filter(function (t) { return t.assigneeId === u.id && t.status !== 'done'; }).length
+        open: all.filter(function (t) { return taskHasAssignee(t, u.id) && t.status !== 'done'; }).length
       };
     });
     const maxOpen = Math.max.apply(null, [1].concat(teamCounts.map(function (c) { return c.open; })));
@@ -1010,7 +1010,7 @@
       const creator = userById(t.createdBy);
       events.push({ at: t.createdAt, kind: 'created', user: creator, task: t });
       if (t.completedAt) {
-        events.push({ at: t.completedAt, kind: 'done', user: userById(t.assigneeId), task: t });
+        events.push({ at: t.completedAt, kind: 'done', user: taskAssigneeUsers(t)[0] || null, task: t });
       }
       t.comments.forEach(function (c) {
         events.push({ at: c.createdAt, kind: 'comment', user: userById(c.userId), task: t, body: c.body });
@@ -1088,7 +1088,7 @@
     const areaLabel = area === 'hr' ? 'Recursos Humanos' : 'Sistemas';
     const areaShort = area === 'hr' ? 'RH' : 'IT';
     const areaTasks = DB.getTasks().filter(function (t) { return t.department === area; });
-    const mine = admin ? areaTasks : areaTasks.filter(function (t) { return t.assigneeId === me.id; });
+    const mine = admin ? areaTasks : areaTasks.filter(function (t) { return taskHasAssignee(t, me.id); });
     const openTasks = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
     const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
     const review = mine.filter(function (t) { return t.status === 'review'; }).length;
@@ -1275,7 +1275,7 @@
       ? all
       : areaAdmin
         ? all.filter(function (t) { return t.department === me.department; })
-        : all.filter(function (t) { return t.assigneeId === me.id; });
+        : all.filter(function (t) { return taskHasAssignee(t, me.id); });
     let tasks = [];
 
     if (kind === 'open') tasks = base.filter(function (t) { return t.status !== 'done'; });
@@ -1297,11 +1297,11 @@
       ? tasks.map(function (task) {
           const status = STATUS_MAP[task.status] || STATUS_MAP.todo;
           const priority = PRIORITY_MAP[task.priority] || PRIORITY_MAP.medium;
-          const assignee = userById(task.assigneeId);
+          const assigneeName = taskAssigneeUsers(task).map(function (user) { return user.name; }).join(', ');
           return '<a class="stat-task-row" href="#/tarea/' + task.id + '" data-action="close-modal">' +
             '<span class="stat-task-main">' +
               '<strong>' + esc(task.title) + '</strong>' +
-              '<span class="stat-task-meta">' + status.name + ' · ' + priority.name + (assignee ? ' · ' + esc(assignee.name) : '') + '</span>' +
+              '<span class="stat-task-meta">' + status.name + ' · ' + priority.name + (assigneeName ? ' · ' + esc(assigneeName) : '') + '</span>' +
             '</span>' +
             icon('arrowRight', 15) +
           '</a>';
@@ -1324,14 +1324,13 @@
   }
 
   function miniTaskRow(task) {
-    const user = userById(task.assigneeId);
     return '<div class="mini-task">' +
       '<button type="button" class="check-round" data-action="quick-done" data-id="' + task.id + '" title="Marcar como completada" aria-label="Completar ' + esc(task.title) + '">' + icon('check', 13) + '</button>' +
       '<div class="mini-task-main">' +
         '<a class="mini-task-title" href="#/tarea/' + task.id + '">' + esc(task.title) + '</a>' +
         '<div class="mini-task-meta">' + statusBadge(task.status) + priorityBadge(task.priority) + '</div>' +
       '</div>' +
-      avatar(user, 'xs') +
+      taskAssigneeAvatarsHTML(task, 'xs') +
     '</div>';
   }
 
@@ -1389,13 +1388,12 @@
   }
 
   function taskCardHTML(task) {
-    const user = userById(task.assigneeId);
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
       '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
       '<div class="task-card-foot">' +
-        '<span class="task-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
+        '<span class="task-assignee">' + taskAssigneeSummaryHTML(task, 'xs') + '</span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
       '</div>' +
     '</article>';
@@ -1480,10 +1478,8 @@
           '<span>Tarea</span><span>Estado</span><span>Prioridad</span><span>Responsable</span><span class="head-comments" title="Comentarios">' + icon('message', 13) + '</span>' +
         '</div>' +
         tasks.map(function (t) {
-          const user = userById(t.assigneeId);
           const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
-          const hr = isHrUser(state.user) && state.user.role !== 'admin';
-          const canDelete = state.user.role === 'admin' || (t.createdBy === state.user.id && (!hr || t.assigneeId === state.user.id));
+          const canDelete = canDeleteTask(t);
           return '<div class="task-row-wrap">' +
             '<a class="task-row" href="#/tarea/' + t.id + '">' +
               '<span class="cell-title">' +
@@ -1494,7 +1490,7 @@
               '</span>' +
               '<span class="cell">' + statusBadge(t.status) + '</span>' +
               '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
-              '<span class="cell cell-assignee">' + (user ? avatar(user, 'xs') + '<span>' + esc(user.name) + '</span>' : avatar(null, 'xs') + '<span>Todo el equipo</span>') + '</span>' +
+              '<span class="cell cell-assignee">' + taskAssigneeSummaryHTML(t, 'xs') + '</span>' +
               '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
             '</a>' +
             (canDelete ? '<button type="button" class="row-delete" data-action="delete-task" data-id="' + t.id + '" title="Eliminar tarea" aria-label="Eliminar tarea">' + icon('trash', 15) + '</button>' : '') +
@@ -1533,8 +1529,8 @@
 
   function matchesAssignee(task, value) {
     if (value === 'all') return true;
-    if (value === 'none') return !task.assigneeId;
-    return task.assigneeId === value;
+    if (value === 'none') return taskHasNoAssignees(task);
+    return taskHasAssignee(task, value);
   }
 
   function matchesQuery(task, query) {
@@ -1564,8 +1560,12 @@
       return priority ? priority.name : String(value);
     }
     if (action === 'assignee') {
-      const user = userById(value);
-      return user ? user.name : 'Usuario eliminado';
+      const ids = String(value).split(',').map(function (id) { return id.trim(); }).filter(Boolean);
+      if (!ids.length) return 'Todo el equipo';
+      return ids.map(function (id) {
+        const user = userById(id);
+        return user ? user.name : 'Usuario eliminado';
+      }).join(', ');
     }
     return String(value);
   }
@@ -1579,7 +1579,8 @@
       return 'cambió la prioridad de ' + priorityBadge(entry.oldValue || 'medium') + ' a ' + priorityBadge(entry.newValue || 'medium');
     }
     if (entry.action === 'assignee') {
-      return 'cambió el responsable de <strong>' + esc(historyValueLabel('assignee', entry.oldValue)) + '</strong> a <strong>' + esc(historyValueLabel('assignee', entry.newValue)) + '</strong>';
+      const multiple = String(entry.oldValue || '').indexOf(',') !== -1 || String(entry.newValue || '').indexOf(',') !== -1;
+      return 'cambió ' + (multiple ? 'los responsables' : 'el responsable') + ' de <strong>' + esc(historyValueLabel('assignee', entry.oldValue)) + '</strong> a <strong>' + esc(historyValueLabel('assignee', entry.newValue)) + '</strong>';
     }
     if (entry.action === 'title') {
       return 'cambió el título de «' + esc(truncate(entry.oldValue, 42)) + '» a «' + esc(truncate(entry.newValue, 42)) + '»';
@@ -1704,10 +1705,8 @@
 
     const me = state.user;
     const creator = userById(task.createdBy);
-    const assignee = userById(task.assigneeId);
-    const hr = isHrWorkspace(me);
-    const allowNone = !hr || isAreaAdmin(me);
-    const canDelete = me.role === 'admin' || (task.createdBy === me.id && (!hr || task.assigneeId === me.id));
+    const editable = canEditTask(task);
+    const canDelete = canDeleteTask(task);
     const comments = task.comments.slice().sort(function (a, b) {
       return String(a.createdAt).localeCompare(String(b.createdAt));
     });
@@ -1724,11 +1723,6 @@
           '</div>';
         }).join('')
       : '<p class="comments-empty">Aún no hay comentarios. Sé el primero en escribir uno.</p>';
-
-    const assigneeOptionsHTML = (allowNone ? '<option value=""' + (!task.assigneeId ? ' selected' : '') + '>Todo el equipo</option>' : '') +
-      assignableUsers(task.department).map(function (u) {
-        return '<option value="' + u.id + '"' + (task.assigneeId === u.id ? ' selected' : '') + '>' + esc(u.name) + (u.active ? '' : ' (inactivo)') + '</option>';
-      }).join('');
 
     const history = DB.getTaskHistory(task.id);
     const files = DB.getAttachments(task.id);
@@ -1752,7 +1746,7 @@
           '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + formatDateShort(task.createdAt) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
         '</div>' +
         '<div class="view-actions">' +
-          '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' +
+          (editable ? '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' : '') +
           (canDelete ? '<button type="button" class="btn btn-ghost btn-danger-text" data-action="delete-task" data-id="' + task.id + '">' + icon('trash', 16) + ' Eliminar</button>' : '') +
         '</div>' +
       '</div>' +
@@ -1788,20 +1782,23 @@
           '<section class="card side-card">' +
             '<div class="card-head"><h2>Detalles</h2></div>' +
             '<div class="side-fields">' +
-              '<div class="side-field"><label for="detail-assignee">Responsable</label><div class="select-wrap"><select id="detail-assignee" data-task-field="assigneeId" data-task-id="' + task.id + '">' + assigneeOptionsHTML + '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
-              '<div class="side-field"><label for="detail-status">Estado</label><div class="select-wrap"><select id="detail-status" data-task-field="status" data-task-id="' + task.id + '">' +
+              '<div class="side-field"><span class="side-field-label">Responsables</span>' +
+                '<div class="assignee-chips">' + taskAssigneeChipsHTML(task) + '</div>' +
+                (editable ? '<button type="button" class="btn btn-ghost btn-xs assignee-edit-btn" data-action="edit-task-assignees" data-id="' + task.id + '">' + icon('edit', 13) + ' Cambiar</button>' : '') +
+              '</div>' +
+              '<div class="side-field"><label for="detail-status">Estado</label><div class="select-wrap"><select id="detail-status" data-task-field="status" data-task-id="' + task.id + '"' + (editable ? '' : ' disabled') + '>' +
                 STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (task.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
               '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
-              '<div class="side-field"><label for="detail-priority">Prioridad</label><div class="select-wrap"><select id="detail-priority" data-task-field="priority" data-task-id="' + task.id + '">' +
+              '<div class="side-field"><label for="detail-priority">Prioridad</label><div class="select-wrap"><select id="detail-priority" data-task-field="priority" data-task-id="' + task.id + '"' + (editable ? '' : ' disabled') + '>' +
                 PRIORITIES.map(function (p) { return '<option value="' + p.id + '"' + (task.priority === p.id ? ' selected' : '') + '>' + p.name + '</option>'; }).join('') +
               '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
             '</div>' +
-            '<p class="side-hint">' + icon('check', 13) + ' Los cambios se guardan al instante.</p>' +
+            '<p class="side-hint">' + icon(editable ? 'check' : 'lock', 13) + (editable ? ' Los cambios se guardan al instante.' : ' Solo lectura.') + '</p>' +
           '</section>' +
           '<section class="card side-card">' +
             '<div class="card-head"><h2>Información</h2></div>' +
             '<dl class="meta-list">' +
-              '<div><dt>Responsable</dt><dd>' + (assignee ? esc(assignee.name) : 'Todo el equipo') + '</dd></div>' +
+              '<div><dt>Responsables</dt><dd>' + esc(taskAssigneeNames(task)) + '</dd></div>' +
               '<div><dt>Creada por</dt><dd>' + esc(creator ? creator.name : '—') + '</dd></div>' +
               '<div><dt>Fecha de creación</dt><dd>' + formatDateShort(task.createdAt) + '</dd></div>' +
               '<div><dt>Última actualización</dt><dd>' + timeAgo(task.updatedAt) + '</dd></div>' +
@@ -3490,7 +3487,7 @@
       : '';
 
     const cards = users.map(function (user) {
-      const own = tasks.filter(function (t) { return t.assigneeId === user.id; });
+      const own = tasks.filter(function (t) { return taskHasAssignee(t, user.id); });
       const open = own.filter(function (t) { return t.status !== 'done'; }).length;
       const doing = own.filter(function (t) { return t.status === 'doing'; }).length;
       const done = own.filter(function (t) { return t.status === 'done'; }).length;
@@ -3560,7 +3557,7 @@
       : '';
 
     const rows = users.map(function (user) {
-      const open = tasks.filter(function (t) { return t.assigneeId === user.id && t.status !== 'done'; }).length;
+      const open = tasks.filter(function (t) { return taskHasAssignee(t, user.id) && t.status !== 'done'; }).length;
       return '<div class="admin-row">' +
         '<div class="admin-user">' + avatar(user, 'sm') +
           '<div><strong>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
@@ -3755,27 +3752,186 @@
     return users.filter(function (u) { return u.id === me.id; });
   }
 
-  function taskAssigneeOptions(department) {
-    const allowNone = !isHrWorkspace(state.user) || isAreaAdmin(state.user);
-    const options = allowNone ? [{ value: '', label: 'Todo el equipo' }] : [];
-    return options.concat(assignableUsers(department).map(function (user) {
-      return { value: user.id, label: user.name + (user.active ? '' : ' (inactivo)') };
-    }));
+  function canHaveNoAssignee() {
+    return !isHrWorkspace(state.user) || isAreaAdmin(state.user);
   }
 
-  function taskAssigneeOptionsHTML(department, selected) {
-    return taskAssigneeOptions(department).map(function (option) {
-      return '<option value="' + esc(option.value) + '"' + (String(option.value) === String(selected || '') ? ' selected' : '') + '>' + esc(option.label) + '</option>';
+  function taskAssigneeIds(task) {
+    if (!task) return [];
+    if (Array.isArray(task.assigneeIds) && task.assigneeIds.length) return task.assigneeIds.slice();
+    return task.assigneeId ? [task.assigneeId] : [];
+  }
+
+  function taskAssigneeUsers(task) {
+    return taskAssigneeIds(task).map(function (id) { return userById(id); }).filter(Boolean);
+  }
+
+  function taskHasAssignee(task, userId) {
+    return taskAssigneeIds(task).indexOf(userId) !== -1;
+  }
+
+  function taskHasNoAssignees(task) {
+    return taskAssigneeIds(task).length === 0;
+  }
+
+  function taskAssigneeNames(task) {
+    const users = taskAssigneeUsers(task);
+    return users.length ? users.map(function (user) { return user.name; }).join(', ') : 'Todo el equipo';
+  }
+
+  function assigneeHelpText() {
+    const me = state.user;
+    if (!isSuperAdmin(me) && !isAreaAdmin(me)) {
+      if (!canHaveNoAssignee()) return 'Debes estar asignado a la tarea.';
+      return 'Puedes agregarte o quitarte; los demás responsables los gestiona un administrador.';
+    }
+    return canHaveNoAssignee()
+      ? 'Puedes elegir varias personas. Sin selección = Todo el equipo.'
+      : 'Selecciona al menos un responsable.';
+  }
+
+  function assigneePickerListHTML(department, selectedIds) {
+    const selected = Array.isArray(selectedIds) ? selectedIds : [];
+    const options = [];
+    const assignable = assignableUsers(department);
+    const assignableIds = assignable.map(function (user) { return user.id; });
+    const isMember = !isSuperAdmin(state.user) && !isAreaAdmin(state.user);
+    const lockedIds = isMember
+      ? selected.filter(function (id) { return assignableIds.indexOf(id) === -1 && !!userById(id); })
+      : [];
+
+    if (canHaveNoAssignee() && !lockedIds.length) {
+      options.push(
+        '<label class="assignee-option assignee-option-none">' +
+          '<input type="checkbox" data-assignee-none' + (selected.length ? '' : ' checked') + '>' +
+          '<span class="assignee-option-main"><span class="assignee-option-name">Todo el equipo</span><span class="assignee-option-sub">Sin responsable concreto</span></span>' +
+        '</label>'
+      );
+    }
+
+    // Un miembro no puede cambiar a otros responsables: se muestran como
+    // bloqueados para que al guardar no se pierdan.
+    lockedIds.forEach(function (id) {
+      const user = userById(id);
+      options.push(
+        '<label class="assignee-option is-locked">' +
+          '<input type="checkbox" data-assignee-id="' + user.id + '" checked disabled>' +
+          avatar(user, 'xs') +
+          '<span class="assignee-option-main">' +
+            '<span class="assignee-option-name">' + esc(user.name) + '</span>' +
+            '<span class="assignee-option-sub">' + esc(departmentLabel(user)) + ' · ya asignado</span>' +
+          '</span>' +
+        '</label>'
+      );
+    });
+
+    assignable.forEach(function (user) {
+      const checked = selected.indexOf(user.id) !== -1;
+      options.push(
+        '<label class="assignee-option' + (user.active ? '' : ' is-inactive') + '">' +
+          '<input type="checkbox" data-assignee-id="' + user.id + '"' + (checked ? ' checked' : '') + (!user.active && !checked ? ' disabled' : '') + '>' +
+          avatar(user, 'xs') +
+          '<span class="assignee-option-main">' +
+            '<span class="assignee-option-name">' + esc(user.name) + (user.id === state.user.id ? ' <span class="you-tag">tú</span>' : '') + '</span>' +
+            '<span class="assignee-option-sub">' + esc(departmentLabel(user)) + (user.active ? '' : ' · inactivo') + '</span>' +
+          '</span>' +
+        '</label>'
+      );
+    });
+    return options.join('');
+  }
+
+  function assigneePickerHTML(department, selectedIds) {
+    const selected = Array.isArray(selectedIds) ? selectedIds : [];
+    return '<div class="assignee-picker" data-assignee-picker data-selected-order="' + esc(selected.join(',')) + '">' +
+      '<div class="assignee-picker-list">' + assigneePickerListHTML(department, selected) + '</div>' +
+    '</div>';
+  }
+
+  function selectedAssigneeIds(container) {
+    if (!container) return [];
+    const checked = Array.from(container.querySelectorAll('[data-assignee-id]:checked')).map(function (input) {
+      return input.getAttribute('data-assignee-id');
+    });
+    const order = String(container.getAttribute('data-selected-order') || '').split(',').filter(Boolean);
+    const result = order.filter(function (id) { return checked.indexOf(id) !== -1; });
+    checked.forEach(function (id) {
+      if (result.indexOf(id) === -1) result.push(id);
+    });
+    return result;
+  }
+
+  function syncAssigneePicker(picker) {
+    if (!picker) return;
+    const checked = Array.from(picker.querySelectorAll('[data-assignee-id]:checked'));
+    const none = picker.querySelector('[data-assignee-none]');
+    if (none) none.checked = checked.length === 0;
+    picker.classList.toggle('has-assignees', checked.length > 0);
+  }
+
+  function refreshTaskAssigneePicker(form) {
+    if (!form) return;
+    const departmentSelect = form.querySelector('[data-task-department]');
+    const picker = form.querySelector('[data-assignee-picker]');
+    if (!picker) return;
+    const department = departmentSelect ? departmentSelect.value : (form.getAttribute('data-department') || 'general');
+    const previous = selectedAssigneeIds(picker);
+    const allowed = assignableUsers(department).map(function (user) { return user.id; });
+    let selected = previous.filter(function (id) { return allowed.indexOf(id) !== -1; });
+    if (!selected.length && !canHaveNoAssignee()) selected = [state.user.id];
+    const list = picker.querySelector('.assignee-picker-list');
+    if (list) list.innerHTML = assigneePickerListHTML(department, selected);
+    picker.setAttribute('data-selected-order', selected.join(','));
+    syncAssigneePicker(picker);
+  }
+
+  function taskAssigneeSummaryHTML(task, size) {
+    const users = taskAssigneeUsers(task);
+    if (!users.length) {
+      return avatar(null, size || 'xs') + '<span>Todo el equipo</span>';
+    }
+    if (users.length === 1) {
+      return avatar(users[0], size || 'xs') + '<span>' + esc(users[0].name) + '</span>';
+    }
+    const label = users.length <= 2
+      ? users.map(function (user) { return user.name; }).join(', ')
+      : users.slice(0, 2).map(function (user) { return user.name; }).join(', ') + ' +' + (users.length - 2);
+    return '<span class="avatar-stack">' + users.slice(0, 3).map(function (user) { return avatar(user, size || 'xs'); }).join('') + '</span>' +
+      '<span>' + esc(label) + '</span>';
+  }
+
+  function taskAssigneeAvatarsHTML(task, size) {
+    const users = taskAssigneeUsers(task);
+    if (!users.length) return avatar(null, size || 'xs');
+    return '<span class="avatar-stack">' + users.slice(0, 3).map(function (user) { return avatar(user, size || 'xs'); }).join('') + '</span>';
+  }
+
+  function taskAssigneeChipsHTML(task) {
+    const users = taskAssigneeUsers(task);
+    if (!users.length) return '<span class="assignee-chip">' + avatar(null, 'xs') + '<span>Todo el equipo</span></span>';
+    return users.map(function (user) {
+      return '<span class="assignee-chip">' + avatar(user, 'xs') + '<span>' + esc(user.name) + '</span></span>';
     }).join('');
   }
 
-  function refreshTaskAssigneeSelect(form) {
-    if (!form) return;
-    const departmentSelect = form.querySelector('[data-task-department]');
-    const assigneeSelect = form.querySelector('[data-task-assignee]');
-    if (!departmentSelect || !assigneeSelect) return;
-    const selected = assigneeSelect.value;
-    assigneeSelect.innerHTML = taskAssigneeOptionsHTML(departmentSelect.value || 'general', selected);
+  function canEditTask(task) {
+    const me = state.user;
+    if (!me || !task) return false;
+    if (isSuperAdmin(me)) return true;
+    if (isAreaAdmin(me)) return task.department === me.department;
+    if (task.department !== me.department && task.department !== 'general') return false;
+    if (taskHasAssignee(task, me.id)) return true;
+    return taskHasNoAssignees(task) && !isHrWorkspace(me);
+  }
+
+  function canDeleteTask(task) {
+    const me = state.user;
+    if (!me || !task) return false;
+    if (isSuperAdmin(me)) return true;
+    if (isAreaAdmin(me)) return task.department === me.department;
+    if (task.createdBy !== me.id) return false;
+    if (isHrWorkspace(me)) return taskHasAssignee(task, me.id);
+    return taskHasAssignee(task, me.id) || taskHasNoAssignees(task);
   }
 
   function assigneeOptions(selected, allLabel) {
@@ -3928,8 +4084,7 @@
     });
     const hr = isHrWorkspace(me);
     const departmentValue = task ? task.department : (isSuperAdmin(me) ? 'general' : me.department);
-    const assigneeValue = task ? (task.assigneeId || '') : (hr && !isAreaAdmin(me) ? me.id : '');
-    const assigneeOptions = taskAssigneeOptions(departmentValue);
+    const initialAssigneeIds = task ? taskAssigneeIds(task) : (hr && !isAreaAdmin(me) ? [me.id] : []);
     const departmentField = isSuperAdmin(me)
       ? selectFieldHTML({ label: 'Área', name: 'department', value: departmentValue, attrs: 'data-task-department', options: [
           { value: 'general', label: 'General' },
@@ -3943,7 +4098,7 @@
         '<div><h2>' + (task ? 'Editar tarea' : 'Nueva tarea') + '</h2><p class="modal-sub">' + (task ? 'Actualiza la información de la tarea.' : 'Describe qué hay que hacer y a quién le corresponde.') + '</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
-      '<form data-form="task" data-id="' + (task ? task.id : '') + '" novalidate>' +
+      '<form data-form="task" data-id="' + (task ? task.id : '') + '" data-department="' + esc(departmentValue) + '" novalidate>' +
         '<div class="modal-body">' +
           fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', required: true, maxlength: 200, emoji: true }) +
           textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000, emoji: true }) +
@@ -3952,7 +4107,11 @@
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +
           '</div>' +
           departmentField +
-          selectFieldHTML({ label: 'Responsable', name: 'assigneeId', value: assigneeValue, attrs: 'data-task-assignee', options: assigneeOptions }) +
+          '<div class="field">' +
+            '<label>Responsables</label>' +
+            assigneePickerHTML(departmentValue, initialAssigneeIds) +
+            '<p class="field-help">' + assigneeHelpText() + '</p>' +
+          '</div>' +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -3961,6 +4120,28 @@
         '</div>' +
       '</form>',
       { wide: true }
+    );
+  }
+
+  function openTaskAssigneesModal(task) {
+    if (!task) return;
+    const selected = taskAssigneeIds(task);
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Responsables</h2><p class="modal-sub">' + esc(task.title) + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="task-assignees" data-id="' + task.id + '" data-department="' + esc(task.department) + '" novalidate>' +
+        '<div class="modal-body">' +
+          assigneePickerHTML(task.department, selected) +
+          '<p class="field-help">' + assigneeHelpText() + '</p>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Guardar responsables</button>' +
+        '</div>' +
+      '</form>'
     );
   }
 
@@ -4449,6 +4630,12 @@
         break;
       }
 
+      case 'edit-task-assignees': {
+        const task = DB.getTask(target.dataset.id);
+        if (task) openTaskAssigneesModal(task);
+        break;
+      }
+
       case 'delete-task': {
         const task = DB.getTask(target.dataset.id);
         if (task) askDeleteTask(task);
@@ -4748,6 +4935,7 @@
     if (kind === 'login') return handleLogin(form);
     if (kind === 'signup') return handleSignup(form);
     if (kind === 'task') return handleTaskForm(form);
+    if (kind === 'task-assignees') return handleTaskAssigneesForm(form);
     if (kind === 'comment') return handleComment(form);
     if (kind === 'user') return handleUserForm(form);
     if (kind === 'approve-user') return handleApproveUser(form);
@@ -4892,13 +5080,19 @@
       return;
     }
 
+    const assigneeIds = selectedAssigneeIds(form.querySelector('[data-assignee-picker]'));
+    if (!canHaveNoAssignee() && !assigneeIds.length) {
+      showFormError(form, 'Selecciona al menos un responsable.');
+      return;
+    }
+
     const payload = {
       title: title,
       description: String(data.get('description') || ''),
       status: String(data.get('status') || 'todo'),
       priority: String(data.get('priority') || 'medium'),
       department: String(data.get('department') || 'general'),
-      assigneeId: String(data.get('assigneeId') || '') || null
+      assigneeIds: assigneeIds
     };
 
     try {
@@ -4915,6 +5109,23 @@
       }
     } catch (err) {
       showFormError(form, err.message || 'No se pudo guardar la tarea.');
+    }
+  }
+
+  async function handleTaskAssigneesForm(form) {
+    const id = form.dataset.id;
+    const assigneeIds = selectedAssigneeIds(form.querySelector('[data-assignee-picker]'));
+    if (!canHaveNoAssignee() && !assigneeIds.length) {
+      showFormError(form, 'Selecciona al menos un responsable.');
+      return;
+    }
+    try {
+      await DB.setTaskAssignees(id, assigneeIds);
+      closeModal();
+      toast('Responsables actualizados');
+      render();
+    } catch (err) {
+      showFormError(form, err.message || 'No se pudieron guardar los responsables.');
     }
   }
 
@@ -5148,8 +5359,23 @@
       return;
     }
 
+    if (el.matches('[data-assignee-none]') || el.matches('[data-assignee-id]')) {
+      const picker = el.closest('[data-assignee-picker]');
+      if (picker) {
+        if (el.matches('[data-assignee-none]') && el.checked) {
+          picker.querySelectorAll('[data-assignee-id]').forEach(function (input) { input.checked = false; });
+        }
+        if (el.matches('[data-assignee-id]') && el.checked) {
+          const none = picker.querySelector('[data-assignee-none]');
+          if (none) none.checked = false;
+        }
+        syncAssigneePicker(picker);
+      }
+      return;
+    }
+
     if (el.matches('[data-task-department]')) {
-      refreshTaskAssigneeSelect(el.form);
+      refreshTaskAssigneePicker(el.form);
       return;
     }
 

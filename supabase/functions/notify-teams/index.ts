@@ -15,6 +15,7 @@
 
 type AppUser = { id: string; email?: string };
 type Task = { id: string; title: string; status: string; priority: string; department: string; assignee_id: string | null; created_by: string | null };
+type TaskAssignee = { task_id: string; user_id: string; position: number };
 type Comment = { id: string; task_id: string; user_id: string | null; body: string };
 type Profile = { id: string; name: string; email: string; teams_email?: string; role: string; is_super_admin?: boolean; department?: string; active: boolean };
 type Fact = { title: string; value: string; color?: string };
@@ -132,6 +133,21 @@ async function getTask(taskId: string, authorization: string): Promise<Task | nu
   return rows[0] || null;
 }
 
+async function getTaskAssignees(taskId: string, authorization: string): Promise<string[]> {
+  try {
+    const rows = await selectAsUser<TaskAssignee>(
+      'task_assignees',
+      `select=task_id,user_id,position&task_id=eq.${encodeURIComponent(taskId)}&order=position.asc`,
+      authorization
+    );
+    if (rows.length) return rows.map((row) => row.user_id);
+  } catch (error) {
+    // Si la migración aún no está aplicada, se usa el responsable principal.
+  }
+  const task = await getTask(taskId, authorization);
+  return task?.assignee_id ? [task.assignee_id] : [];
+}
+
 function mentionFor(profile: Profile | null): Mention | null {
   const email = String(profile?.teams_email || profile?.email || '').trim();
   if (!profile || !email) return null;
@@ -139,7 +155,7 @@ function mentionFor(profile: Profile | null): Mention | null {
   return name && email ? { id: email, name: name } : null;
 }
 
-function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string, mention?: Mention | null): unknown {
+function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string, mentions: Mention[] = []): unknown {
   const content: Record<string, unknown> = {
     $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     type: 'AdaptiveCard',
@@ -166,15 +182,13 @@ function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string
     ]
   };
 
-  if (mention) {
+  if (mentions.length) {
     content.msteams = {
-      entities: [
-        {
-          type: 'mention',
-          text: '<at>' + mention.name + '</at>',
-          mentioned: { id: mention.id, name: mention.name }
-        }
-      ]
+      entities: mentions.map((mention) => ({
+        type: 'mention',
+        text: '<at>' + mention.name + '</at>',
+        mentioned: { id: mention.id, name: mention.name }
+      }))
     };
   }
 
@@ -224,19 +238,36 @@ Deno.serve(async (request) => {
 
     if (event === 'task_assigned' && payload.taskId) {
       const task = await getTask(payload.taskId, authorization);
-      if (!task || !task.assignee_id) return new Response(null, { status: 204, headers: CORS });
+      if (!task) return new Response(null, { status: 204, headers: CORS });
+
+      const assigneeIds = await getTaskAssignees(task.id, authorization);
+      if (!assigneeIds.length) return new Response(null, { status: 204, headers: CORS });
 
       const canNotify = profile.is_super_admin === true ||
         (profile.role === 'admin' && profile.department === task.department) ||
-        task.assignee_id === user.id ||
+        assigneeIds.includes(user.id) ||
         task.created_by === user.id;
       if (!canNotify) return json({ error: 'Sin permiso' }, 403);
 
-      const assignee = await getProfile(task.assignee_id, authorization);
-      const mention = mentionFor(assignee);
+      const assignees = (await Promise.all(
+        assigneeIds.map((assigneeId) => getProfile(assigneeId, authorization))
+      )).filter((assignee): assignee is Profile => !!assignee && assignee.active);
+      if (!assignees.length) return new Response(null, { status: 204, headers: CORS });
+      const mentions = assignees
+        .map((assignee) => mentionFor(assignee))
+        .filter((mention): mention is Mention => !!mention);
+      const names = assignees.map((assignee) => assignee.name).join(', ') || 'Una persona';
+      const multiple = assigneeIds.length > 1;
+      const mentionText = assignees.length
+        ? assignees.map((assignee) => {
+            const mention = mentionFor(assignee);
+            return mention ? '<at>' + mention.name + '</at>' : assignee.name;
+          }).join(', ')
+        : names;
+
       const card = adaptiveCard(
-        'Nueva tarea asignada',
-        `${mention ? '<at>' + mention.name + '</at>' : (assignee?.name || 'Una persona')} recibió la tarea «${task.title}».`,
+        multiple ? 'Nueva tarea con varios responsables' : 'Nueva tarea asignada',
+        `${mentionText} ${multiple ? 'recibieron' : 'recibió'} la tarea «${task.title}».`,
         [
           {
             title: 'Estado',
@@ -248,10 +279,10 @@ Deno.serve(async (request) => {
             value: (PRIORITY_DOTS[task.priority] || '') + ' ' + (PRIORITY_LABELS[task.priority] || task.priority),
             color: PRIORITY_COLORS[task.priority] || 'Default'
           },
-          { title: 'Asignada a', value: assignee?.name || 'Todo el equipo' }
+          { title: multiple ? 'Responsables' : 'Asignada a', value: names }
         ],
         task.id,
-        mention
+        mentions
       );
       await sendTeams(card);
       return json({ ok: true });
@@ -269,16 +300,27 @@ Deno.serve(async (request) => {
 
       const task = await getTask(comment.task_id, authorization);
       if (!task) return new Response(null, { status: 204, headers: CORS });
-      const assignee = task.assignee_id ? await getProfile(task.assignee_id, authorization) : null;
-      const commenterIsAssignee = !!task.assignee_id && task.assignee_id === user.id;
-      // Si el autor del comentario es el responsable, no hace falta mencionarse a sí mismo.
-      const mention = commenterIsAssignee ? null : mentionFor(assignee);
+
+      const assigneeIds = await getTaskAssignees(task.id, authorization);
+      const assignees = (await Promise.all(
+        assigneeIds.map((assigneeId) => getProfile(assigneeId, authorization))
+      )).filter((assignee): assignee is Profile => !!assignee && assignee.active);
+      const recipients = assignees.filter((assignee) => assignee.id !== user.id);
+      const mentions = recipients
+        .map((assignee) => mentionFor(assignee))
+        .filter((mention): mention is Mention => !!mention);
+      const names = assignees.map((assignee) => assignee.name).join(', ') || 'Todo el equipo';
+      const mentionText = recipients.map((assignee) => {
+        const mention = mentionFor(assignee);
+        return mention ? '<at>' + mention.name + '</at>' : assignee.name;
+      }).join(', ');
+
       const card = adaptiveCard(
         'Nuevo comentario',
-        `${mention ? '<at>' + mention.name + '</at>, ' : ''}${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,
+        `${mentionText ? mentionText + ', ' : ''}${profile.name} comentó en «${task.title}»: ${truncate(comment.body, 220)}`,
         [
           { title: 'Tarea', value: task.title },
-          { title: 'Responsable', value: assignee?.name || 'Todo el equipo' },
+          { title: assignees.length > 1 ? 'Responsables' : 'Responsable', value: names },
           {
             title: 'Estado',
             value: (STATUS_DOTS[task.status] || '') + ' ' + (STATUS_LABELS[task.status] || task.status),
@@ -286,7 +328,7 @@ Deno.serve(async (request) => {
           }
         ],
         task.id,
-        mention
+        mentions
       );
       await sendTeams(card);
       return json({ ok: true });

@@ -44,11 +44,11 @@ npx supabase functions deploy notify-teams --no-verify-jwt
 
 El código del portal ya llama a la función cuando:
 
-- se crea una tarea con responsable,
-- cambia el responsable de una tarea,
+- se crea una tarea con uno o varios responsables,
+- cambia el conjunto de responsables de una tarea,
 - se agrega un comentario.
 
-La tarjeta menciona al responsable con `@` usando el **correo para Teams** configurado en su perfil; si está vacío, usa el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams y pertenecer al canal.
+La tarjeta menciona con `@` a todos los responsables que tengan **correo para Teams** configurado en su perfil; si está vacío, usa el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams y pertenecer al canal.
 
 Solo hace falta desplegar de nuevo `notify-teams` y publicar los cambios del frontend (`assets/app.js`, `assets/cloud.js` y `sw.js`). No hay que crear webhooks.
 
@@ -56,7 +56,8 @@ Solo hace falta desplegar de nuevo `notify-teams` y publicar los cambios del fro
 
 1. Asigna una tarea a una persona.
 2. Revisa el canal de Teams.
-3. Agrega un comentario a una tarea.
+3. Asigna una tarea a varias personas y confirma que la tarjeta las menciona.
+4. Agrega un comentario a una tarea.
 
 Si no llega nada:
 
@@ -70,7 +71,7 @@ Si no llega nada:
 - La URL del webhook vive solo en los secretos de Supabase; no se envía al navegador.
 - La función exige una sesión válida de Supabase y comprueba que el usuario pueda ver la tarea.
 - Para comentarios, solo el autor del comentario puede generar el aviso.
-- Para asignaciones, puede avisar un administrador, el responsable o quien creó la tarea.
+- Para asignaciones, puede avisar un administrador, cualquiera de los responsables o quien creó la tarea.
 - Si Teams falla, la operación en el portal no se bloquea.
 
 ## Correo (opcional)

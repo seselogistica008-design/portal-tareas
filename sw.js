@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v58';
+const CACHE_VERSION = 'portal-tareas-v61';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -72,8 +72,14 @@ function putInCache(request, response) {
   return response;
 }
 
+function currentCacheMatch(request) {
+  return caches.open(CACHE_VERSION).then(function (cache) {
+    return cache.match(request);
+  });
+}
+
 function cacheFirst(request) {
-  return caches.match(request).then(function (cached) {
+  return currentCacheMatch(request).then(function (cached) {
     const network = fetchWithTimeout(request, NETWORK_TIMEOUT)
       .then(function (response) {
         return putInCache(request, response);
@@ -84,6 +90,21 @@ function cacheFirst(request) {
 
     return cached || network;
   });
+}
+
+// El código y los estilos se piden primero a la red para que una rama o un
+// despliegue nuevo no quede oculto por una caché anterior. Sin conexión se
+// responde con la copia local.
+function networkFirst(request) {
+  return fetchWithTimeout(request, NETWORK_TIMEOUT)
+    .then(function (response) {
+      return putInCache(request, response);
+    })
+    .catch(function () {
+      return currentCacheMatch(request).then(function (cached) {
+        return cached || Response.error();
+      });
+    });
 }
 
 function hasCoreAssets(cache) {
@@ -175,12 +196,11 @@ self.addEventListener('fetch', function (event) {
           return putInCache(request, response);
         })
         .catch(function () {
-          return caches
-            .match(absolute('./index.html'))
+          return currentCacheMatch(absolute('./index.html'))
             .then(function (cached) {
               return (
                 cached ||
-                caches.match(absolute('./offline.html')).then(function (offline) {
+                currentCacheMatch(absolute('./offline.html')).then(function (offline) {
                   return offline || new Response('Sin conexión', {
                     status: 503,
                     headers: { 'Content-Type': 'text/plain; charset=utf-8' }
@@ -193,11 +213,16 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  /* Código, estilos e imágenes: caché primero. La actualización se intenta
-     en segundo plano, pero nunca bloquea la carga de la app. */
+  /* Código y estilos: red primero para no servir una versión vieja tras un
+     cambio de rama o despliegue. Si la red falla, se usa la copia local. */
+  if (request.destination === 'script' || request.destination === 'style') {
+    event.respondWith(networkFirst(request));
+    return;
+  }
+
+  /* Iconos, fuentes, imágenes y manifiesto: caché primero para que la app
+     abra rápido y siga disponible sin conexión. */
   if (
-    request.destination === 'script' ||
-    request.destination === 'style' ||
     request.destination === 'worker' ||
     request.destination === 'image' ||
     request.destination === 'font' ||
@@ -215,7 +240,7 @@ self.addEventListener('fetch', function (event) {
         return putInCache(request, response);
       })
       .catch(function () {
-        return caches.match(request).then(function (cached) {
+        return currentCacheMatch(request).then(function (cached) {
           return cached || new Response('', { status: 504 });
         });
       })
