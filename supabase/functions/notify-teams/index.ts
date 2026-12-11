@@ -19,6 +19,7 @@ type Comment = { id: string; task_id: string; user_id: string | null; body: stri
 type Profile = { id: string; name: string; email: string; teams_email?: string; role: string; is_super_admin?: boolean; department?: string; active: boolean };
 type Fact = { title: string; value: string; color?: string };
 type Mention = { id: string; name: string };
+type TaskNotificationProfile = { id: string; name: string; mention_email: string | null };
 
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
@@ -102,6 +103,22 @@ async function selectAsUser<T>(table: string, query: string, authorization: stri
   return await response.json() as T[];
 }
 
+async function rpcAsUser<T>(fn: string, payload: unknown, authorization: string): Promise<T[]> {
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: authorization,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase rpc ${fn} respondió ${response.status}`);
+  }
+  return await response.json() as T[];
+}
+
 async function getUser(authorization: string): Promise<AppUser | null> {
   if (!authorization) return null;
   const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
@@ -132,8 +149,16 @@ async function getTask(taskId: string, authorization: string): Promise<Task | nu
   return rows[0] || null;
 }
 
-function mentionFor(profile: Profile | null): Mention | null {
-  const email = String(profile?.teams_email || profile?.email || '').trim();
+async function getTaskNotificationProfiles(taskId: string, authorization: string): Promise<TaskNotificationProfile[]> {
+  return await rpcAsUser<TaskNotificationProfile>(
+    'get_task_notification_profiles',
+    { p_task_id: taskId },
+    authorization
+  );
+}
+
+function mentionFor(profile: TaskNotificationProfile | null): Mention | null {
+  const email = String(profile?.mention_email || '').trim();
   if (!profile || !email) return null;
   const name = String(profile.name || '').replace(/[<>]/g, '').trim();
   return name && email ? { id: email, name: name } : null;
@@ -235,9 +260,9 @@ Deno.serve(async (request) => {
         task.created_by === user.id;
       if (!canNotify) return json({ error: 'Sin permiso' }, 403);
 
-      const assignees = await Promise.all(assigneeIds.map((assigneeId) => getProfile(assigneeId, authorization)));
-      const names = assignees.map((assignee) => assignee?.name).filter(Boolean) as string[];
-      const mentions = assignees.map(mentionFor).filter((mention): mention is Mention => mention !== null);
+      const notificationProfiles = await getTaskNotificationProfiles(task.id, authorization);
+      const names = notificationProfiles.map((assignee) => assignee.name).filter(Boolean);
+      const mentions = notificationProfiles.map(mentionFor).filter((mention): mention is Mention => mention !== null);
       const mentionText = mentions.map((mention) => '<at>' + mention.name + '</at>').join(', ');
       const card = adaptiveCard(
         'Nueva tarea asignada',
@@ -274,14 +299,11 @@ Deno.serve(async (request) => {
 
       const task = await getTask(comment.task_id, authorization);
       if (!task) return new Response(null, { status: 204, headers: CORS });
-      const assigneeIds = Array.isArray(task.assignee_ids) && task.assignee_ids.length
-        ? task.assignee_ids
-        : (task.assignee_id ? [task.assignee_id] : []);
-      const assignees = await Promise.all(assigneeIds.map((assigneeId) => getProfile(assigneeId, authorization)));
-      const assigneeNames = assignees.map((assignee) => assignee?.name).filter(Boolean) as string[];
+      const notificationProfiles = await getTaskNotificationProfiles(task.id, authorization);
+      const assigneeNames = notificationProfiles.map((assignee) => assignee.name).filter(Boolean);
       // Se mencionan todos los responsables salvo quien escribe el comentario.
-      const mentions = assignees
-        .filter((assignee): assignee is Profile => !!assignee && assignee.id !== user.id)
+      const mentions = notificationProfiles
+        .filter((assignee) => assignee.id !== user.id)
         .map(mentionFor)
         .filter((mention): mention is Mention => mention !== null);
       const mentionText = mentions.map((mention) => '<at>' + mention.name + '</at>').join(', ');

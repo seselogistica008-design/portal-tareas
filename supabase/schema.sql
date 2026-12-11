@@ -1878,6 +1878,65 @@ as $$
   order by p.name;
 $$;
 
+-- Perfiles mínimos de responsables de tareas visibles para el usuario.
+-- No expone correo, rol ni departamento y no amplía profiles_select.
+create or replace function public.get_visible_task_profiles()
+returns table (
+  id uuid,
+  name text,
+  avatar_path text,
+  color text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select distinct p.id, p.name, p.avatar_path, p.color
+  from public.tasks t
+  join public.profiles p on p.id = any(t.assignee_ids)
+  where p.active = true
+    and public.is_active()
+    and public.can_view_task(t.id)
+  order by p.name;
+$$;
+
+-- Perfiles mínimos de los responsables de una tarea para notificaciones.
+-- Solo el superadmin, el admin del área, un responsable o el creador pueden
+-- consultarlos. No expone el perfil completo ni amplía profiles_select.
+create or replace function public.get_task_notification_profiles(p_task_id uuid)
+returns table (
+  id uuid,
+  name text,
+  mention_email text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    p.id,
+    p.name,
+    coalesce(nullif(p.teams_email, ''), p.email) as mention_email
+  from public.tasks t
+  join public.profiles p on p.id = any(t.assignee_ids)
+  where t.id = p_task_id
+    and p.active = true
+    and public.is_active()
+    and public.can_view_task(t.id)
+    and (
+      public.is_super_admin()
+      or (
+        public.is_area_admin()
+        and t.department = public.current_department()
+      )
+      or auth.uid() = any(t.assignee_ids)
+      or t.created_by = auth.uid()
+    )
+  order by p.name;
+$$;
+
 -- El autor, el id y la fecha de creación no se pueden reescribir.
 -- Cualquiera de las dos personas autorizadas puede editar el contenido.
 create or replace function public.protect_private_space_entry_update()
@@ -2144,6 +2203,16 @@ revoke all on function public.get_private_space_profiles() from public;
 revoke all on function public.get_private_space_profiles() from anon;
 revoke all on function public.get_private_space_profiles() from service_role;
 grant execute on function public.get_private_space_profiles() to authenticated;
+
+revoke all on function public.get_visible_task_profiles() from public;
+revoke all on function public.get_visible_task_profiles() from anon;
+revoke all on function public.get_visible_task_profiles() from service_role;
+grant execute on function public.get_visible_task_profiles() to authenticated;
+
+revoke all on function public.get_task_notification_profiles(uuid) from public;
+revoke all on function public.get_task_notification_profiles(uuid) from anon;
+revoke all on function public.get_task_notification_profiles(uuid) from service_role;
+grant execute on function public.get_task_notification_profiles(uuid) to authenticated;
 
 revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;

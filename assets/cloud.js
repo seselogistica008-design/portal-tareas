@@ -50,6 +50,7 @@
   let privateSpaceImages = [];
   let privateSpaceReplies = [];
   let privateSpaceProfiles = [];
+  let taskProfiles = [];
   let libraryCategories = [];
   let libraryFolders = [];
   let libraryDocuments = [];
@@ -355,6 +356,10 @@
     };
   }
 
+  function mapTaskProfile(row) {
+    return mapPrivateSpaceProfile(row);
+  }
+
   function mapLibraryCategory(row) {
     return {
       id: row.id,
@@ -513,6 +518,7 @@
     privateSpaceImages = [];
     privateSpaceReplies = [];
     privateSpaceProfiles = [];
+    taskProfiles = [];
     libraryCategories = [];
     libraryFolders = [];
     libraryDocuments = [];
@@ -574,6 +580,15 @@
       }
     } catch (error) {
       /* Si la RPC aún no está desplegada, Mi espacio usa el fallback. */
+    }
+
+    try {
+      const visibleTaskProfiles = await client.rpc('get_visible_task_profiles');
+      if (!visibleTaskProfiles.error) {
+        taskProfiles = (visibleTaskProfiles.data || []).map(mapTaskProfile);
+      }
+    } catch (error) {
+      /* Si la RPC aún no está desplegada, se usan los perfiles visibles por RLS. */
     }
 
     const avatarCache = {};
@@ -672,7 +687,7 @@
   }
 
   async function hydrateAvatarUrls() {
-    const allProfiles = profiles.concat(privateSpaceProfiles);
+    const allProfiles = profiles.concat(privateSpaceProfiles, taskProfiles);
     const paths = [];
     allProfiles.forEach(function (p) {
       if (p.avatarPath && !p.avatarUrl && paths.indexOf(p.avatarPath) === -1) paths.push(p.avatarPath);
@@ -748,6 +763,11 @@
       }),
       privateSpaceReplies: privateSpaceReplies,
       privateSpaceProfiles: privateSpaceProfiles.map(function (profile) {
+        const copy = Object.assign({}, profile);
+        delete copy.avatarUrl;
+        return copy;
+      }),
+      taskProfiles: taskProfiles.map(function (profile) {
         const copy = Object.assign({}, profile);
         delete copy.avatarUrl;
         return copy;
@@ -1412,6 +1432,10 @@
 
   function getPrivateSpaceUser(id) {
     return privateSpaceProfiles.find(function (p) { return p.id === id; }) || null;
+  }
+
+  function getTaskUser(id) {
+    return taskProfiles.find(function (p) { return p.id === id; }) || null;
   }
 
   function getUsers() {
@@ -2502,6 +2526,7 @@
     isReady: isReady,
     getUser: getUser,
     getPrivateSpaceUser: getPrivateSpaceUser,
+    getTaskUser: getTaskUser,
     getUsers: getUsers,
     getTask: getTask,
     getTasks: getTasks,

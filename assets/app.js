@@ -778,12 +778,16 @@
     return task.assigneeId ? [task.assigneeId] : [];
   }
 
+  function taskUserById(id) {
+    return DB.getUser(id) || (DB.getTaskUser ? DB.getTaskUser(id) : null);
+  }
+
   function taskHasAssignee(task, userId) {
     return taskAssigneeIds(task).indexOf(userId) !== -1;
   }
 
   function taskAssigneeUsers(task) {
-    return taskAssigneeIds(task).map(userById).filter(Boolean);
+    return taskAssigneeIds(task).map(taskUserById).filter(Boolean);
   }
 
   function taskAssigneeLabel(task) {
@@ -807,7 +811,9 @@
 
   function canDeleteTask(task, user) {
     if (!task || !user) return false;
-    if (user.role === 'admin') return true;
+    if (isSuperAdmin(user)) return true;
+    // El admin de área solo elimina dentro de su departamento.
+    if (isAreaAdmin(user)) return task.department === user.department;
     if (task.createdBy !== user.id) return false;
     const ids = taskAssigneeIds(task);
     if (isHrWorkspace(user)) return ids.length === 1 && ids[0] === user.id;
@@ -816,8 +822,12 @@
 
   function canEditTaskFields(task, user) {
     if (!task || !user) return false;
-    // Administrador general, admin de área y creador conservan la edición completa.
-    if (user.role === 'admin' || task.createdBy === user.id) return true;
+    // El admin general conserva permisos generales.
+    if (isSuperAdmin(user)) return true;
+    // El admin de área conserva la edición completa solo en su departamento.
+    if (isAreaAdmin(user) && task.department === user.department) return true;
+    // El creador conserva la edición completa que permiten RLS y los triggers.
+    if (task.createdBy === user.id) return true;
     // Las tareas sin responsable mantienen la edición anterior para quien pueda verlas.
     // Un responsable que no creó la tarea solo cambia estado/prioridad desde el detalle.
     return taskAssigneeIds(task).length === 0;
