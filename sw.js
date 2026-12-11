@@ -99,6 +99,11 @@ function cacheFirst(request) {
 function networkFirst(request) {
   return fetchWithTimeout(request, NETWORK_TIMEOUT)
     .then(function (response) {
+      if (!response || !response.ok) {
+        return currentCacheMatch(request).then(function (cached) {
+          return cached || response || Response.error();
+        });
+      }
       return putInCache(request, response);
     })
     .catch(function () {
@@ -108,17 +113,22 @@ function networkFirst(request) {
     });
 }
 
+function verifyPrecache(cache) {
+  return Promise.all(APP_SHELL.map(function (path) {
+    return cache.match(absolute(path)).then(function (cached) {
+      if (!cached) {
+        throw new Error('Precarga incompleta: falta ' + path);
+      }
+      return cached;
+    });
+  }));
+}
+
 function hasCoreAssets(cache) {
-  const core = [
-    './index.html',
-    './assets/styles.css',
-    './assets/cloud.js',
-    './assets/app.js'
-  ];
-  return Promise.all(core.map(function (path) {
-    return cache.match(absolute(path));
-  })).then(function (matches) {
-    return matches.every(Boolean);
+  return verifyPrecache(cache).then(function () {
+    return true;
+  }).catch(function () {
+    return false;
   });
 }
 
@@ -128,12 +138,14 @@ function precache() {
       const request = new Request(absolute(path), { cache: 'reload' });
       return fetchWithTimeout(request, PRECACHE_TIMEOUT)
         .then(function (response) {
-          if (response && response.ok) return cache.put(request, response);
-        })
-        .catch(function () {
-          /* Si un archivo falla, se conserva la caché anterior. */
+          if (!response || !response.ok) {
+            throw new Error('No se pudo precargar ' + path);
+          }
+          return cache.put(request, response);
         });
-    }));
+    })).then(function () {
+      return verifyPrecache(cache);
+    });
   });
 }
 
@@ -150,7 +162,9 @@ self.addEventListener('activate', function (event) {
     caches.open(CACHE_VERSION)
       .then(function (cache) {
         return hasCoreAssets(cache).then(function (complete) {
-          if (!complete) return;
+          if (!complete) {
+            throw new Error('Precarga incompleta; se conserva la versión anterior.');
+          }
           return caches.keys().then(function (keys) {
             return Promise.all(
               keys
