@@ -3955,7 +3955,8 @@ select {
 .assignee-picker { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
 .assignee-selected { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 8px; border-bottom: 1px solid var(--line); }
 .assignee-options { display: flex; flex-direction: column; gap: 2px; max-height: 190px; padding: 6px; overflow-y: auto; }
-.assignee-option { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; color: var(--text); font-size: 12.5px; line-height: 1.2; cursor: pointer; }
+.field .assignee-option { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0; padding: 6px 8px; border-radius: 8px; color: var(--text); font-size: 12.5px; font-weight: 500; line-height: 1.2; cursor: pointer; }
+.field .assignee-option > span:last-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .assignee-option:hover { background: var(--surface-2); }
 .assignee-option input { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); }
 .assignee-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 3px; border-radius: 999px; background: var(--primary-soft); color: var(--text); font-size: 11.5px; font-weight: 600; }
@@ -3985,18 +3986,18 @@ select {
 .emoji-picker { overflow-x: hidden; }
 .emoji-grid { overflow-x: hidden; }
 .emoji-item { min-width: 0; padding: 0; }
-.assignee-option { margin: 0; font-weight: 500; }
 .assignee-option input[type="checkbox"] {
   flex: 0 0 auto;
   align-self: center;
   width: 16px;
   height: 16px;
   min-width: 16px;
+  padding: 0;
   margin: 0;
   accent-color: var(--primary);
 }
 .assignee-option .avatar { flex: 0 0 auto; }
-.assignee-option-team {
+.field .assignee-option-team {
   margin-bottom: 4px;
   border-bottom: 1px solid var(--line);
   border-radius: 8px 8px 0 0;
