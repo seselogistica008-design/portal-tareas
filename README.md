@@ -1,6 +1,6 @@
 # Portal de Tareas
 
-Aplicación web para organizar el trabajo de un equipo pequeño: tareas con responsable, prioridad y estado, tablero visual, comentarios, adjuntos y recursos compartidos. Incluye tema claro/oscuro y se puede instalar como aplicación (PWA).
+Aplicación web para organizar el trabajo de un equipo pequeño: tareas con responsables, prioridad y estado, tablero visual, comentarios, adjuntos y recursos compartidos. Incluye tema claro/oscuro y se puede instalar como aplicación (PWA).
 
 ## Tecnología
 
@@ -11,7 +11,7 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 ## Funcionalidad
 
 - Tablero con columnas por estado y arrastrar y soltar.
-- Tareas con responsable, prioridad, comentarios, historial y adjuntos.
+- Tareas con responsables, prioridad, comentarios, historial y adjuntos.
 - Búsqueda, filtros y vistas de resumen.
 - Directorio de recursos compartidos.
 - Biblioteca documental con ámbito General global, categorías, carpetas, búsqueda, versiones, ZIP y vista previa/impresión de PDF.

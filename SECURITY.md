@@ -35,6 +35,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - Los favoritos de recursos son personales y no cambian la audiencia del recurso.
 - El área (General / Sistemas / Recursos Humanos) se asigna manualmente desde Administración, no por el correo.
 - Un usuario de RH con rol Miembro solo puede leer y modificar sus propias tareas; no ve las de “Todo el equipo” ni las de otras personas. Esta regla se aplica con RLS, no solo en la interfaz.
+- En tareas, un responsable que no la creó solo puede cambiar `status` y `priority`; `protect_task_fields()` lo impone comparando columnas, independientemente de RLS. La excepción interna usa `is_internal_task_session()` (JWT `service_role`/rol `service_role`, o `session_user` administrativo cuando no hay `SET ROLE`), no simplemente `auth.uid()` nulo: una petición `anon` sigue bloqueada.
 - Los recursos con `audience = 'hr'` solo los ve RH; `audience = 'it'` solo Sistemas; `audience = 'all'` solo el equipo general; `audience = 'both'` General y RH; `audience = 'everyone'` todas las áreas.
 - Un administrador de área solo ve usuarios, tareas y recursos de su área. El administrador general conserva la visibilidad completa.
 - El historial de tareas es de solo lectura para el usuario autenticado; el trigger `log_task_history()` lo escribe con `SECURITY DEFINER`.

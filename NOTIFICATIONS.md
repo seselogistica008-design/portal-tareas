@@ -44,17 +44,19 @@ npx supabase functions deploy notify-teams --no-verify-jwt
 
 El código del portal ya llama a la función cuando:
 
-- se crea una tarea con responsable,
-- cambia el responsable de una tarea,
+- se crea una tarea con uno o varios responsables,
+- cambia la lista de responsables de una tarea,
 - se agrega un comentario.
 
-La tarjeta menciona al responsable con `@` usando el **correo para Teams** configurado en su perfil; si está vacío, usa el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams y pertenecer al canal.
+La tarjeta menciona con `@` a cada responsable usando el **correo para Teams** configurado en su perfil; si está vacío, usa el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams y pertenecer al canal.
 
-Solo hace falta desplegar de nuevo `notify-teams` y publicar los cambios del frontend (`assets/app.js`, `assets/cloud.js` y `sw.js`). No hay que crear webhooks.
+Solo hace falta desplegar de nuevo `notify-teams` y publicar los cambios del frontend (`index.html`, `assets/app.js`, `assets/cloud.js`, `assets/emoji-data.js`, `assets/icons.js`, `assets/styles.css` y `sw.js`). No hay que crear webhooks.
+
+> **Orden obligatorio:** primero la migración SQL (`assignee_ids`, triggers y RLS), después la Edge Function y al final el frontend/PWA. Si el frontend se publica antes, las tareas fallarán por la columna inexistente.
 
 ## 4. Probar
 
-1. Asigna una tarea a una persona.
+1. Asigna una tarea a una o varias personas.
 2. Revisa el canal de Teams.
 3. Agrega un comentario a una tarea.
 
@@ -70,7 +72,7 @@ Si no llega nada:
 - La URL del webhook vive solo en los secretos de Supabase; no se envía al navegador.
 - La función exige una sesión válida de Supabase y comprueba que el usuario pueda ver la tarea.
 - Para comentarios, solo el autor del comentario puede generar el aviso.
-- Para asignaciones, puede avisar un administrador, el responsable o quien creó la tarea.
+- Para asignaciones, puede avisar un administrador, cualquiera de los responsables o quien creó la tarea.
 - Si Teams falla, la operación en el portal no se bloquea.
 
 ## Correo (opcional)

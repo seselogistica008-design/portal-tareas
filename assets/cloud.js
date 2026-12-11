@@ -49,6 +49,7 @@
   let privateSpaceEntries = [];
   let privateSpaceImages = [];
   let privateSpaceReplies = [];
+  let privateSpaceProfiles = [];
   let libraryCategories = [];
   let libraryFolders = [];
   let libraryDocuments = [];
@@ -225,6 +226,9 @@
   }
 
   function mapTask(row) {
+    const storedIds = Array.isArray(row.assignee_ids) ? row.assignee_ids.filter(Boolean) : [];
+    // Compatibilidad: las tareas antiguas solo tienen assignee_id.
+    const assigneeIds = storedIds.length ? storedIds : (row.assignee_id ? [row.assignee_id] : []);
     return {
       id: row.id,
       title: row.title,
@@ -232,7 +236,8 @@
       status: row.status || 'todo',
       priority: row.priority || 'medium',
       department: row.department === 'hr' ? 'hr' : row.department === 'it' ? 'it' : 'general',
-      assigneeId: row.assignee_id || null,
+      assigneeId: row.assignee_id || assigneeIds[0] || null,
+      assigneeIds: assigneeIds,
       createdBy: row.created_by || null,
       dueDate: row.due_date || '',
       createdAt: row.created_at,
@@ -329,6 +334,24 @@
       body: row.body || '',
       createdAt: row.created_at,
       updatedAt: row.updated_at
+    };
+  }
+
+  function mapPrivateSpaceProfile(row) {
+    return {
+      id: row.id,
+      name: row.name || '',
+      email: '',
+      teamsEmail: '',
+      avatarPath: row.avatar_path || '',
+      avatarUrl: '',
+      preferences: {},
+      role: 'member',
+      isSuperAdmin: false,
+      department: 'general',
+      active: true,
+      color: /^#[0-9a-fA-F]{6}$/.test(row.color || '') ? row.color : '#0066f9',
+      createdAt: null
     };
   }
 
@@ -489,6 +512,7 @@
     privateSpaceEntries = [];
     privateSpaceImages = [];
     privateSpaceReplies = [];
+    privateSpaceProfiles = [];
     libraryCategories = [];
     libraryFolders = [];
     libraryDocuments = [];
@@ -542,6 +566,15 @@
       if (index >= 3 && result.error.code === 'PGRST205') return;
       fail(result.error);
     });
+
+    try {
+      const privateProfiles = await client.rpc('get_private_space_profiles');
+      if (!privateProfiles.error) {
+        privateSpaceProfiles = (privateProfiles.data || []).map(mapPrivateSpaceProfile);
+      }
+    } catch (error) {
+      /* Si la RPC aún no está desplegada, Mi espacio usa el fallback. */
+    }
 
     const avatarCache = {};
     profiles.forEach(function (p) {
@@ -639,18 +672,22 @@
   }
 
   async function hydrateAvatarUrls() {
-    const withAvatar = profiles.filter(function (p) { return p.avatarPath && !p.avatarUrl; });
-    if (!withAvatar.length) return;
+    const allProfiles = profiles.concat(privateSpaceProfiles);
+    const paths = [];
+    allProfiles.forEach(function (p) {
+      if (p.avatarPath && !p.avatarUrl && paths.indexOf(p.avatarPath) === -1) paths.push(p.avatarPath);
+    });
+    if (!paths.length) return;
     try {
       const result = await client.storage
         .from(AVATAR_BUCKET)
-        .createSignedUrls(withAvatar.map(function (p) { return p.avatarPath; }), AVATAR_URL_TTL);
+        .createSignedUrls(paths, AVATAR_URL_TTL);
       if (result.error) return;
       const byPath = {};
       (result.data || []).forEach(function (item) {
         if (item && item.signedUrl) byPath[item.path] = item.signedUrl;
       });
-      profiles.forEach(function (p) {
+      allProfiles.forEach(function (p) {
         if (p.avatarPath && byPath[p.avatarPath]) p.avatarUrl = byPath[p.avatarPath];
       });
     } catch (error) {
@@ -710,6 +747,11 @@
         return copy;
       }),
       privateSpaceReplies: privateSpaceReplies,
+      privateSpaceProfiles: privateSpaceProfiles.map(function (profile) {
+        const copy = Object.assign({}, profile);
+        delete copy.avatarUrl;
+        return copy;
+      }),
       libraryCategories: libraryCategories,
       libraryFolders: libraryFolders,
       libraryDocuments: libraryDocuments,
@@ -921,7 +963,10 @@
     }
     const authUserId = authResult.data.user.id;
 
-    const assignee = fields.assigneeId ? getUser(fields.assigneeId) : null;
+    const assigneeIds = (Array.isArray(fields.assigneeIds) ? fields.assigneeIds : (fields.assigneeId ? [fields.assigneeId] : []))
+      .filter(Boolean);
+    const primaryAssignee = assigneeIds[0] || null;
+    const assignee = primaryAssignee ? getUser(primaryAssignee) : null;
     const requestedDepartment = fields.department === 'hr' ? 'hr' : fields.department === 'it' ? 'it' : 'general';
     const department = fields.department
       ? requestedDepartment
@@ -933,7 +978,8 @@
       status: status,
       priority: priority,
       department: department,
-      assignee_id: fields.assigneeId || null,
+      assignee_id: primaryAssignee,
+      assignee_ids: assigneeIds,
       created_by: authUserId,
       due_date: fields.dueDate || null,
       completed_at: status === 'done' ? new Date().toISOString() : null
@@ -952,7 +998,7 @@
     task.comments = [];
     tasks.push(task);
     await fetchTaskHistory(task.id);
-    if (task.assigneeId) notifyTeams('task_assigned', { taskId: task.id });
+    if (task.assigneeIds && task.assigneeIds.length) notifyTeams('task_assigned', { taskId: task.id });
     return task;
   }
 
@@ -968,19 +1014,43 @@
     }
     if (patch.description !== undefined) payload.description = String(patch.description || '').trim().slice(0, 8000);
     if (patch.priority !== undefined && PRIORITIES.some(function (p) { return p.id === patch.priority; })) payload.priority = patch.priority;
-    const assigneeChanged = patch.assigneeId !== undefined && (patch.assigneeId || null) !== existing.assigneeId;
+    const currentAssigneeIds = Array.isArray(existing.assigneeIds)
+      ? existing.assigneeIds
+      : (existing.assigneeId ? [existing.assigneeId] : []);
+    let nextAssigneeIds = Array.isArray(patch.assigneeIds)
+      ? patch.assigneeIds
+      : (patch.assigneeId !== undefined
+        ? (patch.assigneeId ? [patch.assigneeId] : [])
+        : currentAssigneeIds);
+    nextAssigneeIds = nextAssigneeIds.filter(Boolean);
     const hasDepartment = patch.department !== undefined;
+
     if (hasDepartment) {
       payload.department = patch.department === 'hr' ? 'hr' : patch.department === 'it' ? 'it' : 'general';
-      const existingAssignee = existing.assigneeId ? getUser(existing.assigneeId) : null;
-      if (!assigneeChanged && existingAssignee && existingAssignee.department !== payload.department) {
-        payload.assignee_id = null;
+      if (patch.assigneeIds === undefined && patch.assigneeId === undefined) {
+        nextAssigneeIds = nextAssigneeIds.filter(function (assigneeId) {
+          const user = getUser(assigneeId);
+          return user && user.department === payload.department;
+        });
       }
     }
-    if (patch.assigneeId !== undefined) {
-      payload.assignee_id = patch.assigneeId || null;
-      const assignee = patch.assigneeId ? getUser(patch.assigneeId) : null;
-      if (assignee && assigneeChanged && !hasDepartment) payload.department = assignee.department;
+
+    const assigneesChanged = !(nextAssigneeIds.length === currentAssigneeIds.length &&
+      nextAssigneeIds.every(function (assigneeId) { return currentAssigneeIds.indexOf(assigneeId) !== -1; }));
+
+    if ((patch.assigneeIds !== undefined || patch.assigneeId !== undefined || hasDepartment) && assigneesChanged) {
+      payload.assignee_ids = nextAssigneeIds;
+      payload.assignee_id = nextAssigneeIds[0] || null;
+    }
+
+    if (!hasDepartment && assigneesChanged && nextAssigneeIds.length) {
+      const departments = nextAssigneeIds.map(function (assigneeId) {
+        const user = getUser(assigneeId);
+        return user ? user.department : '';
+      }).filter(Boolean);
+      if (departments.length === nextAssigneeIds.length && departments.every(function (department) { return department === departments[0]; })) {
+        payload.department = departments[0];
+      }
     }
     if (patch.dueDate !== undefined) payload.due_date = patch.dueDate || null;
     if (patch.status !== undefined && STATUSES.some(function (s) { return s.id === patch.status; })) {
@@ -998,7 +1068,7 @@
     updated.comments = existing.comments || [];
     replaceTask(updated);
     await fetchTaskHistory(id);
-    if (patch.assigneeId !== undefined && updated.assigneeId && updated.assigneeId !== existing.assigneeId) {
+    if ((patch.assigneeIds !== undefined || patch.assigneeId !== undefined) && assigneesChanged && updated.assigneeIds && updated.assigneeIds.length) {
       notifyTeams('task_assigned', { taskId: id });
     }
     return updated;
@@ -1191,7 +1261,10 @@
     if (result.error) fail(result.error);
     profiles = profiles.filter(function (p) { return p.id !== id; });
     tasks.forEach(function (task) {
-      if (task.assigneeId === id) task.assigneeId = null;
+      if (task.assigneeIds && task.assigneeIds.indexOf(id) !== -1) {
+        task.assigneeIds = task.assigneeIds.filter(function (assigneeId) { return assigneeId !== id; });
+        task.assigneeId = task.assigneeIds[0] || null;
+      }
       if (task.createdBy === id) task.createdBy = null;
     });
     comments.forEach(function (comment) {
@@ -1335,6 +1408,10 @@
 
   function getUser(id) {
     return profiles.find(function (p) { return p.id === id; }) || null;
+  }
+
+  function getPrivateSpaceUser(id) {
+    return privateSpaceProfiles.find(function (p) { return p.id === id; }) || null;
   }
 
   function getUsers() {
@@ -2424,6 +2501,7 @@
     isAuthenticated: isAuthenticated,
     isReady: isReady,
     getUser: getUser,
+    getPrivateSpaceUser: getPrivateSpaceUser,
     getUsers: getUsers,
     getTask: getTask,
     getTasks: getTasks,

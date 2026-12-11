@@ -44,6 +44,7 @@ create table if not exists public.tasks (
   priority text not null default 'medium' check (priority in ('low', 'medium', 'high', 'urgent')),
   department text not null default 'general' check (department in ('general', 'it', 'hr')),
   assignee_id uuid references public.profiles(id) on delete set null,
+  assignee_ids uuid[] not null default '{}',
   created_by uuid references public.profiles(id) on delete set null,
   due_date date,
   created_at timestamptz not null default now(),
@@ -73,6 +74,7 @@ create table if not exists public.resources (
 
 create index if not exists tasks_status_idx on public.tasks(status);
 create index if not exists tasks_assignee_idx on public.tasks(assignee_id);
+create index if not exists tasks_assignee_ids_idx on public.tasks using gin (assignee_ids);
 create index if not exists tasks_department_idx on public.tasks(department);
 create index if not exists tasks_department_status_idx on public.tasks(department, status);
 create index if not exists tasks_assignee_status_idx on public.tasks(assignee_id, status);
@@ -225,13 +227,13 @@ as $$
       and public.is_active()
       and (
         public.is_super_admin()
-        or t.assignee_id = auth.uid()
+        or auth.uid() = any(t.assignee_ids)
         or (public.is_area_admin() and t.department = public.current_department())
         or (
           not public.is_area_admin()
           and public.current_department() <> 'hr'
           and t.department = public.current_department()
-          and t.assignee_id is null
+          and coalesce(cardinality(t.assignee_ids), 0) = 0
         )
       )
   );
@@ -266,6 +268,39 @@ as $$
           me.role <> 'admin'
           and me.department = p_department
           and p_assignee_id is null
+          and me.department <> 'hr'
+        )
+      )
+  );
+$$;
+
+create or replace function public.can_view_task_row_ids(
+  p_department text,
+  p_assignee_ids uuid[]
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.active = true
+      and (
+        (me.role = 'admin' and me.is_super_admin = true)
+        or auth.uid() = any(p_assignee_ids)
+        or (
+          me.role = 'admin'
+          and me.is_super_admin = false
+          and me.department = p_department
+        )
+        or (
+          me.role <> 'admin'
+          and me.department = p_department
+          and coalesce(cardinality(p_assignee_ids), 0) = 0
           and me.department <> 'hr'
         )
       )
@@ -322,6 +357,75 @@ as $$
             p_assignee = auth.uid()
             or (
               p_assignee is null
+              and me.department <> 'hr'
+            )
+          )
+        )
+      )
+  );
+$$;
+
+create or replace function public.can_create_task(
+  p_department text,
+  p_assignee_ids uuid[]
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.active = true
+      and (
+        coalesce(cardinality(p_assignee_ids), 0) = 0
+        or not exists (
+          select 1
+          from unnest(p_assignee_ids) as assigned(uid)
+          where not exists (
+            select 1
+            from public.profiles p
+            where p.id = assigned.uid
+              and p.active = true
+          )
+        )
+      )
+      and (
+        (
+          me.role = 'admin'
+          and me.is_super_admin = true
+        )
+        or (
+          me.role = 'admin'
+          and me.is_super_admin = false
+          and me.department = p_department
+          and (
+            coalesce(cardinality(p_assignee_ids), 0) = 0
+            or not exists (
+              select 1
+              from unnest(p_assignee_ids) as assigned(uid)
+              where not exists (
+                select 1
+                from public.profiles p
+                where p.id = assigned.uid
+                  and p.department = me.department
+              )
+            )
+          )
+        )
+        or (
+          me.role = 'member'
+          and me.department = p_department
+          and (
+            (
+              cardinality(p_assignee_ids) = 1
+              and p_assignee_ids[1] = auth.uid()
+            )
+            or (
+              coalesce(cardinality(p_assignee_ids), 0) = 0
               and me.department <> 'hr'
             )
           )
@@ -615,32 +719,100 @@ create trigger tasks_set_creator
   before insert on public.tasks
   for each row execute function public.set_task_creator();
 
--- No se puede asignar ni reasignar una tarea a un usuario inactivo o inexistente.
+-- Mantiene sincronizados assignee_ids (fuente de verdad) y assignee_id (compatibilidad).
+create or replace function public.sync_task_assignees()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+begin
+  v_ids := coalesce(new.assignee_ids, '{}'::uuid[]);
+
+  if tg_op = 'UPDATE'
+     and new.assignee_id is distinct from old.assignee_id
+     and new.assignee_ids is not distinct from old.assignee_ids then
+    v_ids := case
+      when new.assignee_id is null then '{}'::uuid[]
+      else array[new.assignee_id]
+    end;
+  elsif tg_op = 'INSERT'
+     and coalesce(cardinality(new.assignee_ids), 0) = 0
+     and new.assignee_id is not null then
+    -- Compatibilidad con clientes antiguos que solo envían assignee_id.
+    v_ids := array[new.assignee_id];
+  end if;
+
+  select coalesce(array_agg(id order by first_pos), '{}'::uuid[])
+    into v_ids
+    from (
+      select assigned as id, min(ord) as first_pos
+      from unnest(v_ids) with ordinality as t(assigned, ord)
+      where assigned is not null
+      group by assigned
+    ) unique_ids;
+
+  new.assignee_ids := v_ids;
+  new.assignee_id := case when cardinality(v_ids) > 0 then v_ids[1] else null end;
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_assignees_sync on public.tasks;
+create trigger tasks_assignees_sync
+  before insert or update on public.tasks
+  for each row execute function public.sync_task_assignees();
+
+-- No se puede asignar una tarea a un usuario inactivo o inexistente.
+-- Solo se validan los responsables que se agregan; retirar personas
+-- (incluidas cuentas ya desactivadas) siempre está permitido.
 create or replace function public.validate_task_assignee()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_added uuid[];
 begin
-  -- Si el responsable no cambió, permitir la edición normal.
-  if new.assignee_id is not distinct from old.assignee_id then
+  -- Si la lista de responsables no cambió, permitir la edición normal.
+  if tg_op = 'UPDATE' and new.assignee_ids is not distinct from old.assignee_ids then
     return new;
   end if;
 
-  -- Quitar el responsable siempre está permitido.
-  if new.assignee_id is null then
+  if tg_op = 'UPDATE' then
+    select coalesce(array_agg(candidate), '{}'::uuid[])
+      into v_added
+      from unnest(new.assignee_ids) as assigned(candidate)
+     where not (candidate = any(coalesce(old.assignee_ids, '{}'::uuid[])));
+  else
+    v_added := coalesce(new.assignee_ids, '{}'::uuid[]);
+  end if;
+
+  -- Quitar responsables siempre está permitido.
+  if coalesce(cardinality(v_added), 0) = 0 then
     return new;
   end if;
 
   -- Bloqueo de fila: serializa la asignación con una desactivación concurrente.
   perform 1
   from public.profiles p
-  where p.id = new.assignee_id
+  where p.id = any(v_added)
     and p.active = true
   for share;
 
-  if not found then
+  if exists (
+    select 1
+    from unnest(v_added) as assigned(uid)
+    where not exists (
+      select 1
+      from public.profiles p
+      where p.id = assigned.uid
+        and p.active = true
+    )
+  ) then
     raise exception 'No se puede asignar una tarea a un usuario inactivo o inexistente.'
       using errcode = '23514';
   end if;
@@ -653,6 +825,207 @@ drop trigger if exists tasks_validate_assignee on public.tasks;
 create trigger tasks_validate_assignee
   before update on public.tasks
   for each row execute function public.validate_task_assignee();
+
+-- Solo el admin general, el admin del área o quien creó la tarea
+-- pueden cambiar la lista de responsables.
+create or replace function public.protect_task_assignees()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.assignee_ids is not distinct from old.assignee_ids
+     and new.department is not distinct from old.department then
+    return new;
+  end if;
+
+  -- Operaciones internas: service_role, migraciones o administración.
+  if public.is_internal_task_session() then
+    return new;
+  end if;
+
+  if not exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.active = true
+      and (
+        (me.role = 'admin' and me.is_super_admin = true)
+        or old.created_by = auth.uid()
+        or (
+          me.role = 'admin'
+          and me.is_super_admin = false
+          and me.department = old.department
+        )
+      )
+  ) then
+    raise exception 'Solo el administrador, el admin del área o quien creó la tarea puede cambiar los responsables.'
+      using errcode = '42501';
+  end if;
+
+  -- Salvo el admin general, los responsables deben ser del área de la tarea.
+  if not exists (
+    select 1
+    from public.profiles me
+    where me.id = auth.uid()
+      and me.role = 'admin'
+      and me.is_super_admin = true
+  ) and exists (
+    select 1
+    from unnest(new.assignee_ids) as assigned(uid)
+    join public.profiles p on p.id = assigned.uid
+    where p.active = true
+      and p.department <> new.department
+  ) then
+    raise exception 'Los responsables deben pertenecer al área de la tarea.'
+      using errcode = '42501';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_protect_assignees on public.tasks;
+create trigger tasks_protect_assignees
+  before update on public.tasks
+  for each row execute function public.protect_task_assignees();
+
+-- Contexto interno fiable para tareas. No usa current_user/session_user
+-- porque dentro de una función SECURITY DEFINER current_user es el owner.
+-- PostgREST aplica SET LOCAL ROLE según el JWT verificado; service_role y las
+-- sesiones administrativas/migraciones no deben confundirse con anon.
+create or replace function public.is_internal_task_session()
+returns boolean
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_claim_role text;
+  v_db_role text;
+begin
+  v_claim_role := nullif(current_setting('request.jwt.claim.role', true), '');
+  if v_claim_role is null then
+    begin
+      v_claim_role := nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role';
+    exception when others then
+      v_claim_role := null;
+    end;
+  end if;
+
+  -- Un JWT anon/authenticated nunca es contexto interno, aunque auth.uid()
+  -- sea nulo o alguien haya intentado fijar un claim service_role a mano.
+  if v_claim_role in ('anon', 'authenticated') then
+    return false;
+  end if;
+
+  -- PostgREST aplica SET LOCAL ROLE desde el JWT verificado. SET ROLE
+  -- service_role/postgres/supabase_admin exige privilegios reales.
+  v_db_role := coalesce(current_setting('role', true), '');
+  if v_db_role in ('service_role', 'postgres', 'supabase_admin') then
+    return true;
+  end if;
+
+  -- Sin SET ROLE: solo si la conexión la abrió una identidad administrativa.
+  -- 'none' o '' por sí solos no son suficientes.
+  if v_db_role in ('none', '') then
+    return session_user::text in ('postgres', 'supabase_admin', 'service_role');
+  end if;
+
+  return false;
+end;
+$$;
+
+-- Un responsable que no creó la tarea solo puede cambiar estado y prioridad.
+-- Se comparan todas las columnas menos las permitidas y las que gestionan
+-- los triggers (updated_at) o acompañan al estado (completed_at).
+create or replace function public.protect_task_fields()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_is_admin boolean;
+  v_is_creator boolean;
+  v_is_assignee boolean;
+  v_status_changed boolean;
+begin
+  -- Solo service_role o sesiones administrativas/migraciones pueden saltar
+  -- la protección. anon con auth.uid() nulo NO es contexto interno.
+  if public.is_internal_task_session() then
+    return new;
+  end if;
+
+  select (
+    (me.role = 'admin' and me.is_super_admin = true)
+    or (
+      me.role = 'admin'
+      and me.is_super_admin = false
+      and me.department = old.department
+    )
+  )
+    into v_is_admin
+    from public.profiles me
+   where me.id = auth.uid()
+     and me.active = true;
+
+  if not found then
+    raise exception 'Tu cuenta no está activa o no existe.'
+      using errcode = '42501';
+  end if;
+
+  v_is_creator := old.created_by = auth.uid();
+  v_is_assignee := auth.uid() = any(old.assignee_ids);
+
+  -- Administradores y creador conservan permisos completos.
+  if v_is_admin or v_is_creator then
+    return new;
+  end if;
+
+  -- Conservar la edición completa de tareas sin responsables.
+  if cardinality(coalesce(old.assignee_ids, '{}'::uuid[])) = 0 then
+    return new;
+  end if;
+
+  -- Si la tarea ya tiene responsables, solo ellos pueden intentar el cambio;
+  -- el resto queda bloqueado aunque RLS fuese más permisiva.
+  if not v_is_assignee then
+    raise exception 'No puedes modificar esta tarea.'
+      using errcode = '42501';
+  end if;
+
+  -- Comparación futura-proof: cualquier columna nueva queda protegida
+  -- automáticamente salvo que se agregue a la lista permitida.
+  if (to_jsonb(new) - 'status' - 'priority' - 'completed_at' - 'updated_at')
+     is distinct from
+     (to_jsonb(old) - 'status' - 'priority' - 'completed_at' - 'updated_at') then
+    raise exception 'Como responsable solo puedes cambiar el estado y la prioridad.'
+      using errcode = '42501';
+  end if;
+
+  v_status_changed := new.status is distinct from old.status;
+
+  if new.completed_at is distinct from old.completed_at then
+    if not v_status_changed then
+      raise exception 'No puedes cambiar completed_at sin cambiar el estado.'
+        using errcode = '42501';
+    end if;
+    if new.status <> 'done' and new.completed_at is not null then
+      raise exception 'completed_at solo puede tener valor cuando la tarea está completada.'
+        using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists tasks_protect_fields on public.tasks;
+create trigger tasks_protect_fields
+  before update on public.tasks
+  for each row execute function public.protect_task_fields();
 
 -- ============================================================
 -- 6. Row Level Security
@@ -708,7 +1081,7 @@ create policy "tasks_select_visible"
   on public.tasks
   for select
   to authenticated
-  using (public.can_view_task_row(department, assignee_id));
+  using (public.can_view_task_row_ids(department, assignee_ids));
 
 drop policy if exists "tasks_insert_active" on public.tasks;
 drop policy if exists "tasks_insert_visible" on public.tasks;
@@ -718,7 +1091,7 @@ create policy "tasks_insert_visible"
   to authenticated
   with check (
     created_by = auth.uid()
-    and public.can_create_task(department, assignee_id)
+    and public.can_create_task(department, assignee_ids)
   );
 
 drop policy if exists "tasks_update_active" on public.tasks;
@@ -735,26 +1108,13 @@ create policy "tasks_update_visible"
       or (
         public.is_area_admin()
         and department = public.current_department()
-        and (
-          assignee_id is null
-          or exists (
-            select 1
-            from public.profiles p
-            where p.id = assignee_id
-              and p.department = public.current_department()
-          )
-        )
       )
+      or auth.uid() = any(assignee_ids)
       or (
         not public.is_area_admin()
         and department = public.current_department()
-        and (
-          assignee_id = auth.uid()
-          or (
-            assignee_id is null
-            and public.current_department() <> 'hr'
-          )
-        )
+        and coalesce(cardinality(assignee_ids), 0) = 0
+        and public.current_department() <> 'hr'
       )
     )
   );
@@ -778,13 +1138,16 @@ create policy "tasks_delete_visible"
         not public.is_area_admin()
         and created_by = auth.uid()
         and public.current_department() <> 'hr'
-        and (assignee_id = auth.uid() or assignee_id is null)
+        and (
+          assignee_ids = array[auth.uid()]
+          or coalesce(cardinality(assignee_ids), 0) = 0
+        )
       )
       or (
         not public.is_area_admin()
         and public.current_department() = 'hr'
         and created_by = auth.uid()
-        and assignee_id = auth.uid()
+        and assignee_ids = array[auth.uid()]
       )
     )
   );
@@ -1003,12 +1366,22 @@ revoke execute on function public.can_view_task(uuid) from public;
 revoke execute on function public.can_view_task_row(text, uuid) from public;
 revoke execute on function public.can_view_task_row(text, uuid) from anon;
 revoke execute on function public.can_view_task_row(text, uuid) from service_role;
+revoke execute on function public.can_view_task_row_ids(text, uuid[]) from public;
+revoke execute on function public.can_view_task_row_ids(text, uuid[]) from anon;
+revoke execute on function public.can_view_task_row_ids(text, uuid[]) from service_role;
 revoke execute on function public.can_create_task(text, uuid) from public;
 revoke execute on function public.can_create_task(text, uuid) from anon;
 revoke execute on function public.can_create_task(text, uuid) from service_role;
+revoke execute on function public.can_create_task(text, uuid[]) from public;
+revoke execute on function public.can_create_task(text, uuid[]) from anon;
+revoke execute on function public.can_create_task(text, uuid[]) from service_role;
 revoke execute on function public.get_my_access_state() from public;
 revoke execute on function public.get_my_access_state() from anon;
 revoke execute on function public.set_task_creator() from public;
+revoke execute on function public.sync_task_assignees() from public;
+revoke execute on function public.protect_task_assignees() from public;
+revoke execute on function public.is_internal_task_session() from public;
+revoke execute on function public.protect_task_fields() from public;
 revoke execute on function public.validate_task_assignee() from public;
 revoke execute on function public.validate_task_assignee() from anon;
 revoke execute on function public.validate_task_assignee() from authenticated;
@@ -1023,7 +1396,9 @@ grant execute on function public.is_hr() to authenticated;
 grant execute on function public.is_it() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
 grant execute on function public.can_view_task_row(text, uuid) to authenticated;
+grant execute on function public.can_view_task_row_ids(text, uuid[]) to authenticated;
 grant execute on function public.can_create_task(text, uuid) to authenticated;
+grant execute on function public.can_create_task(text, uuid[]) to authenticated;
 grant execute on function public.get_my_access_state() to authenticated;
 grant execute on function public.set_task_creator() to authenticated;
 
@@ -1084,9 +1459,19 @@ begin
     values (new.id, auth.uid(), 'priority', old.priority, new.priority);
   end if;
 
-  if new.assignee_id is distinct from old.assignee_id then
+  if new.assignee_ids is distinct from old.assignee_ids
+     and not (
+       coalesce(new.assignee_ids, '{}'::uuid[]) @> coalesce(old.assignee_ids, '{}'::uuid[])
+       and coalesce(old.assignee_ids, '{}'::uuid[]) @> coalesce(new.assignee_ids, '{}'::uuid[])
+     ) then
     insert into public.task_history (task_id, user_id, action, old_value, new_value)
-    values (new.id, auth.uid(), 'assignee', old.assignee_id::text, new.assignee_id::text);
+    values (
+      new.id,
+      auth.uid(),
+      'assignee',
+      array_to_string(coalesce(old.assignee_ids, '{}'::uuid[]), ', '),
+      array_to_string(coalesce(new.assignee_ids, '{}'::uuid[]), ', ')
+    );
   end if;
 
   if new.title is distinct from old.title then
@@ -1331,6 +1716,10 @@ begin
     raise exception 'Debe quedar al menos un administrador general activo.';
   end if;
 
+  update public.tasks
+     set assignee_ids = array_remove(assignee_ids, target_id)
+   where target_id = any(assignee_ids);
+
   delete from auth.users where id = target_id;
 end;
 $$;
@@ -1453,6 +1842,40 @@ as $$
         'c9881ce9-c55c-40fa-9cf0-12adcb67f62d'::uuid
       )
   );
+$$;
+
+-- Perfiles mínimos para mostrar autor y foto dentro de Mi espacio.
+-- No amplía profiles_select ni expone correo, rol o departamento.
+create or replace function public.get_private_space_profiles()
+returns table (
+  id uuid,
+  name text,
+  avatar_path text,
+  color text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id, p.name, p.avatar_path, p.color
+  from public.profiles p
+  where p.active = true
+    and p.id in (
+      '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780'::uuid,
+      'c9881ce9-c55c-40fa-9cf0-12adcb67f62d'::uuid
+    )
+    and exists (
+      select 1
+      from public.profiles me
+      where me.id = auth.uid()
+        and me.active = true
+        and me.id in (
+          '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780'::uuid,
+          'c9881ce9-c55c-40fa-9cf0-12adcb67f62d'::uuid
+        )
+    )
+  order by p.name;
 $$;
 
 -- El autor, el id y la fecha de creación no se pueden reescribir.
@@ -1716,6 +2139,11 @@ revoke all on function public.is_private_space_member() from public;
 revoke all on function public.is_private_space_member() from anon;
 revoke all on function public.is_private_space_member() from service_role;
 grant execute on function public.is_private_space_member() to authenticated;
+
+revoke all on function public.get_private_space_profiles() from public;
+revoke all on function public.get_private_space_profiles() from anon;
+revoke all on function public.get_private_space_profiles() from service_role;
+grant execute on function public.get_private_space_profiles() to authenticated;
 
 revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;
