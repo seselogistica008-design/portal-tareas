@@ -824,10 +824,48 @@ begin
 end;
 $$;
 
+-- Una tarea nueva o una edición normal no pueden quedar sin responsables.
+-- Se conservan las tareas antiguas ya vacías y la limpieza de admin_delete_user.
+create or replace function public.require_task_assignee()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(cardinality(new.assignee_ids), 0) > 0 then
+    return new;
+  end if;
+
+  -- Compatibilidad con tareas históricas que ya estaban sin responsable.
+  if tg_op = 'UPDATE' and coalesce(cardinality(old.assignee_ids), 0) = 0 then
+    return new;
+  end if;
+
+  -- Migraciones, service_role y mantenimiento controlado.
+  if public.is_internal_task_session() then
+    return new;
+  end if;
+
+  -- Excepción acotada a la limpieza de una cuenta eliminada.
+  if current_setting('tareas.internal_task_cleanup', true) = 'admin_delete_user' then
+    return new;
+  end if;
+
+  raise exception 'La tarea debe tener al menos un responsable.'
+    using errcode = '23514';
+end;
+$$;
+
 drop trigger if exists tasks_validate_assignee on public.tasks;
 create trigger tasks_validate_assignee
   before update on public.tasks
   for each row execute function public.validate_task_assignee();
+
+drop trigger if exists tasks_require_assignee on public.tasks;
+create trigger tasks_require_assignee
+  before insert or update on public.tasks
+  for each row execute function public.require_task_assignee();
 
 -- Solo el admin general, el admin del área o quien creó la tarea
 -- pueden cambiar la lista de responsables.
@@ -1392,6 +1430,7 @@ revoke execute on function public.sync_task_assignees() from public;
 revoke execute on function public.protect_task_assignees() from public;
 revoke execute on function public.is_internal_task_session() from public;
 revoke execute on function public.protect_task_fields() from public;
+revoke execute on function public.require_task_assignee() from public;
 revoke execute on function public.validate_task_assignee() from public;
 revoke execute on function public.validate_task_assignee() from anon;
 revoke execute on function public.validate_task_assignee() from authenticated;
@@ -1726,9 +1765,15 @@ begin
     raise exception 'Debe quedar al menos un administrador general activo.';
   end if;
 
+  -- Permite que la limpieza deje una tarea sin responsables solo dentro
+  -- de esta función controlada.
+  perform set_config('tareas.internal_task_cleanup', 'admin_delete_user', true);
+
   update public.tasks
      set assignee_ids = array_remove(assignee_ids, target_id)
    where target_id = any(assignee_ids);
+
+  perform set_config('tareas.internal_task_cleanup', '', true);
 
   delete from auth.users where id = target_id;
 end;
@@ -1912,9 +1957,13 @@ as $$
 $$;
 
 -- Perfiles mínimos de los responsables de una tarea para notificaciones.
--- Solo el superadmin, el admin del área, un responsable o el creador pueden
--- consultarlos. No expone el perfil completo ni amplía profiles_select.
-create or replace function public.get_task_notification_profiles(p_task_id uuid)
+-- Solo service_role puede ejecutarla; el Edge Function pasa el usuario que ya
+-- validó y la función comprueba que siga activo y autorizado sobre la tarea.
+-- No expone el perfil completo ni amplía profiles_select.
+create or replace function public.get_task_notification_profiles(
+  p_task_id uuid,
+  p_requested_by uuid
+)
 returns table (
   id uuid,
   name text,
@@ -1933,16 +1982,21 @@ as $$
   join public.profiles p on p.id = any(t.assignee_ids)
   where t.id = p_task_id
     and p.active = true
-    and public.is_active()
-    and public.can_view_task(t.id)
-    and (
-      public.is_super_admin()
-      or (
-        public.is_area_admin()
-        and t.department = public.current_department()
-      )
-      or auth.uid() = any(t.assignee_ids)
-      or t.created_by = auth.uid()
+    and exists (
+      select 1
+      from public.profiles me
+      where me.id = p_requested_by
+        and me.active = true
+        and (
+          (me.role = 'admin' and me.is_super_admin = true)
+          or (
+            me.role = 'admin'
+            and me.is_super_admin = false
+            and me.department = t.department
+          )
+          or p_requested_by = any(t.assignee_ids)
+          or t.created_by = p_requested_by
+        )
     )
   order by p.name;
 $$;
@@ -2219,10 +2273,10 @@ revoke all on function public.get_visible_task_profiles() from anon;
 revoke all on function public.get_visible_task_profiles() from service_role;
 grant execute on function public.get_visible_task_profiles() to authenticated;
 
-revoke all on function public.get_task_notification_profiles(uuid) from public;
-revoke all on function public.get_task_notification_profiles(uuid) from anon;
-revoke all on function public.get_task_notification_profiles(uuid) from service_role;
-grant execute on function public.get_task_notification_profiles(uuid) to authenticated;
+revoke all on function public.get_task_notification_profiles(uuid, uuid) from public;
+revoke all on function public.get_task_notification_profiles(uuid, uuid) from anon;
+revoke all on function public.get_task_notification_profiles(uuid, uuid) from authenticated;
+grant execute on function public.get_task_notification_profiles(uuid, uuid) to service_role;
 
 revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;

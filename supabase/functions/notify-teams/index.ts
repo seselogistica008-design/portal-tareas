@@ -23,6 +23,7 @@ type TaskNotificationProfile = { id: string; name: string; mention_email: string
 
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const TEAMS_WEBHOOK_URL = Deno.env.get('TEAMS_WEBHOOK_URL') || '';
 const PORTAL_URL = (Deno.env.get('PORTAL_URL') || 'https://seselogistica008-design.github.io/portal-tareas').replace(/\/+$/, '');
 const PORTAL_ORIGIN = (() => {
@@ -103,12 +104,15 @@ async function selectAsUser<T>(table: string, query: string, authorization: stri
   return await response.json() as T[];
 }
 
-async function rpcAsUser<T>(fn: string, payload: unknown, authorization: string): Promise<T[]> {
+async function rpcAsService<T>(fn: string, payload: unknown): Promise<T[]> {
+  if (!SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('Falta SUPABASE_SERVICE_ROLE_KEY');
+  }
   const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: 'POST',
     headers: {
-      apikey: SUPABASE_ANON_KEY,
-      Authorization: authorization,
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
       'Content-Type': 'application/json'
     },
     body: JSON.stringify(payload)
@@ -149,11 +153,10 @@ async function getTask(taskId: string, authorization: string): Promise<Task | nu
   return rows[0] || null;
 }
 
-async function getTaskNotificationProfiles(taskId: string, authorization: string): Promise<TaskNotificationProfile[]> {
-  return await rpcAsUser<TaskNotificationProfile>(
+async function getTaskNotificationProfiles(taskId: string, requesterId: string): Promise<TaskNotificationProfile[]> {
+  return await rpcAsService<TaskNotificationProfile>(
     'get_task_notification_profiles',
-    { p_task_id: taskId },
-    authorization
+    { p_task_id: taskId, p_requested_by: requesterId }
   );
 }
 
@@ -260,7 +263,7 @@ Deno.serve(async (request) => {
         task.created_by === user.id;
       if (!canNotify) return json({ error: 'Sin permiso' }, 403);
 
-      const notificationProfiles = await getTaskNotificationProfiles(task.id, authorization);
+      const notificationProfiles = await getTaskNotificationProfiles(task.id, user.id);
       const names = notificationProfiles.map((assignee) => assignee.name).filter(Boolean);
       const mentions = notificationProfiles.map(mentionFor).filter((mention): mention is Mention => mention !== null);
       const mentionText = mentions.map((mention) => '<at>' + mention.name + '</at>').join(', ');
@@ -299,7 +302,7 @@ Deno.serve(async (request) => {
 
       const task = await getTask(comment.task_id, authorization);
       if (!task) return new Response(null, { status: 204, headers: CORS });
-      const notificationProfiles = await getTaskNotificationProfiles(task.id, authorization);
+      const notificationProfiles = await getTaskNotificationProfiles(task.id, user.id);
       const assigneeNames = notificationProfiles.map((assignee) => assignee.name).filter(Boolean);
       // Se mencionan todos los responsables salvo quien escribe el comentario.
       const mentions = notificationProfiles

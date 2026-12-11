@@ -3820,8 +3820,21 @@
     return users.filter(function (u) { return u.id === me.id; });
   }
 
-  function assignableUsersFor(department) {
-    return assignableUsers().filter(function (user) {
+  function assignableUsersFor(department, includeAreaMembers) {
+    const me = state.user;
+    const users = DB.getUsers().slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    let candidates = assignableUsers();
+    if (
+      includeAreaMembers
+      && !isSuperAdmin(me)
+      && !isAreaAdmin(me)
+      && department
+      && department === me.department
+    ) {
+      // Un creador miembro puede editar responsables de su misma área.
+      candidates = users.filter(function (user) { return user.department === me.department; });
+    }
+    return candidates.filter(function (user) {
       return user.active !== false && (!department || user.department === department);
     });
   }
@@ -3845,7 +3858,8 @@
   function updateAssigneePicker(picker, selectedIds, refreshOptions) {
     if (!picker) return;
     const department = picker.getAttribute('data-department') || '';
-    const users = assignableUsersFor(department);
+    const includeAreaMembers = picker.getAttribute('data-include-area-members') === 'true';
+    const users = assignableUsersFor(department, includeAreaMembers);
     const selectedSet = {};
     selectedIds.forEach(function (id) { selectedSet[id] = true; });
     const selectedUsers = users.filter(function (user) { return selectedSet[user.id]; });
@@ -4021,7 +4035,7 @@
       return { value: s.id, label: s.name };
     });
     const departmentValue = task ? task.department : (isSuperAdmin(me) ? 'general' : me.department);
-    const initialUsers = assignableUsersFor(departmentValue);
+    const initialUsers = assignableUsersFor(departmentValue, !!task);
     const initialAssigneeIds = task
       ? taskAssigneeIds(task).filter(function (id) { return initialUsers.some(function (u) { return u.id === id; }); })
       : (!isSuperAdmin(me) && !isAreaAdmin(me) ? [me.id] : []);
@@ -4030,7 +4044,7 @@
     const assigneePickerHTML = canPickAssignees
       ? '<div class="field assignee-field">' +
         '<label>Responsables</label>' +
-        '<div class="assignee-picker" data-assignee-picker data-department="' + departmentValue + '">' +
+        '<div class="assignee-picker" data-assignee-picker data-department="' + departmentValue + '" data-include-area-members="' + (task ? 'true' : 'false') + '">' +
           '<div class="assignee-selected" data-assignee-selected>' +
             (selectedInitialUsers.length
               ? selectedInitialUsers.map(assigneeChipHTML).join('')
@@ -5036,7 +5050,7 @@
     if (picker && existingTask && formDepartment === existingTask.department) {
       // Conserva responsables ya asignados que no aparecen en el selector
       // (inactivos o fuera del área) para no borrarlos al editar otros campos.
-      const selectableIds = assignableUsersFor(formDepartment).map(function (user) { return user.id; });
+      const selectableIds = assignableUsersFor(formDepartment, !!existingTask).map(function (user) { return user.id; });
       taskAssigneeIds(existingTask).forEach(function (assigneeId) {
         if (selectableIds.indexOf(assigneeId) === -1 && assigneeIds.indexOf(assigneeId) === -1) {
           assigneeIds.push(assigneeId);
@@ -5274,7 +5288,8 @@
       const picker = form && form.querySelector('[data-assignee-picker]');
       if (picker) {
         picker.setAttribute('data-department', el.value);
-        const users = assignableUsersFor(el.value);
+        const includeAreaMembers = picker.getAttribute('data-include-area-members') === 'true';
+        const users = assignableUsersFor(el.value, includeAreaMembers);
         const selected = selectedAssigneeIds(form).filter(function (id) {
           return users.some(function (user) { return user.id === id; });
         });
