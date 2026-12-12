@@ -79,11 +79,11 @@ capa adicional y no la única.
 
 ## Proveedores de IA
 
-`AiProvider` es el contrato común (`_shared/cv/ai/types.ts`). Hoy solo existe
+`AiProvider` es el contrato común (`_shared/cv/ai/types.ts`). Hay dos proveedores:
 `OpenAiProvider`, que usa la API Responses con Structured Outputs, `store:false`
-y un JSON Schema estricto. Añadir Gemini o Mistral consiste en implementar
-`AiProvider` y registrarlo en `_shared/cv/ai/registry.ts`; `cv-process` no
-cambia.
+y un JSON Schema estricto; y `DeepSeekProvider`, que usa Chat Completions con
+JSON Output y validación local del esquema. `cv-process` no necesita conocer
+qué proveedor está activo.
 
 `store:false` desactiva el almacenamiento de la respuesta en OpenAI. **No** es
 Zero Data Retention ni sustituye al acuerdo de tratamiento de datos.
