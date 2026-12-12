@@ -289,6 +289,10 @@ test('estático: avisos y resultados CV', () => {
   assert.match(app, /\(expanded \? '' : ' hidden'\)/);
   assert.match(app, /body\.hidden = !expanded/);
   assert.match(app, /button\.setAttribute\('aria-expanded'/);
+  assert.match(app, /Sin experiencia identificada\./);
+  assert.match(app, /Sin formación identificada\./);
+  assert.match(app, /Sin conocimientos identificados\./);
+  assert.match(app, /Sin información adicional\./);
   assert.match(app, /state\.cv\.expanded = \{\}/);
   assert.match(app, /CvCore\.toggleCvResultExpanded/);
   assert.match(app, /CvCore\.setCvResultExpanded\(state\.cv\.expanded, id, true\)/);

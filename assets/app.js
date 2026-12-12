@@ -4108,7 +4108,7 @@
         '<span class="cv-dropzone-icon">' + icon('upload', 24) + '</span>' +
         '<strong>' + (busy ? 'Procesando el lote…' : 'Arrastra tus CVs aquí') + '</strong>' +
         '<span>' + (busy ? 'Espera a que termine el lote actual.' : 'o haz clic para seleccionarlos') + '</span>' +
-        '<span class="hint">PDF o DOCX · máximo 15 archivos · 10 MB por archivo</span>' +
+        '<span class="hint">PDF o DOCX con texto · máximo 15 archivos · 10 MB por archivo. Las imágenes o PDFs escaneados aún no se leen.</span>' +
       '</div>' +
       '<input type="file" id="cv-file-input" data-cv-file-input accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>';
 
@@ -4158,28 +4158,56 @@
   }
 
   function cvExperienceHTML(item) {
+    const company = CvCore.displayText(item && item.company);
+    const period = CvCore.displayText(item && item.period);
+    const position = CvCore.displayText(item && item.position);
+    const responsibilities = CvCore.displayText(item && item.responsibilities);
+    const activities = CvCore.displayText(item && item.activities);
     const tools = CvCore.displayList(item && item.tools);
-    return '<article class="cv-exp">' +
-      '<div class="cv-exp-head">' +
-        '<strong>' + esc(CvCore.displayText(item && item.company)) + '</strong>' +
-        '<span>' + esc(CvCore.displayText(item && item.period)) + '</span>' +
-      '</div>' +
-      '<p class="cv-exp-role">' + esc(CvCore.displayText(item && item.position)) + '</p>' +
-      '<p><strong>Responsabilidades:</strong> ' + esc(CvCore.displayText(item && item.responsibilities)) + '</p>' +
-      '<p><strong>Actividades:</strong> ' + esc(CvCore.displayText(item && item.activities)) + '</p>' +
-      '<p><strong>Herramientas:</strong> ' + esc(tools.length ? tools.join(', ') : CvCore.FALLBACK) + '</p>' +
-    '</article>';
+    const head = (company !== CvCore.FALLBACK || period !== CvCore.FALLBACK)
+      ? '<div class="cv-exp-head">' +
+          (company !== CvCore.FALLBACK ? '<strong>' + esc(company) + '</strong>' : '<span></span>') +
+          (period !== CvCore.FALLBACK ? '<span>' + esc(period) + '</span>' : '') +
+        '</div>'
+      : '';
+    const role = position !== CvCore.FALLBACK
+      ? '<p class="cv-exp-role">' + esc(position) + '</p>'
+      : '';
+    const details = [];
+    if (responsibilities !== CvCore.FALLBACK) {
+      details.push('<p><strong>Responsabilidades:</strong> ' + esc(responsibilities) + '</p>');
+    }
+    if (activities !== CvCore.FALLBACK) {
+      details.push('<p><strong>Actividades:</strong> ' + esc(activities) + '</p>');
+    }
+    if (tools.length) {
+      details.push('<p><strong>Herramientas:</strong> ' + esc(tools.join(', ')) + '</p>');
+    }
+
+    const content = head + role + details.join('');
+    return content ? '<article class="cv-exp">' + content + '</article>' : '';
   }
 
   function cvEducationHTML(item) {
-    return '<article class="cv-edu">' +
-      '<div class="cv-exp-head">' +
-        '<strong>' + esc(CvCore.displayText(item && item.institution)) + '</strong>' +
-        '<span>' + esc(CvCore.displayText(item && item.period)) + '</span>' +
-      '</div>' +
-      '<p class="cv-exp-role">' + esc(CvCore.displayText(item && item.program)) + '</p>' +
-      '<p><strong>Nivel:</strong> ' + esc(CvCore.displayText(item && item.level)) + '</p>' +
-    '</article>';
+    const institution = CvCore.displayText(item && item.institution);
+    const period = CvCore.displayText(item && item.period);
+    const program = CvCore.displayText(item && item.program);
+    const level = CvCore.displayText(item && item.level);
+    const head = (institution !== CvCore.FALLBACK || period !== CvCore.FALLBACK)
+      ? '<div class="cv-exp-head">' +
+          (institution !== CvCore.FALLBACK ? '<strong>' + esc(institution) + '</strong>' : '<span></span>') +
+          (period !== CvCore.FALLBACK ? '<span>' + esc(period) + '</span>' : '') +
+        '</div>'
+      : '';
+    const role = program !== CvCore.FALLBACK
+      ? '<p class="cv-exp-role">' + esc(program) + '</p>'
+      : '';
+    const details = level !== CvCore.FALLBACK
+      ? '<p><strong>Nivel:</strong> ' + esc(level) + '</p>'
+      : '';
+
+    const content = head + role + details;
+    return content ? '<article class="cv-edu">' + content + '</article>' : '';
   }
 
   function cvSkillsHTML(doc) {
@@ -4191,14 +4219,18 @@
       ['Otros conocimientos', 'other']
     ];
     const skills = doc.skills || {};
-
-    return '<div class="cv-skill-groups">' + groups.map(function (group) {
+    const html = groups.map(function (group) {
       const items = CvCore.displayList(skills[group[1]]);
+      if (!items.length) return '';
       return '<div class="cv-skill-group">' +
         '<h4>' + group[0] + '</h4>' +
-        '<p>' + esc(items.length ? items.join(', ') : CvCore.FALLBACK) + '</p>' +
+        '<p>' + esc(items.join(', ')) + '</p>' +
       '</div>';
-    }).join('') + '</div>';
+    }).join('');
+
+    return html
+      ? '<div class="cv-skill-groups">' + html + '</div>'
+      : '<p class="cv-empty-line">Sin conocimientos identificados.</p>';
   }
 
   function cvAdditionalHTML(doc) {
@@ -4207,14 +4239,18 @@
     const certifications = CvCore.displayList(additional.certifications);
     const courses = CvCore.displayList(additional.courses);
     const notes = CvCore.displayList(additional.notes);
+    const availability = CvCore.displayText(additional.availability);
+    const rows = [];
 
-    return '<dl class="cv-kv">' +
-      '<div><dt>Idiomas</dt><dd>' + esc(languages.length ? languages.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
-      '<div><dt>Certificaciones</dt><dd>' + esc(certifications.length ? certifications.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
-      '<div><dt>Cursos</dt><dd>' + esc(courses.length ? courses.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
-      '<div><dt>Disponibilidad</dt><dd>' + esc(CvCore.displayText(additional.availability)) + '</dd></div>' +
-      '<div><dt>Información complementaria</dt><dd>' + esc(notes.length ? notes.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
-    '</dl>';
+    if (languages.length) rows.push('<div><dt>Idiomas</dt><dd>' + esc(languages.join(', ')) + '</dd></div>');
+    if (certifications.length) rows.push('<div><dt>Certificaciones</dt><dd>' + esc(certifications.join(', ')) + '</dd></div>');
+    if (courses.length) rows.push('<div><dt>Cursos</dt><dd>' + esc(courses.join(', ')) + '</dd></div>');
+    if (availability !== CvCore.FALLBACK) rows.push('<div><dt>Disponibilidad</dt><dd>' + esc(availability) + '</dd></div>');
+    if (notes.length) rows.push('<div><dt>Información complementaria</dt><dd>' + esc(notes.join(', ')) + '</dd></div>');
+
+    return rows.length
+      ? '<dl class="cv-kv">' + rows.join('') + '</dl>'
+      : '<p class="cv-empty-line">Sin información adicional.</p>';
   }
 
   function cvResultCard(doc) {
@@ -4226,13 +4262,13 @@
       return '<p>' + esc(paragraph) + '</p>';
     }).join('');
 
-    const experience = doc.experience.length
-      ? doc.experience.map(cvExperienceHTML).join('')
-      : '<p class="cv-empty-line">' + CvCore.FALLBACK + '</p>';
+    const experienceHTML = doc.experience.map(cvExperienceHTML).join('');
+    const experience = experienceHTML ||
+      '<p class="cv-empty-line">Sin experiencia identificada.</p>';
 
-    const education = doc.education.length
-      ? doc.education.map(cvEducationHTML).join('')
-      : '<p class="cv-empty-line">' + CvCore.FALLBACK + '</p>';
+    const educationHTML = doc.education.map(cvEducationHTML).join('');
+    const education = educationHTML ||
+      '<p class="cv-empty-line">Sin formación identificada.</p>';
 
     return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
       '<div class="cv-result-head">' +

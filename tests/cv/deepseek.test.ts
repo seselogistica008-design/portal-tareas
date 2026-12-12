@@ -73,6 +73,7 @@ test('DeepSeek: respuesta válida normaliza el análisis, tokens y modelo', asyn
   assert.match(body.messages[0].content, /120 a 160/);
   assert.match(body.messages[0].content, /180/);
   assert.match(body.messages[0].content, /poca información/);
+  assert.match(body.messages[0].content, /No escribas "No especificado" ni frases equivalentes en el resumen/);
   assert.match(body.messages[0].content, /skills/);
   assert.match(body.messages[0].content, /additional/);
   assert.match(body.messages[1].content, /<<<CV_START>>>/);

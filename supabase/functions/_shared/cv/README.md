@@ -126,6 +126,11 @@ se deben crear registros vacíos solo para rellenar esas listas.
   más corto. Solo se rechaza vacío.
 - Debe incluir trayectoria, especialidades, conocimientos y último puesto y
   empresa cuando existan. No debe enumerar todos los empleos ni repetir datos.
+- No debe contener el texto `No especificado`: los datos ausentes se omiten del
+  resumen y el validador descarta las frases que contienen ese marcador.
+  En los registros estructurados, empresa e institución se buscan en encabezados
+  y contexto antes de darlas por ausentes; no se crean registros compuestos
+  solo por campos vacíos.
 - El motivo de separación y la expectativa salarial solo se incluyen si
   aparecen explícitamente en el CV.
 - `PROMPT_VERSION` pasa a `cv-v2`. El contrato JSON y los campos estructurados
@@ -164,7 +169,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **145 pruebas** (124 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **146 pruebas** (125 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
@@ -216,6 +221,9 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 - Al borrar un CV `completed`, primero se marca `delete_pending` y después se
   borra Storage. Si Storage falla, el resultado deja de mostrarse hasta que se
   complete el reintento; la fila y el objeto se conservan.
+- La extracción actual lee texto de PDF/DOCX con capa de texto. Un PDF
+  escaneado o una imagen no se OCR automáticamente; la lectura de imágenes
+  requiere una fase aparte con revisión de privacidad y coste.
 - La comprobación de páginas del PDF ocurre después de abrirlo; un PDF muy
   complejo puede consumir CPU/memoria antes de rechazarse.
 - La verificación de formato real ocurre en `cv-process`; `cv-create` solo
