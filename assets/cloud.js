@@ -49,6 +49,7 @@
   let privateSpaceEntries = [];
   let privateSpaceImages = [];
   let privateSpaceReplies = [];
+  let privateSpaceReactions = [];
   let privateSpaceProfiles = [];
   let taskProfiles = [];
   let libraryCategories = [];
@@ -338,6 +339,16 @@
     };
   }
 
+  function mapPrivateSpaceReaction(row) {
+    return {
+      id: row.id,
+      entryId: row.entry_id,
+      userId: row.user_id || null,
+      kind: row.kind || 'heart',
+      createdAt: row.created_at
+    };
+  }
+
   function mapPrivateSpaceProfile(row) {
     return {
       id: row.id,
@@ -517,6 +528,7 @@
     privateSpaceEntries = [];
     privateSpaceImages = [];
     privateSpaceReplies = [];
+    privateSpaceReactions = [];
     privateSpaceProfiles = [];
     taskProfiles = [];
     libraryCategories = [];
@@ -563,7 +575,8 @@
       client.from('library_categories').select('*').order('sort_order', { ascending: true }),
       client.from('library_folders').select('*').order('name', { ascending: true }),
       client.from('library_documents').select('*').order('updated_at', { ascending: false }),
-      client.from('library_document_versions').select('*').order('version_number', { ascending: false })
+      client.from('library_document_versions').select('*').order('version_number', { ascending: false }),
+      client.from('private_space_reactions').select('*').order('created_at', { ascending: true })
     ]);
 
     results.forEach(function (result, index) {
@@ -634,6 +647,7 @@
     privateSpaceEntries = (results[7].data || []).map(mapPrivateSpaceEntry);
     privateSpaceImages = (results[8].data || []).map(mapPrivateSpaceImage);
     privateSpaceReplies = (results[9].data || []).map(mapPrivateSpaceReply);
+    privateSpaceReactions = (results[14].data || []).map(mapPrivateSpaceReaction);
     libraryCategories = (results[10].data || []).map(mapLibraryCategory);
     libraryFolders = (results[11].data || []).map(mapLibraryFolder);
     libraryDocuments = (results[12].data || []).map(mapLibraryDocument);
@@ -1641,6 +1655,7 @@
     privateSpaceEntries = privateSpaceEntries.filter(function (entry) { return entry.id !== id; });
     privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.entryId !== id; });
     privateSpaceReplies = privateSpaceReplies.filter(function (reply) { return reply.entryId !== id; });
+    privateSpaceReactions = privateSpaceReactions.filter(function (reaction) { return reaction.entryId !== id; });
   }
 
   function getPrivateSpaceReplies(entryId) {
@@ -1700,6 +1715,66 @@
     const result = await client.from('private_space_replies').delete().eq('id', id);
     if (result.error) fail(result.error);
     privateSpaceReplies = privateSpaceReplies.filter(function (reply) { return reply.id !== id; });
+  }
+
+  function getPrivateSpaceReactions(entryId) {
+    return privateSpaceReactions.filter(function (reaction) { return reaction.entryId === entryId; });
+  }
+
+  function hasPrivateSpaceReaction(entryId, userId) {
+    return privateSpaceReactions.some(function (reaction) {
+      return reaction.entryId === entryId && reaction.userId === userId;
+    });
+  }
+
+  async function refreshPrivateSpaceReactions(entryId) {
+    const result = await client.from('private_space_reactions').select('*').eq('entry_id', entryId);
+    // Si la lectura falla se conserva el estado local: nunca se rompe la vista.
+    if (result.error) return;
+    const rows = (result.data || []).map(mapPrivateSpaceReaction);
+    privateSpaceReactions = privateSpaceReactions
+      .filter(function (reaction) { return reaction.entryId !== entryId; })
+      .concat(rows);
+  }
+
+  async function togglePrivateSpaceReaction(entryId) {
+    if (!profile) throw new Error('No hay una sesión activa.');
+    if (!getPrivateSpaceEntry(entryId)) throw new Error('Entrada no encontrada.');
+
+    const userId = profile.id;
+    const mine = privateSpaceReactions.find(function (reaction) {
+      return reaction.entryId === entryId && reaction.userId === userId;
+    });
+
+    if (mine) {
+      const result = await client.from('private_space_reactions').delete().eq('id', mine.id).select();
+      if (result.error) fail(result.error);
+      privateSpaceReactions = privateSpaceReactions.filter(function (reaction) { return reaction.id !== mine.id; });
+      // Otra pestaña pudo borrar y volver a crear la reacción: si el borrado no
+      // tocó ninguna fila, se relee para no dejar el contador desincronizado.
+      if (!result.data || !result.data.length) await refreshPrivateSpaceReactions(entryId);
+    } else {
+      const result = await client
+        .from('private_space_reactions')
+        .insert({ entry_id: entryId, user_id: userId, kind: 'heart' })
+        .select()
+        .single();
+      if (result.error && result.error.code === '23505') {
+        // La clave única (entry_id, user_id) confirma que otra pestaña ya
+        // reaccionó: se relee la fila en lugar de inventar el estado.
+        await refreshPrivateSpaceReactions(entryId);
+      } else if (result.error) {
+        fail(result.error);
+      } else if (result.data) {
+        privateSpaceReactions.push(mapPrivateSpaceReaction(result.data));
+      }
+    }
+
+    return {
+      entryId: entryId,
+      reacted: hasPrivateSpaceReaction(entryId, userId),
+      count: getPrivateSpaceReactions(entryId).length
+    };
   }
 
   function getPrivateSpaceImages(entryId) {
@@ -2592,6 +2667,9 @@
     createPrivateSpaceReply: createPrivateSpaceReply,
     updatePrivateSpaceReply: updatePrivateSpaceReply,
     deletePrivateSpaceReply: deletePrivateSpaceReply,
+    getPrivateSpaceReactions: getPrivateSpaceReactions,
+    hasPrivateSpaceReaction: hasPrivateSpaceReaction,
+    togglePrivateSpaceReaction: togglePrivateSpaceReaction,
     uploadPrivateSpaceImage: uploadPrivateSpaceImage,
     deletePrivateSpaceImage: deletePrivateSpaceImage,
     getPrivateSpaceImageUrl: getPrivateSpaceImageUrl,

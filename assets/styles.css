@@ -1777,6 +1777,13 @@ select {
   from { opacity: 1; transform: translateY(0); }
   to { opacity: 0; transform: translateY(6px); }
 }
+/* Latido del corazón al reaccionar una notita. */
+@keyframes heart-pop {
+  0% { transform: scale(1); }
+  32% { transform: scale(1.4); }
+  58% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
 
 /* Recursos / enlaces útiles */
 
@@ -3345,6 +3352,35 @@ select {
   font-size: 10.5px;
 }
 .private-entry-foot span { display: inline-flex; align-items: center; gap: 5px; }
+/* Reacción con corazón en las notitas de Mi espacio */
+.private-heart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px 4px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.private-heart-btn .icon { transition: transform 160ms ease; }
+.private-heart-btn:hover { color: #e11d48; border-color: #f6cdd8; background: #fff5f7; }
+.private-heart-btn:disabled,
+.private-heart-btn[aria-disabled="true"] { cursor: progress; opacity: 0.75; }
+.private-heart-btn.is-reacted { color: #e11d48; border-color: #f6cdd8; background: #fff1f4; }
+.private-heart-btn.is-reacted .icon { fill: currentColor; }
+.private-heart-btn.is-bumping .icon { animation: heart-pop 420ms ease; }
+.private-heart-count { font-variant-numeric: tabular-nums; }
+.private-heart-count[hidden] { display: none; }
+[data-theme="dark"] .private-heart-btn { border-color: #2a3340; color: #94a3b8; }
+[data-theme="dark"] .private-heart-btn:hover { color: #fb7185; border-color: #4c2530; background: #23161b; }
+[data-theme="dark"] .private-heart-btn.is-reacted { color: #fb7185; border-color: #4c2530; background: #27141a; }
 @media (max-width: 760px) {
   .private-entry { padding: 16px 15px 13px; }
   .private-entry-head { gap: 8px; }
