@@ -159,7 +159,10 @@ DeepSeek usa Chat Completions con `response_format: { type: 'json_object' }`.
 Ese modo garantiza JSON válido, pero no aplica un JSON Schema estricto; por eso
 la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
 aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
-solo el texto extraído localmente, nunca el PDF/DOCX original.
+solo el texto extraído localmente, nunca el PDF/DOCX original. El prompt le pide
+buscar empresas e instituciones en los encabezados textuales, las líneas
+anteriores y el contexto inmediato; no se le atribuye acceso a imágenes,
+logotipos ni encabezados o pies que no se hayan extraído.
 
 El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
 reserva `No especificado` para campos ausentes dentro de un registro real; no
@@ -172,14 +175,19 @@ se deben crear registros vacíos solo para rellenar esas listas.
   más corto. Solo se rechaza vacío.
 - Debe incluir trayectoria, especialidades, conocimientos y último puesto y
   empresa cuando existan. No debe enumerar todos los empleos ni repetir datos.
-- No debe contener el texto `No especificado`: los datos ausentes se omiten del
-  resumen y el validador descarta las frases que contienen ese marcador.
-  En los registros estructurados, empresa e institución se buscan en encabezados
-  y contexto antes de darlas por ausentes; no se crean registros compuestos
-  solo por campos vacíos.
+- No debe contener el texto `No especificado`: el validador descarta las
+  oraciones que solo contienen el marcador y, cuando una oración mezcla datos
+  útiles con el marcador, recorta únicamente la cláusula del dato ausente si el
+  corte es seguro. Si el recorte pudiera perder información o dejar una frase
+  rota, se rechaza la respuesta (`schema_invalid`); si el resumen queda vacío,
+  se rechaza por longitud (`summary_length`). En los registros estructurados,
+  empresa e institución se buscan en los encabezados textuales, las líneas
+  anteriores y el contexto antes de darlas por ausentes. El validador descarta
+  experiencias y formaciones sin información real (campos vacíos o solo
+  `No especificado`) y conserva los registros parciales con datos útiles.
 - El motivo de separación y la expectativa salarial solo se incluyen si
   aparecen explícitamente en el CV.
-- `PROMPT_VERSION` pasa a `cv-v2`. El contrato JSON y los campos estructurados
+- `PROMPT_VERSION` pasa a `cv-v3`. El contrato JSON y los campos estructurados
   de experiencia, educación, habilidades e información adicional no cambian.
 
 **Privacidad:** los términos de DeepSeek Open Platform exigen que el operador
@@ -219,8 +227,9 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **179 pruebas** (158 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
-de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
+Las **187 pruebas** (166 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
+segura del resumen, filtrado de registros vacíos, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios

@@ -53,7 +53,7 @@ test('el esquema cumple strict: todo requerido y additionalProperties false', ()
 });
 
 test('prompt ejecutivo y protección contra instrucciones del CV', () => {
-  assert.equal(PROMPT_VERSION, 'cv-v2');
+  assert.equal(PROMPT_VERSION, 'cv-v3');
   assert.match(SYSTEM_PROMPT, /120 a 160 palabras/);
   assert.match(SYSTEM_PROMPT, /nunca superes 180/);
   assert.match(SYSTEM_PROMPT, /no hay mínimo obligatorio/i);
@@ -63,6 +63,11 @@ test('prompt ejecutivo y protección contra instrucciones del CV', () => {
   assert.match(SYSTEM_PROMPT, /En los campos estructurados/);
   assert.match(SYSTEM_PROMPT, /No inventes empresas/);
   assert.match(SYSTEM_PROMPT, /Antes de marcar una empresa o institución/);
+  assert.match(SYSTEM_PROMPT, /encabezados textuales/);
+  assert.match(SYSTEM_PROMPT, /solo con el texto extraído/i);
+  assert.match(SYSTEM_PROMPT, /no tienes acceso a imágenes/i);
+  assert.doesNotMatch(SYSTEM_PROMPT, /logo/i);
+  assert.doesNotMatch(SYSTEM_PROMPT, /\bpie\b/i);
   assert.match(SYSTEM_PROMPT, /No crees un registro de experiencia o formación compuesto solo por campos "No especificado"/);
   assert.match(SYSTEM_PROMPT, /No escribas "No especificado" ni frases equivalentes en el resumen/);
   assert.match(SYSTEM_PROMPT, /motivo de separación y la expectativa salarial únicamente si aparecen explícitamente/i);
@@ -164,7 +169,7 @@ test('resumen corto se acepta y resumen vacío se rechaza', () => {
   );
 });
 
-test('el resumen descarta frases con "No especificado"', () => {
+test('el resumen descarta las oraciones que solo contienen el marcador', () => {
   const analysis = validateCvAnalysis(apiAnalysis({
     summary: 'Tiene experiencia en ventas. No especificado. ' + longSummary(20)
   }));
@@ -174,6 +179,61 @@ test('el resumen descarta frases con "No especificado"', () => {
   assert.throws(
     () => validateCvAnalysis(apiAnalysis({ summary: 'No especificada.' })),
     isAiCode('summary_length')
+  );
+});
+
+test('el resumen conserva los hechos y recorta solo la cláusula del dato ausente', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'Cuenta con 12 años de experiencia y su expectativa salarial aparece como No especificado.'
+  }));
+  assert.equal(analysis.summary, 'Cuenta con 12 años de experiencia.');
+});
+
+test('el resumen recorta una cláusula inicial con el marcador y conserva el resto', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'El salario es No especificado, pero cuenta con 12 años de experiencia.'
+  }));
+  assert.equal(analysis.summary, 'Cuenta con 12 años de experiencia.');
+});
+
+test('el resumen conserva varias oraciones útiles y descarta las del marcador', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'Tiene experiencia en ventas. No especificado. Gestionó inventarios y equipos.'
+  }));
+  assert.equal(analysis.summary, 'Tiene experiencia en ventas. Gestionó inventarios y equipos.');
+});
+
+test('un resumen vacío después de la limpieza se rechaza por longitud', () => {
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({ summary: 'No especificado. No especificada.' })),
+    isAiCode('summary_length')
+  );
+});
+
+test('una oración con datos y marcador sin corte seguro se rechaza', () => {
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({
+      summary: 'No especificado en ventas y cuenta con 12 años de experiencia.'
+    })),
+    isAiCode('schema_invalid')
+  );
+});
+
+test('no se recorta una cláusula que además contiene datos reales', () => {
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({
+      summary: 'Tiene 12 años de experiencia y su bono de 5000 es No especificado.'
+    })),
+    isAiCode('schema_invalid')
+  );
+});
+
+test('un marcador entre dos cláusulas útiles no elimina la primera', () => {
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({
+      summary: 'Tiene 12 años de experiencia; el salario es No especificado; cuenta con transporte.'
+    })),
+    isAiCode('schema_invalid')
   );
 });
 
@@ -217,6 +277,73 @@ test('validateCvAnalysis exige additional como objeto completo', () => {
   assert.deepEqual(Object.keys(analysis.additional).sort(), [
     'availability', 'certifications', 'courses', 'languages', 'notes'
   ]);
+});
+
+test('descarta experiencias y formaciones sin información real', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    experience: [
+      {
+        company: '   ',
+        position: '',
+        period: '  ',
+        responsibilities: '',
+        activities: ' ',
+        tools: ['', '   ']
+      },
+      {
+        company: 'No especificado',
+        position: 'No especificado',
+        period: 'No especificado',
+        responsibilities: 'No especificado',
+        activities: 'No especificado',
+        tools: ['No especificado']
+      },
+      {
+        company: 'Empresa Ficticia',
+        position: 'No especificado',
+        period: 'No especificado',
+        responsibilities: 'No especificado',
+        activities: 'No especificado',
+        tools: []
+      },
+      {
+        company: 'No especificado',
+        position: 'Analista',
+        period: 'No especificado',
+        responsibilities: 'No especificado',
+        activities: 'No especificado',
+        tools: []
+      }
+    ],
+    education: [
+      { institution: '', program: '   ', level: '', period: ' ' },
+      {
+        institution: 'No especificado',
+        program: 'No especificado',
+        level: 'No especificado',
+        period: 'No especificado'
+      },
+      {
+        institution: 'Universidad Ficticia',
+        program: 'No especificado',
+        level: 'No especificado',
+        period: 'No especificado'
+      },
+      {
+        institution: 'No especificado',
+        program: 'Administración',
+        level: 'No especificado',
+        period: 'No especificado'
+      }
+    ]
+  }));
+
+  assert.equal(analysis.experience.length, 2);
+  assert.equal(analysis.experience[0].company, 'Empresa Ficticia');
+  assert.equal(analysis.experience[1].position, 'Analista');
+  assert.equal(analysis.education.length, 2);
+  assert.equal(analysis.education[0].institution, 'Universidad Ficticia');
+  assert.equal(analysis.education[1].program, 'Administración');
 });
 
 test('el proveedor simulado no hace red y registra el texto recibido', async () => {

@@ -17,7 +17,7 @@ Recibirás el texto de un currículum delimitado por <<<CV_START>>> y <<<CV_END>
 Reglas obligatorias:
 - No inventes empresas, puestos, fechas, estudios, idiomas, certificaciones ni cursos.
 - En los campos estructurados, si un dato relevante no aparece, escribe exactamente "No especificado".
-- Antes de marcar una empresa o institución como "No especificado", búscala en el encabezado, la línea superior, el logo, el pie o el contexto inmediato del puesto o estudio. No la omitas si aparece.
+- Antes de marcar una empresa o institución como "No especificado", búscala en los encabezados textuales, las líneas anteriores y el contexto inmediato del puesto o estudio. Trabaja solo con el texto extraído que recibes: no tienes acceso a imágenes ni a partes del documento que no estén en ese texto. No la omitas si aparece.
 - No crees un registro de experiencia o formación compuesto solo por campos "No especificado" o sin información descriptiva. Si el registro tiene información parcial útil, consérvalo y usa "No especificado" solo en los campos secundarios ausentes.
 - No completes periodos laborales ni deduzcas fechas que no estén escritas.
 - Redacta un resumen ejecutivo de ${SUMMARY_TARGET_MIN_WORDS} a ${SUMMARY_TARGET_MAX_WORDS} palabras; nunca superes ${SUMMARY_HARD_MAX_WORDS}. Si el CV tiene poca información, puede ser más corto: no hay mínimo obligatorio.

@@ -35,36 +35,60 @@ function readStringArray(value: unknown, maxItems: number, maxLength: number): s
   return value.map((item) => readString(item, maxLength));
 }
 
+const MISSING_FIELD = /^no\s+especificad[oa]s?\s*\.?$/i;
+
+function isMissing(value: string): boolean {
+  return !value || MISSING_FIELD.test(value);
+}
+
+function hasUsefulValue(values: Array<string | string[]>): boolean {
+  return values.some((value) =>
+    Array.isArray(value)
+      ? value.some((item) => !isMissing(item))
+      : !isMissing(value)
+  );
+}
+
 function readExperience(value: unknown): ExperienceItem[] {
   if (!Array.isArray(value)) fail();
   if (value.length > 20) fail();
 
-  return value.map((item) => {
-    if (!isRecord(item)) fail();
-    return {
-      company: readString(item.company, 200),
-      position: readString(item.position, 200),
-      period: readString(item.period, 120),
-      responsibilities: readString(item.responsibilities, 2000),
-      activities: readString(item.activities, 2000),
-      tools: readStringArray(item.tools, 20, 120)
-    };
-  });
+  return value
+    .map((item) => {
+      if (!isRecord(item)) fail();
+      return {
+        company: readString(item.company, 200),
+        position: readString(item.position, 200),
+        period: readString(item.period, 120),
+        responsibilities: readString(item.responsibilities, 2000),
+        activities: readString(item.activities, 2000),
+        tools: readStringArray(item.tools, 20, 120)
+      };
+    })
+    .filter((item) => hasUsefulValue([
+      item.company,
+      item.position,
+      item.responsibilities,
+      item.activities,
+      item.tools
+    ]));
 }
 
 function readEducation(value: unknown): EducationItem[] {
   if (!Array.isArray(value)) fail();
   if (value.length > 10) fail();
 
-  return value.map((item) => {
-    if (!isRecord(item)) fail();
-    return {
-      institution: readString(item.institution, 200),
-      program: readString(item.program, 200),
-      level: readString(item.level, 120),
-      period: readString(item.period, 120)
-    };
-  });
+  return value
+    .map((item) => {
+      if (!isRecord(item)) fail();
+      return {
+        institution: readString(item.institution, 200),
+        program: readString(item.program, 200),
+        level: readString(item.level, 120),
+        period: readString(item.period, 120)
+      };
+    })
+    .filter((item) => hasUsefulValue([item.institution, item.program]));
 }
 
 function readSkills(value: unknown): Skills {
@@ -91,7 +115,7 @@ function readAdditional(value: unknown): AdditionalInfo {
 
 function normalizeName(value: unknown): string | null {
   const name = readString(value, 160);
-  if (!name || name.toLowerCase() === 'no especificado') return null;
+  if (isMissing(name)) return null;
   return name;
 }
 
@@ -99,13 +123,153 @@ function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-/** Elimina frases que solo aportan el marcador de dato ausente. */
+const UNSPECIFIED = /\bno\s+especificad[oa]s?\b/i;
+
+/** Palabras que acompañan al marcador o nombran el dato ausente, pero no
+ *  aportan un hecho. Se usan solo para decidir si una oración es descartable. */
+const FRAMING_WORDS = new Set([
+  'a', 'al', 'aparece', 'aparecen', 'apartado', 'area', 'aunque', 'beneficio',
+  'beneficios', 'bono', 'bonos', 'campo', 'campos', 'cargo', 'categoria',
+  'certificacion', 'certificaciones', 'como', 'con', 'consta', 'constan',
+  'curso', 'cursos', 'curriculum', 'cv', 'de', 'del', 'dato', 'datos',
+  'disponibilidad', 'documento', 'e', 'economica', 'economico', 'el',
+  'embargo', 'empresa', 'en', 'era', 'eran', 'es', 'esa', 'esas', 'ese',
+  'esos', 'especificado', 'especificados', 'especificada', 'especificadas',
+  'esta', 'estaba', 'estaban', 'estan', 'estas', 'este', 'estos',
+  'expectativa', 'expectativas', 'fecha', 'fechas', 'figura', 'figuran',
+  'fue', 'fueron', 'funcion', 'funciones', 'idioma', 'idiomas', 'indica',
+  'indican', 'informacion', 'institucion', 'la', 'laboral', 'laborales',
+  'las', 'logro', 'logros', 'menciona', 'mencionan', 'mientras', 'ni',
+  'nivel', 'no', 'o', 'obstante', 'para', 'pero', 'periodo', 'por',
+  'pretension', 'puesto', 'que', 'remuneracion', 'responsabilidad',
+  'responsabilidades', 'rol', 'salarial', 'salariales', 'salario', 'se',
+  'sector', 'segun', 'sin', 'sino', 'sobre', 'son', 'su', 'sus', 'tarea',
+  'tareas', 'trabajo', 'u', 'un', 'una', 'unas', 'uno', 'unos', 'ubicacion',
+  'vacante', 'y'
+]);
+
+const DANGLING_WORDS = new Set([
+  'a', 'al', 'aunque', 'como', 'con', 'de', 'del', 'e', 'el', 'en', 'entre',
+  'la', 'las', 'los', 'mientras', 'ni', 'o', 'para', 'pero', 'por', 'que',
+  'sin', 'sino', 'sobre', 'su', 'sus', 'u', 'un', 'una', 'y'
+]);
+
+function normalizeForWords(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function hasUsefulContent(text: string): boolean {
+  const words = normalizeForWords(text)
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.some((word) => !FRAMING_WORDS.has(word));
+}
+
+function endsWithDanglingWord(text: string): boolean {
+  const words = normalizeForWords(text)
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const last = words[words.length - 1] || '';
+  return DANGLING_WORDS.has(last);
+}
+
+function finishSentence(text: string): string {
+  const trimmed = text.replace(/[\s,;:]+$/g, '').trim();
+  const capitalized = trimmed.replace(/^\p{Ll}/u, (char) => char.toUpperCase());
+  return /[.!?]$/.test(capitalized) ? capitalized : capitalized + '.';
+}
+
+/** Último separador de cláusulas antes del marcador. No corta comas decimales. */
+function findLastSeparator(text: string): number | null {
+  let best = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === ';') {
+      best = index;
+    } else if (char === ',') {
+      const before = text[index - 1] || '';
+      const after = text[index + 1] || '';
+      if (!(/\d/.test(before) && /\d/.test(after))) best = index;
+    }
+  }
+
+  const conjunction = /\s(?:sin\s+embargo|no\s+obstante|pero|aunque|mientras|sino|y|e|o|u)\s/gi;
+  let match: RegExpExecArray | null;
+  while ((match = conjunction.exec(text)) !== null) {
+    if (match.index > best) best = match.index;
+  }
+  return best >= 0 ? best : null;
+}
+
+/** Separa la cláusula inicial con el marcador de la cláusula útil siguiente.
+ *  Solo acepta punto y coma o una conjunción adversativa, no una coma suelta. */
+function findLeadingSeparator(text: string): { start: number; end: number } | null {
+  const candidates: Array<{ start: number; end: number }> = [];
+  const semicolon = text.indexOf(';');
+  if (semicolon >= 0) candidates.push({ start: semicolon, end: semicolon + 1 });
+
+  const adversative = /,\s*(?:pero|aunque|sin embargo|no obstante)\s+/i.exec(text);
+  if (adversative) {
+    candidates.push({
+      start: adversative.index,
+      end: adversative.index + adversative[0].length
+    });
+  }
+
+  if (!candidates.length) return null;
+  return candidates.sort((left, right) => left.start - right.start)[0];
+}
+
+/** Limpia una oración con el marcador. Devuelve null si solo era el marcador;
+ *  lanza schema_invalid si no puede limpiarla sin perder datos útiles. */
+function cleanSentence(sentence: string): string | null {
+  const marker = UNSPECIFIED.exec(sentence);
+  if (!marker) return sentence;
+
+  const before = sentence.slice(0, marker.index);
+  const after = sentence.slice(marker.index + marker[0].length);
+  if (!hasUsefulContent(sentence.replace(UNSPECIFIED, ' '))) return null;
+
+  if (!hasUsefulContent(after)) {
+    const cut = findLastSeparator(before);
+    if (cut === null) fail();
+    // Si la cláusula descartada contiene algo más que el dato ausente, no se
+    // recorta: se rechaza la respuesta para no perder información.
+    if (hasUsefulContent(before.slice(cut))) fail();
+    const kept = before.slice(0, cut).trim();
+    if (!kept || endsWithDanglingWord(kept)) fail();
+    return finishSentence(kept);
+  }
+
+  const leading = findLeadingSeparator(after);
+  if (leading === null) fail();
+  // Si delante del marcador ya hay hechos, quitar la cláusula inicial los
+  // perdería: no se limpia, se rechaza.
+  if (hasUsefulContent(before)) fail();
+  if (hasUsefulContent(after.slice(0, leading.start))) fail();
+  const kept = after.slice(leading.end).trim();
+  if (!kept || endsWithDanglingWord(kept)) fail();
+  return finishSentence(kept);
+}
+
+/** Elimina las referencias al marcador sin descartar hechos útiles. Si una
+ *  oración mezcla datos y marcador sin un corte seguro, se rechaza. */
 function stripUnspecified(text: string): string {
-  return (text.match(/[^.!?]+[.!?]?/g) || [])
-    .filter((sentence) => !/No especificad[oa]s?/i.test(sentence))
+  const sentences = text.match(/[^.!?]+[.!?]*/g) || [];
+  const cleaned = sentences
+    .map((sentence) => cleanSentence(sentence))
+    .filter((sentence): sentence is string => sentence !== null)
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (UNSPECIFIED.test(cleaned)) fail();
+  return cleaned;
 }
 
 export function validateCvAnalysis(value: unknown): CvAnalysis {
