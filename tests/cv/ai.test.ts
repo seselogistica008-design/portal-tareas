@@ -136,6 +136,39 @@ test('validateCvAnalysis normaliza "No especificado" y acepta 150-250 palabras',
   assert.equal(analysis.summary.split(/\s+/).length, 150);
 });
 
+test('validateCvAnalysis exige additional como objeto completo', () => {
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({ additional: [] })),
+    isAiCode('schema_invalid')
+  );
+
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({
+      additional: {
+        languages: 'Español',
+        certifications: [],
+        courses: [],
+        availability: 'No especificado',
+        notes: []
+      }
+    })),
+    isAiCode('schema_invalid')
+  );
+
+  const incomplete = { ...(apiAnalysis().additional as Record<string, unknown>) };
+  delete incomplete.notes;
+  assert.throws(
+    () => validateCvAnalysis(apiAnalysis({ additional: incomplete })),
+    isAiCode('schema_invalid')
+  );
+
+  const analysis = validateCvAnalysis(apiAnalysis());
+  assert.equal(Array.isArray(analysis.additional), false);
+  assert.deepEqual(Object.keys(analysis.additional).sort(), [
+    'availability', 'certifications', 'courses', 'languages', 'notes'
+  ]);
+});
+
 test('el proveedor simulado no hace red y registra el texto recibido', async () => {
   const provider = new MockAiProvider();
   const result = await provider.analyze('texto ficticio');

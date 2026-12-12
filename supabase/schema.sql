@@ -3153,8 +3153,8 @@ create table if not exists public.cv_documents (
     check (jsonb_typeof(education) = 'array'),
   skills jsonb not null default '{}'::jsonb
     check (jsonb_typeof(skills) = 'object'),
-  additional jsonb not null default '[]'::jsonb
-    check (jsonb_typeof(additional) = 'array'),
+  additional jsonb not null default '{}'::jsonb
+    check (jsonb_typeof(additional) = 'object'),
   model text
     check (model is null or char_length(model) <= 80),
   prompt_version text
