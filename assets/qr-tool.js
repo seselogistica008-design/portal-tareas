@@ -542,7 +542,7 @@
     }
 
     let filename = 'Codigos_QR_' + dateStamp() + '.pdf';
-    let documentTitle = 'Códigos QR · Sesé';
+    let documentTitle = 'Códigos QR';
     if (state.pdfNameMode === 'manual') {
       const custom = String(state.pdfName || '')
         .replace(/[\\/:*?"<>|]+/g, '-')
@@ -611,7 +611,7 @@
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(0, 102, 249);
-        doc.text('HERRAMIENTA DE CÓDIGOS QR · SESÉ', margin, 42);
+        doc.text('HERRAMIENTA DE CÓDIGOS QR', margin, 42);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(100, 116, 139);
         doc.text('Página ' + (i + 1) + ' de ' + total, pageWidth - margin, 42, { align: 'right' });
@@ -648,7 +648,7 @@
       doc.setProperties({
         title: documentTitle,
         subject: 'Invitaciones QR',
-        creator: 'Herramienta de Códigos QR · Sesé'
+        creator: 'Herramienta de Códigos QR'
       });
 
       const blob = doc.output('blob');

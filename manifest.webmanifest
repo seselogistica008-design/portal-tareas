@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Portal de Tareas · Sesé",
-  "short_name": "Tareas Sesé",
-  "description": "Portal de Sesé para organizar, asignar y dar seguimiento a las tareas del equipo.",
+  "name": "Portal de Tareas",
+  "short_name": "Tareas",
+  "description": "Portal personal para organizar, asignar y dar seguimiento a las tareas del equipo.",
   "lang": "es",
   "dir": "ltr",
   "start_url": "./",

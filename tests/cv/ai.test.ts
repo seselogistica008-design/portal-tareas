@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { OpenAiProvider } from '../../supabase/functions/_shared/cv/ai/openai.ts';
+import { MockAiProvider, mockAnalysis } from '../../supabase/functions/_shared/cv/ai/mock.ts';
+import { createAiProvider } from '../../supabase/functions/_shared/cv/ai/registry.ts';
+import { CV_ANALYSIS_SCHEMA } from '../../supabase/functions/_shared/cv/ai/schema.ts';
+import { validateCvAnalysis } from '../../supabase/functions/_shared/cv/ai/validate.ts';
+import type { FunctionEnv } from '../../supabase/functions/_shared/auth.ts';
+import { AiError } from '../../supabase/functions/_shared/errors.ts';
+import { apiAnalysis, longSummary } from './helpers.ts';
+
+function isAiCode(code: string) {
+  return (error: unknown) => error instanceof AiError && error.code === code;
+}
+
+function responseWith(body: unknown, status: number = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+function completedResponse(analysis: unknown = apiAnalysis()): Response {
+  return responseWith({
+    status: 'completed',
+    model: 'modelo-devuelto-2026',
+    output: [
+      {
+        type: 'message',
+        content: [{ type: 'output_text', text: JSON.stringify(analysis) }]
+      }
+    ],
+    usage: { input_tokens: 1200, output_tokens: 600 }
+  });
+}
+
+test('el esquema cumple strict: todo requerido y additionalProperties false', () => {
+  const schema = CV_ANALYSIS_SCHEMA as unknown as {
+    additionalProperties: boolean;
+    required: string[];
+    properties: Record<string, { additionalProperties?: boolean }>;
+  };
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.required.sort(), [
+    'additional', 'candidate_name', 'education', 'experience', 'skills', 'summary'
+  ].sort());
+  assert.equal(schema.properties.skills.additionalProperties, false);
+  assert.equal(schema.properties.additional.additionalProperties, false);
+});
+
+test('respuesta válida se normaliza y devuelve uso y modelo real', async () => {
+  const calls: Array<{ url: string; body: string }> = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), body: String(init?.body || '') });
+    return completedResponse();
+  }) as typeof fetch;
+
+  const provider = new OpenAiProvider({
+    apiKey: 'sk-test',
+    model: 'modelo-de-prueba',
+    baseUrl: 'https://api.openai.test/v1',
+    fetchImpl
+  });
+
+  const result = await provider.analyze('<<<CV_START>>>Contenido ficticio<<<CV_END>>>');
+
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith('/v1/responses'));
+
+  const body = JSON.parse(calls[0].body);
+  assert.equal(body.store, false);
+  assert.equal(body.model, 'modelo-de-prueba');
+  assert.equal(body.text.format.type, 'json_schema');
+  assert.equal(body.text.format.strict, true);
+  assert.equal(body.text.format.schema.additionalProperties, false);
+  assert.equal(body.input[0].role, 'system');
+  assert.match(body.input[1].content, /<<<CV_START>>>/);
+  assert.doesNotMatch(body.input[1].content, /<<<CV_START>>>.*<<<CV_START>>>/s);
+
+  assert.equal(result.model, 'modelo-devuelto-2026');
+  assert.equal(result.usage.inputTokens, 1200);
+  assert.equal(result.usage.outputTokens, 600);
+  assert.equal(result.analysis.candidateName, 'Candidata Ficticia');
+});
+
+test('refusal del modelo se convierte en ai_refusal', async () => {
+  const fetchImpl = (async () => responseWith({
+    status: 'completed',
+    output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }]
+  })) as typeof fetch;
+
+  const provider = new OpenAiProvider({ apiKey: 'k', model: 'm', fetchImpl });
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_refusal'));
+});
+
+test('respuesta incompleta se convierte en ai_incomplete', async () => {
+  const fetchImpl = (async () => responseWith({ status: 'incomplete' })) as typeof fetch;
+  const provider = new OpenAiProvider({ apiKey: 'k', model: 'm', fetchImpl });
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_incomplete'));
+});
+
+test('error HTTP se convierte en ai_request_failed', async () => {
+  const fetchImpl = (async () => responseWith({ error: 'boom' }, 500)) as typeof fetch;
+  const provider = new OpenAiProvider({ apiKey: 'k', model: 'm', fetchImpl });
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_request_failed'));
+});
+
+test('texto que no es JSON se convierte en ai_invalid_json', async () => {
+  const fetchImpl = (async () => responseWith({
+    status: 'completed',
+    output: [{ type: 'message', content: [{ type: 'output_text', text: '{incompleto' }] }]
+  })) as typeof fetch;
+  const provider = new OpenAiProvider({ apiKey: 'k', model: 'm', fetchImpl });
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_invalid_json'));
+});
+
+test('JSON con forma incorrecta se convierte en schema_invalid', async () => {
+  const fetchImpl = (async () => completedResponse({ candidate_name: 'X' })) as typeof fetch;
+  const provider = new OpenAiProvider({ apiKey: 'k', model: 'm', fetchImpl });
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('schema_invalid'));
+});
+
+test('resumen fuera de extensión se convierte en summary_length', async () => {
+  const fetchImpl = (async () => completedResponse(apiAnalysis({ summary: 'Demasiado corto.' }))) as typeof fetch;
+  const provider = new OpenAiProvider({ apiKey: 'k', model: 'm', fetchImpl });
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('summary_length'));
+});
+
+test('validateCvAnalysis normaliza "No especificado" y acepta 150-250 palabras', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    candidate_name: 'No especificado',
+    summary: longSummary(150)
+  }));
+  assert.equal(analysis.candidateName, null);
+  assert.equal(analysis.summary.split(/\s+/).length, 150);
+});
+
+test('el proveedor simulado no hace red y registra el texto recibido', async () => {
+  const provider = new MockAiProvider();
+  const result = await provider.analyze('texto ficticio');
+  assert.equal(provider.calls.length, 1);
+  assert.equal(provider.calls[0], 'texto ficticio');
+  assert.equal(result.model, 'mock-model');
+  assert.equal(result.analysis.candidateName, 'Candidata Ficticia');
+});
+
+test('el proveedor simulado puede fallar de forma controlada', async () => {
+  const provider = new MockAiProvider(undefined, new AiError('ai_request_failed'));
+  await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_request_failed'));
+});
+
+test('mockAnalysis tiene la forma interna esperada', () => {
+  const analysis = mockAnalysis();
+  assert.equal(analysis.experience.length, 1);
+  assert.equal(analysis.candidateName, 'Candidata Ficticia');
+});
+
+test('registro: deshabilitado devuelve null', () => {
+  const env: FunctionEnv = { CV_AI_ENABLED: 'false' };
+  assert.equal(createAiProvider(env), null);
+});
+
+test('registro: openai exige clave y modelo', () => {
+  const base: FunctionEnv = { CV_AI_ENABLED: 'true', CV_AI_PROVIDER: 'openai' };
+  assert.throws(() => createAiProvider(base), isAiCode('ai_config'));
+  assert.throws(
+    () => createAiProvider({ ...base, OPENAI_API_KEY: 'k' }),
+    isAiCode('ai_config')
+  );
+  assert.throws(
+    () => createAiProvider({ ...base, OPENAI_API_KEY: 'k', OPENAI_MODEL: 'modelo con espacios' }),
+    isAiCode('ai_config')
+  );
+});
+
+test('registro: proveedor desconocido se rechaza', () => {
+  assert.throws(
+    () => createAiProvider({
+      CV_AI_ENABLED: 'true',
+      CV_AI_PROVIDER: 'gemini',
+      OPENAI_API_KEY: 'k',
+      OPENAI_MODEL: 'm'
+    }),
+    isAiCode('ai_config')
+  );
+});
+
+test('registro: openai válido devuelve el proveedor configurado', () => {
+  const provider = createAiProvider({
+    CV_AI_ENABLED: 'true',
+    CV_AI_PROVIDER: 'openai',
+    OPENAI_API_KEY: 'k',
+    OPENAI_MODEL: 'modelo-ficticio-2026'
+  });
+  assert.ok(provider);
+  assert.equal(provider?.id, 'openai');
+  assert.equal(provider?.model, 'modelo-ficticio-2026');
+});

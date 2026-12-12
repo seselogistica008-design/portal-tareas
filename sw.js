@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v65';
+const CACHE_VERSION = 'portal-tareas-v68';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -21,6 +21,7 @@ const APP_SHELL = [
   './assets/supabase.js',
   './assets/config.js',
   './assets/cloud.js',
+  './assets/cv-core.js',
   './assets/icons.js',
   './assets/emoji-data.js',
   './assets/qr-tool.js',
@@ -28,7 +29,6 @@ const APP_SHELL = [
   './assets/app.js',
   './assets/vendor/jspdf.umd.min.js',
   './assets/favicon.svg',
-  './assets/brand/teams-background.jpg',
   './assets/fonts/Aspekta-50.woff2',
   './assets/fonts/Aspekta-200.woff2',
   './assets/fonts/Aspekta-500.woff2',

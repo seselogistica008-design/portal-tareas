@@ -15,6 +15,7 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - Búsqueda, filtros y vistas de resumen.
 - Directorio de recursos compartidos.
 - Biblioteca documental con ámbito General, categorías, carpetas, búsqueda, versiones, ZIP y vista previa/impresión de PDF.
+- Resumir CVs para Recursos Humanos: carga de PDF/DOCX, procesamiento individual, resultados estructurados e historial. La IA está desactivada por defecto. Ver `supabase/functions/_shared/cv/README.md`.
 - Herramienta local de QR a PDF y lector de correos Splan `.eml` para generar pases de visitante, sin subir archivos. Ver `SPLAN.md`.
 - Modo claro y oscuro, diseño responsive y uso sin conexión de la interfaz.
 
@@ -62,7 +63,7 @@ Si `auth.uid()` no es NULL, la consulta no modifica nada. No ejecutes esta promo
 
 ## Identidad y terceros
 
-- Los recursos de marca se incluyen únicamente para este proyecto.
+- La interfaz usa una identidad neutra y no incluye logotipos corporativos.
 - Las librerías de terceros y sus licencias están en `assets/vendor/NOTICES.md`.
 
 ---
