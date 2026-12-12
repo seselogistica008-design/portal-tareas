@@ -3,6 +3,7 @@
    resumen; esto se comprueba antes de escribir en PostgreSQL. */
 
 import { AiError } from '../../errors.ts';
+import { SUMMARY_HARD_MAX_WORDS } from '../constants.ts';
 import type {
   AdditionalInfo,
   CvAnalysis,
@@ -10,9 +11,6 @@ import type {
   ExperienceItem,
   Skills
 } from './types.ts';
-
-const SUMMARY_MIN_WORDS = 140;
-const SUMMARY_MAX_WORDS = 300;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -106,7 +104,7 @@ export function validateCvAnalysis(value: unknown): CvAnalysis {
 
   const summary = readString(value.summary, 4000);
   const words = wordCount(summary);
-  if (words < SUMMARY_MIN_WORDS || words > SUMMARY_MAX_WORDS) {
+  if (words < 1 || words > SUMMARY_HARD_MAX_WORDS) {
     throw new AiError('summary_length');
   }
 

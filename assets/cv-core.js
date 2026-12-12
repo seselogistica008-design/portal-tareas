@@ -297,6 +297,60 @@
     return displayText(doc.fileName || doc.original_file_name);
   }
 
+  function cvBatchNotice(processedCount, failed) {
+    var count = Number(processedCount) || 0;
+    if (failed) {
+      return {
+        message: 'Lote terminado con incidencias. Revisa el estado de cada archivo.',
+        type: 'error'
+      };
+    }
+    if (count === 1) {
+      return { message: 'CV procesado. Revisa Resultados.', type: 'success' };
+    }
+    if (count > 1) {
+      return { message: 'Lote procesado. Revisa Resultados.', type: 'success' };
+    }
+    return {
+      message: 'No se procesó ningún CV. Revisa el estado de cada archivo.',
+      type: 'info'
+    };
+  }
+
+  function cvNoticeDuration(type) {
+    return type === 'error' ? 8000 : 5000;
+  }
+
+  function isCvResultExpanded(expanded, id) {
+    return !!(expanded && id && expanded[id]);
+  }
+
+  function setCvResultExpanded(expanded, id, value) {
+    var next = {};
+    Object.keys(expanded || {}).forEach(function (key) {
+      if (expanded[key]) next[key] = true;
+    });
+    if (!id) return next;
+    if (value) next[id] = true;
+    else delete next[id];
+    return next;
+  }
+
+  function toggleCvResultExpanded(expanded, id) {
+    return setCvResultExpanded(expanded, id, !isCvResultExpanded(expanded, id));
+  }
+
+  function cvResultRole(doc) {
+    var first = doc && Array.isArray(doc.experience) ? doc.experience[0] : null;
+    if (!first) return '';
+    var position = displayText(first.position);
+    var company = displayText(first.company);
+    var parts = [];
+    if (position !== FALLBACK) parts.push(position);
+    if (company !== FALLBACK) parts.push(company);
+    return parts.join(' · ');
+  }
+
   return {
     MAX_BATCH: MAX_BATCH,
     MAX_BYTES: MAX_BYTES,
@@ -321,6 +375,12 @@
     summaryParagraphs: summaryParagraphs,
     sortCvDocuments: sortCvDocuments,
     fileSizeLabel: fileSizeLabel,
-    resultTitle: resultTitle
+    resultTitle: resultTitle,
+    cvBatchNotice: cvBatchNotice,
+    cvNoticeDuration: cvNoticeDuration,
+    isCvResultExpanded: isCvResultExpanded,
+    setCvResultExpanded: setCvResultExpanded,
+    toggleCvResultExpanded: toggleCvResultExpanded,
+    cvResultRole: cvResultRole
   };
 });

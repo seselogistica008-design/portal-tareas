@@ -102,6 +102,66 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.match(CvCore.errorMessage('delete_pending_upload'), /URL de subida/i);
 });
 
+test('avisos CV: mensaje según procesados e incidencias', () => {
+  assert.deepEqual(CvCore.cvBatchNotice(1, false), {
+    message: 'CV procesado. Revisa Resultados.',
+    type: 'success'
+  });
+  assert.deepEqual(CvCore.cvBatchNotice(2, false), {
+    message: 'Lote procesado. Revisa Resultados.',
+    type: 'success'
+  });
+  assert.deepEqual(CvCore.cvBatchNotice(5, false), {
+    message: 'Lote procesado. Revisa Resultados.',
+    type: 'success'
+  });
+  assert.deepEqual(CvCore.cvBatchNotice(2, true), {
+    message: 'Lote terminado con incidencias. Revisa el estado de cada archivo.',
+    type: 'error'
+  });
+  assert.deepEqual(CvCore.cvBatchNotice(0, false), {
+    message: 'No se procesó ningún CV. Revisa el estado de cada archivo.',
+    type: 'info'
+  });
+});
+
+test('avisos CV: duración por tipo', () => {
+  assert.equal(CvCore.cvNoticeDuration('info'), 5000);
+  assert.equal(CvCore.cvNoticeDuration('success'), 5000);
+  assert.equal(CvCore.cvNoticeDuration('error'), 8000);
+});
+
+test('resultados CV: expansión independiente y persistente', () => {
+  let expanded = {};
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-a'), false);
+
+  expanded = CvCore.toggleCvResultExpanded(expanded, 'cv-a');
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-a'), true);
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-b'), false);
+
+  expanded = CvCore.toggleCvResultExpanded(expanded, 'cv-b');
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-a'), true);
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-b'), true);
+
+  expanded = CvCore.toggleCvResultExpanded(expanded, 'cv-a');
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-a'), false);
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-b'), true);
+
+  expanded = CvCore.setCvResultExpanded(expanded, 'cv-c', true);
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-c'), true);
+  assert.equal(CvCore.isCvResultExpanded(expanded, 'cv-b'), true);
+});
+
+test('resultados CV: puesto y empresa del encabezado', () => {
+  assert.equal(CvCore.cvResultRole({
+    experience: [{ position: 'Analista', company: 'Empresa Ficticia' }]
+  }), 'Analista · Empresa Ficticia');
+  assert.equal(CvCore.cvResultRole({
+    experience: [{ position: 'No especificado', company: 'Empresa Ficticia' }]
+  }), 'Empresa Ficticia');
+  assert.equal(CvCore.cvResultRole({ experience: [] }), '');
+});
+
 test('errores: sesión expirada, permisos, IA desactivada y red', () => {
   assert.equal(CvCore.normalizeCvError({ status: 401 }).code, 'session_expired');
   assert.equal(CvCore.normalizeCvError({ status: 403 }).code, 'forbidden');
@@ -203,6 +263,49 @@ test('estático: guarda de ruta, nav, iconos y PWA', () => {
   assert.ok(!icons.includes('window.Brand'));
   assert.ok(!/Sesé|seselogistica/i.test([html, manifest, app, icons].join('\n')));
   assert.ok(![html, styles, sw].join('\n').includes('teams-background'));
+});
+
+test('estático: avisos y resultados CV', () => {
+  const app = read('assets/app.js');
+  const styles = read('assets/styles.css');
+
+  assert.match(app, /data-cv-notice-key/);
+  assert.match(app, /CvCore\.cvNoticeDuration/);
+  assert.match(app, /clearTimeout\(cvNoticeTimer\)/);
+  assert.match(app, /classList\.add\('is-leaving'\)/);
+  assert.match(app, /state\.cv\.noticeKey/);
+  assert.match(app, /String\(state\.cv\.noticeKey\) === key/);
+  assert.match(styles, /\.cv-notice\.is-leaving/);
+
+  assert.match(app, /let processedCount = 0/);
+  assert.match(app, /processedCount \+= 1/);
+  assert.match(app, /CvCore\.cvBatchNotice\(processedCount, failed\)/);
+  assert.match(app, /CvCore\.cvBatchNotice\(1, false\)/);
+
+  assert.match(app, /data-action="cv-result-toggle"/);
+  assert.match(app, /aria-expanded="/);
+  assert.match(app, /aria-controls="/);
+  assert.match(app, /cv-result-body/);
+  assert.match(app, /\(expanded \? '' : ' hidden'\)/);
+  assert.match(app, /body\.hidden = !expanded/);
+  assert.match(app, /button\.setAttribute\('aria-expanded'/);
+  assert.match(app, /state\.cv\.expanded = \{\}/);
+  assert.match(app, /CvCore\.toggleCvResultExpanded/);
+  assert.match(app, /CvCore\.setCvResultExpanded\(state\.cv\.expanded, id, true\)/);
+
+  const tabStart = app.indexOf("case 'cv-tab':");
+  const tabEnd = app.indexOf("case 'cv-pick':", tabStart);
+  assert.ok(tabStart !== -1 && tabEnd > tabStart);
+  assert.doesNotMatch(app.slice(tabStart, tabEnd), /expanded\s*=\s*\{\}/);
+
+  const downloadStart = app.indexOf("case 'cv-download':");
+  const deleteStart = app.indexOf("case 'cv-delete':");
+  assert.ok(downloadStart !== -1 && deleteStart > downloadStart);
+  assert.doesNotMatch(app.slice(downloadStart, deleteStart), /toggleCvResultExpanded/);
+
+  const viewStart = app.indexOf("case 'cv-view':", deleteStart);
+  assert.ok(viewStart > deleteStart);
+  assert.doesNotMatch(app.slice(deleteStart, viewStart), /toggleCvResultExpanded/);
 });
 
 test('estático: dimensiones de los iconos PWA', () => {

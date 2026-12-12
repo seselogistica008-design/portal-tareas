@@ -10,6 +10,11 @@
  */
 
 import { AiError } from '../../errors.ts';
+import {
+  SUMMARY_HARD_MAX_WORDS,
+  SUMMARY_TARGET_MAX_WORDS,
+  SUMMARY_TARGET_MIN_WORDS
+} from '../constants.ts';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.ts';
 import { validateCvAnalysis } from './validate.ts';
 import type { AiProvider, AiResult } from './types.ts';
@@ -44,7 +49,7 @@ const JSON_INSTRUCTION = [
   'Incluye siempre todas estas claves y respeta exactamente sus nombres y tipos:',
   '{',
   '  "candidate_name": "Nombre o No especificado",',
-  '  "summary": "Resumen profesional de 150 a 250 palabras",',
+  `  "summary": "Resumen ejecutivo de ${SUMMARY_TARGET_MIN_WORDS} a ${SUMMARY_TARGET_MAX_WORDS} palabras (máximo ${SUMMARY_HARD_MAX_WORDS}; puede ser más corto si hay poca información)",`,
   '  "experience": [],',
   '  "education": [],',
   '  "skills": {"technical":[],"tools":[],"administrative":[],"operational":[],"other":[]},',

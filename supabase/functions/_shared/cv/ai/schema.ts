@@ -12,7 +12,7 @@ export const CV_ANALYSIS_SCHEMA = {
   required: ['candidate_name', 'summary', 'experience', 'education', 'skills', 'additional'],
   properties: {
     candidate_name: { type: 'string', maxLength: 160 },
-    summary: { type: 'string', minLength: 400, maxLength: 4000 },
+    summary: { type: 'string', minLength: 1, maxLength: 4000 },
     experience: {
       type: 'array',
       maxItems: 20,

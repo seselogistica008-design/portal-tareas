@@ -47,7 +47,10 @@ export function isPendingUploadCode(code: string): boolean {
   return code === DELETE_PENDING_UPLOAD;
 }
 
-export const PROMPT_VERSION = 'cv-v1';
+export const PROMPT_VERSION = 'cv-v2';
+export const SUMMARY_TARGET_MIN_WORDS = 120;
+export const SUMMARY_TARGET_MAX_WORDS = 160;
+export const SUMMARY_HARD_MAX_WORDS = 180;
 
 export const MIME_PDF = 'application/pdf';
 export const MIME_DOCX =
