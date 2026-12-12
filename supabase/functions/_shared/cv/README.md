@@ -119,6 +119,18 @@ El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
 reserva `No especificado` para campos ausentes dentro de un registro real; no
 se deben crear registros vacíos solo para rellenar esas listas.
 
+## Resumen ejecutivo
+
+- Objetivo habitual: 120–160 palabras; máximo absoluto: 180.
+- Sin mínimo obligatorio: si el CV tiene poca información, el resumen puede ser
+  más corto. Solo se rechaza vacío.
+- Debe incluir trayectoria, especialidades, conocimientos y último puesto y
+  empresa cuando existan. No debe enumerar todos los empleos ni repetir datos.
+- El motivo de separación y la expectativa salarial solo se incluyen si
+  aparecen explícitamente en el CV.
+- `PROMPT_VERSION` pasa a `cv-v2`. El contrato JSON y los campos estructurados
+  de experiencia, educación, habilidades e información adicional no cambian.
+
 **Privacidad:** los términos de DeepSeek Open Platform exigen que el operador
 de la aplicación cuente con consentimiento u otra base legal para procesar y
 delegar datos personales. Sus condiciones también contemplan un uso limitado
@@ -152,7 +164,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **141 pruebas** (120 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **145 pruebas** (124 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica

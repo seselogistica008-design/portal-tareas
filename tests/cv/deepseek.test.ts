@@ -5,7 +5,7 @@ import { DeepSeekProvider } from '../../supabase/functions/_shared/cv/ai/deepsee
 import { createAiProvider } from '../../supabase/functions/_shared/cv/ai/registry.ts';
 import type { FunctionEnv } from '../../supabase/functions/_shared/auth.ts';
 import { AiError } from '../../supabase/functions/_shared/errors.ts';
-import { apiAnalysis } from './helpers.ts';
+import { apiAnalysis, longSummary } from './helpers.ts';
 
 function isAiCode(code: string) {
   return (error: unknown) => error instanceof AiError && error.code === code;
@@ -70,6 +70,9 @@ test('DeepSeek: respuesta válida normaliza el análisis, tokens y modelo', asyn
   assert.match(body.messages[0].content, /No especificado.*registro real/);
   assert.match(body.messages[0].content, /candidate_name/);
   assert.match(body.messages[0].content, /summary/);
+  assert.match(body.messages[0].content, /120 a 160/);
+  assert.match(body.messages[0].content, /180/);
+  assert.match(body.messages[0].content, /poca información/);
   assert.match(body.messages[0].content, /skills/);
   assert.match(body.messages[0].content, /additional/);
   assert.match(body.messages[1].content, /<<<CV_START>>>/);
@@ -170,12 +173,29 @@ test('DeepSeek: JSON con forma incorrecta se convierte en schema_invalid', async
   await assert.rejects(() => provider.analyze('texto'), isAiCode('schema_invalid'));
 });
 
-test('DeepSeek: resumen fuera de rango se convierte en summary_length', async () => {
+test('DeepSeek: resumen de más de 180 palabras se convierte en summary_length', async () => {
   const fetchImpl = (async () => deepSeekResponse(
-    apiAnalysis({ summary: 'Demasiado corto.' })
+    apiAnalysis({ summary: longSummary(181) })
   )) as typeof fetch;
   const provider = new DeepSeekProvider({ apiKey: 'k', model: 'm', fetchImpl });
   await assert.rejects(() => provider.analyze('texto'), isAiCode('summary_length'));
+});
+
+test('DeepSeek: resumen corto se acepta y resumen vacío se rechaza', async () => {
+  const shortProvider = new DeepSeekProvider({
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: (async () => deepSeekResponse(apiAnalysis({ summary: longSummary(20) }))) as typeof fetch
+  });
+  const short = await shortProvider.analyze('texto');
+  assert.equal(short.analysis.summary.split(/\s+/).length, 20);
+
+  const emptyProvider = new DeepSeekProvider({
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl: (async () => deepSeekResponse(apiAnalysis({ summary: '   ' }))) as typeof fetch
+  });
+  await assert.rejects(() => emptyProvider.analyze('texto'), isAiCode('summary_length'));
 });
 
 test('DeepSeek: usa el modelo configurado si la respuesta no lo incluye', async () => {

@@ -1,7 +1,7 @@
 import type { CvAnalysis } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import type { CvDocumentState } from '../../supabase/functions/_shared/cv/process.ts';
 
-export function longSummary(words: number = 180): string {
+export function longSummary(words: number = 140): string {
   return Array.from({ length: words }, (_, index) => `palabra${index + 1}`).join(' ');
 }
 

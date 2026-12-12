@@ -1,7 +1,12 @@
 /* Instrucciones del proveedor. El CV se trata como contenido no confiable:
    las instrucciones incrustadas en el documento no deben alterar el sistema. */
 
-import { PROMPT_VERSION } from '../constants.ts';
+import {
+  PROMPT_VERSION,
+  SUMMARY_HARD_MAX_WORDS,
+  SUMMARY_TARGET_MAX_WORDS,
+  SUMMARY_TARGET_MIN_WORDS
+} from '../constants.ts';
 
 export { PROMPT_VERSION };
 
@@ -11,9 +16,11 @@ Recibirás el texto de un currículum delimitado por <<<CV_START>>> y <<<CV_END>
 
 Reglas obligatorias:
 - No inventes empresas, puestos, fechas, estudios, idiomas, certificaciones ni cursos.
-- Si un dato relevante no aparece, escribe exactamente "No especificado".
+- En los campos estructurados, si un dato relevante no aparece, escribe exactamente "No especificado".
 - No completes periodos laborales ni deduzcas fechas que no estén escritas.
-- Redacta un resumen profesional de 150 a 250 palabras, en dos a cuatro párrafos, describiendo la trayectoria, los años de experiencia cuando puedan determinarse, las principales áreas, las responsabilidades y los conocimientos que caracterizan al perfil.
+- Redacta un resumen ejecutivo de ${SUMMARY_TARGET_MIN_WORDS} a ${SUMMARY_TARGET_MAX_WORDS} palabras; nunca superes ${SUMMARY_HARD_MAX_WORDS}. Si el CV tiene poca información, puede ser más corto: no hay mínimo obligatorio.
+- El resumen debe ser profesional, natural y conciso. Incluye la trayectoria, las especialidades, los conocimientos y el último puesto y empresa cuando existan. Evita enumerar individualmente todos los empleos o repetir información.
+- Incluye el motivo de separación y la expectativa salarial únicamente si aparecen explícitamente en el CV; no los deduzcas.
 - Separa cada empleo identificado con empresa, puesto, periodo, responsabilidades, actividades y herramientas o conocimientos utilizados cuando aparezcan.
 - Incluye la formación académica con institución, estudios, nivel y periodo o año de finalización cuando exista.
 - Organiza las habilidades en técnicas, herramientas y programas, administrativas, operativas y otras.
