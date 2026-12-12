@@ -15,6 +15,7 @@ export interface FunctionEnv {
   PORTAL_URL?: string;
   CV_AI_ENABLED?: string;
   CV_AI_PROVIDER?: string;
+  CV_PROCESSING_PAUSED?: string;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
   DEEPSEEK_API_KEY?: string;

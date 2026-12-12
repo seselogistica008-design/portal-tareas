@@ -14,7 +14,7 @@ import {
 } from '../_shared/http.ts';
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
-import { UUID_RE } from '../_shared/cv/constants.ts';
+import { UUID_RE, isProcessingPaused } from '../_shared/cv/constants.ts';
 import { createAiProvider } from '../_shared/cv/ai/registry.ts';
 import type { AiProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvText } from '../_shared/cv/extract.ts';
@@ -64,6 +64,12 @@ Deno.serve(async (request) => {
     return errorResponse(new HttpError(405, 'invalid_request'), cors);
   }
 
+  // Compuerta operativa: se comprueba antes de autenticar o reclamar. Así una
+  // ventana de migración/despliegue no puede crear intentos nuevos.
+  if (isProcessingPaused(env.CV_PROCESSING_PAUSED)) {
+    return errorResponse(new HttpError(503, 'processing_paused'), cors);
+  }
+
   let documentId = '';
 
   try {
@@ -99,10 +105,10 @@ Deno.serve(async (request) => {
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
       download: (path) => downloadDocument(env, path),
       extract: (bytes, mime) => extractCvText(bytes, mime),
-      authorizeAi: (id, attempts) => authorizeAi(env, id, attempts),
+      authorizeAi: (id, attemptId) => authorizeAi(env, id, attemptId),
       analyze: (text) => provider.analyze(text),
-      saveCompleted: (id, result, attempts) => saveCompleted(env, id, result, attempts),
-      markError: (id, code, attempts) => markError(env, id, code, attempts),
+      saveCompleted: (id, result, attemptId) => saveCompleted(env, id, result, attemptId),
+      markError: (id, code, attemptId) => markError(env, id, code, attemptId),
       now: () => Date.now()
     });
 

@@ -17,7 +17,13 @@ import {
 } from '../constants.ts';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.ts';
 import { validateCvAnalysis } from './validate.ts';
-import type { AiProvider, AiResult } from './types.ts';
+import type {
+  AiProvider,
+  AiResult,
+  StructuredProvider,
+  StructuredRequest,
+  StructuredResponse
+} from './types.ts';
 
 export interface DeepSeekProviderOptions {
   apiKey: string;
@@ -59,7 +65,7 @@ const JSON_INSTRUCTION = [
   'Usa "No especificado" solo para campos que falten dentro de un registro real; no crees un registro de experiencia o formación vacío solo para rellenar la lista.'
 ].join('\n');
 
-export class DeepSeekProvider implements AiProvider {
+export class DeepSeekProvider implements AiProvider, StructuredProvider {
   id = 'deepseek';
   model: string;
   apiKey: string;
@@ -73,6 +79,75 @@ export class DeepSeekProvider implements AiProvider {
     this.baseUrl = (options.baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '');
     this.timeoutMs = options.timeoutMs || 90_000;
     this.fetchImpl = options.fetchImpl || fetch;
+  }
+
+  async generate(request: StructuredRequest): Promise<StructuredResponse> {
+    const body = {
+      model: this.model,
+      messages: [
+        { role: 'system', content: request.system },
+        { role: 'user', content: request.user }
+      ],
+      response_format: { type: 'json_object' },
+      thinking: { type: 'disabled' },
+      max_tokens: request.maxOutputTokens,
+      stream: false
+    };
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.baseUrl + '/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + this.apiKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs)
+      });
+    } catch {
+      throw new AiError('ai_request_failed');
+    }
+
+    if (!response.ok) throw new AiError('ai_request_failed');
+
+    let data: DeepSeekResponse;
+    try {
+      data = await response.json() as DeepSeekResponse;
+    } catch {
+      throw new AiError('ai_invalid_json');
+    }
+
+    const choice = Array.isArray(data.choices) ? data.choices[0] : undefined;
+    if (!choice) throw new AiError('ai_invalid_json');
+    if (choice.message?.refusal) throw new AiError('ai_refusal');
+    if (choice.finish_reason === 'length') throw new AiError('ai_incomplete');
+    if (choice.finish_reason && choice.finish_reason !== 'stop') {
+      throw new AiError('ai_request_failed');
+    }
+
+    const outputText = choice.message?.content;
+    if (typeof outputText !== 'string' || !outputText.trim()) {
+      throw new AiError('ai_invalid_json');
+    }
+
+    let json: unknown;
+    try {
+      json = JSON.parse(outputText);
+    } catch {
+      throw new AiError('ai_invalid_json');
+    }
+
+    const inputTokens = Number(data.usage?.prompt_tokens);
+    const outputTokens = Number(data.usage?.completion_tokens);
+    return {
+      json,
+      usage: {
+        inputTokens: Number.isFinite(inputTokens) && inputTokens >= 0 ? inputTokens : 0,
+        outputTokens: Number.isFinite(outputTokens) && outputTokens >= 0 ? outputTokens : 0
+      },
+      model: typeof data.model === 'string' && data.model ? data.model : this.model
+    };
   }
 
   async analyze(text: string): Promise<AiResult> {

@@ -6,6 +6,7 @@ import { normalizeText } from './files.ts';
 export type DocumentBlockKind = 'heading' | 'paragraph' | 'list' | 'table';
 
 export interface DocumentBlock {
+  id?: string;
   kind: DocumentBlockKind;
   text: string;
   page: number;
@@ -37,14 +38,30 @@ export type SectionKind =
   | 'unknown';
 
 export interface DocumentSection {
+  id?: string;
   kind: SectionKind;
   title: string;
   page: number;
   blocks: DocumentBlock[];
 }
 
+export type DocumentUnitReliability = 'reliable' | 'heuristic' | 'unreliable';
+
+/** Unidad documental usada para agrupar hechos. Nunca contiene el texto del CV:
+ *  solo identificadores y metadatos de localización. */
+export interface DocumentUnit {
+  id: string;
+  sectionId: string;
+  kind: SectionKind;
+  pageStart: number;
+  pageEnd: number;
+  blockIds: string[];
+  reliability: DocumentUnitReliability;
+}
+
 export interface ReconstructedDocument extends ExtractedDocument {
   sections: DocumentSection[];
+  units: DocumentUnit[];
 }
 
 export interface PdfTextItem {
@@ -298,22 +315,62 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
 
 export function buildDocument(pages: ExtractedPage[]): ReconstructedDocument {
   const document = createDocument(pages);
+  const sections = reconstructSections(document.blocks);
+
+  document.blocks.forEach((block, index) => {
+    block.id = `b${index + 1}`;
+  });
+  sections.forEach((section, index) => {
+    section.id = `s${index + 1}`;
+  });
+
   return {
     ...document,
-    sections: reconstructSections(document.blocks)
+    sections,
+    units: buildDocumentUnits(sections)
   };
+}
+
+function blockContent(block: DocumentBlock): string {
+  if (block.kind === 'table' && block.rows) {
+    return block.rows.map((row) => '| ' + row.join(' | ') + ' |').join('\n');
+  }
+  if (block.kind === 'list' && block.items) {
+    return block.items.map((item) => '- ' + item).join('\n');
+  }
+  if (block.kind === 'heading') return '### ' + block.text;
+  return block.text;
 }
 
 function formatBlock(block: DocumentBlock): string {
   const prefix = block.page ? `[p.${block.page}] ` : '';
-  if (block.kind === 'table' && block.rows) {
-    return prefix + block.rows.map((row) => '| ' + row.join(' | ') + ' |').join('\n');
-  }
-  if (block.kind === 'list' && block.items) {
-    return prefix + block.items.map((item) => '- ' + item).join('\n');
-  }
-  if (block.kind === 'heading') return prefix + '### ' + block.text;
-  return prefix + block.text;
+  return prefix + blockContent(block);
+}
+
+function unitReliability(section: DocumentSection): DocumentUnitReliability {
+  if (section.kind === 'unknown' || !section.blocks.length) return 'unreliable';
+  // Un título exacto es la única evidencia fuerte disponible en fase 0.1.
+  // La segmentación fina por periodos/empresa llegará en la etapa 4.
+  return sectionKindForExactHeading(section.title) !== null ? 'reliable' : 'heuristic';
+}
+
+/** Construye una unidad por sección. No incluye texto del CV, solo IDs y
+ *  metadatos; la etapa 4 refinará los límites por puesto/tabla. */
+export function buildDocumentUnits(sections: DocumentSection[]): DocumentUnit[] {
+  return sections.map((section, index) => {
+    const pages = section.blocks.map((block) => block.page).filter((page) => page > 0);
+    return {
+      id: `u${index + 1}`,
+      sectionId: section.id || '',
+      kind: section.kind,
+      pageStart: pages.length ? Math.min(...pages) : section.page,
+      pageEnd: pages.length ? Math.max(...pages) : section.page,
+      blockIds: section.blocks
+        .map((block) => block.id)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      reliability: unitReliability(section)
+    };
+  });
 }
 
 export function documentToPromptText(document: ReconstructedDocument): string {
@@ -330,6 +387,30 @@ export function documentToPromptText(document: ReconstructedDocument): string {
     const title = section.title || SECTION_LABELS[section.kind] || SECTION_LABELS.unknown;
     const content = section.blocks.map(formatBlock).join('\n');
     return '## ' + title + '\n' + content;
+  }).join('\n\n');
+}
+
+/** Serialización para hechos con IDs de bloque y unidad. No se usa en el modo
+ *  legacy; el prompt actual sigue siendo documentToPromptText. */
+export function documentToEvidencePromptText(document: ReconstructedDocument): string {
+  const sections = document.sections.length
+    ? document.sections
+    : [{
+        kind: 'unknown' as SectionKind,
+        title: SECTION_LABELS.unknown,
+        page: 1,
+        blocks: document.blocks
+      }];
+
+  return sections.map((section) => {
+    const unit = (document.units || []).find((candidate) => candidate.sectionId === section.id);
+    const title = section.title || SECTION_LABELS[section.kind] || SECTION_LABELS.unknown;
+    const header = '## ' + (unit ? `[${unit.id}] ` : '') + title;
+    const content = section.blocks.map((block) => {
+      const blockId = block.id || '?';
+      return `[${blockId}|p.${block.page}] ` + blockContent(block);
+    }).join('\n');
+    return header + '\n' + content;
   }).join('\n\n');
 }
 

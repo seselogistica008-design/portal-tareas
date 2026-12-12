@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   buildDocument,
   buildPdfPages,
+  documentToEvidencePromptText,
   documentToPromptText,
   reconstructSections,
   sectionKindForHeading
@@ -639,6 +640,32 @@ test('prompt: conserva todo el contenido sin duplicarlo en secciones mixtas', ()
   ]) {
     assert.equal(prompt.split(text).length - 1, 1, text);
   }
+});
+
+test('infraestructura: IDs de bloque, unidades y prompt con evidencia', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+      { kind: 'list', text: 'Soporte técnico', page: 1, items: ['Soporte técnico'] }
+    ]
+  }]);
+
+  assert.deepEqual(document.blocks.map((block) => block.id), ['b1', 'b2', 'b3']);
+  assert.equal(document.sections[0].id, 's1');
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].id, 'u1');
+  assert.equal(document.units[0].sectionId, 's1');
+  assert.equal(document.units[0].reliability, 'reliable');
+  assert.deepEqual(document.units[0].blockIds, ['b2', 'b3']);
+  assert.equal('text' in document.units[0], false);
+
+  const legacy = documentToPromptText(document);
+  const evidence = documentToEvidencePromptText(document);
+  assert.doesNotMatch(legacy, /\[b1\|/);
+  assert.match(evidence, /## \[u1\] Experiencia profesional/);
+  assert.match(evidence, /\[b2\|p\.1\] Ficosa North America/);
 });
 
 test('prompt: conserva secciones, páginas, listas y tablas sin duplicar bloques', () => {

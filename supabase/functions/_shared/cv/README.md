@@ -61,6 +61,21 @@ documento. Un fallo en un documento no detiene el resto del lote.
   extraen todavía: solo se procesa `word/document.xml`. Se pospone para resolver
   relaciones, duplicados por página y procedencia sin añadir riesgo ZIP.
 
+## Infraestructura de la fase 0.1
+
+- `buildDocument` asigna `block_id` (`b1`, `b2`…) y `section_id` (`s1`…) de forma
+  determinista. `buildDocumentUnits` crea una unidad por sección con
+  `reliability` (`reliable`, `heuristic`, `unreliable`) y solo guarda IDs y
+  metadatos, nunca texto.
+- `documentToEvidencePromptText` serializa los IDs para la futura extracción de
+  hechos. **No se usa en el flujo actual**: `extractCvText` sigue llamando a
+  `documentToPromptText` y el modo legacy no cambia.
+- `StructuredProvider.generate` es la interfaz común para las futuras
+  operaciones de hechos y resumen. OpenAI y DeepSeek la implementan; solo hay
+  pruebas con mocks, sin llamadas reales. `MockStructuredProvider` no usa red.
+- `attempt_id` y `CV_PROCESSING_PAUSED` son la infraestructura de concurrencia y
+  ventana operativa. No se activa el motor de hechos estructurados.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -90,6 +105,12 @@ capa adicional y no la única.
 | `education` | `jsonb`, array | `EducationItem[]` |
 | `skills` | `jsonb`, objeto | `Skills` |
 | `additional` | `jsonb`, objeto | `AdditionalInfo` |
+| `attempt_id` | `uuid`, nullable | Token interno de propiedad del intento; no se expone a la UI |
+
+`attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
+filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
+borrables. La migración aditiva versionada es
+`supabase/migrations/20261212020000_add_cv_attempt_id.sql`; no se ejecutó.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
@@ -104,10 +125,13 @@ corregidas.
 ## Eliminación y concurrencia
 
 - `cv-process` reclama con una actualización condicional por `status` y
-  `attempts`; al reclamar limpia `error_code` para que un reintento normal no
-  quede bloqueado, pero no puede reclamar una tumba de eliminación. Antes de
-  llamar al proveedor renueva la autorización con otra actualización
-  condicional que exige `error_code IS NULL`.
+  `attempts`; al reclamar limpia `error_code` y genera un `attempt_id` único. La
+  autorización, el guardado y el marcado de error exigen ese token, no solo el
+  número de intento. Un worker antiguo no puede guardar aunque `attempts` se
+  reutilice.
+- `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones antes de autenticar:
+  `cv-process` responde 503 y no llama a `claimDocument`. Se usa para ventanas de
+  migración o rollback; está desactivada por defecto.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
   `DELETE_GRACE_MS` (10 minutos), superior al máximo de ejecución de una Edge
@@ -134,6 +158,7 @@ corregidas.
 | Variable | Uso |
 |---|---|
 | `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento. En el proyecto de producción se habilitó con autorización para pruebas controladas con CV ficticios |
+| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 antes de autenticar. Ausente o `false` en operación normal |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -229,9 +254,10 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **199 pruebas** (178 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **209 pruebas** (188 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
-segura del resumen, filtrado de registros vacíos, concurrencia
+segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
+procesamiento, IDs/unidades documentales, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios

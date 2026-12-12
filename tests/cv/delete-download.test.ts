@@ -21,7 +21,7 @@ function makeDeleteDeps(
   const calls: string[] = [];
   const deps: DeleteDeps = {
     findVisible: async () => doc,
-    markDeleting: async (id, status, attempts, code) => {
+    markDeleting: async (id, status, attempts, attemptId, code) => {
       calls.push(`mark:${status}:${attempts}:${code}`);
       return true;
     },
@@ -48,13 +48,14 @@ function makeMutableDeps(initial: DeletableDocument, startNow: number) {
 
   const deps: DeleteDeps = {
     findVisible: async () => current ? { ...current } : null,
-    markDeleting: async (id, status, attempts, code) => {
+    markDeleting: async (id, status, attempts, attemptId, code) => {
       markCalls += 1;
       if (
         !current ||
         current.id !== id ||
         current.status !== status ||
-        current.attempts !== attempts
+        current.attempts !== attempts ||
+        current.attemptId !== attemptId
       ) return false;
 
       current = {
@@ -115,6 +116,37 @@ test('un documento en procesamiento deja una tumba y no borra de inmediato', asy
   assert.equal(outcome.status, 'pending');
   assert.equal(outcome.status === 'pending' ? outcome.retryAfter : 0, DELETE_GRACE_MS / 1000);
   assert.deepEqual(calls, [`mark:processing:1:${DELETE_PENDING}`]);
+});
+
+test('una fila processing sin token conserva la espera de la tumba', async () => {
+  const doc = makeDoc({ status: 'processing', attempts: 1, attemptId: '' });
+  let seen: string | null = null;
+  const { deps } = makeDeleteDeps(doc, {
+    markDeleting: async (id, status, attempts, attemptId) => {
+      seen = attemptId;
+      return true;
+    }
+  });
+
+  const outcome = await deleteCvDocument(doc.id, deps);
+  assert.equal(seen, '');
+  assert.equal(outcome.status, 'pending');
+  assert.equal(outcome.status === 'pending' ? outcome.retryAfter : 0, DELETE_GRACE_MS / 1000);
+});
+
+test('un token distinto no permite marcar la tumba', async () => {
+  const doc = makeDoc({ status: 'processing', attempts: 1, attemptId: 'token-vigente' });
+  let seen = '';
+  const { deps } = makeDeleteDeps(doc, {
+    markDeleting: async (id, status, attempts, attemptId) => {
+      seen = attemptId;
+      return false;
+    }
+  });
+
+  const outcome = await deleteCvDocument(doc.id, deps);
+  assert.equal(seen, 'token-vigente');
+  assert.equal(outcome.status, 'conflict');
 });
 
 test('una tumba de worker reciente sigue pendiente y no toca Storage', async () => {
@@ -240,12 +272,13 @@ test('tras borrar el objeto, un fallo de fila se puede reintentar', async () => 
 
   const deps: DeleteDeps = {
     findVisible: async () => current ? { ...current } : null,
-    markDeleting: async (id, status, attempts, code) => {
+    markDeleting: async (id, status, attempts, attemptId, code) => {
       if (
         !current ||
         current.id !== id ||
         current.status !== status ||
-        current.attempts !== attempts
+        current.attempts !== attempts ||
+        current.attemptId !== attemptId
       ) return false;
 
       current = {

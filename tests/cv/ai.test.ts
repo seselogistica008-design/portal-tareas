@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { OpenAiProvider } from '../../supabase/functions/_shared/cv/ai/openai.ts';
-import { MockAiProvider, mockAnalysis } from '../../supabase/functions/_shared/cv/ai/mock.ts';
+import { MockAiProvider, MockStructuredProvider, mockAnalysis } from '../../supabase/functions/_shared/cv/ai/mock.ts';
 import { createAiProvider } from '../../supabase/functions/_shared/cv/ai/registry.ts';
 import { CV_ANALYSIS_SCHEMA } from '../../supabase/functions/_shared/cv/ai/schema.ts';
 import { SYSTEM_PROMPT } from '../../supabase/functions/_shared/cv/ai/prompt.ts';
@@ -71,6 +71,85 @@ test('prompt ejecutivo y protección contra instrucciones del CV', () => {
   assert.match(SYSTEM_PROMPT, /No crees un registro de experiencia o formación compuesto solo por campos "No especificado"/);
   assert.match(SYSTEM_PROMPT, /No escribas "No especificado" ni frases equivalentes en el resumen/);
   assert.match(SYSTEM_PROMPT, /motivo de separación y la expectativa salarial únicamente si aparecen explícitamente/i);
+});
+
+test('OpenAI.generate usa el esquema solicitado y devuelve JSON sin validar el contrato', async () => {
+  const calls: Array<{ url: string; body: string }> = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), body: String(init?.body || '') });
+    return completedResponse({ ok: true });
+  }) as typeof fetch;
+
+  const provider = new OpenAiProvider({
+    apiKey: 'sk-test',
+    model: 'modelo-de-prueba',
+    baseUrl: 'https://api.openai.test/v1',
+    fetchImpl
+  });
+
+  const result = await provider.generate({
+    operation: 'facts',
+    system: 'sistema de hechos',
+    user: 'texto de prueba',
+    schema: { type: 'object' },
+    schemaName: 'facts_schema',
+    maxOutputTokens: 1234
+  });
+
+  const body = JSON.parse(calls[0].body);
+  assert.equal(body.text.format.name, 'facts_schema');
+  assert.deepEqual(body.text.format.schema, { type: 'object' });
+  assert.equal(body.max_output_tokens, 1234);
+  assert.equal(body.input[0].content, 'sistema de hechos');
+  assert.deepEqual(result.json, { ok: true });
+  assert.equal(result.usage.inputTokens, 1200);
+});
+
+test('el proveedor estructurado simulado encola operaciones sin red', async () => {
+  const provider = new MockStructuredProvider([
+    {
+      json: { facts: [] },
+      usage: { inputTokens: 10, outputTokens: 2 },
+      model: 'mock-structured-model'
+    },
+    {
+      json: { summary: 'Resumen ficticio.' },
+      usage: { inputTokens: 5, outputTokens: 3 },
+      model: 'mock-structured-model'
+    }
+  ]);
+
+  const first = await provider.generate({
+    operation: 'facts',
+    system: 's',
+    user: 'u',
+    schema: {},
+    schemaName: 'facts',
+    maxOutputTokens: 100
+  });
+  const second = await provider.generate({
+    operation: 'summary',
+    system: 's',
+    user: 'u',
+    schema: {},
+    schemaName: 'summary',
+    maxOutputTokens: 100
+  });
+
+  assert.equal(provider.calls.length, 2);
+  assert.deepEqual(first.json, { facts: [] });
+  assert.deepEqual(second.json, { summary: 'Resumen ficticio.' });
+  await assert.rejects(
+    () => provider.generate({
+      operation: 'summary',
+      system: 's',
+      user: 'u',
+      schema: {},
+      schemaName: 'summary',
+      maxOutputTokens: 100
+    }),
+    /mock_structured_without_response/
+  );
 });
 
 test('respuesta válida se normaliza y devuelve uso y modelo real', async () => {

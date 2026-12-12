@@ -85,6 +85,36 @@ test('DeepSeek: respuesta válida normaliza el análisis, tokens y modelo', asyn
   assert.equal(result.model, 'deepseek-v4-pro-2026');
 });
 
+test('DeepSeek.generate devuelve JSON y respeta max_tokens', async () => {
+  const calls: Array<{ url: string; body: string }> = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), body: String(init?.body || '') });
+    return deepSeekResponse({ ok: true });
+  }) as typeof fetch;
+
+  const provider = new DeepSeekProvider({
+    apiKey: 'ds-test',
+    model: 'deepseek-flash',
+    baseUrl: 'https://api.deepseek.test',
+    fetchImpl
+  });
+
+  const result = await provider.generate({
+    operation: 'summary',
+    system: 'sistema de resumen',
+    user: 'hechos verificados',
+    schema: { type: 'object' },
+    schemaName: 'summary_schema',
+    maxOutputTokens: 777
+  });
+
+  const body = JSON.parse(calls[0].body);
+  assert.equal(body.max_tokens, 777);
+  assert.equal(body.messages[0].content, 'sistema de resumen');
+  assert.deepEqual(result.json, { ok: true });
+  assert.equal(result.usage.outputTokens, 456);
+});
+
 test('DeepSeek: JSON inválido, vacío o sin contenido se rechaza', async () => {
   for (const content of ['{incompleto', '', '   ', null]) {
     const fetchImpl = (async () => responseWith({

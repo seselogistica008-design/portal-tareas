@@ -58,3 +58,27 @@ export interface AiProvider {
   model: string;
   analyze(text: string): Promise<AiResult>;
 }
+
+/** Petición genérica de una operación estructurada. El pipeline de hechos y el
+ *  de resumen comparten este contrato; cada proveedor aplica su propio modo de
+ *  JSON y el llamador valida el resultado. */
+export interface StructuredRequest {
+  operation: 'facts' | 'summary';
+  system: string;
+  user: string;
+  schema: unknown;
+  schemaName: string;
+  maxOutputTokens: number;
+}
+
+export interface StructuredResponse {
+  json: unknown;
+  usage: AiUsage;
+  model: string;
+}
+
+export interface StructuredProvider {
+  id: string;
+  model: string;
+  generate(request: StructuredRequest): Promise<StructuredResponse>;
+}

@@ -1,6 +1,13 @@
 /* Proveedor simulado para pruebas automatizadas. No hace red. */
 
-import type { AiProvider, AiResult, CvAnalysis } from './types.ts';
+import type {
+  AiProvider,
+  AiResult,
+  CvAnalysis,
+  StructuredProvider,
+  StructuredRequest,
+  StructuredResponse
+} from './types.ts';
 
 const MOCK_SUMMARY = [
   'Perfil ficticio de prueba con trayectoria en administración y análisis de datos. Ha trabajado en entornos de logística y atención al cliente, coordinando tareas de seguimiento, elaboración de informes y mejora de procesos internos. Su experiencia incluye la gestión de documentación, la preparación de reportes periódicos y la comunicación con equipos multidisciplinares.',
@@ -68,5 +75,27 @@ export class MockAiProvider implements AiProvider {
     this.calls.push(text);
     if (this.error) throw this.error;
     return this.result;
+  }
+}
+
+/** Proveedor estructurado de pruebas: dos respuestas encoladas, sin red. */
+export class MockStructuredProvider implements StructuredProvider {
+  id = 'mock-structured';
+  model = 'mock-structured-model';
+  calls: StructuredRequest[] = [];
+  responses: StructuredResponse[];
+  error: Error | null;
+
+  constructor(responses: StructuredResponse[] = [], error?: Error) {
+    this.responses = responses.slice();
+    this.error = error || null;
+  }
+
+  async generate(request: StructuredRequest): Promise<StructuredResponse> {
+    this.calls.push(request);
+    if (this.error) throw this.error;
+    const response = this.responses.shift();
+    if (!response) throw new Error('mock_structured_without_response');
+    return response;
   }
 }
