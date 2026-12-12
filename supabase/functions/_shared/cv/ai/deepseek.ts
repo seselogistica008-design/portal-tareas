@@ -45,12 +45,13 @@ const JSON_INSTRUCTION = [
   '{',
   '  "candidate_name": "Nombre o No especificado",',
   '  "summary": "Resumen profesional de 150 a 250 palabras",',
-  '  "experience": [{"company":"No especificado","position":"No especificado","period":"No especificado","responsibilities":"No especificado","activities":"No especificado","tools":[]}],',
-  '  "education": [{"institution":"No especificado","program":"No especificado","level":"No especificado","period":"No especificado"}],',
+  '  "experience": [],',
+  '  "education": [],',
   '  "skills": {"technical":[],"tools":[],"administrative":[],"operational":[],"other":[]},',
   '  "additional": {"languages":[],"certifications":[],"courses":[],"availability":"No especificado","notes":[]}',
   '}',
-  'Si no hay elementos en una lista, devuelve []. No omitas claves obligatorias.'
+  'Si no hay elementos en una lista, devuelve []. No omitas claves obligatorias.',
+  'Usa "No especificado" solo para campos que falten dentro de un registro real; no crees un registro de experiencia o formación vacío solo para rellenar la lista.'
 ].join('\n');
 
 export class DeepSeekProvider implements AiProvider {

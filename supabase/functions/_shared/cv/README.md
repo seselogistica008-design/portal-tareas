@@ -96,6 +96,10 @@ la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
 aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
 solo el texto extraído localmente, nunca el PDF/DOCX original.
 
+El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
+reserva `No especificado` para campos ausentes dentro de un registro real; no
+se deben crear registros vacíos solo para rellenar esas listas.
+
 **Privacidad:** los términos de DeepSeek Open Platform exigen que el operador
 de la aplicación cuente con consentimiento u otra base legal para procesar y
 delegar datos personales. Sus condiciones también contemplan un uso limitado
@@ -126,24 +130,28 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **121 pruebas existentes** (105 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
-de archivo, ZIP, JSON Schema, proveedor simulado, concurrencia del reclamo,
-límite de intentos, errores, borrado con tumba y plazo de gracia, carreras
-entre workers, descarga, persistencia del estado de error y la lógica de la
-interfaz: acceso, selección, estados, errores y ausencia de escrituras directas.
+Las **135 pruebas** (119 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
+del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
+carreras entre workers, descarga, persistencia del estado de error y la lógica
+de la interfaz: acceso, selección, estados, errores y ausencia de escrituras
+directas.
+
+Las pruebas de DeepSeek usan un `fetch` simulado y cubren respuesta válida,
+JSON inválido o vacío, truncado, rechazo, error HTTP, timeout, validación del
+esquema, tokens/modelo, configuración del registro y ausencia de claves o
+mensajes sensibles en los errores. No hacen llamadas reales ni de pago.
 
 Las pruebas de interfaz son de lógica pura y comprobaciones estáticas; no hay
 navegador automatizado ni DOM real.
 
-No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el runtime Deno:
-esas comprobaciones quedan para el despliegue controlado. El adaptador DeepSeek
-nuevo tampoco tiene todavía una prueba automatizada específica ni una llamada
-real de integración. Tampoco se ejecutó la
-extracción real de PDF/DOCX con `unpdf`/`fflate` en local; se probaron las
-comprobaciones de bytes, ZIP y XML que las rodean.
+No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
+runtime Deno: esas comprobaciones quedan para el despliegue controlado. Tampoco
+se ejecutó la extracción real de PDF/DOCX con `unpdf`/`fflate` en local; se
+probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 
 ## Límites conocidos
 
@@ -168,6 +176,9 @@ comprobaciones de bytes, ZIP y XML que las rodean.
   complejo puede consumir CPU/memoria antes de rechazarse.
 - La verificación de formato real ocurre en `cv-process`; `cv-create` solo
   valida extensión, MIME declarado y tamaño.
+- DeepSeek se probó solo con respuestas simuladas: no se validó contra su API
+  real, su latencia ni sus límites de cuota. El timeout se simula; el registro
+  valida los modelos permitidos, pero no los consulta contra el proveedor.
 - El bloqueo de `.doc` es intencionado: el runtime no puede convertirlo.
 - Un archivo que el cliente no llegue a subir deja una fila `pending` sin
   objeto; RH puede eliminarla con `cv-delete`.
