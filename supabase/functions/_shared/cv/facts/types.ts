@@ -2,6 +2,7 @@
    al flujo legacy de cv-process. */
 
 import type { AiUsage } from '../ai/types.ts';
+import type { SectionKind } from '../document.ts';
 
 export type FactCategory =
   | 'identity'
@@ -69,3 +70,18 @@ export const CATEGORIES_WITH_REQUIRED_UNIT: readonly FactCategory[] = [
   'experience',
   'education'
 ];
+
+/** Tipos de unidad documental compatibles con cada categoría. Los nombres
+ *  provienen de `SectionKind` en `document.ts`; no se inventan tipos nuevos.
+ *  `course` se apoya en `certifications` porque el reconstructor incluye los
+ *  cursos en esa sección. */
+export const FACT_COMPATIBLE_UNIT_KINDS: Record<FactCategory, readonly SectionKind[]> = {
+  identity: ['profile'],
+  experience: ['experience'],
+  education: ['education'],
+  skill: ['skills'],
+  certification: ['certifications'],
+  course: ['certifications'],
+  language: ['languages'],
+  additional: ['additional']
+};

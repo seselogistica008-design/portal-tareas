@@ -86,10 +86,20 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - La IA no devuelve citas, páginas ni secciones: solo IDs existentes. El
   validador (`facts/validate.ts`) comprueba estructura, claves exactas,
   categorías/campos, límites, bloques existentes, unidades existentes y que cada
-  bloque pertenezca a la unidad declarada. También comprueba que el valor esté
-  respaldado literalmente por la evidencia reconstruida. La evidencia textual y
-  la página se reconstruyen desde `ReconstructedDocument`; una referencia
-  inválida rechaza la respuesta (`schema_invalid`).
+  bloque pertenezca a la unidad declarada. También exige que el valor completo
+  aparezca en **un bloque individual**; no concatena bloques para justificarlo.
+  La evidencia textual y la página se reconstruyen desde `ReconstructedDocument`;
+  una referencia inválida rechaza la respuesta (`schema_invalid`).
+- Compatibilidad categoría/unidad: `experience→experience`,
+  `education→education`, `skill→skills`, `certification→certifications`,
+  `course→certifications` (el reconstructor agrupa cursos ahí),
+  `language→languages`, `identity→profile`, `additional→additional`. Los tipos
+  son los `SectionKind` reales. `unit_id:null` solo se permite donde el contrato
+  lo autoriza. Una unidad `heuristic` o `unreliable` degrada el hecho a
+  `ambiguous`, incluso si no se declaró `unit_id` pero los bloques pertenecen a
+  una unidad no fiable; no se presenta como confirmado.
+- Limitación: un valor legítimo repartido entre bloques separados se rechaza;
+  una futura ampliación deberá definirlo sin concatenar arbitrariamente.
 - Prompt y esquema: `facts/prompt.ts` y `facts/schema.ts`. El prompt usa
   `documentToEvidencePromptText` y trata el CV como información no confiable.
   `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v1`.
@@ -292,7 +302,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **234 pruebas** (213 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **242 pruebas** (221 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, concurrencia

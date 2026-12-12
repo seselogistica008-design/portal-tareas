@@ -2,11 +2,12 @@
    reconstruye desde el documento; nunca se acepta texto del proveedor. */
 
 import { AiError } from '../../errors.ts';
-import type { DocumentBlock, DocumentSection, ReconstructedDocument } from '../document.ts';
+import type { DocumentBlock, DocumentSection, DocumentUnit, ReconstructedDocument } from '../document.ts';
 import {
   CATEGORIES_WITH_REQUIRED_UNIT,
   FACT_CATEGORIES,
   FACT_CATEGORY_FIELDS,
+  FACT_COMPATIBLE_UNIT_KINDS,
   MAX_FACTS,
   MAX_FACT_BLOCK_ID_CHARS,
   MAX_FACT_BLOCK_REFS,
@@ -83,10 +84,16 @@ function collectDocumentIndex(document: ReconstructedDocument) {
     blocks.set(block.id, block);
   }
 
-  const units = new Map<string, { blockIds: string[] }>();
+  const units = new Map<string, DocumentUnit>();
+  const blockUnits = new Map<string, string[]>();
   for (const unit of document.units) {
     if (!unit.id || units.has(unit.id)) fail();
-    units.set(unit.id, { blockIds: unit.blockIds });
+    units.set(unit.id, unit);
+    for (const blockId of unit.blockIds) {
+      const current = blockUnits.get(blockId) || [];
+      current.push(unit.id);
+      blockUnits.set(blockId, current);
+    }
   }
 
   const sections = new Map<string, DocumentSection>();
@@ -96,7 +103,7 @@ function collectDocumentIndex(document: ReconstructedDocument) {
     }
   }
 
-  return { blocks, units, sections };
+  return { blocks, units, blockUnits, sections };
 }
 
 export function validateFactsResponse(
@@ -124,7 +131,7 @@ export function validateFactsResponse(
     if (!FACT_CATEGORY_FIELDS[factCategory].includes(field)) fail();
 
     const factValue = readString(raw.value, MAX_FACT_VALUE_CHARS);
-    const status = readStatus(raw.status);
+    let status = readStatus(raw.status);
     const unitId = readUnitId(raw.unit_id);
     const blockIds = readBlockIds(raw.block_ids);
 
@@ -138,11 +145,24 @@ export function validateFactsResponse(
     if (unitId !== null) {
       const unit = index.units.get(unitId);
       if (!unit) fail();
+      if (!FACT_COMPATIBLE_UNIT_KINDS[factCategory].includes(unit.kind)) fail();
       for (const blockId of blockIds) {
         if (!unit.blockIds.includes(blockId)) fail();
       }
     } else if (CATEGORIES_WITH_REQUIRED_UNIT.includes(factCategory)) {
       fail();
+    }
+
+    // Una unidad heurística o no fiable puede respaldar el texto, pero no
+    // convertir el hecho en confirmado. Si no se declaró unidad, se revisan
+    // las unidades que contienen los bloques citados.
+    if (status === 'explicit') {
+      const unitIds = unitId !== null
+        ? [unitId]
+        : blockIds.flatMap((blockId) => index.blockUnits.get(blockId) || []);
+      if (unitIds.some((id) => index.units.get(id)?.reliability !== 'reliable')) {
+        status = 'ambiguous';
+      }
     }
 
     const evidence: CvFactEvidence[] = referenced.map((block) => {
@@ -156,8 +176,12 @@ export function validateFactsResponse(
       };
     });
 
-    const supportedText = normalizeEvidence(evidence.map((entry) => entry.text).join(' '));
-    if (!supportedText.includes(normalizeEvidence(factValue))) fail();
+    // El valor completo debe aparecer en al menos un bloque individual. No se
+    // concatenan bloques: eso permitiría construir valores artificialmente.
+    const normalizedValue = normalizeEvidence(factValue);
+    if (!evidence.some((entry) => normalizeEvidence(entry.text).includes(normalizedValue))) {
+      fail();
+    }
 
     const duplicateKey = [
       factCategory,

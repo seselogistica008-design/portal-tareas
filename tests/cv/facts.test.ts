@@ -18,6 +18,7 @@ import { validateFactsResponse } from '../../supabase/functions/_shared/cv/facts
 import { extractCvFacts } from '../../supabase/functions/_shared/cv/facts/pipeline.ts';
 import {
   FACTS_MAX_OUTPUT_TOKENS,
+  FACT_COMPATIBLE_UNIT_KINDS,
   MAX_FACTS,
   MAX_FACT_VALUE_CHARS
 } from '../../supabase/functions/_shared/cv/facts/types.ts';
@@ -35,7 +36,10 @@ function makeFactsDocument(): ReconstructedDocument {
       { kind: 'paragraph', text: 'Asistente de producción', page: 1 },
       { kind: 'paragraph', text: '2018-2024', page: 1 },
       { kind: 'heading', text: 'Habilidades', page: 1 },
-      { kind: 'list', text: 'SQL', page: 1, items: ['SQL'] }
+      { kind: 'list', text: 'SQL', page: 1, items: ['SQL'] },
+      { kind: 'heading', text: 'Formación académica', page: 1 },
+      { kind: 'paragraph', text: 'Universidad Ficticia', page: 1 },
+      { kind: 'paragraph', text: 'Licenciatura en Administración', page: 1 }
     ]
   }]);
 }
@@ -159,6 +163,156 @@ test('rechaza un valor que no está respaldado por el bloque citado', () => {
     }, document),
     isSchemaInvalid
   );
+});
+
+test('un valor que solo aparece al concatenar dos bloques se rechaza', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa', page: 1 },
+      { kind: 'paragraph', text: 'North America', page: 1 }
+    ]
+  }]);
+
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'experience',
+        field: 'company',
+        value: 'Ficosa North America',
+        status: 'explicit',
+        unit_id: 'u1',
+        block_ids: [blockId(document, 'Ficosa'), blockId(document, 'North America')]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('fragmentos distintos de dos bloques no justifican un hecho completo', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa', page: 1 },
+      { kind: 'paragraph', text: 'Analista de datos', page: 1 }
+    ]
+  }]);
+
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'experience',
+        field: 'position',
+        value: 'Ficosa Analista de datos',
+        status: 'explicit',
+        unit_id: 'u1',
+        block_ids: [blockId(document, 'Ficosa'), blockId(document, 'Analista de datos')]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('experiencia no puede respaldarse con una unidad de educación', () => {
+  const document = makeFactsDocument();
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'experience',
+        field: 'company',
+        value: 'Universidad Ficticia',
+        status: 'explicit',
+        unit_id: 'u3',
+        block_ids: [blockId(document, 'Universidad Ficticia')]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('educación no puede respaldarse con una unidad de experiencia', () => {
+  const document = makeFactsDocument();
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'education',
+        field: 'institution',
+        value: 'Ficosa North America',
+        status: 'explicit',
+        unit_id: 'u1',
+        block_ids: [blockId(document, 'Ficosa North America')]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('las categorías restantes solo aceptan sus unidades compatibles', () => {
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.identity, ['profile']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.experience, ['experience']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.education, ['education']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.skill, ['skills']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.certification, ['certifications']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.course, ['certifications']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.language, ['languages']);
+  assert.deepEqual(FACT_COMPATIBLE_UNIT_KINDS.additional, ['additional']);
+
+  const document = makeFactsDocument();
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'skill',
+        field: 'technical',
+        value: 'Ficosa North America',
+        status: 'explicit',
+        unit_id: 'u1',
+        block_ids: [blockId(document, 'Ficosa North America')]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('una unidad unreliable no produce un hecho confirmado', () => {
+  const document = makeFactsDocument();
+  document.units[0].reliability = 'unreliable';
+  const facts = validateFactsResponse({
+    facts: [validFact(document)]
+  }, document);
+
+  assert.equal(facts[0].status, 'ambiguous');
+});
+
+test('una unidad unreliable degrada también cuando unit_id es nulo', () => {
+  const document = makeFactsDocument();
+  const skillsUnit = document.units.find((unit) => unit.kind === 'skills');
+  assert.ok(skillsUnit);
+  skillsUnit.reliability = 'unreliable';
+
+  const facts = validateFactsResponse({
+    facts: [{
+      category: 'skill',
+      field: 'technical',
+      value: 'SQL',
+      status: 'explicit',
+      unit_id: null,
+      block_ids: [blockId(document, 'SQL')]
+    }]
+  }, document);
+
+  assert.equal(facts[0].status, 'ambiguous');
+});
+
+test('una unidad heuristic tampoco convierte el hecho en confirmado', () => {
+  const document = makeFactsDocument();
+  document.units[0].reliability = 'heuristic';
+  const facts = validateFactsResponse({
+    facts: [validFact(document)]
+  }, document);
+
+  assert.equal(facts[0].status, 'ambiguous');
 });
 
 test('rechaza una unidad inexistente', () => {
