@@ -3896,14 +3896,25 @@
   function askDeleteCvDocument(doc) {
     if (!doc || !doc.id) return;
     const title = CvCore.displayText(doc.candidateName || doc.fileName);
+    const deleting = String(doc.errorCode || '') === 'delete_pending';
     confirmDialog({
-      title: 'Eliminar CV',
-      message: 'Se eliminará <strong>«' + esc(title) + '»</strong> junto con el documento original. Esta acción no se puede deshacer.',
-      confirmLabel: 'Eliminar CV',
+      title: deleting ? 'Completar eliminación' : 'Eliminar CV',
+      message: deleting
+        ? 'Se intentará completar el borrado definitivo de <strong>«' + esc(title) + '»</strong>. Si el plazo de seguridad aún no ha terminado, seguirá pendiente.'
+        : 'Se eliminará <strong>«' + esc(title) + '»</strong> junto con el documento original. Esta acción no se puede deshacer.',
+      confirmLabel: deleting ? 'Completar eliminación' : 'Eliminar CV',
       onConfirm: async function () {
         try {
-          await DB.deleteCvDocument(doc.id);
+          const result = await DB.deleteCvDocument(doc.id);
           state.cv.queue = state.cv.queue.filter(function (item) { return item.documentId !== doc.id; });
+          if (result && result.pending) {
+            state.cv.notice = 'Eliminación pendiente. Por seguridad, el borrado definitivo se completa tras unos minutos; vuelve a intentarlo más tarde.';
+            state.cv.noticeType = 'info';
+            closeModal();
+            render();
+            toast('Eliminación pendiente', 'info');
+            return;
+          }
           state.cv.notice = 'CV eliminado.';
           state.cv.noticeType = 'success';
           closeModal();
@@ -4121,7 +4132,8 @@
 
     return '<div class="cv-history">' + documents.map(function (doc) {
       const processing = !!state.cv.processing[doc.id];
-      const canDownload = doc.status === 'completed' || doc.status === 'error';
+      const deleting = String(doc.errorCode || '') === 'delete_pending';
+      const canDownload = (doc.status === 'completed' || doc.status === 'error') && !deleting;
       return '<article class="card cv-history-row">' +
         '<div class="cv-history-main">' +
           '<strong title="' + esc(doc.fileName) + '">' + esc(doc.fileName || 'Archivo') + '</strong>' +
@@ -4141,7 +4153,7 @@
             (canDownload
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 14) + ' Original</button>'
               : '') +
-            '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 14) + ' Eliminar</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 14) + (deleting ? ' Completar eliminación' : ' Eliminar') + '</button>' +
           '</div>' +
         '</div>' +
       '</article>';

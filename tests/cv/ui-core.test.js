@@ -93,6 +93,7 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.equal(CvCore.canRetryCv({ status: 'pending', attempts: 0 }), true);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 9 }), true);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 10 }), false);
+  assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending' }), false);
   assert.equal(CvCore.canRetryCv({ status: 'completed', attempts: 1 }), false);
 });
 

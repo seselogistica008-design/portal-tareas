@@ -9,7 +9,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea filas `pending` y devuelve un token de subida por documento |
 | `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, extrae texto, llama al proveedor de IA y guarda el resultado |
-| `cv-delete` | `{ documentId }` | Elimina el objeto privado y después la fila, con la ruta leída de PostgreSQL |
+| `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo y purga objeto y fila tras el plazo de seguridad |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
 Flujo: `cv-create` → subida directa con `uploadToSignedUrl` → `cv-process` por
@@ -33,6 +33,30 @@ documento. Un fallo en un documento no detiene el resto del lote.
 Las funciones deben desplegarse con `verify_jwt = true`. Además, cada función
 vuelve a validar el JWT y el perfil, de modo que el ajuste del gateway es una
 capa adicional y no la única.
+
+## Eliminación y concurrencia
+
+- `cv-process` reclama con una actualización condicional por `status` y
+  `attempts`; al reclamar limpia `error_code` para que un reintento normal no
+  quede bloqueado, pero no puede reclamar una tumba `delete_pending`. Antes de
+  llamar al proveedor renueva la autorización con otra actualización
+  condicional que exige `error_code IS NULL`.
+- `cv-delete` nunca borra primero y pregunta después. Si el documento está en
+  `processing` o `pending`, lo convierte en una tumba `error` +
+  `delete_pending`. Esa marca invalida al worker y su autorización previa a la
+  IA falla; en `pending` también deja tiempo a que una subida en curso termine.
+- La purga de una tumba espera `DELETE_GRACE_MS` (10 minutos), un plazo
+  superior al máximo de ejecución de una Edge Function (400 s). Hasta entonces
+  la respuesta es `202` con `pending: true` y `retryAfter`; una llamada
+  posterior completa la eliminación.
+- Los estados sin worker ni subida en curso (`completed`, `error`) se marcan y
+  purgan en la misma llamada. La marca condicional impide que un reclamo nuevo
+  gane la carrera entre la lectura y el borrado del objeto.
+- Storage se elimina antes que la fila. Si falla Storage, la fila se conserva;
+  si falla la fila, la tumba permite reintentar sin reabrir la carrera.
+- `cv-process` guarda resultados y errores solo si siguen coincidiendo
+  `status`, `attempts` y `error_code`. Un worker antiguo no puede sobrescribir
+  un intento posterior.
 
 ## Variables de entorno
 
@@ -81,11 +105,11 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **100 pruebas** (84 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **119 pruebas** (103 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, concurrencia del reclamo,
-límite de intentos, errores, borrado, descarga, persistencia del estado de
-error y la lógica de la interfaz: acceso, selección, estados, errores y
-ausencia de escrituras directas.
+límite de intentos, errores, borrado con tumba y plazo de gracia, carreras
+entre workers, descarga, persistencia del estado de error y la lógica de la
+interfaz: acceso, selección, estados, errores y ausencia de escrituras directas.
 
 Las pruebas de interfaz son de lógica pura y comprobaciones estáticas; no hay
 navegador automatizado ni DOM real.
@@ -103,8 +127,16 @@ comprobaciones de bytes, ZIP y XML que las rodean.
   gasto de IA queda acotado por el máximo de 10 intentos por documento.
 - Un documento que quede en `processing` por una caída se puede reclamar
   pasados 15 minutos.
-- No se puede borrar un documento mientras se está procesando, salvo que el
-  procesamiento esté obsoleto (más de 15 minutos).
+- Borrar un documento en `processing` no cancela una llamada a IA ya iniciada:
+  deja una tumba y la purga espera el plazo de seguridad. Un worker que aún no
+  había autorizado la llamada ya no puede enviar el CV.
+- Una URL de subida firmada sigue vigente 2 horas. Si un navegador completa una
+  subida después de la purga de una fila `pending`, el objeto quedaría huérfano.
+  La gracia de 10 minutos cubre el caso normal, pero la URL no se puede revocar
+  desde el servidor.
+- Al borrar un CV `completed`, primero se marca `delete_pending` y después se
+  borra Storage. Si Storage falla, el resultado deja de mostrarse hasta que se
+  complete el reintento; la fila y el objeto se conservan.
 - La comprobación de páginas del PDF ocurre después de abrirlo; un PDF muy
   complejo puede consumir CPU/memoria antes de rechazarse.
 - La verificación de formato real ocurre en `cv-process`; `cv-create` solo

@@ -21,6 +21,7 @@ interface CvRow {
   status: string;
   attempts: number;
   updated_at: string;
+  error_code: string | null;
 }
 
 export function mapCvRow(row: CvRow): CvDocumentState {
@@ -31,7 +32,8 @@ export function mapCvRow(row: CvRow): CvDocumentState {
     sizeBytes: Number(row.size_bytes) || 0,
     status: row.status,
     attempts: Number(row.attempts) || 0,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    errorCode: row.error_code || ''
   };
 }
 
@@ -66,7 +68,7 @@ export async function findVisibleDocument(
   const client = userClient(env, token);
   const { data, error } = await client
     .from('cv_documents')
-    .select('id,storage_path,mime_type,size_bytes,status,attempts,updated_at')
+    .select('id,storage_path,mime_type,size_bytes,status,attempts,updated_at,error_code')
     .eq('id', documentId)
     .maybeSingle();
 
@@ -120,10 +122,57 @@ export async function claimDocument(
   const client = serviceClient(env);
   const { data, error } = await client
     .from('cv_documents')
-    .update({ status: 'processing', attempts: expectedAttempts + 1 })
+    // Un reintento empieza limpio: el error anterior no debe bloquear la
+    // autorización atómica ni el guardado del nuevo intento.
+    .update({ status: 'processing', attempts: expectedAttempts + 1, error_code: null })
     .eq('id', documentId)
     .eq('status', expectedStatus)
     .eq('attempts', expectedAttempts)
+    // Un error normal se puede reintentar; una tumba de eliminación no.
+    .or('error_code.is.null,error_code.neq.delete_pending')
+    .select('id');
+
+  if (error) return false;
+  return Array.isArray(data) && data.length === 1;
+}
+
+/** Renueva el lease justo antes de la llamada externa. Si la tumba de
+ *  eliminación o un intento posterior ganaron, devuelve false y no se llama a IA. */
+export async function authorizeAi(
+  env: FunctionEnv,
+  documentId: string,
+  attempts: number
+): Promise<boolean> {
+  const client = serviceClient(env);
+  const { data, error } = await client
+    .from('cv_documents')
+    .update({ status: 'processing' })
+    .eq('id', documentId)
+    .eq('status', 'processing')
+    .eq('attempts', attempts)
+    .is('error_code', null)
+    .select('id');
+
+  if (error) return false;
+  return Array.isArray(data) && data.length === 1;
+}
+
+/** Marca la tumba de eliminación sin borrar aún la fila ni el objeto. */
+export async function markDeleting(
+  env: FunctionEnv,
+  documentId: string,
+  expectedStatus: string,
+  expectedAttempts: number
+): Promise<boolean> {
+  const client = serviceClient(env);
+  const { data, error } = await client
+    .from('cv_documents')
+    .update({ status: 'error', error_code: 'delete_pending', processed_at: null })
+    .eq('id', documentId)
+    .eq('status', expectedStatus)
+    .eq('attempts', expectedAttempts)
+    // No se vuelve a marcar una tumba ya existente.
+    .or('error_code.is.null,error_code.neq.delete_pending')
     .select('id');
 
   if (error) return false;
@@ -169,6 +218,7 @@ export async function saveCompleted(
     .eq('id', documentId)
     .eq('status', 'processing')
     .eq('attempts', attempts)
+    .is('error_code', null)
     .select('id');
 
   if (error || !Array.isArray(data) || data.length !== 1) {
@@ -195,6 +245,7 @@ export async function markError(
         .eq('id', id)
         .eq('status', 'processing')
         .eq('attempts', expectedAttempts)
+        .is('error_code', null)
         .select('id');
 
       return { error, data };
@@ -217,6 +268,13 @@ export async function removeObject(
     0
   );
   if (status === 404) return { ok: true, notFound: true };
+
+  // Storage puede responder 400 o 404 con este texto cuando el objeto ya no
+  // existe; el reintento debe poder borrar la fila sin quedarse atascado.
+  const message = String((error as { message?: string }).message || '').toLowerCase();
+  if (/not found|does not exist|no such object|object not found/.test(message)) {
+    return { ok: true, notFound: true };
+  }
   return { ok: false };
 }
 

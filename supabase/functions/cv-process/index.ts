@@ -19,6 +19,7 @@ import { createAiProvider } from '../_shared/cv/ai/registry.ts';
 import type { AiProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvText } from '../_shared/cv/extract.ts';
 import {
+  authorizeAi,
   claimDocument,
   downloadDocument,
   findVisibleDocument,
@@ -98,6 +99,7 @@ Deno.serve(async (request) => {
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
       download: (path) => downloadDocument(env, path),
       extract: (bytes, mime) => extractCvText(bytes, mime),
+      authorizeAi: (id, attempts) => authorizeAi(env, id, attempts),
       analyze: (text) => provider.analyze(text),
       saveCompleted: (id, result, attempts) => saveCompleted(env, id, result, attempts),
       markError: (id, code, attempts) => markError(env, id, code, attempts),

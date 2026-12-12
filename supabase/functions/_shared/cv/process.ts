@@ -20,6 +20,7 @@ export interface CvDocumentState {
   status: string;
   attempts: number;
   updatedAt: string;
+  errorCode: string;
 }
 
 export interface ProcessDeps {
@@ -27,13 +28,20 @@ export interface ProcessDeps {
   claim(id: string, expectedStatus: string, expectedAttempts: number): Promise<boolean>;
   download(path: string): Promise<Uint8Array>;
   extract(bytes: Uint8Array, mimeType: string, storagePath: string): Promise<string>;
+  authorizeAi(id: string, attempts: number): Promise<boolean>;
   analyze(text: string): Promise<AiResult>;
   saveCompleted(id: string, result: AiResult, attempts: number): Promise<void>;
   markError(id: string, code: CvErrorCode, attempts: number): Promise<void>;
   now(): number;
 }
 
-export type ProcessConflictReason = 'completed' | 'processing' | 'attempts' | 'claimed';
+export type ProcessConflictReason =
+  | 'completed'
+  | 'processing'
+  | 'attempts'
+  | 'claimed'
+  | 'deleted'
+  | 'lease_lost';
 
 export type ProcessOutcome =
   | { status: 'completed'; candidateName: string | null; attempts: number; model: string }
@@ -53,6 +61,10 @@ export async function processCvDocument(
 ): Promise<ProcessOutcome> {
   const doc = await deps.findVisible(documentId);
   if (!doc) return { status: 'not_found' };
+
+  if (String(doc.errorCode || '') === 'delete_pending') {
+    return { status: 'conflict', reason: 'deleted' };
+  }
 
   const attempts = Number.isFinite(doc.attempts) ? doc.attempts : 0;
 
@@ -104,6 +116,17 @@ export async function processCvDocument(
     if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
 
     const promptText = text;
+
+    // Autorización atómica inmediatamente antes de la llamada externa:
+    // la tumba de eliminación o un intento posterior invalidan el token y
+    // evitan que este worker envíe el CV a la IA.
+    let authorized = false;
+    try {
+      authorized = await deps.authorizeAi(doc.id, nextAttempts);
+    } catch {
+      authorized = false;
+    }
+    if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
 
     let result: AiResult;
     try {

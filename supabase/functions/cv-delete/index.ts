@@ -1,5 +1,6 @@
-/* cv-delete: elimina el objeto privado y después la fila. La ruta se lee de
-   PostgreSQL; nunca se acepta una ruta del navegador. */
+/* cv-delete: solicita la eliminación. Si el documento pudo tener un worker,
+   primero deja una tumba y devuelve 202; la purga física se completa tras el
+   plazo de seguridad con otra llamada. La ruta se lee de PostgreSQL. */
 
 import { requireCvHr } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
@@ -7,6 +8,7 @@ import { HttpError } from '../_shared/errors.ts';
 import {
   corsHeaders,
   errorResponse,
+  jsonResponse,
   optionsResponse,
   readJson
 } from '../_shared/http.ts';
@@ -16,6 +18,7 @@ import { UUID_RE } from '../_shared/cv/constants.ts';
 import {
   deleteDocumentRow,
   findVisibleDocument,
+  markDeleting,
   removeObject
 } from '../_shared/cv/data.ts';
 import { deleteCvDocument } from '../_shared/cv/delete.ts';
@@ -48,13 +51,29 @@ Deno.serve(async (request) => {
 
     const outcome = await deleteCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
+      markDeleting: (id, status, attempts) => markDeleting(env, id, status, attempts),
       removeObject: (path) => removeObject(env, path),
-      deleteRow: (id) => deleteDocumentRow(env, id)
+      deleteRow: (id) => deleteDocumentRow(env, id),
+      now: () => Date.now()
     });
 
     if (outcome.status === 'conflict') {
       logEvent('cv-delete', { outcome: 'conflict', documentId, ms: Date.now() - started });
       return errorResponse(new HttpError(409, 'conflict'), cors);
+    }
+
+    if (outcome.status === 'pending') {
+      logEvent('cv-delete', {
+        outcome: 'pending',
+        documentId,
+        retryAfter: outcome.retryAfter,
+        ms: Date.now() - started
+      });
+      return jsonResponse({
+        ok: true,
+        pending: true,
+        retryAfter: outcome.retryAfter
+      }, 202, cors);
     }
 
     if (outcome.status === 'storage_error') {

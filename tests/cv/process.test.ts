@@ -1,20 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { processCvDocument } from '../../supabase/functions/_shared/cv/process.ts';
-import type { ProcessDeps } from '../../supabase/functions/_shared/cv/process.ts';
+import type { CvDocumentState, ProcessDeps } from '../../supabase/functions/_shared/cv/process.ts';
+import { deleteCvDocument } from '../../supabase/functions/_shared/cv/delete.ts';
+import type { DeleteDeps } from '../../supabase/functions/_shared/cv/delete.ts';
+import { DELETE_GRACE_MS } from '../../supabase/functions/_shared/cv/constants.ts';
 import { AiError, ExtractError } from '../../supabase/functions/_shared/errors.ts';
+import type { AiResult } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import { makeDoc, pdfBytes, validAnalysis } from './helpers.ts';
 
 interface Calls {
   claims: Array<{ id: string; status: string; attempts: number }>;
+  authorizations: Array<{ id: string; attempts: number }>;
   saves: Array<{ id: string; model: string; attempts: number }>;
   errors: Array<{ id: string; code: string; attempts: number }>;
   downloads: string[];
 }
 
 function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; calls: Calls } {
-  const calls: Calls = { claims: [], saves: [], errors: [], downloads: [] };
+  const calls: Calls = { claims: [], authorizations: [], saves: [], errors: [], downloads: [] };
 
   const deps: ProcessDeps = {
     findVisible: async () => makeDoc(),
@@ -27,6 +33,10 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; ca
       return pdfBytes();
     },
     extract: async () => 'Texto ficticio del currículum con la longitud suficiente para continuar.',
+    authorizeAi: async (id, attempts) => {
+      calls.authorizations.push({ id, attempts });
+      return true;
+    },
     analyze: async () => ({
       analysis: validAnalysis(),
       usage: { inputTokens: 1000, outputTokens: 500 },
@@ -55,6 +65,7 @@ test('procesa un documento pendiente y guarda el resultado', async () => {
     status: 'pending',
     attempts: 0
   }]);
+  assert.deepEqual(calls.authorizations, [{ id: makeDoc().id, attempts: 1 }]);
   assert.equal(calls.saves.length, 1);
   assert.equal(calls.saves[0].attempts, 1);
   assert.equal(calls.errors.length, 0);
@@ -222,4 +233,455 @@ test('un error reintenta sobre un documento en error', async () => {
     status: 'error',
     attempts: 3
   });
+});
+
+test('si la autorización atómica falla no se llama a la IA ni se marca error', async () => {
+  let analyzed = 0;
+  let saved = 0;
+  let errors = 0;
+  const { deps } = makeDeps({
+    findVisible: async () => makeDoc({ status: 'pending', attempts: 0 }),
+    authorizeAi: async () => false,
+    analyze: async () => {
+      analyzed += 1;
+      return {
+        analysis: validAnalysis(),
+        usage: { inputTokens: 1, outputTokens: 1 },
+        model: 'modelo-ficticio-2026'
+      };
+    },
+    saveCompleted: async () => { saved += 1; },
+    markError: async () => { errors += 1; }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+  assert.equal(saved, 0);
+  assert.equal(errors, 0);
+});
+
+test('si la autorización atómica lanza un error se falla cerrado', async () => {
+  let analyzed = 0;
+  const { deps } = makeDeps({
+    findVisible: async () => makeDoc({ status: 'pending', attempts: 0 }),
+    authorizeAi: async () => { throw new Error('db'); },
+    analyze: async () => {
+      analyzed += 1;
+      return {
+        analysis: validAnalysis(),
+        usage: { inputTokens: 1, outputTokens: 1 },
+        model: 'modelo-ficticio-2026'
+      };
+    }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(analyzed, 0);
+});
+
+interface FakeDocument extends CvDocumentState {
+  candidateName: string | null;
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>(function (res, rej) {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Estado en memoria que aplica las mismas condiciones que las consultas de
+ *  Supabase: estado, intento y error_code. Sirve para intercalar dos workers. */
+class FakeCvStore {
+  doc: FakeDocument;
+  nowMs: number;
+  markCalls: Array<{ status: string; attempts: number }> = [];
+  removedPaths: string[] = [];
+  deletedRows: string[] = [];
+  deleted = false;
+
+  constructor(doc: CvDocumentState = makeDoc()) {
+    this.doc = { ...doc, candidateName: '' };
+    const parsed = Date.parse(doc.updatedAt);
+    this.nowMs = Number.isFinite(parsed) ? parsed : Date.now();
+  }
+
+  touch() {
+    this.doc.updatedAt = new Date(this.nowMs).toISOString();
+  }
+
+  advance(ms: number) {
+    this.nowMs += ms;
+  }
+
+  now = () => this.nowMs;
+
+  findVisible = async () => (this.deleted ? null : { ...this.doc });
+
+  claim = async (id: string, status: string, attempts: number) => {
+    if (
+      this.deleted ||
+      this.doc.id !== id ||
+      this.doc.status !== status ||
+      this.doc.attempts !== attempts ||
+      this.doc.errorCode === 'delete_pending'
+    ) return false;
+
+    this.doc.status = 'processing';
+    this.doc.attempts = attempts + 1;
+    this.doc.errorCode = '';
+    this.touch();
+    return true;
+  };
+
+  authorizeAi = async (id: string, attempts: number) => {
+    if (
+      this.deleted ||
+      this.doc.id !== id ||
+      this.doc.status !== 'processing' ||
+      this.doc.attempts !== attempts ||
+      this.doc.errorCode
+    ) return false;
+
+    this.touch();
+    return true;
+  };
+
+  analyze = async (candidateName: string): Promise<AiResult> => ({
+    analysis: validAnalysis({ candidateName }),
+    usage: { inputTokens: 1, outputTokens: 1 },
+    model: 'modelo-ficticio-2026'
+  });
+
+  saveCompleted = async (id: string, result: AiResult, attempts: number) => {
+    if (
+      this.deleted ||
+      this.doc.id !== id ||
+      this.doc.status !== 'processing' ||
+      this.doc.attempts !== attempts ||
+      this.doc.errorCode
+    ) throw new Error('save_failed');
+
+    this.doc.status = 'completed';
+    this.doc.candidateName = result.analysis.candidateName;
+    this.doc.errorCode = '';
+    this.touch();
+  };
+
+  markError = async (id: string, code: string, attempts: number) => {
+    if (
+      this.deleted ||
+      this.doc.id !== id ||
+      this.doc.status !== 'processing' ||
+      this.doc.attempts !== attempts ||
+      this.doc.errorCode
+    ) throw new Error('mark_error_failed');
+
+    this.doc.status = 'error';
+    this.doc.errorCode = code;
+    this.touch();
+  };
+
+  markDeleting = async (id: string, status: string, attempts: number) => {
+    this.markCalls.push({ status, attempts });
+    if (
+      this.deleted ||
+      this.doc.id !== id ||
+      this.doc.status !== status ||
+      this.doc.attempts !== attempts
+    ) return false;
+
+    this.doc.status = 'error';
+    this.doc.errorCode = 'delete_pending';
+    this.touch();
+    return true;
+  };
+
+  removeObject = async (path: string) => {
+    this.removedPaths.push(path);
+    return { ok: true };
+  };
+
+  deleteRow = async (id: string) => {
+    this.deletedRows.push(id);
+    this.deleted = true;
+    return { ok: true };
+  };
+}
+
+function storeProcessDeps(
+  store: FakeCvStore,
+  overrides: Partial<ProcessDeps> = {}
+): ProcessDeps {
+  return {
+    findVisible: store.findVisible,
+    claim: store.claim,
+    download: async () => pdfBytes(),
+    extract: async () => 'Texto ficticio del currículum con la longitud suficiente para continuar.',
+    authorizeAi: store.authorizeAi,
+    analyze: () => store.analyze('Candidata Ficticia'),
+    saveCompleted: store.saveCompleted,
+    markError: store.markError,
+    now: store.now,
+    ...overrides
+  };
+}
+
+test('un error con código real se puede reintentar y limpiar el código', async () => {
+  const store = new FakeCvStore(makeDoc({
+    status: 'error',
+    attempts: 1,
+    errorCode: 'extract_failed'
+  }));
+
+  const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store));
+
+  assert.equal(outcome.status, 'completed');
+  assert.equal(store.doc.status, 'completed');
+  assert.equal(store.doc.attempts, 2);
+  assert.equal(store.doc.errorCode, '');
+});
+
+test('una eliminación durante la extracción impide que el worker llame a la IA', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const reachedAuthorization = deferred();
+  const releaseAuthorization = deferred();
+  let analyzed = 0;
+
+  const worker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    authorizeAi: async (id, attempts) => {
+      reachedAuthorization.resolve();
+      await releaseAuthorization.promise;
+      return store.authorizeAi(id, attempts);
+    },
+    analyze: async () => {
+      analyzed += 1;
+      return store.analyze('No debe llamarse');
+    }
+  }));
+
+  await reachedAuthorization.promise;
+
+  const deletion = await deleteCvDocument(store.doc.id, {
+    findVisible: store.findVisible,
+    markDeleting: store.markDeleting,
+    removeObject: store.removeObject,
+    deleteRow: store.deleteRow,
+    now: store.now
+  });
+
+  assert.equal(deletion.status, 'pending');
+  assert.equal(store.doc.status, 'error');
+  assert.equal(store.doc.errorCode, 'delete_pending');
+  assert.equal(store.removedPaths.length, 0);
+  assert.equal(store.deletedRows.length, 0);
+
+  releaseAuthorization.resolve();
+  const outcome = await worker;
+
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+  assert.equal(store.doc.errorCode, 'delete_pending');
+  assert.equal(store.deletedRows.length, 0);
+});
+
+test('un proceso que leyó un error antes de la tumba no puede reclamarlo después', async () => {
+  const store = new FakeCvStore(makeDoc({
+    status: 'error',
+    attempts: 1,
+    errorCode: 'extract_failed'
+  }));
+  const reachedFind = deferred();
+  const releaseFind = deferred();
+  const markDone = deferred();
+  const releaseStorage = deferred();
+  let claimed = false;
+  let analyzed = 0;
+
+  const worker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    findVisible: async () => {
+      const snapshot = await store.findVisible();
+      reachedFind.resolve();
+      await releaseFind.promise;
+      return snapshot;
+    },
+    claim: async (id, status, attempts) => {
+      claimed = true;
+      return store.claim(id, status, attempts);
+    },
+    analyze: async () => {
+      analyzed += 1;
+      return store.analyze('No debe llamarse');
+    }
+  }));
+
+  await reachedFind.promise;
+
+  const deletion = deleteCvDocument(store.doc.id, {
+    findVisible: store.findVisible,
+    markDeleting: async (id, status, attempts) => {
+      const marked = await store.markDeleting(id, status, attempts);
+      markDone.resolve();
+      return marked;
+    },
+    removeObject: async (path) => {
+      await releaseStorage.promise;
+      return store.removeObject(path);
+    },
+    deleteRow: store.deleteRow,
+    now: store.now
+  });
+
+  await markDone.promise;
+  assert.equal(store.doc.errorCode, 'delete_pending');
+
+  releaseFind.resolve();
+  const outcome = await worker;
+
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(claimed, true);
+  assert.equal(analyzed, 0);
+  assert.equal(store.doc.errorCode, 'delete_pending');
+
+  releaseStorage.resolve();
+  const deletionOutcome = await deletion;
+  assert.equal(deletionOutcome.status, 'deleted');
+  assert.equal(store.deleted, true);
+});
+
+test('una vez purgada la tumba, el worker pendiente tampoco llama a la IA', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const reachedAuthorization = deferred();
+  const releaseAuthorization = deferred();
+  let analyzed = 0;
+
+  const worker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    authorizeAi: async (id, attempts) => {
+      reachedAuthorization.resolve();
+      await releaseAuthorization.promise;
+      return store.authorizeAi(id, attempts);
+    },
+    analyze: async () => {
+      analyzed += 1;
+      return store.analyze('No debe llamarse');
+    }
+  }));
+
+  await reachedAuthorization.promise;
+
+  const deleteDeps: DeleteDeps = {
+    findVisible: store.findVisible,
+    markDeleting: store.markDeleting,
+    removeObject: store.removeObject,
+    deleteRow: store.deleteRow,
+    now: store.now
+  };
+
+  const first = await deleteCvDocument(store.doc.id, deleteDeps);
+  assert.equal(first.status, 'pending');
+
+  store.advance(DELETE_GRACE_MS + 60 * 1000);
+  const second = await deleteCvDocument(store.doc.id, deleteDeps);
+  assert.equal(second.status, 'deleted');
+  assert.equal(store.deleted, true);
+  assert.deepEqual(store.removedPaths, [store.doc.storagePath]);
+  assert.deepEqual(store.deletedRows, [store.doc.id]);
+
+  releaseAuthorization.resolve();
+  const outcome = await worker;
+
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+});
+
+test('un worker antiguo no puede guardar después de que otro intento toma el control', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const analyzeStarted = deferred();
+  const releaseAnalyze = deferred();
+  let providerCalls = 0;
+
+  const oldWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    analyze: async () => {
+      providerCalls += 1;
+      analyzeStarted.resolve();
+      await releaseAnalyze.promise;
+      return store.analyze('Intento antiguo');
+    }
+  }));
+
+  await analyzeStarted.promise;
+
+  // El primer worker queda colgado después de autorizar. Otro proceso lo
+  // considera obsoleto y reclama un intento nuevo.
+  store.advance(20 * 60 * 1000);
+
+  const newWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    analyze: async () => {
+      providerCalls += 1;
+      return store.analyze('Intento nuevo');
+    }
+  }));
+
+  const newOutcome = await newWorker;
+  assert.equal(newOutcome.status, 'completed');
+  assert.equal(store.doc.attempts, 2);
+
+  releaseAnalyze.resolve();
+  const oldOutcome = await oldWorker;
+
+  assert.equal(oldOutcome.status, 'error');
+  assert.equal(oldOutcome.status === 'error' ? oldOutcome.code : '', 'save_failed');
+  assert.equal(store.doc.status, 'completed');
+  assert.equal(store.doc.attempts, 2);
+  assert.equal(store.doc.candidateName, 'Intento nuevo');
+  assert.equal(store.doc.errorCode, '');
+  assert.equal(providerCalls, 2);
+});
+
+test('el reclamo limpia el error anterior y no resucita una tumba', () => {
+  const source = readFileSync(
+    new URL('../../supabase/functions/_shared/cv/data.ts', import.meta.url),
+    'utf8'
+  );
+  assert.match(source, /attempts: expectedAttempts \+ 1, error_code: null/);
+  assert.match(source, /\.or\('error_code\.is\.null,error_code\.neq\.delete_pending'\)/);
+});
+
+test('un worker antiguo no puede marcar error sobre un intento posterior', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const analyzeStarted = deferred();
+  const releaseAnalyze = deferred();
+
+  const oldWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    analyze: async () => {
+      analyzeStarted.resolve();
+      await releaseAnalyze.promise;
+      throw new AiError('ai_request_failed');
+    }
+  }));
+
+  await analyzeStarted.promise;
+  store.advance(20 * 60 * 1000);
+
+  const newOutcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
+    analyze: async () => store.analyze('Intento nuevo')
+  }));
+  assert.equal(newOutcome.status, 'completed');
+
+  releaseAnalyze.resolve();
+  const oldOutcome = await oldWorker;
+
+  assert.equal(oldOutcome.status, 'error');
+  assert.equal(oldOutcome.status === 'error' ? oldOutcome.code : '', 'ai_request_failed');
+  assert.equal(store.doc.status, 'completed');
+  assert.equal(store.doc.attempts, 2);
+  assert.equal(store.doc.errorCode, '');
 });

@@ -59,7 +59,8 @@ export function apiAnalysis(overrides: Record<string, unknown> = {}): Record<str
   };
 }
 
-export function makeDoc(overrides: Partial<CvDocumentState> = {}): CvDocumentState {  return {
+export function makeDoc(overrides: Partial<CvDocumentState> = {}): CvDocumentState {
+  return {
     id: 'a0a0a0a0-0001-4001-8001-000000000001',
     storagePath:
       'a0a0a0a0-0001-4001-8001-000000000001/b0b0b0b0-0001-4001-8001-000000000001.pdf',
@@ -68,6 +69,7 @@ export function makeDoc(overrides: Partial<CvDocumentState> = {}): CvDocumentSta
     status: 'pending',
     attempts: 0,
     updatedAt: new Date().toISOString(),
+    errorCode: '',
     ...overrides
   };
 }

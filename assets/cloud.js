@@ -2738,8 +2738,20 @@
   }
 
   async function deleteCvDocument(id) {
-    await invokeCvFunction('cv-delete', { documentId: id });
+    const body = await invokeCvFunction('cv-delete', { documentId: id });
+
+    if (body && body.pending === true) {
+      const updated = await reloadCvDocument(id);
+      if (!updated) return { deleted: true, pending: false, retryAfter: 0 };
+      return {
+        deleted: false,
+        pending: true,
+        retryAfter: Number(body.retryAfter) || 0
+      };
+    }
+
     cvDocuments = cvDocuments.filter(function (document) { return document.id !== id; });
+    return { deleted: true, pending: false, retryAfter: 0 };
   }
 
   async function getCvDownloadUrl(id) {

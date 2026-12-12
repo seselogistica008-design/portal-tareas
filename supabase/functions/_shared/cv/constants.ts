@@ -15,6 +15,11 @@ export const SIGNED_DOWNLOAD_SECONDS = 60;
 // Supabase Storage fija la validez de las URLs de subida en 2 horas.
 export const SIGNED_UPLOAD_SECONDS = 7200;
 export const STALE_PROCESSING_MS = 15 * 60 * 1000;
+// Una eliminación sobre un documento que pudo tener un worker vivo se convierte
+// primero en una tumba "delete_pending". La purga física espera este plazo,
+// superior al máximo de ejecución de una Edge Function (400 s en planes de
+// pago), para que ningún worker anterior siga vivo cuando la fila desaparezca.
+export const DELETE_GRACE_MS = 10 * 60 * 1000;
 export const PROMPT_VERSION = 'cv-v1';
 
 export const MIME_PDF = 'application/pdf';

@@ -5,6 +5,7 @@ import { SIGNED_DOWNLOAD_SECONDS } from './constants.ts';
 export interface DownloadableDocument {
   id: string;
   storagePath: string;
+  errorCode?: string;
 }
 
 export interface DownloadDeps {
@@ -23,6 +24,12 @@ export async function createCvDownload(
 ): Promise<DownloadOutcome> {
   const doc = await deps.findVisible(documentId);
   if (!doc) return { status: 'not_found' };
+
+  // Una tumba de eliminación ya no debe firmar URLs de descarga aunque el
+  // objeto siga existiendo durante el plazo de seguridad.
+  if (String(doc.errorCode || '') === 'delete_pending') {
+    return { status: 'not_found' };
+  }
 
   let url: string;
   try {
