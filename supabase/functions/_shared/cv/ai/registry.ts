@@ -6,7 +6,7 @@ import { AiError } from '../../errors.ts';
 import type { FunctionEnv } from '../../auth.ts';
 import { OpenAiProvider } from './openai.ts';
 import { DeepSeekProvider } from './deepseek.ts';
-import type { AiProvider } from './types.ts';
+import type { AiProvider, StructuredProvider } from './types.ts';
 
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,99}$/;
 
@@ -37,4 +37,19 @@ export function createAiProvider(
   }
 
   throw new AiError('ai_config');
+}
+
+/** Fábrica para la operación estructurada. Reutiliza exactamente la misma
+ *  configuración y reglas de `createAiProvider`; no crea proveedores nuevos. */
+export function createStructuredProvider(
+  env: FunctionEnv,
+  fetchImpl: typeof fetch = fetch
+): StructuredProvider | null {
+  const provider = createAiProvider(env, fetchImpl);
+  if (!provider) return null;
+  const candidate = provider as Partial<StructuredProvider>;
+  if (typeof candidate.generate !== 'function') {
+    throw new AiError('ai_config');
+  }
+  return provider as StructuredProvider;
 }

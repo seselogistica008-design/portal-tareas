@@ -76,6 +76,37 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `attempt_id` y `CV_PROCESSING_PAUSED` son la infraestructura de concurrencia y
   ventana operativa. No se activa el motor de hechos estructurados.
 
+## Fase 3 · extracción de hechos (módulo aislado)
+
+- Contrato: `facts/types.ts`. Categorías `identity`, `experience`, `education`,
+  `skill`, `certification`, `course`, `language` y `additional`, con campos
+  permitidos por categoría. Cada hecho tiene `value`, `status`
+  (`explicit`/`ambiguous`), `unit_id` y `block_ids`; el servidor añade `id` y
+  `evidence`.
+- La IA no devuelve citas, páginas ni secciones: solo IDs existentes. El
+  validador (`facts/validate.ts`) comprueba estructura, claves exactas,
+  categorías/campos, límites, bloques existentes, unidades existentes y que cada
+  bloque pertenezca a la unidad declarada. También comprueba que el valor esté
+  respaldado literalmente por la evidencia reconstruida. La evidencia textual y
+  la página se reconstruyen desde `ReconstructedDocument`; una referencia
+  inválida rechaza la respuesta (`schema_invalid`).
+- Prompt y esquema: `facts/prompt.ts` y `facts/schema.ts`. El prompt usa
+  `documentToEvidencePromptText` y trata el CV como información no confiable.
+  `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v1`.
+- Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
+  tokens de salida.
+- `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
+  la operación `facts`. **No está conectado a `cv-process`, no persiste y no
+  cambia el flujo legacy.** `createStructuredProvider` reutiliza la
+  configuración de proveedores existente; OpenAI es el proveedor previsto para
+  esta operación y DeepSeek permanece inactivo. La IA de producción sigue
+  deshabilitada (`CV_AI_ENABLED=false`).
+- Solo identidad/contacto permitidos: `full_name`, `email`, `phone`, `location`.
+  No se extraen puntuaciones, recomendaciones ni atributos personales sensibles.
+- Pendiente para la fase 4: relaciones entre hechos, unidades finas y
+  agrupaciones empresa/puesto. Pendiente para la fase 5: validación final,
+  contradicciones y resumen desde hechos verificados.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -258,13 +289,13 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **213 pruebas** (192 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **234 pruebas** (213 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
-procesamiento, IDs/unidades documentales, concurrencia
+procesamiento, IDs/unidades documentales, hechos con evidencia, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
