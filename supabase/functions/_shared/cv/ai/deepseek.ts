@@ -37,47 +37,21 @@ interface DeepSeekResponse {
   };
 }
 
-const JSON_INSTRUCTION = \`\${SYSTEM_PROMPT}
-
-La respuesta debe ser un único objeto JSON válido, sin bloques Markdown.
-Incluye siempre todas estas claves y respeta exactamente sus nombres y tipos:
-{
-  "candidate_name": "Nombre o No especificado",
-  "summary": "Resumen profesional de 150 a 250 palabras",
-  "experience": [
-    {
-      "company": "No especificado",
-      "position": "No especificado",
-      "period": "No especificado",
-      "responsibilities": "No especificado",
-      "activities": "No especificado",
-      "tools": []
-    }
-  ],
-  "education": [
-    {
-      "institution": "No especificado",
-      "program": "No especificado",
-      "level": "No especificado",
-      "period": "No especificado"
-    }
-  ],
-  "skills": {
-    "technical": [],
-    "tools": [],
-    "administrative": [],
-    "operational": [],
-    "other": []
-  },
-  "additional": {
-    "languages": [],
-    "certifications": [],
-    "courses": [],
-    "availability": "No especificado",
-    "notes": []
-  }
-}
-Si no hay elementos en una lista, devuelve []. No omitas claves obligatorias.\`;
+const JSON_INSTRUCTION = [
+  SYSTEM_PROMPT,
+  '',
+  'La respuesta debe ser un único objeto JSON válido, sin bloques Markdown.',
+  'Incluye siempre todas estas claves y respeta exactamente sus nombres y tipos:',
+  '{',
+  '  "candidate_name": "Nombre o No especificado",',
+  '  "summary": "Resumen profesional de 150 a 250 palabras",',
+  '  "experience": [{"company":"No especificado","position":"No especificado","period":"No especificado","responsibilities":"No especificado","activities":"No especificado","tools":[]}],',
+  '  "education": [{"institution":"No especificado","program":"No especificado","level":"No especificado","period":"No especificado"}],',
+  '  "skills": {"technical":[],"tools":[],"administrative":[],"operational":[],"other":[]},',
+  '  "additional": {"languages":[],"certifications":[],"courses":[],"availability":"No especificado","notes":[]}',
+  '}',
+  'Si no hay elementos en una lista, devuelve []. No omitas claves obligatorias.'
+].join('\n');
 
 export class DeepSeekProvider implements AiProvider {
   id = 'deepseek';
@@ -90,7 +64,7 @@ export class DeepSeekProvider implements AiProvider {
   constructor(options: DeepSeekProviderOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
-    this.baseUrl = (options.baseUrl || 'https://api.deepseek.com').replace(/\\/+$/, '');
+    this.baseUrl = (options.baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '');
     this.timeoutMs = options.timeoutMs || 90_000;
     this.fetchImpl = options.fetchImpl || fetch;
   }
@@ -110,10 +84,10 @@ export class DeepSeekProvider implements AiProvider {
 
     let response: Response;
     try {
-      response = await this.fetchImpl(\`\${this.baseUrl}/chat/completions\`, {
+      response = await this.fetchImpl(this.baseUrl + '/chat/completions', {
         method: 'POST',
         headers: {
-          Authorization: \`Bearer \${this.apiKey}\`,
+          Authorization: 'Bearer ' + this.apiKey,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(body),
