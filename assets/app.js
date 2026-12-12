@@ -736,6 +736,8 @@
     }
     if (route.name === 'cvs') {
       scheduleCvNoticeDismiss();
+    } else {
+      clearCvNoticeTimer();
     }
   }
 
@@ -3673,7 +3675,8 @@
   function cvNoticeHTML() {
     if (!state.cv.notice) return '';
     const type = state.cv.noticeType || 'info';
-    return '<div class="cv-notice is-' + esc(type) + '" role="status" data-cv-notice-key="' + esc(String(state.cv.noticeKey || 0)) + '">' +
+    const leaving = cvNoticeDeadline > 0 && Date.now() >= cvNoticeDeadline;
+    return '<div class="cv-notice is-' + esc(type) + (leaving ? ' is-leaving' : '') + '" role="status" data-cv-notice-key="' + esc(String(state.cv.noticeKey || 0)) + '">' +
       icon(type === 'error' ? 'alert' : type === 'success' ? 'checkCircle' : 'info', 16) +
       '<p>' + esc(state.cv.notice) + '</p>' +
     '</div>';
@@ -4048,6 +4051,7 @@
         try {
           const result = await DB.deleteCvDocument(doc.id);
           state.cv.queue = state.cv.queue.filter(function (item) { return item.documentId !== doc.id; });
+          state.cv.expanded = CvCore.setCvResultExpanded(state.cv.expanded, doc.id, false);
           if (result && result.pending) {
             setCvNotice(cvPendingDeleteNotice(result.retryAfter), 'info');
             closeModal();
@@ -4055,7 +4059,6 @@
             toast('Eliminación pendiente', 'info');
             return;
           }
-          state.cv.expanded = CvCore.setCvResultExpanded(state.cv.expanded, doc.id, false);
           setCvNotice('CV eliminado.', 'success');
           closeModal();
           render();
@@ -5359,16 +5362,20 @@
       case 'cv-result-toggle': {
         const id = target.dataset.id;
         state.cv.expanded = CvCore.toggleCvResultExpanded(state.cv.expanded, id);
-        render();
-        setTimeout(function () {
-          const buttons = document.querySelectorAll('[data-action="cv-result-toggle"]');
-          for (let index = 0; index < buttons.length; index += 1) {
-            if (buttons[index].dataset.id === id) {
-              buttons[index].focus();
-              break;
-            }
-          }
-        }, 0);
+        const expanded = CvCore.isCvResultExpanded(state.cv.expanded, id);
+        const card = target.closest('[data-cv-result]');
+        const body = card && card.querySelector('.cv-result-body');
+        const button = card && card.querySelector('[data-action="cv-result-toggle"]');
+
+        if (body && button) {
+          body.hidden = !expanded;
+          button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          button.innerHTML = icon(expanded ? 'eyeOff' : 'eye', 15) +
+            (expanded ? ' Ocultar resumen' : ' Ver resumen');
+          button.focus();
+        } else {
+          render();
+        }
         break;
       }
 

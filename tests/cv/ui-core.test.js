@@ -287,6 +287,8 @@ test('estático: avisos y resultados CV', () => {
   assert.match(app, /aria-controls="/);
   assert.match(app, /cv-result-body/);
   assert.match(app, /\(expanded \? '' : ' hidden'\)/);
+  assert.match(app, /body\.hidden = !expanded/);
+  assert.match(app, /button\.setAttribute\('aria-expanded'/);
   assert.match(app, /state\.cv\.expanded = \{\}/);
   assert.match(app, /CvCore\.toggleCvResultExpanded/);
   assert.match(app, /CvCore\.setCvResultExpanded\(state\.cv\.expanded, id, true\)/);
