@@ -402,6 +402,30 @@ test('DOCX: los párrafos vacíos previos no ocultan un salto', () => {
   assert.deepEqual(docxXmlToBlocks(xml).map((block) => [block.text, block.page]), [['Texto', 2]]);
 });
 
+test('DOCX: pageBreakBefore en el primer párrafo con salto final no desplaza la página', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Primera</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>
+    <w:p><w:r><w:t>Segunda</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  assert.deepEqual(docxXmlToBlocks(xml).map((block) => block.page), [1, 2]);
+});
+
+test('DOCX: un pageBreakBefore vacío y un marcador de inicio no duplican página', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:r><w:t>Primera</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r><w:lastRenderedPageBreak/><w:t>Celda</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:p><w:r><w:t>Después</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  const blocks = docxXmlToBlocks(xml);
+  assert.deepEqual(blocks.map((block) => block.text), ['Primera', 'Celda', 'Después']);
+  assert.deepEqual(blocks.map((block) => block.page), [1, 2, 2]);
+});
+
 test('secciones: reconoce encabezados convencionales y conserva contexto', () => {
   const pageOne: DocumentBlock[] = [
     { kind: 'heading', text: 'Perfil profesional', page: 1 },

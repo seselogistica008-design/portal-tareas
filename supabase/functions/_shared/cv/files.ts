@@ -214,7 +214,7 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
   const token = /<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g;
   let page = 1;
   let seenFragment = false;
-  let pageAlreadyStarted = false;
+  let pendingPageStart = false;
   let match: RegExpExecArray | null;
 
   while ((match = token.exec(xml)) !== null) {
@@ -222,13 +222,16 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
     const isTable = fragment.startsWith('<w:tbl');
     const info = pageBreakInfo(fragment);
     const explicitBreak = /<w:br\b[^>]*w:type\s*=\s*["']page["']/i.test(fragment);
-    const startsPage = !pageAlreadyStarted &&
-      (seenFragment || explicitBreak) &&
-      ((!isTable && hasPageBreakBefore(fragment)) || info.start);
-    if (startsPage) page += 1;
-    pageAlreadyStarted = false;
-    seenFragment = true;
+    // `pageBreakBefore` se ignora en el primer fragmento (Word no crea una
+    // página vacía); un salto explícito al inicio sí puede abrirla.
+    const startsPage = (seenFragment && !isTable && hasPageBreakBefore(fragment)) ||
+      (info.start && (seenFragment || explicitBreak));
+    if (startsPage && !pendingPageStart) {
+      page += 1;
+      pendingPageStart = true;
+    }
 
+    const beforeCount = blocks.length;
     if (isTable) {
       const rows: string[][] = [];
       const rowToken = /<w:tr\b[\s\S]*?<\/w:tr>/g;
@@ -272,10 +275,13 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
       }
     }
 
+    if (blocks.length > beforeCount) pendingPageStart = false;
+
     if (info.middle || info.end) {
       page += 1;
-      pageAlreadyStarted = true;
+      pendingPageStart = true;
     }
+    seenFragment = true;
   }
 
   return blocks;
