@@ -170,8 +170,14 @@ navegador automatizado ni DOM real.
 `tests/sql/74_resumir_cvs.sql` comprueba además los contratos JSON en PostgreSQL
 local: `experience`/`education` arrays, `skills`/`additional` objetos, el default
 `additional={}` y el rechazo de arrays, escalares y JSON null. Requiere una base
-local `portal_test`; **no se ejecutó en este entorno** porque no hay `psql` ni
-PostgreSQL local.
+local `portal_test`.
+
+`tests/sql/75_cv_additional_migration.sql` ejecuta la migración correctiva real
+sobre una base desechable cuyo nombre empiece por `portal_cv_migration_test`.
+Cubre objeto conservado, array/escalar/JSON null/SQL NULL normalizados, default,
+`NOT NULL`, CHECK de objeto, restricción ajena intacta y segunda ejecución
+idempotente. **Ninguna de las dos pruebas SQL se ejecutó en este entorno**
+porque no hay `psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
 runtime Deno: esas comprobaciones quedan para el despliegue controlado. Tampoco
