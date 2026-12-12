@@ -6,7 +6,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2.120.0';
 
 import type { FunctionEnv } from '../auth.ts';
 import { HttpError } from '../errors.ts';
+import { logEvent } from '../log.ts';
 import { BUCKET, PROMPT_VERSION } from './constants.ts';
+import { persistMarkError } from './mark-error.ts';
 import type { CvDocumentState } from './process.ts';
 import type { AiResult } from './ai/types.ts';
 import type { CvDocumentInsert } from './validation.ts';
@@ -181,12 +183,24 @@ export async function markError(
   attempts: number
 ): Promise<void> {
   const client = serviceClient(env);
-  await client
-    .from('cv_documents')
-    .update({ status: 'error', error_code: code, processed_at: null })
-    .eq('id', documentId)
-    .eq('status', 'processing')
-    .eq('attempts', attempts);
+
+  await persistMarkError(
+    documentId,
+    code,
+    attempts,
+    async (id, errorCode, expectedAttempts) => {
+      const { data, error } = await client
+        .from('cv_documents')
+        .update({ status: 'error', error_code: errorCode, processed_at: null })
+        .eq('id', id)
+        .eq('status', 'processing')
+        .eq('attempts', expectedAttempts)
+        .select('id');
+
+      return { error, data };
+    },
+    (event) => logEvent('cv-process', event)
+  );
 }
 
 export async function removeObject(
