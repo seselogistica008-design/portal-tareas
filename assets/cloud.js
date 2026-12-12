@@ -1729,8 +1729,9 @@
 
   async function refreshPrivateSpaceReactions(entryId) {
     const result = await client.from('private_space_reactions').select('*').eq('entry_id', entryId);
-    // Si la lectura falla se conserva el estado local: nunca se rompe la vista.
-    if (result.error) return;
+    // Si la relectura falla no se puede confirmar el estado real: el error se
+    // propaga y la caché local queda intacta.
+    if (result.error) fail(result.error);
     const rows = (result.data || []).map(mapPrivateSpaceReaction);
     privateSpaceReactions = privateSpaceReactions
       .filter(function (reaction) { return reaction.entryId !== entryId; })
@@ -1749,10 +1750,13 @@
     if (mine) {
       const result = await client.from('private_space_reactions').delete().eq('id', mine.id).select();
       if (result.error) fail(result.error);
-      privateSpaceReactions = privateSpaceReactions.filter(function (reaction) { return reaction.id !== mine.id; });
-      // Otra pestaña pudo borrar y volver a crear la reacción: si el borrado no
-      // tocó ninguna fila, se relee para no dejar el contador desincronizado.
-      if (!result.data || !result.data.length) await refreshPrivateSpaceReactions(entryId);
+      if (!result.data || !result.data.length) {
+        // Otra pestaña pudo borrar y volver a crear la reacción: se relee el
+        // estado real antes de tocar la caché local.
+        await refreshPrivateSpaceReactions(entryId);
+      } else {
+        privateSpaceReactions = privateSpaceReactions.filter(function (reaction) { return reaction.id !== mine.id; });
+      }
     } else {
       const result = await client
         .from('private_space_reactions')
