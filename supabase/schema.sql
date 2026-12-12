@@ -3032,3 +3032,146 @@ revoke all on function public.delete_library_document(uuid) from service_role;
 grant execute on function public.delete_library_document(uuid) to authenticated;
 
 
+-- ============================================================
+-- 13. Resumir CVs (exclusivo de Recursos Humanos)
+-- ============================================================
+-- Acceso: solo perfiles activos de RH. La funcion excluye de forma explicita
+-- al administrador general, aunque tenga department = 'hr': el superadmin no
+-- entra por el portal, la API ni Storage. No se modifica is_hr() porque QR y
+-- Splan dependen de ella y si deben admitir al admin general.
+--
+-- cv_documents solo concede SELECT a authenticated. Las altas y cambios de
+-- estado los hacen las Edge Functions con service_role despues de validar el
+-- perfil, para no confiar en identificadores ni rutas del navegador.
+-- No hay borrado automatico: los CV se conservan hasta que RH los elimine.
+
+create or replace function public.is_cv_hr()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.active = true
+      and p.department = 'hr'
+      and p.role in ('admin', 'member')
+      and p.is_super_admin = false
+  );
+$$;
+
+revoke all on function public.is_cv_hr() from public;
+revoke all on function public.is_cv_hr() from anon;
+revoke all on function public.is_cv_hr() from service_role;
+grant execute on function public.is_cv_hr() to authenticated, service_role;
+
+create table if not exists public.cv_documents (
+  id uuid primary key default gen_random_uuid(),
+  uploaded_by uuid references public.profiles(id) on delete set null,
+  original_file_name text not null
+    check (char_length(btrim(original_file_name)) between 1 and 255),
+  storage_path text not null unique
+    check (storage_path ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f-]{36}\.(pdf|docx)$'),
+  -- Los .doc antiguos no se admiten: el runtime no puede convertirlos y el
+  -- resumen saldria incompleto. RH debe convertir a PDF o DOCX.
+  mime_type text not null
+    check (mime_type in (
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    )),
+  size_bytes bigint not null
+    check (size_bytes > 0 and size_bytes <= 10485760),
+  status text not null default 'pending'
+    check (status in ('pending', 'processing', 'completed', 'error')),
+  attempts int not null default 0
+    check (attempts >= 0 and attempts <= 10),
+  -- Solo codigos cortos, nunca contenido del CV ni datos personales.
+  error_code text
+    check (error_code is null or char_length(error_code) <= 60),
+  candidate_name text
+    check (candidate_name is null or char_length(candidate_name) <= 160),
+  summary text
+    check (summary is null or char_length(summary) <= 12000),
+  experience jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(experience) = 'array'),
+  education jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(education) = 'array'),
+  skills jsonb not null default '{}'::jsonb
+    check (jsonb_typeof(skills) = 'object'),
+  additional jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(additional) = 'array'),
+  model text
+    check (model is null or char_length(model) <= 80),
+  prompt_version text
+    check (prompt_version is null or char_length(prompt_version) <= 40),
+  tokens_in int
+    check (tokens_in is null or tokens_in >= 0),
+  tokens_out int
+    check (tokens_out is null or tokens_out >= 0),
+  processed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists cv_documents_created_idx
+  on public.cv_documents(created_at desc);
+
+create index if not exists cv_documents_status_idx
+  on public.cv_documents(status, created_at desc);
+
+drop trigger if exists cv_documents_updated_at on public.cv_documents;
+create trigger cv_documents_updated_at
+  before update on public.cv_documents
+  for each row execute function public.set_updated_at();
+
+-- Bucket privado. La ruta la genera el servidor: <document_id>/<uuid>.<ext>.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'hr-cvs',
+  'hr-cvs',
+  false,
+  10485760,
+  array[
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ]
+)
+on conflict (id) do update
+  set name = excluded.name,
+      public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+alter table public.cv_documents enable row level security;
+
+drop policy if exists "cv_documents_select_hr" on public.cv_documents;
+create policy "cv_documents_select_hr"
+  on public.cv_documents
+  for select
+  to authenticated
+  using (public.is_cv_hr());
+
+-- Lectura para poder firmar URLs temporales del documento original.
+-- No hay policies de escritura: subida y borrado usan URLs firmadas emitidas
+-- por las Edge Functions, y las filas las modifica service_role.
+drop policy if exists "hr_cvs_storage_read" on storage.objects;
+create policy "hr_cvs_storage_read"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'hr-cvs'
+    and public.is_cv_hr()
+  );
+
+revoke all on public.cv_documents from public;
+revoke all on public.cv_documents from anon;
+revoke all on public.cv_documents from authenticated;
+grant select on public.cv_documents to authenticated;
+grant select, insert, update, delete on public.cv_documents to service_role;
+
+
+
