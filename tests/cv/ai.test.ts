@@ -237,6 +237,45 @@ test('un marcador entre dos cláusulas útiles no elimina la primera', () => {
   );
 });
 
+test('el resumen conserva los decimales cuando no hay marcador', () => {
+  for (const summary of [
+    'Cuenta con 4.5 años de experiencia.',
+    'Cuenta con 12.75 años de experiencia.',
+    'Gestionó 3.75 toneladas. Redujo costos en 12.5 por ciento. Atendió 4.25 turnos.'
+  ]) {
+    const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+    assert.equal(analysis.summary, summary);
+  }
+});
+
+test('el resumen conserva una cantidad salarial decimal', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'Espera un salario de 2500.50 pesos y la disponibilidad es No especificada.'
+  }));
+  assert.equal(analysis.summary, 'Espera un salario de 2500.50 pesos.');
+});
+
+test('el resumen conserva decimales al descartar una oración con el marcador', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'Cuenta con 4.5 años de experiencia. No especificado.'
+  }));
+  assert.equal(analysis.summary, 'Cuenta con 4.5 años de experiencia.');
+});
+
+test('el resumen conserva decimales al recortar una cláusula con el marcador', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'Cuenta con 12.75 años de experiencia y el salario es No especificado.'
+  }));
+  assert.equal(analysis.summary, 'Cuenta con 12.75 años de experiencia.');
+});
+
+test('varias oraciones con decimales se conservan al limpiar el marcador', () => {
+  const analysis = validateCvAnalysis(apiAnalysis({
+    summary: 'Gestionó 3.75 toneladas. Redujo costos en 12.5 por ciento. No especificado.'
+  }));
+  assert.equal(analysis.summary, 'Gestionó 3.75 toneladas. Redujo costos en 12.5 por ciento.');
+});
+
 test('validateCvAnalysis normaliza "No especificado" y acepta resumen habitual', () => {
   const analysis = validateCvAnalysis(apiAnalysis({
     candidate_name: 'No especificado',

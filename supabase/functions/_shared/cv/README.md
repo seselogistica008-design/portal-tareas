@@ -161,8 +161,8 @@ la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
 aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
 solo el texto extraído localmente, nunca el PDF/DOCX original. El prompt le pide
 buscar empresas e instituciones en los encabezados textuales, las líneas
-anteriores y el contexto inmediato; no se le atribuye acceso a imágenes,
-logotipos ni encabezados o pies que no se hayan extraído.
+anteriores y el contexto inmediato; no se le atribuye acceso a imágenes ni a
+encabezados o pies que no se hayan extraído.
 
 El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
 reserva `No especificado` para campos ausentes dentro de un registro real; no
@@ -178,9 +178,10 @@ se deben crear registros vacíos solo para rellenar esas listas.
 - No debe contener el texto `No especificado`: el validador descarta las
   oraciones que solo contienen el marcador y, cuando una oración mezcla datos
   útiles con el marcador, recorta únicamente la cláusula del dato ausente si el
-  corte es seguro. Si el recorte pudiera perder información o dejar una frase
-  rota, se rechaza la respuesta (`schema_invalid`); si el resumen queda vacío,
-  se rechaza por longitud (`summary_length`). En los registros estructurados,
+  corte es seguro. La limpieza preserva decimales y no altera los resúmenes sin
+  marcador. Si el recorte pudiera perder información o dejar una frase rota, se
+  rechaza la respuesta (`schema_invalid`); si el resumen queda vacío, se rechaza
+  por longitud (`summary_length`). En los registros estructurados,
   empresa e institución se buscan en los encabezados textuales, las líneas
   anteriores y el contexto antes de darlas por ausentes. El validador descarta
   experiencias y formaciones sin información real (campos vacíos o solo
@@ -227,7 +228,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **187 pruebas** (166 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **192 pruebas** (171 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,

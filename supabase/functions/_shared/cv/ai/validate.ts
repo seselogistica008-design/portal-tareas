@@ -258,11 +258,38 @@ function cleanSentence(sentence: string): string | null {
   return finishSentence(kept);
 }
 
+/** Divide en oraciones sin romper decimales: un punto entre dígitos no es un
+ *  final de oración. */
+function splitSentences(text: string): string[] {
+  const sentences: string[] = [];
+  let start = 0;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char !== '.' && char !== '!' && char !== '?') continue;
+    if (char === '.' && /\d/.test(text[index - 1] || '') && /\d/.test(text[index + 1] || '')) {
+      continue;
+    }
+
+    let end = index + 1;
+    while (end < text.length && /[.!?]/.test(text[end])) end += 1;
+    while (end < text.length && /["'»”’)\]}]+/.test(text[end])) end += 1;
+    sentences.push(text.slice(start, end));
+    start = end;
+    while (start < text.length && /\s/.test(text[start])) start += 1;
+    index = start - 1;
+  }
+
+  if (start < text.length) sentences.push(text.slice(start));
+  return sentences;
+}
+
 /** Elimina las referencias al marcador sin descartar hechos útiles. Si una
  *  oración mezcla datos y marcador sin un corte seguro, se rechaza. */
 function stripUnspecified(text: string): string {
-  const sentences = text.match(/[^.!?]+[.!?]*/g) || [];
-  const cleaned = sentences
+  if (!UNSPECIFIED.test(text)) return text;
+
+  const cleaned = splitSentences(text)
     .map((sentence) => cleanSentence(sentence))
     .filter((sentence): sentence is string => sentence !== null)
     .join(' ')
