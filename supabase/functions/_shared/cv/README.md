@@ -67,7 +67,7 @@ capa adicional y no la única.
 | Variable | Uso |
 |---|---|
 | `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento |
-| `CV_AI_PROVIDER` | `openai` (único registrado) |
+| `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
 | `DEEPSEEK_API_KEY` | Secreto de Supabase; solo se usa si `CV_AI_PROVIDER=deepseek` |
@@ -136,7 +136,7 @@ interfaz: acceso, selección, estados, errores y ausencia de escrituras directas
 Las pruebas de interfaz son de lógica pura y comprobaciones estáticas; no hay
 navegador automatizado ni DOM real.
 
-No se ejecutaron contra Supabase Storage real, OpenAI real ni el runtime Deno:
+No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el runtime Deno:
 esas comprobaciones quedan para el despliegue controlado. Tampoco se ejecutó la
 extracción real de PDF/DOCX con `unpdf`/`fflate` en local; se probaron las
 comprobaciones de bytes, ZIP y XML que las rodean.
