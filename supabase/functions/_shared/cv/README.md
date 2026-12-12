@@ -36,6 +36,25 @@ Las funciones deben desplegarse con `verify_jwt = true`. Además, cada función
 vuelve a validar el JWT y el perfil, de modo que el ajuste del gateway es una
 capa adicional y no la única.
 
+## Contrato JSON de `cv_documents`
+
+| Columna | PostgreSQL | Aplicación |
+|---|---|---|
+| `experience` | `jsonb`, array | `ExperienceItem[]` |
+| `education` | `jsonb`, array | `EducationItem[]` |
+| `skills` | `jsonb`, objeto | `Skills` |
+| `additional` | `jsonb`, objeto | `AdditionalInfo` |
+
+`additional` debe ser un objeto con `languages`, `certifications`, `courses`,
+`availability` y `notes`. El default correcto es `{}` y el CHECK exige
+`jsonb_typeof(additional) = 'object'`. La migración correctiva
+`20261212013000_fix_cv_documents_additional_object.sql` debe aplicarse después
+de `20261212012022_add_resumir_cvs_hr_schema`; convierte arrays, escalares y
+NULL a `{}` y conserva los objetos existentes. Debe ejecutarse sin
+procesamientos activos porque el trigger `updated_at` puede refrescar las filas
+corregidas. **Todavía no está aplicada a Supabase.** `supabase/schema.sql` ya
+representa el estado final esperado.
+
 ## Eliminación y concurrencia
 
 - `cv-process` reclama con una actualización condicional por `status` y
@@ -133,7 +152,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **135 pruebas** (119 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **136 pruebas** (120 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
@@ -147,6 +166,18 @@ mensajes sensibles en los errores. No hacen llamadas reales ni de pago.
 
 Las pruebas de interfaz son de lógica pura y comprobaciones estáticas; no hay
 navegador automatizado ni DOM real.
+
+`tests/sql/74_resumir_cvs.sql` comprueba además los contratos JSON en PostgreSQL
+local: `experience`/`education` arrays, `skills`/`additional` objetos, el default
+`additional={}` y el rechazo de arrays, escalares y JSON null. Requiere una base
+local `portal_test`.
+
+`tests/sql/75_cv_additional_migration.sql` ejecuta la migración correctiva real
+sobre una base desechable cuyo nombre empiece por `portal_cv_migration_test`.
+Cubre objeto conservado, array/escalar/JSON null/SQL NULL normalizados, default,
+`NOT NULL`, CHECK de objeto, restricción ajena intacta y segunda ejecución
+idempotente. **Ninguna de las dos pruebas SQL se ejecutó en este entorno**
+porque no hay `psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
 runtime Deno: esas comprobaciones quedan para el despliegue controlado. Tampoco

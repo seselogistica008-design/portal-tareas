@@ -1,6 +1,9 @@
 -- ============================================================
 -- 74_resumir_cvs.sql
 -- Resumir CVs: acceso exclusivo de RH, RLS, Storage y restricciones.
+-- Incluye el contrato JSON de additional corregido por
+-- 20261212013000_fix_cv_documents_additional_object.sql.
+-- La migración correctiva se prueba en 75_cv_additional_migration.sql.
 -- Solo PostgreSQL local. Orden: ... -> 73 -> 74.
 -- ============================================================
 
@@ -175,7 +178,7 @@ insert into public.cv_documents (
   '[{"empresa":"ACME","puesto":"Analista"}]'::jsonb,
   '[{"institucion":"Universidad Ficticia"}]'::jsonb,
   '{"tecnicos":["SQL"]}'::jsonb,
-  '[]'::jsonb,
+  '{"languages":["Español"],"certifications":[],"courses":[],"availability":"No especificado","notes":[]}'::jsonb,
   timestamptz '2000-01-01 00:00:00+00',
   timestamptz '2000-01-01 00:00:00+00'
 );
@@ -198,6 +201,43 @@ begin
     raise exception 'CV-04: trigger no actualizo updated_at';
   end if;
   raise notice 'CV-04 OK';
+end $$;
+
+\echo 'CV-04b: defaults JSON y contrato de additional'
+do $$
+declare
+  v_additional jsonb;
+  v_experience jsonb;
+  v_education jsonb;
+  v_skills jsonb;
+begin
+  insert into public.cv_documents (
+    id, uploaded_by, original_file_name, storage_path, mime_type, size_bytes
+  ) values (
+    'a0a0a0a0-0004-4004-8004-000000000004',
+    'c0c0c0c0-0002-4002-8002-000000000002',
+    'cv-default.pdf',
+    'a0a0a0a0-0004-4004-8004-000000000004/b0b0b0b0-0004-4004-8004-000000000004.pdf',
+    'application/pdf',
+    1024
+  )
+  returning additional, experience, education, skills
+  into v_additional, v_experience, v_education, v_skills;
+
+  if v_additional is distinct from '{}'::jsonb then
+    raise exception 'CV-04b: default additional %, esperado {}', v_additional;
+  end if;
+  if v_experience is distinct from '[]'::jsonb then
+    raise exception 'CV-04b: default experience %, esperado []', v_experience;
+  end if;
+  if v_education is distinct from '[]'::jsonb then
+    raise exception 'CV-04b: default education %, esperado []', v_education;
+  end if;
+  if v_skills is distinct from '{}'::jsonb then
+    raise exception 'CV-04b: default skills %, esperado {}', v_skills;
+  end if;
+
+  raise notice 'CV-04b OK';
 end $$;
 
 \echo 'CV-05: matriz de autorizacion'
@@ -552,7 +592,43 @@ begin
   exception when check_violation then null;
   end;
 
-  raise notice 'CV-11 OK 12 validaciones negativas';
+  begin
+    insert into public.cv_documents (uploaded_by, original_file_name, storage_path, mime_type, size_bytes, additional)
+    values ('c0c0c0c0-0002-4002-8002-000000000002', 'neg.pdf',
+            'a0a0a0a0-0002-4002-8002-000000000002/b0b0b0b0-0003-4003-8003-000000000014.pdf',
+            'application/pdf', 10, '[]'::jsonb);
+    raise exception 'CV-11.13 additional array aceptado';
+  exception when check_violation then null;
+  end;
+
+  begin
+    insert into public.cv_documents (uploaded_by, original_file_name, storage_path, mime_type, size_bytes, additional)
+    values ('c0c0c0c0-0002-4002-8002-000000000002', 'neg.pdf',
+            'a0a0a0a0-0002-4002-8002-000000000002/b0b0b0b0-0003-4003-8003-000000000015.pdf',
+            'application/pdf', 10, '"texto"'::jsonb);
+    raise exception 'CV-11.14 additional escalar aceptado';
+  exception when check_violation then null;
+  end;
+
+  begin
+    insert into public.cv_documents (uploaded_by, original_file_name, storage_path, mime_type, size_bytes, additional)
+    values ('c0c0c0c0-0002-4002-8002-000000000002', 'neg.pdf',
+            'a0a0a0a0-0002-4002-8002-000000000002/b0b0b0b0-0003-4003-8003-000000000016.pdf',
+            'application/pdf', 10, 'null'::jsonb);
+    raise exception 'CV-11.15 additional null aceptado';
+  exception when check_violation then null;
+  end;
+
+  begin
+    insert into public.cv_documents (uploaded_by, original_file_name, storage_path, mime_type, size_bytes, education)
+    values ('c0c0c0c0-0002-4002-8002-000000000002', 'neg.pdf',
+            'a0a0a0a0-0002-4002-8002-000000000002/b0b0b0b0-0003-4003-8003-000000000017.pdf',
+            'application/pdf', 10, '{}'::jsonb);
+    raise exception 'CV-11.16 education objeto aceptado';
+  exception when check_violation then null;
+  end;
+
+  raise notice 'CV-11 OK 16 validaciones negativas';
 end $$;
 reset role;
 
