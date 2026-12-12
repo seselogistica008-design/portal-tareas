@@ -15,7 +15,7 @@ export interface MarkErrorUpdateResult {
 export type MarkErrorUpdate = (
   documentId: string,
   code: string,
-  attempts: number
+  attemptId: string
 ) => Promise<MarkErrorUpdateResult>;
 
 export interface MarkErrorEvent {
@@ -32,14 +32,14 @@ export interface MarkErrorOutcome {
 export async function persistMarkError(
   documentId: string,
   code: string,
-  attempts: number,
+  attemptId: string,
   update: MarkErrorUpdate,
   log: (event: MarkErrorEvent) => void
 ): Promise<MarkErrorOutcome> {
   let result: MarkErrorUpdateResult;
 
   try {
-    result = await update(documentId, code, attempts);
+    result = await update(documentId, code, attemptId);
   } catch {
     log({ outcome: 'mark_error_failed', documentId, code });
     return { ok: false, updated: false };

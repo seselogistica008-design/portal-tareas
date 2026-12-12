@@ -3140,6 +3140,8 @@ create table if not exists public.cv_documents (
     check (status in ('pending', 'processing', 'completed', 'error')),
   attempts int not null default 0
     check (attempts >= 0 and attempts <= 10),
+  -- Token de propiedad del intento. NULL en filas anteriores a la fase 0.1.
+  attempt_id uuid,
   -- Solo codigos cortos, nunca contenido del CV ni datos personales.
   error_code text
     check (error_code is null or char_length(error_code) <= 60),

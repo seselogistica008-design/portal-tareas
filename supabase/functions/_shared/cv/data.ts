@@ -25,6 +25,7 @@ interface CvRow {
   size_bytes: number;
   status: string;
   attempts: number;
+  attempt_id: string | null;
   created_at: string;
   updated_at: string;
   error_code: string | null;
@@ -38,6 +39,7 @@ export function mapCvRow(row: CvRow): CvDocumentState {
     sizeBytes: Number(row.size_bytes) || 0,
     status: row.status,
     attempts: Number(row.attempts) || 0,
+    attemptId: row.attempt_id || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     errorCode: row.error_code || ''
@@ -75,7 +77,7 @@ export async function findVisibleDocument(
   const client = userClient(env, token);
   const { data, error } = await client
     .from('cv_documents')
-    .select('id,storage_path,mime_type,size_bytes,status,attempts,created_at,updated_at,error_code')
+    .select('id,storage_path,mime_type,size_bytes,status,attempts,attempt_id,created_at,updated_at,error_code')
     .eq('id', documentId)
     .maybeSingle();
 
@@ -125,13 +127,20 @@ export async function claimDocument(
   documentId: string,
   expectedStatus: string,
   expectedAttempts: number
-): Promise<boolean> {
+): Promise<string | null> {
   const client = serviceClient(env);
+  const attemptId = crypto.randomUUID();
   const { data, error } = await client
     .from('cv_documents')
     // Un reintento empieza limpio: el error anterior no debe bloquear la
-    // autorización atómica ni el guardado del nuevo intento.
-    .update({ status: 'processing', attempts: expectedAttempts + 1, error_code: null })
+    // autorización atómica ni el guardado del nuevo intento. El token
+    // identifica de forma única este intento, aunque attempts se reutilice.
+    .update({
+      status: 'processing',
+      attempts: expectedAttempts + 1,
+      attempt_id: attemptId,
+      error_code: null
+    })
     .eq('id', documentId)
     .eq('status', expectedStatus)
     .eq('attempts', expectedAttempts)
@@ -139,8 +148,8 @@ export async function claimDocument(
     .or(NON_TOMBSTONE_FILTER)
     .select('id');
 
-  if (error) return false;
-  return Array.isArray(data) && data.length === 1;
+  if (error) return null;
+  return Array.isArray(data) && data.length === 1 ? attemptId : null;
 }
 
 /** Renueva el lease justo antes de la llamada externa. Si la tumba de
@@ -148,7 +157,7 @@ export async function claimDocument(
 export async function authorizeAi(
   env: FunctionEnv,
   documentId: string,
-  attempts: number
+  attemptId: string
 ): Promise<boolean> {
   const client = serviceClient(env);
   const { data, error } = await client
@@ -156,7 +165,7 @@ export async function authorizeAi(
     .update({ status: 'processing' })
     .eq('id', documentId)
     .eq('status', 'processing')
-    .eq('attempts', attempts)
+    .eq('attempt_id', attemptId)
     .is('error_code', null)
     .select('id');
 
@@ -170,12 +179,13 @@ export async function markDeleting(
   documentId: string,
   expectedStatus: string,
   expectedAttempts: number,
+  expectedAttemptId: string,
   tombstoneCode: string
 ): Promise<boolean> {
   if (!isDeletePendingCode(tombstoneCode)) return false;
 
   const client = serviceClient(env);
-  const { data, error } = await client
+  const base = client
     .from('cv_documents')
     .update({
       status: 'error',
@@ -186,8 +196,14 @@ export async function markDeleting(
     .eq('status', expectedStatus)
     .eq('attempts', expectedAttempts)
     // No se vuelve a marcar una tumba ya existente.
-    .or(NON_TOMBSTONE_FILTER)
-    .select('id');
+    .or(NON_TOMBSTONE_FILTER);
+
+  // Las filas anteriores a attempt_id tienen NULL: se comparan con IS NULL.
+  const scoped = expectedAttemptId
+    ? base.eq('attempt_id', expectedAttemptId)
+    : base.is('attempt_id', null);
+
+  const { data, error } = await scoped.select('id');
 
   if (error) return false;
   return Array.isArray(data) && data.length === 1;
@@ -209,7 +225,7 @@ export async function saveCompleted(
   env: FunctionEnv,
   documentId: string,
   result: AiResult,
-  attempts: number
+  attemptId: string
 ): Promise<void> {
   const client = serviceClient(env);
   const { data, error } = await client
@@ -231,7 +247,7 @@ export async function saveCompleted(
     })
     .eq('id', documentId)
     .eq('status', 'processing')
-    .eq('attempts', attempts)
+    .eq('attempt_id', attemptId)
     .is('error_code', null)
     .select('id');
 
@@ -244,21 +260,21 @@ export async function markError(
   env: FunctionEnv,
   documentId: string,
   code: string,
-  attempts: number
+  attemptId: string
 ): Promise<void> {
   const client = serviceClient(env);
 
   await persistMarkError(
     documentId,
     code,
-    attempts,
-    async (id, errorCode, expectedAttempts) => {
+    attemptId,
+    async (id, errorCode, token) => {
       const { data, error } = await client
         .from('cv_documents')
         .update({ status: 'error', error_code: errorCode, processed_at: null })
         .eq('id', id)
         .eq('status', 'processing')
-        .eq('attempts', expectedAttempts)
+        .eq('attempt_id', token)
         .is('error_code', null)
         .select('id');
 

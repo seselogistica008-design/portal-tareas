@@ -25,6 +25,7 @@ export type CvErrorCode =
   | 'ai_invalid_json'
   | 'schema_invalid'
   | 'summary_length'
+  | 'processing_paused'
   | 'internal';
 
 export class HttpError extends Error {

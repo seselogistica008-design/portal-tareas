@@ -20,6 +20,7 @@ export interface CvDocumentState {
   sizeBytes: number;
   status: string;
   attempts: number;
+  attemptId: string;
   createdAt: string;
   updatedAt: string;
   errorCode: string;
@@ -27,13 +28,13 @@ export interface CvDocumentState {
 
 export interface ProcessDeps {
   findVisible(id: string): Promise<CvDocumentState | null>;
-  claim(id: string, expectedStatus: string, expectedAttempts: number): Promise<boolean>;
+  claim(id: string, expectedStatus: string, expectedAttempts: number): Promise<string | null>;
   download(path: string): Promise<Uint8Array>;
   extract(bytes: Uint8Array, mimeType: string, storagePath: string): Promise<string>;
-  authorizeAi(id: string, attempts: number): Promise<boolean>;
+  authorizeAi(id: string, attemptId: string): Promise<boolean>;
   analyze(text: string): Promise<AiResult>;
-  saveCompleted(id: string, result: AiResult, attempts: number): Promise<void>;
-  markError(id: string, code: CvErrorCode, attempts: number): Promise<void>;
+  saveCompleted(id: string, result: AiResult, attemptId: string): Promise<void>;
+  markError(id: string, code: CvErrorCode, attemptId: string): Promise<void>;
   now(): number;
 }
 
@@ -83,8 +84,8 @@ export async function processCvDocument(
     return { status: 'conflict', reason: 'processing' };
   }
 
-  const claimed = await deps.claim(doc.id, doc.status, attempts);
-  if (!claimed) return { status: 'conflict', reason: 'claimed' };
+  const attemptId = await deps.claim(doc.id, doc.status, attempts);
+  if (!attemptId) return { status: 'conflict', reason: 'claimed' };
 
   const nextAttempts = attempts + 1;
 
@@ -124,7 +125,7 @@ export async function processCvDocument(
     // evitan que este worker envíe el CV a la IA.
     let authorized = false;
     try {
-      authorized = await deps.authorizeAi(doc.id, nextAttempts);
+      authorized = await deps.authorizeAi(doc.id, attemptId);
     } catch {
       authorized = false;
     }
@@ -139,7 +140,7 @@ export async function processCvDocument(
     }
 
     try {
-      await deps.saveCompleted(doc.id, result, nextAttempts);
+      await deps.saveCompleted(doc.id, result, attemptId);
     } catch {
       throw new AiError('save_failed');
     }
@@ -156,7 +157,7 @@ export async function processCvDocument(
       : 'internal';
 
     try {
-      await deps.markError(doc.id, code, nextAttempts);
+      await deps.markError(doc.id, code, attemptId);
     } catch {
       // Si tampoco se puede marcar el error, el documento queda en processing
       // y podrá reclamarse como obsoleto pasados 15 minutos.

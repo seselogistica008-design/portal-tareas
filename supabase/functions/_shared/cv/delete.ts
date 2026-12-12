@@ -34,6 +34,7 @@ export interface DeletableDocument {
   storagePath: string;
   status: string;
   attempts: number;
+  attemptId: string;
   createdAt: string;
   updatedAt: string;
   errorCode: string;
@@ -45,6 +46,7 @@ export interface DeleteDeps {
     id: string,
     expectedStatus: string,
     expectedAttempts: number,
+    expectedAttemptId: string,
     tombstoneCode: string
   ): Promise<boolean>;
   removeObject(path: string): Promise<{ ok: boolean; notFound?: boolean }>;
@@ -109,6 +111,7 @@ async function markTombstone(
       doc.id,
       doc.status,
       doc.attempts,
+      doc.attemptId,
       tombstoneCode
     );
   } catch {

@@ -72,6 +72,8 @@ export function safeMessage(code: string): string {
       return 'Demasiadas solicitudes. Espera un momento.';
     case 'ai_disabled':
       return 'El procesamiento con IA está desactivado.';
+    case 'processing_paused':
+      return 'El procesamiento está temporalmente en pausa.';
     case 'ai_config':
       return 'La configuración del proveedor de IA no es válida.';
     case 'invalid_file':

@@ -51,7 +51,8 @@ Deno.serve(async (request) => {
 
     const outcome = await deleteCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
-      markDeleting: (id, status, attempts, code) => markDeleting(env, id, status, attempts, code),
+      markDeleting: (id, status, attempts, attemptId, code) =>
+        markDeleting(env, id, status, attempts, attemptId, code),
       removeObject: (path) => removeObject(env, path),
       deleteRow: (id) => deleteDocumentRow(env, id),
       now: () => Date.now()

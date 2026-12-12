@@ -47,6 +47,11 @@ export function isPendingUploadCode(code: string): boolean {
   return code === DELETE_PENDING_UPLOAD;
 }
 
+/** Compuerta operativa: bloquea nuevas reclamaciones sin tocar datos. */
+export function isProcessingPaused(value: string | undefined): boolean {
+  return String(value || '').trim().toLowerCase() === 'true';
+}
+
 export const PROMPT_VERSION = 'cv-v3';
 export const SUMMARY_TARGET_MIN_WORDS = 120;
 export const SUMMARY_TARGET_MAX_WORDS = 160;

@@ -17,9 +17,9 @@ import { makeDoc, pdfBytes, validAnalysis } from './helpers.ts';
 
 interface Calls {
   claims: Array<{ id: string; status: string; attempts: number }>;
-  authorizations: Array<{ id: string; attempts: number }>;
-  saves: Array<{ id: string; model: string; attempts: number }>;
-  errors: Array<{ id: string; code: string; attempts: number }>;
+  authorizations: Array<{ id: string; attemptId: string }>;
+  saves: Array<{ id: string; model: string; attemptId: string }>;
+  errors: Array<{ id: string; code: string; attemptId: string }>;
   downloads: string[];
 }
 
@@ -30,15 +30,15 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; ca
     findVisible: async () => makeDoc(),
     claim: async (id, status, attempts) => {
       calls.claims.push({ id, status, attempts });
-      return true;
+      return 'attempt-test-1';
     },
     download: async (path) => {
       calls.downloads.push(path);
       return pdfBytes();
     },
     extract: async () => 'Texto ficticio del currículum con la longitud suficiente para continuar.',
-    authorizeAi: async (id, attempts) => {
-      calls.authorizations.push({ id, attempts });
+    authorizeAi: async (id, attemptId) => {
+      calls.authorizations.push({ id, attemptId });
       return true;
     },
     analyze: async () => ({
@@ -46,11 +46,11 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; ca
       usage: { inputTokens: 1000, outputTokens: 500 },
       model: 'modelo-ficticio-2026'
     }),
-    saveCompleted: async (id, result, attempts) => {
-      calls.saves.push({ id, model: result.model, attempts });
+    saveCompleted: async (id, result, attemptId) => {
+      calls.saves.push({ id, model: result.model, attemptId });
     },
-    markError: async (id, code, attempts) => {
-      calls.errors.push({ id, code, attempts });
+    markError: async (id, code, attemptId) => {
+      calls.errors.push({ id, code, attemptId });
     },
     now: () => Date.now(),
     ...overrides
@@ -69,9 +69,9 @@ test('procesa un documento pendiente y guarda el resultado', async () => {
     status: 'pending',
     attempts: 0
   }]);
-  assert.deepEqual(calls.authorizations, [{ id: makeDoc().id, attempts: 1 }]);
+  assert.deepEqual(calls.authorizations, [{ id: makeDoc().id, attemptId: 'attempt-test-1' }]);
   assert.equal(calls.saves.length, 1);
-  assert.equal(calls.saves[0].attempts, 1);
+  assert.equal(calls.saves[0].attemptId, 'attempt-test-1');
   assert.equal(calls.errors.length, 0);
   assert.equal(calls.downloads[0], makeDoc().storagePath);
 });
@@ -125,7 +125,7 @@ test('límite de 10 intentos se respeta', async () => {
 });
 
 test('reclamo perdido por concurrencia devuelve conflicto', async () => {
-  const { deps, calls } = makeDeps({ claim: async () => false });
+  const { deps, calls } = makeDeps({ claim: async () => null });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'conflict');
   assert.equal(calls.saves.length, 0);
@@ -138,7 +138,7 @@ test('error de descarga se registra como download_failed', async () => {
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
   assert.equal(calls.errors[0].code, 'download_failed');
-  assert.equal(calls.errors[0].attempts, 1);
+  assert.equal(calls.errors[0].attemptId, 'attempt-test-1');
 });
 
 test('archivo vacío se rechaza', async () => {
@@ -328,28 +328,30 @@ class FakeCvStore {
 
   findVisible = async () => (this.deleted ? null : { ...this.doc });
 
-  claim = async (id: string, status: string, attempts: number) => {
+  claim = async (id: string, status: string, attempts: number): Promise<string | null> => {
     if (
       this.deleted ||
       this.doc.id !== id ||
       this.doc.status !== status ||
       this.doc.attempts !== attempts ||
       isDeletePendingCode(this.doc.errorCode)
-    ) return false;
+    ) return null;
 
+    const attemptId = `attempt-${attempts + 1}`;
     this.doc.status = 'processing';
     this.doc.attempts = attempts + 1;
+    this.doc.attemptId = attemptId;
     this.doc.errorCode = '';
     this.touch();
-    return true;
+    return attemptId;
   };
 
-  authorizeAi = async (id: string, attempts: number) => {
+  authorizeAi = async (id: string, attemptId: string) => {
     if (
       this.deleted ||
       this.doc.id !== id ||
       this.doc.status !== 'processing' ||
-      this.doc.attempts !== attempts ||
+      this.doc.attemptId !== attemptId ||
       this.doc.errorCode
     ) return false;
 
@@ -363,12 +365,12 @@ class FakeCvStore {
     model: 'modelo-ficticio-2026'
   });
 
-  saveCompleted = async (id: string, result: AiResult, attempts: number) => {
+  saveCompleted = async (id: string, result: AiResult, attemptId: string) => {
     if (
       this.deleted ||
       this.doc.id !== id ||
       this.doc.status !== 'processing' ||
-      this.doc.attempts !== attempts ||
+      this.doc.attemptId !== attemptId ||
       this.doc.errorCode
     ) throw new Error('save_failed');
 
@@ -378,12 +380,12 @@ class FakeCvStore {
     this.touch();
   };
 
-  markError = async (id: string, code: string, attempts: number) => {
+  markError = async (id: string, code: string, attemptId: string) => {
     if (
       this.deleted ||
       this.doc.id !== id ||
       this.doc.status !== 'processing' ||
-      this.doc.attempts !== attempts ||
+      this.doc.attemptId !== attemptId ||
       this.doc.errorCode
     ) throw new Error('mark_error_failed');
 
@@ -396,6 +398,7 @@ class FakeCvStore {
     id: string,
     status: string,
     attempts: number,
+    attemptId: string,
     code: string
   ) => {
     this.markCalls.push({ status, attempts });
@@ -403,7 +406,8 @@ class FakeCvStore {
       this.deleted ||
       this.doc.id !== id ||
       this.doc.status !== status ||
-      this.doc.attempts !== attempts
+      this.doc.attempts !== attempts ||
+      this.doc.attemptId !== attemptId
     ) return false;
 
     this.doc.status = 'error';
@@ -535,8 +539,8 @@ test('un proceso que leyó un error antes de la tumba no puede reclamarlo despu�
 
   const deletion = deleteCvDocument(store.doc.id, {
     findVisible: store.findVisible,
-    markDeleting: async (id, status, attempts, code) => {
-      const marked = await store.markDeleting(id, status, attempts, code);
+    markDeleting: async (id, status, attempts, attemptId, code) => {
+      const marked = await store.markDeleting(id, status, attempts, attemptId, code);
       markDone.resolve();
       return marked;
     },
@@ -655,13 +659,55 @@ test('un worker antiguo no puede guardar después de que otro intento toma el co
   assert.equal(providerCalls, 2);
 });
 
+test('el claim entrega un token único y rechaza un segundo intento con los mismos datos', async () => {
+  const store = new FakeCvStore(makeDoc());
+
+  const first = await store.claim(store.doc.id, 'pending', 0);
+  const second = await store.claim(store.doc.id, 'pending', 0);
+
+  assert.equal(first, 'attempt-1');
+  assert.equal(second, null);
+  assert.equal(store.doc.attemptId, 'attempt-1');
+});
+
+test('un token distinto bloquea el guardado aunque attempts coincida', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const analyzeStarted = deferred();
+  const releaseAnalyze = deferred();
+
+  const oldWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
+    analyze: async () => {
+      analyzeStarted.resolve();
+      await releaseAnalyze.promise;
+      return store.analyze('Intento con token antiguo');
+    }
+  }));
+
+  await analyzeStarted.promise;
+
+  // Simula un reset/reutilización del contador: attempts sigue en 1, pero el
+  // token vigente ya es otro. El guardado del worker antiguo debe fallar.
+  store.doc.attemptId = 'attempt-otro';
+
+  releaseAnalyze.resolve();
+  const outcome = await oldWorker;
+
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'save_failed');
+  assert.equal(store.doc.status, 'processing');
+  assert.equal(store.doc.attemptId, 'attempt-otro');
+});
+
 test('el reclamo limpia el error anterior y no resucita una tumba', () => {
   const source = readFileSync(
     new URL('../../supabase/functions/_shared/cv/data.ts', import.meta.url),
     'utf8'
   );
-  assert.match(source, /attempts: expectedAttempts \+ 1, error_code: null/);
+  assert.match(source, /attempts: expectedAttempts \+ 1/);
+  assert.match(source, /attempt_id: attemptId/);
   assert.match(source, /\.or\(NON_TOMBSTONE_FILTER\)/);
+  assert.match(source, /\.eq\('attempt_id', attemptId\)/);
+  assert.match(source, /\.is\('attempt_id', null\)/);
 
   const constants = readFileSync(
     new URL('../../supabase/functions/_shared/cv/constants.ts', import.meta.url),
