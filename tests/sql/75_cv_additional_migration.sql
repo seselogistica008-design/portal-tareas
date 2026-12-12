@@ -39,18 +39,23 @@ create table public.cv_documents (
   id int primary key,
   additional jsonb default '[]'::jsonb,
   status text not null default 'ok',
-  constraint cv_documents_additional_check
-    check (jsonb_typeof(additional) = 'array'),
   constraint cv_documents_status_check
     check (status in ('ok', 'bad'))
 );
 
+-- El objeto válido simula datos heredados anteriores a la restricción array.
+-- Se añade la restricción histórica como NOT VALID para no validar esa fila,
+-- igual que puede ocurrir en una base con datos previos.
 insert into public.cv_documents (id, additional) values
   (1, '{"languages":["Español"],"certifications":[],"courses":[],"availability":"No especificado","notes":[]}'::jsonb),
   (2, '[]'::jsonb),
   (3, '"texto"'::jsonb),
   (4, 'null'::jsonb),
   (5, null);
+
+alter table public.cv_documents
+  add constraint cv_documents_additional_check
+  check (jsonb_typeof(additional) = 'array') not valid;
 
 \echo 'MIG-02: primera ejecución de la migración'
 \ir ../../supabase/migrations/20261212013000_fix_cv_documents_additional_object.sql
