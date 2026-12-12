@@ -27,8 +27,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - El bucket `hr-cvs` es privado; solo hay policy de lectura para RH.
 - Los logs solo contienen identificadores, códigos y duración. No se registran
   CV, nombres, rutas de Storage ni URLs firmadas.
-- El contenido del CV se marca como no confiable en el prompt. El JSON Schema
-  impide campos de puntuación o recomendación.
+- El contenido del CV se marca como no confiable en el prompt. La validación
+  del servidor rechaza campos inesperados o incompletos; OpenAI también aplica
+  Structured Outputs. Ningún proveedor genera puntuaciones ni recomendaciones.
 
 Las funciones deben desplegarse con `verify_jwt = true`. Además, cada función
 vuelve a validar el JWT y el perfil, de modo que el ajuste del gateway es una
@@ -127,7 +128,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **121 pruebas** (105 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **121 pruebas existentes** (105 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, concurrencia del reclamo,
 límite de intentos, errores, borrado con tumba y plazo de gracia, carreras
 entre workers, descarga, persistencia del estado de error y la lógica de la
@@ -137,7 +138,9 @@ Las pruebas de interfaz son de lógica pura y comprobaciones estáticas; no hay
 navegador automatizado ni DOM real.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el runtime Deno:
-esas comprobaciones quedan para el despliegue controlado. Tampoco se ejecutó la
+esas comprobaciones quedan para el despliegue controlado. El adaptador DeepSeek
+nuevo tampoco tiene todavía una prueba automatizada específica ni una llamada
+real de integración. Tampoco se ejecutó la
 extracción real de PDF/DOCX con `unpdf`/`fflate` en local; se probaron las
 comprobaciones de bytes, ZIP y XML que las rodean.
 
