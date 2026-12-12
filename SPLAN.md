@@ -66,7 +66,7 @@ Si hay avisos, el portal muestra qué falta y bloquea la generación. Las entrad
 Cada página es un **Pase de visitante International**:
 
 - Logo de International.
-- Línea azul de Sesé.
+- Línea azul.
 - `Página X de N` arriba a la derecha.
 - Título `PASE DE VISITANTE INTERNATIONAL`.
 - Nombre del visitante en mayúsculas.

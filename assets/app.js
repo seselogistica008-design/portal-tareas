@@ -4,7 +4,7 @@
 
   const DB = window.DB;
   const icon = window.Icons.icon;
-  const brandLogo = window.Brand.logo;
+  const CvCore = window.CvCore;
   const esc = DB.escapeHtml;
 
   const STATUSES = DB.STATUSES;
@@ -18,7 +18,7 @@
   PRIORITIES.forEach(function (p) { PRIORITY_MAP[p.id] = p; });
   const PRIORITY_WEIGHT = { low: 1, medium: 2, high: 3, urgent: 4 };
   const COLOR_NAMES = {
-    '#0066f9': 'Azul Sesé',
+    '#0066f9': 'Azul',
     '#0b4fa8': 'Azul marino',
     '#0891b2': 'Turquesa',
     '#0d9488': 'Verde azulado',
@@ -28,9 +28,9 @@
     '#65a30d': 'Verde oliva'
   };
 
-  const DEFAULT_APPEARANCE = { palette: 'sese', primary: '#0066f9', accent: '#00b8d9' };
+  const DEFAULT_APPEARANCE = { palette: 'blue', primary: '#0066f9', accent: '#00b8d9' };
   const COLOR_PRESETS = [
-    { id: 'sese', name: 'Sesé', primary: '#0066f9', accent: '#00b8d9' },
+    { id: 'blue', name: 'Azul', primary: '#0066f9', accent: '#00b8d9' },
     { id: 'teal', name: 'Fresco', primary: '#0f766e', accent: '#f59e0b' },
     { id: 'violet', name: 'Violeta', primary: '#6d28d9', accent: '#ec4899' },
     { id: 'rose', name: 'Rosa', primary: '#be123c', accent: '#f59e0b' },
@@ -83,7 +83,20 @@
     preferences: {},
     reflectionIndex: null,
     privateRepliesOpen: {},
-    privateReplyDrafts: {}
+    privateReplyDrafts: {},
+    cv: {
+      tab: 'upload',
+      queue: [],
+      rejected: [],
+      busy: false,
+      notice: '',
+      noticeType: 'info',
+      error: '',
+      loading: false,
+      loaded: false,
+      processing: {},
+      highlight: ''
+    }
   };
 
   let fieldSeq = 0;
@@ -356,7 +369,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
-    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace' };
+    const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace', cvs: 'cvs' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
     return { name: 'dashboard' };
   }
@@ -409,6 +422,10 @@
       location.hash = '#/';
       return;
     }
+    if (route.name === 'cvs' && !CvCore.canAccessCv(state.user)) {
+      location.hash = '#/';
+      return;
+    }
 
     if (route.name === 'library' && location.hash !== lastRenderedHash) {
       state.library.q = '';
@@ -416,6 +433,8 @@
       state.library.category = 'all';
       state.library.folderId = null;
     }
+
+    if (route.name === 'cvs') loadCvViewIfNeeded();
 
     renderShell(route);
 
@@ -427,10 +446,14 @@
 
   // Autenticación
 
+  function productMark(size) {
+    return '<span class="brand-mark">' + icon('board', size || 18) + '</span>';
+  }
+
   function authBrandHTML() {
     return '<aside class="auth-brand">' +
       '<div class="brand-lockup">' +
-        brandLogo({ width: 136, className: 'logo-auth' }) +
+        productMark(24) +
         '<span class="brand-divider"></span>' +
         '<span class="brand-product">Portal de tareas</span>' +
       '</div>' +
@@ -451,9 +474,9 @@
     return '<div class="auth">' +
       authBrandHTML() +
       '<main class="auth-panel">' +
-        '<div class="auth-mobile-brand">' + brandLogo({ width: 92 }) + '<span class="brand-product">Portal de tareas</span></div>' +
+        '<div class="auth-mobile-brand">' + productMark(16) + '<span class="brand-product">Portal de tareas</span></div>' +
         '<div class="auth-card">' + cardHTML + '</div>' +
-        '<p class="auth-copy">Sesé · Portal de tareas</p>' +
+        '<p class="auth-copy">Portal de tareas</p>' +
       '</main>' +
     '</div>';
   }
@@ -461,7 +484,7 @@
   function renderAuth() {
     const mode = state.authMode || 'login';
     if (!state.user) applyColorPreferences({});
-    document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Sesé';
+    document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Portal de tareas';
 
     let card;
     if (state.authNotice) card = authNoticeHTML(state.authNotice);
@@ -560,7 +583,7 @@
 
   function renderPending() {
     const me = state.user || DB.getSessionUser();
-    document.title = 'Cuenta pendiente · Sesé';
+    document.title = 'Cuenta pendiente · Portal de tareas';
     const name = me ? esc(me.name) : '';
     const email = me && me.email ? esc(me.email) : '';
 
@@ -580,9 +603,9 @@
   }
 
   function renderBoot() {
-    document.title = 'Conectando · Sesé';
+    document.title = 'Conectando · Portal de tareas';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
-      brandLogo({ width: 126 }) +
+      productMark(24) +
       '<span class="boot-spinner" aria-hidden="true"></span>' +
       '<h1>Conectando con el equipo</h1>' +
       '<p>Estamos cargando tus tareas...</p>' +
@@ -590,7 +613,7 @@
   }
 
   function renderBootError(message) {
-    document.title = 'Sin conexión · Sesé';
+    document.title = 'Sin conexión · Portal de tareas';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       '<span class="boot-error-icon">' + icon('alert', 24) + '</span>' +
       '<h1>No se pudo conectar</h1>' +
@@ -614,6 +637,7 @@
       profile: 'Mi perfil',
       resources: 'Recursos',
       library: 'Biblioteca',
+      cvs: 'Resumir CVs',
       qr: 'QR a PDF',
       splan: 'Splan',
       privateSpace: 'Mi espacio'
@@ -632,7 +656,7 @@
     const sidebar =
       '<aside class="sidebar" id="sidebar">' +
         '<a class="brand" href="#/">' +
-          '<span class="brand-logo-wrap">' + brandLogo({ width: 94 }) + '</span>' +
+          productMark(18) +
           '<span class="brand-product">Portal de tareas</span>' +
         '</a>' +
         '<button type="button" class="btn btn-primary btn-block new-task-btn" data-action="new-task">' +
@@ -645,6 +669,7 @@
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
           navItem('#/biblioteca', 'Biblioteca', 'folder', 'library') +
+          (CvCore.canAccessCv(me) ? navItem('#/cvs', 'Resumir CVs', 'fileText', 'cvs') : '') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           ((isHrUser(me) || isSuperAdmin(me)) ? navItem('#/splan', 'Splan', 'mail', 'splan') : '') +
           (me.role === 'admin'
@@ -667,7 +692,7 @@
     const mobileBar =
       '<header class="mobile-bar">' +
         '<button type="button" class="icon-btn" data-action="toggle-nav" aria-label="Abrir menú">' + icon('menu', 22) + '</button>' +
-        '<a class="mobile-brand" href="#/">' + brandLogo({ width: 70 }) + '<span class="mobile-product">Portal de tareas</span></a>' +
+        '<a class="mobile-brand" href="#/">' + productMark(16) + '<span class="mobile-product">Portal de tareas</span></a>' +
         '<button type="button" class="btn btn-primary btn-icon" data-action="new-task" aria-label="Nueva tarea">' + icon('plus', 20) + '</button>' +
       '</header>';
 
@@ -681,6 +706,7 @@
     else if (route.name === 'profile') content = viewProfile();
     else if (route.name === 'resources') content = viewResources();
     else if (route.name === 'library') content = viewLibrary();
+    else if (route.name === 'cvs') content = viewCv();
     else if (route.name === 'qr') content = viewQr();
     else if (route.name === 'splan') content = viewSplan();
     else if (route.name === 'privateSpace') content = viewPrivateSpace();
@@ -695,7 +721,7 @@
         '</div>' +
       '</div>';
 
-    document.title = (titles[route.name] || 'Tareas') + ' · Sesé';
+    document.title = (titles[route.name] || 'Tareas') + ' · Portal de tareas';
 
     if (route.name === 'qr' && window.QRTool) {
       window.QRTool.mount(document.getElementById('qr-tool-root'));
@@ -932,7 +958,7 @@
           '</div>' +
         '</div>' +
         '<div class="hr-hero-brand">' +
-          brandLogo({ width: 112 }) +
+          productMark(20) +
           '<span class="hr-hero-tag">Admin general</span>' +
           '<span class="admin-hero-meta">' + activeUsers + ' ' + plural(activeUsers, 'persona activa', 'personas activas') + ' · ' + activeAreas + ' ' + plural(activeAreas, 'área', 'áreas') + '</span>' +
         '</div>' +
@@ -1186,7 +1212,7 @@
           '<button type="button" class="btn hr-hero-btn" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>' +
         '</div>' +
         '<div class="hr-hero-brand">' +
-          brandLogo({ width: 112 }) +
+          productMark(20) +
           '<span class="hr-hero-tag">' + areaLabel + '</span>' +
         '</div>' +
       '</section>' +
@@ -3493,6 +3519,673 @@
     list;
   }
 
+  // Resumir CVs
+
+  const CV_QUEUE_LABELS = {
+    ready: ['Listo', 'is-ready'],
+    uploading: ['Subiendo', 'is-processing'],
+    processing: ['Procesando', 'is-processing'],
+    completed: ['Completado', 'is-completed'],
+    error: ['Error', 'is-error']
+  };
+
+  function cvQueueStatus(item) {
+    if (item.status === 'ready' && item.uploaded) return ['Subido, pendiente', 'is-pending'];
+    return CV_QUEUE_LABELS[item.status] || ['Listo', 'is-ready'];
+  }
+
+  function cvStatusChip(status) {
+    return '<span class="cv-status ' + CvCore.statusClass(status) + '">' +
+      esc(CvCore.statusLabel(status)) +
+    '</span>';
+  }
+
+  function cvNoticeHTML() {
+    if (!state.cv.notice) return '';
+    const type = state.cv.noticeType || 'info';
+    return '<div class="cv-notice is-' + esc(type) + '" role="status">' +
+      icon(type === 'error' ? 'alert' : type === 'success' ? 'checkCircle' : 'info', 16) +
+      '<p>' + esc(state.cv.notice) + '</p>' +
+    '</div>';
+  }
+
+  function loadCvViewIfNeeded() {
+    if (state.cv.loaded || state.cv.loading) return;
+    state.cv.loading = true;
+    state.cv.error = '';
+
+    DB.loadCvDocuments(true).then(function () {
+      state.cv.loading = false;
+      state.cv.loaded = true;
+      render();
+    }).catch(function (error) {
+      state.cv.loading = false;
+      state.cv.loaded = true;
+      const info = CvCore.normalizeCvError(error);
+      if (info.code === 'session_expired') {
+        handleCvSessionExpired();
+        return;
+      }
+      state.cv.error = info.message;
+      render();
+    });
+  }
+
+  function reloadCvView() {
+    if (state.cv.busy) return;
+    state.cv.loaded = false;
+    state.cv.loading = false;
+    loadCvViewIfNeeded();
+    render();
+  }
+
+  async function handleCvSessionExpired() {
+    closeModal();
+    toast(CvCore.errorMessage('session_expired'), 'error');
+    try {
+      await DB.logout();
+    } catch (error) {
+      /* La sesión ya no es válida. */
+    }
+    state.user = null;
+    state.authMode = 'login';
+    state.authNotice = null;
+    state.cv.tab = 'upload';
+    state.cv.queue = [];
+    state.cv.rejected = [];
+    state.cv.busy = false;
+    state.cv.notice = '';
+    state.cv.error = '';
+    state.cv.loading = false;
+    state.cv.loaded = false;
+    state.cv.processing = {};
+    state.cv.highlight = '';
+    render();
+  }
+
+  function handleCvError(error) {
+    const info = CvCore.normalizeCvError(error);
+    if (info.code === 'session_expired') {
+      handleCvSessionExpired();
+      return;
+    }
+    state.cv.notice = info.message;
+    state.cv.noticeType = info.code === 'ai_disabled' ? 'info' : 'error';
+    if (info.code !== 'ai_disabled') toast(info.message, 'error');
+    render();
+  }
+
+  function addCvFiles(fileList) {
+    if (state.cv.busy) return;
+
+    const incoming = Array.prototype.slice.call(fileList || []);
+    if (!incoming.length) return;
+
+    const parsed = CvCore.validateCvSelection(incoming);
+    const existing = {};
+    state.cv.queue.forEach(function (item) { existing[item.key] = true; });
+
+    let remaining = CvCore.MAX_BATCH - state.cv.queue.length;
+    const accepted = [];
+    const rejected = parsed.rejected.slice();
+
+    parsed.accepted.forEach(function (item) {
+      if (remaining <= 0) {
+        rejected.push({
+          name: item.meta.name,
+          code: 'too_many',
+          message: CvCore.errorMessage('too_many')
+        });
+        return;
+      }
+      const key = item.meta.name + '|' + item.meta.size;
+      if (existing[key]) {
+        rejected.push({
+          name: item.meta.name,
+          code: 'duplicate',
+          message: CvCore.errorMessage('duplicate')
+        });
+        return;
+      }
+      existing[key] = true;
+      remaining -= 1;
+      accepted.push({
+        key: key,
+        file: item.file,
+        meta: item.meta,
+        status: 'ready',
+        error: '',
+        documentId: null,
+        path: '',
+        token: '',
+        mimeType: item.meta.mimeType,
+        uploaded: false
+      });
+    });
+
+    state.cv.queue = state.cv.queue.concat(accepted);
+    state.cv.rejected = rejected;
+
+    if (rejected.length) toast(rejected[0].message, accepted.length ? 'info' : 'error');
+    render();
+  }
+
+  function removeCvQueueItem(key) {
+    if (state.cv.busy) return;
+    const item = state.cv.queue.find(function (entry) { return entry.key === key; });
+    state.cv.queue = state.cv.queue.filter(function (entry) { return entry.key !== key; });
+    if (item && item.documentId) {
+      toast('Quitado de la lista. El documento sigue en Historial.', 'info');
+    }
+    render();
+  }
+
+  function clearCvQueue() {
+    if (state.cv.busy) return;
+    const hasDocuments = state.cv.queue.some(function (item) { return !!item.documentId; });
+    state.cv.queue = [];
+    state.cv.rejected = [];
+    if (hasDocuments) toast('Lista vacía. Los documentos enviados siguen en Historial.', 'info');
+    render();
+  }
+
+  async function startCvBatch() {
+    if (state.cv.busy) return;
+
+    const pending = state.cv.queue.filter(function (item) {
+      return item.status !== 'completed' && item.status !== 'processing' && item.status !== 'uploading';
+    });
+
+    if (!pending.length) {
+      toast('Selecciona al menos un CV pendiente.', 'info');
+      return;
+    }
+
+    state.cv.busy = true;
+    state.cv.notice = '';
+    state.cv.rejected = [];
+    state.cv.error = '';
+    pending.forEach(function (item) {
+      item.error = '';
+      if (item.documentId) item.status = 'ready';
+    });
+    render();
+
+    const fresh = pending.filter(function (item) { return !item.documentId; });
+
+    if (fresh.length) {
+      try {
+        const created = await DB.createCvBatch(CvCore.buildCreatePayload(fresh));
+        fresh.forEach(function (item, index) {
+          const document = created[index];
+          item.documentId = document.id;
+          item.path = document.path;
+          item.token = document.token;
+          item.mimeType = item.meta.mimeType;
+          item.status = 'uploading';
+        });
+        render();
+      } catch (error) {
+        const info = CvCore.normalizeCvError(error);
+        fresh.forEach(function (item) {
+          item.status = 'error';
+          item.error = info.message;
+        });
+        state.cv.busy = false;
+        handleCvError(error);
+        return;
+      }
+    }
+
+    for (const item of fresh) {
+      if (!item.documentId || !item.path || !item.token) {
+        item.status = 'error';
+        item.error = CvCore.errorMessage('upload_failed');
+        continue;
+      }
+      try {
+        await DB.uploadCvFile(item.path, item.token, item.file, item.mimeType || item.meta.mimeType);
+        item.uploaded = true;
+        item.status = 'ready';
+      } catch (error) {
+        const info = CvCore.normalizeCvError(error);
+        item.status = 'error';
+        item.error = info.message;
+      }
+      render();
+    }
+
+    // Reintento de subida de un intento anterior que conserva token.
+    const reupload = state.cv.queue.filter(function (item) {
+      return item.documentId && !item.uploaded && item.path && item.token;
+    });
+
+    for (const item of reupload) {
+      try {
+        await DB.uploadCvFile(item.path, item.token, item.file, item.mimeType || item.meta.mimeType);
+        item.uploaded = true;
+        item.status = 'ready';
+        item.error = '';
+      } catch (error) {
+        const info = CvCore.normalizeCvError(error);
+        item.status = 'error';
+        item.error = info.message;
+      }
+      render();
+    }
+
+    const toProcess = state.cv.queue.filter(function (item) {
+      return item.uploaded && item.documentId && item.status !== 'completed';
+    });
+
+    for (const item of toProcess) {
+      if (state.cv.processing[item.documentId]) continue;
+
+      state.cv.processing[item.documentId] = true;
+      item.status = 'processing';
+      item.error = '';
+      render();
+
+      try {
+        await DB.processCvDocument(item.documentId);
+        item.status = 'completed';
+      } catch (error) {
+        const info = CvCore.normalizeCvError(error);
+        await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
+
+        if (info.code === 'ai_disabled') {
+          item.status = 'ready';
+          item.error = '';
+          state.cv.notice = info.message;
+          state.cv.noticeType = 'info';
+          state.cv.busy = false;
+          state.cv.loaded = false;
+          delete state.cv.processing[item.documentId];
+          render();
+          return;
+        }
+
+        if (info.code === 'session_expired') {
+          state.cv.busy = false;
+          delete state.cv.processing[item.documentId];
+          handleCvSessionExpired();
+          return;
+        }
+
+        item.status = 'error';
+        item.error = info.message;
+      } finally {
+        delete state.cv.processing[item.documentId];
+      }
+
+      render();
+    }
+
+    state.cv.busy = false;
+
+    const failed = state.cv.queue.some(function (item) { return item.status === 'error'; });
+    state.cv.queue = state.cv.queue.filter(function (item) { return item.status !== 'completed'; });
+    state.cv.notice = failed
+      ? 'Lote terminado con incidencias. Revisa el estado de cada archivo.'
+      : 'Lote procesado. Revisa Resultados.';
+    state.cv.noticeType = failed ? 'error' : 'success';
+    state.cv.loaded = false;
+    render();
+  }
+
+  async function retryCvDocument(id) {
+    const doc = DB.getCvDocument(id);
+    if (!doc || state.cv.processing[id]) return;
+    if (!CvCore.canRetryCv(doc)) {
+      toast(CvCore.errorMessage('conflict'), 'info');
+      return;
+    }
+
+    state.cv.processing[id] = true;
+    state.cv.notice = '';
+    render();
+
+    try {
+      await DB.processCvDocument(id);
+      state.cv.notice = 'Documento procesado.';
+      state.cv.noticeType = 'success';
+    } catch (error) {
+      await DB.reloadCvDocument(id).catch(function () { return null; });
+      const info = CvCore.normalizeCvError(error);
+      if (info.code === 'ai_disabled') {
+        state.cv.notice = info.message;
+        state.cv.noticeType = 'info';
+      } else {
+        handleCvError(error);
+      }
+    } finally {
+      delete state.cv.processing[id];
+      state.cv.loaded = true;
+      render();
+    }
+  }
+
+  async function downloadCvOriginal(id) {
+    try {
+      const url = await DB.getCvDownloadUrl(id);
+      const doc = DB.getCvDocument(id);
+      openCvOriginalModal(url, doc ? (doc.fileName || doc.candidateName) : 'CV');
+    } catch (error) {
+      handleCvError(error);
+    }
+  }
+
+  function openCvOriginalModal(url, title) {
+    if (!CvCore.isSafeDownloadUrl(url)) {
+      handleCvError({ code: 'invalid_response' });
+      return;
+    }
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Documento original</h2><p class="modal-sub">' + esc(title || 'CV') + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body">' +
+        '<p class="confirm-copy">El enlace es temporal y caduca en 60 segundos. No lo compartas fuera de Recursos Humanos.</p>' +
+        '<a class="btn btn-primary" href="' + esc(url) + '" target="_blank" rel="noopener">' + icon('download', 16) + ' Abrir documento</a>' +
+      '</div>' +
+      '<div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button></div>'
+    );
+  }
+
+  function askDeleteCvDocument(doc) {
+    if (!doc || !doc.id) return;
+    const title = CvCore.displayText(doc.candidateName || doc.fileName);
+    confirmDialog({
+      title: 'Eliminar CV',
+      message: 'Se eliminará <strong>«' + esc(title) + '»</strong> junto con el documento original. Esta acción no se puede deshacer.',
+      confirmLabel: 'Eliminar CV',
+      onConfirm: async function () {
+        try {
+          await DB.deleteCvDocument(doc.id);
+          state.cv.queue = state.cv.queue.filter(function (item) { return item.documentId !== doc.id; });
+          state.cv.notice = 'CV eliminado.';
+          state.cv.noticeType = 'success';
+          closeModal();
+          render();
+          toast('CV eliminado', 'info');
+        } catch (error) {
+          closeModal();
+          handleCvError(error);
+        }
+      }
+    });
+  }
+
+  function focusCvResult(id) {
+    state.cv.tab = 'results';
+    state.cv.highlight = id;
+    render();
+    setTimeout(function () {
+      const target = document.querySelector('[data-cv-result="' + id + '"]');
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  }
+
+  function cvTabsHTML(completedCount, totalCount) {
+    const tab = function (id, label, iconName, count) {
+      const active = state.cv.tab === id;
+      return '<button type="button" class="cv-tab' + (active ? ' active' : '') + '" id="cv-tab-' + id + '" role="tab" aria-selected="' + (active ? 'true' : 'false') + '" aria-controls="cv-panel-' + id + '" tabindex="' + (active ? '0' : '-1') + '" data-action="cv-tab" data-tab="' + id + '">' +
+        icon(iconName, 15) + '<span>' + label + '</span>' +
+        (count !== null ? '<span class="count-pill">' + count + '</span>' : '') +
+      '</button>';
+    };
+
+    return '<div class="cv-tabs" role="tablist" aria-label="Secciones de Resumir CVs">' +
+      tab('upload', 'Cargar CVs', 'upload', null) +
+      tab('results', 'Resultados', 'sparkles', completedCount) +
+      tab('history', 'Historial', 'clock', totalCount) +
+    '</div>';
+  }
+
+  function cvUploadTab() {
+    const queue = state.cv.queue;
+    const rejected = state.cv.rejected || [];
+    const busy = state.cv.busy;
+
+    const dropzone =
+      '<div class="cv-dropzone' + (busy ? ' is-disabled' : '') + '" data-cv-dropzone data-action="cv-pick" tabindex="' + (busy ? '-1' : '0') + '" role="button" aria-disabled="' + (busy ? 'true' : 'false') + '" aria-label="Seleccionar archivos PDF o DOCX">' +
+        '<span class="cv-dropzone-icon">' + icon('upload', 24) + '</span>' +
+        '<strong>' + (busy ? 'Procesando el lote…' : 'Arrastra tus CVs aquí') + '</strong>' +
+        '<span>' + (busy ? 'Espera a que termine el lote actual.' : 'o haz clic para seleccionarlos') + '</span>' +
+        '<span class="hint">PDF o DOCX · máximo 15 archivos · 10 MB por archivo</span>' +
+      '</div>' +
+      '<input type="file" id="cv-file-input" data-cv-file-input accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>';
+
+    const rejectedHTML = rejected.length
+      ? '<div class="cv-rejected" role="alert">' +
+          '<strong>No se añadieron:</strong>' +
+          '<ul>' + rejected.map(function (item) {
+            return '<li>' + esc(item.name || 'Archivo') + ' · ' + esc(item.message) + '</li>';
+          }).join('') + '</ul>' +
+        '</div>'
+      : '';
+
+    const list = queue.length
+      ? '<div class="cv-file-list">' + queue.map(function (item) {
+          const status = cvQueueStatus(item);
+          return '<div class="cv-file-row">' +
+            icon('fileText', 18) +
+            '<div class="cv-file-main">' +
+              '<strong title="' + esc(item.meta.name) + '">' + esc(item.meta.name) + '</strong>' +
+              '<span>' + esc(item.meta.ext.toUpperCase()) + ' · ' + esc(CvCore.fileSizeLabel(item.meta.size)) +
+                (item.error ? ' · ' + esc(item.error) : '') +
+              '</span>' +
+            '</div>' +
+            '<span class="cv-status ' + status[1] + '">' + esc(status[0]) + '</span>' +
+            (busy ? '' : '<button type="button" class="icon-btn" data-action="cv-remove" data-key="' + esc(item.key) + '" title="Quitar de la lista" aria-label="Quitar de la lista">' + icon('x', 16) + '</button>') +
+          '</div>';
+        }).join('') + '</div>'
+      : '';
+
+    const actions = queue.length
+      ? '<div class="cv-upload-actions">' +
+          '<button type="button" class="btn btn-primary" data-action="cv-submit"' + (busy ? ' disabled' : '') + '>' +
+            icon('upload', 16) + (busy ? ' Procesando…' : ' Subir y procesar') +
+          '</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="cv-clear"' + (busy ? ' disabled' : '') + '>Quitar de la lista</button>' +
+        '</div>'
+      : '';
+
+    return '<div class="cv-upload">' +
+      dropzone +
+      '<p class="cv-help">Se admiten PDF y DOCX. Se rechazan los .doc, los archivos vacíos y los que superan 10 MB. Cada CV se procesa por separado.</p>' +
+      rejectedHTML +
+      (queue.length
+        ? '<div class="cv-queue"><div class="cv-queue-head"><strong>' + queue.length + ' ' + plural(queue.length, 'archivo', 'archivos') + '</strong><span class="hint">Máximo ' + CvCore.MAX_BATCH + '</span></div>' + list + actions + '</div>'
+        : '<div class="cv-empty-hint">' + icon('inbox', 18) + '<span>Todavía no has seleccionado ningún CV.</span></div>') +
+    '</div>';
+  }
+
+  function cvExperienceHTML(item) {
+    const tools = CvCore.displayList(item && item.tools);
+    return '<article class="cv-exp">' +
+      '<div class="cv-exp-head">' +
+        '<strong>' + esc(CvCore.displayText(item && item.company)) + '</strong>' +
+        '<span>' + esc(CvCore.displayText(item && item.period)) + '</span>' +
+      '</div>' +
+      '<p class="cv-exp-role">' + esc(CvCore.displayText(item && item.position)) + '</p>' +
+      '<p><strong>Responsabilidades:</strong> ' + esc(CvCore.displayText(item && item.responsibilities)) + '</p>' +
+      '<p><strong>Actividades:</strong> ' + esc(CvCore.displayText(item && item.activities)) + '</p>' +
+      '<p><strong>Herramientas:</strong> ' + esc(tools.length ? tools.join(', ') : CvCore.FALLBACK) + '</p>' +
+    '</article>';
+  }
+
+  function cvEducationHTML(item) {
+    return '<article class="cv-edu">' +
+      '<div class="cv-exp-head">' +
+        '<strong>' + esc(CvCore.displayText(item && item.institution)) + '</strong>' +
+        '<span>' + esc(CvCore.displayText(item && item.period)) + '</span>' +
+      '</div>' +
+      '<p class="cv-exp-role">' + esc(CvCore.displayText(item && item.program)) + '</p>' +
+      '<p><strong>Nivel:</strong> ' + esc(CvCore.displayText(item && item.level)) + '</p>' +
+    '</article>';
+  }
+
+  function cvSkillsHTML(doc) {
+    const groups = [
+      ['Conocimientos técnicos', 'technical'],
+      ['Herramientas y programas', 'tools'],
+      ['Habilidades administrativas', 'administrative'],
+      ['Conocimientos operativos', 'operational'],
+      ['Otros conocimientos', 'other']
+    ];
+    const skills = doc.skills || {};
+
+    return '<div class="cv-skill-groups">' + groups.map(function (group) {
+      const items = CvCore.displayList(skills[group[1]]);
+      return '<div class="cv-skill-group">' +
+        '<h4>' + group[0] + '</h4>' +
+        '<p>' + esc(items.length ? items.join(', ') : CvCore.FALLBACK) + '</p>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  function cvAdditionalHTML(doc) {
+    const additional = doc.additional || {};
+    const languages = CvCore.displayList(additional.languages);
+    const certifications = CvCore.displayList(additional.certifications);
+    const courses = CvCore.displayList(additional.courses);
+    const notes = CvCore.displayList(additional.notes);
+
+    return '<dl class="cv-kv">' +
+      '<div><dt>Idiomas</dt><dd>' + esc(languages.length ? languages.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
+      '<div><dt>Certificaciones</dt><dd>' + esc(certifications.length ? certifications.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
+      '<div><dt>Cursos</dt><dd>' + esc(courses.length ? courses.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
+      '<div><dt>Disponibilidad</dt><dd>' + esc(CvCore.displayText(additional.availability)) + '</dd></div>' +
+      '<div><dt>Información complementaria</dt><dd>' + esc(notes.length ? notes.join(', ') : CvCore.FALLBACK) + '</dd></div>' +
+    '</dl>';
+  }
+
+  function cvResultCard(doc) {
+    const title = CvCore.resultTitle(doc);
+    const summary = CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
+      return '<p>' + esc(paragraph) + '</p>';
+    }).join('');
+
+    const experience = doc.experience.length
+      ? doc.experience.map(cvExperienceHTML).join('')
+      : '<p class="cv-empty-line">' + CvCore.FALLBACK + '</p>';
+
+    const education = doc.education.length
+      ? doc.education.map(cvEducationHTML).join('')
+      : '<p class="cv-empty-line">' + CvCore.FALLBACK + '</p>';
+
+    return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
+      '<div class="cv-result-head">' +
+        '<div class="cv-result-title">' +
+          '<h2>' + esc(title) + '</h2>' +
+          '<p class="cv-result-meta">' + esc(doc.fileName || 'Archivo') + ' · ' + esc(formatDateShort(doc.processedAt || doc.createdAt)) + '</p>' +
+        '</div>' +
+        cvStatusChip(doc.status) +
+      '</div>' +
+      '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
+      '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
+      '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
+      '<section class="cv-section"><h3>Conocimientos y habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
+      '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>' +
+      '<div class="cv-result-foot">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 15) + ' Descargar original</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 15) + ' Eliminar</button>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function cvResultsTab(completed) {
+    if (!completed.length) {
+      return '<div class="card">' + emptyState({
+        iconName: 'sparkles',
+        title: 'Aún no hay resultados',
+        text: 'Cuando un CV termine de procesarse aparecerá aquí con su resumen y sus secciones.',
+        action: '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>'
+      }) + '</div>';
+    }
+
+    return '<div class="cv-results">' + completed.map(cvResultCard).join('') + '</div>';
+  }
+
+  function cvHistoryTab(documents) {
+    if (!documents.length) {
+      return '<div class="card">' + emptyState({
+        iconName: 'clock',
+        title: 'El historial está vacío',
+        text: 'Los documentos que cargues se conservarán aquí hasta que decidas eliminarlos.',
+        action: '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>'
+      }) + '</div>';
+    }
+
+    return '<div class="cv-history">' + documents.map(function (doc) {
+      const processing = !!state.cv.processing[doc.id];
+      const canDownload = doc.status === 'completed' || doc.status === 'error';
+      return '<article class="card cv-history-row">' +
+        '<div class="cv-history-main">' +
+          '<strong title="' + esc(doc.fileName) + '">' + esc(doc.fileName || 'Archivo') + '</strong>' +
+          '<span>' + esc(CvCore.displayText(doc.candidateName || 'Sin identificar')) + ' · ' + esc(formatDateShort(doc.createdAt)) + '</span>' +
+          (doc.errorCode ? '<span class="cv-error-text">' + esc(CvCore.errorMessage(doc.errorCode)) + '</span>' : '') +
+          '<span class="hint">Intento ' + Math.min(doc.attempts, CvCore.MAX_ATTEMPTS) + ' de ' + CvCore.MAX_ATTEMPTS + '</span>' +
+        '</div>' +
+        '<div class="cv-history-side">' +
+          cvStatusChip(doc.status) +
+          '<div class="cv-history-actions">' +
+            (doc.status === 'completed'
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-view" data-id="' + esc(doc.id) + '">' + icon('eye', 14) + ' Ver resultado</button>'
+              : '') +
+            (CvCore.canRetryCv(doc)
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-retry" data-id="' + esc(doc.id) + '"' + (processing ? ' disabled' : '') + '>' + icon('undo', 14) + (processing ? ' Procesando…' : ' Reintentar') + '</button>'
+              : '') +
+            (canDownload
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 14) + ' Original</button>'
+              : '') +
+            '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 14) + ' Eliminar</button>' +
+          '</div>' +
+        '</div>' +
+      '</article>';
+    }).join('') + '</div>';
+  }
+
+  function viewCv() {
+    const documents = DB.getCvDocuments();
+    const completed = documents.filter(function (doc) { return doc.status === 'completed'; });
+
+    const head = viewHead({
+      eyebrow: 'Recursos Humanos',
+      title: 'Resumir CVs',
+      sub: 'Carga hasta 15 currículums, procesa cada uno por separado y consulta sus resúmenes profesionales.',
+      actions: '<button type="button" class="btn btn-ghost" data-action="cv-reload">' + icon('undo', 16) + ' Actualizar</button>'
+    });
+
+    const tabs = cvTabsHTML(completed.length, documents.length);
+    const notice = cvNoticeHTML();
+    let body;
+
+    if (state.cv.loading && !state.cv.loaded) {
+      body = '<div class="card cv-loading"><span class="boot-spinner" aria-hidden="true"></span><p>Cargando documentos…</p></div>';
+    } else if (state.cv.error) {
+      body = '<div class="card">' + emptyState({
+        iconName: 'alert',
+        title: 'No se pudieron cargar los CVs',
+        text: esc(state.cv.error),
+        action: '<button type="button" class="btn btn-primary" data-action="cv-reload">Reintentar</button>'
+      }) + '</div>';
+    } else if (state.cv.tab === 'results') {
+      body = cvResultsTab(completed);
+    } else if (state.cv.tab === 'history') {
+      body = cvHistoryTab(documents);
+    } else {
+      body = cvUploadTab();
+    }
+
+    return head + tabs +
+      '<div class="cv-panel" role="tabpanel" id="cv-panel-' + state.cv.tab + '" aria-labelledby="cv-tab-' + state.cv.tab + '">' +
+        notice + body +
+      '</div>';
+  }
+
   function openPrivateSpaceModal(entry) {
     if (!isPrivateSpaceUser(state.user)) return;
     clearPrivateSpacePhotoState();
@@ -4465,6 +5158,65 @@
     const action = target.dataset.action;
 
     switch (action) {
+      case 'cv-tab': {
+        state.cv.tab = target.dataset.tab || 'upload';
+        state.cv.highlight = '';
+        render();
+        setTimeout(function () {
+          const tab = document.getElementById('cv-tab-' + state.cv.tab);
+          if (tab) tab.focus();
+        }, 0);
+        break;
+      }
+
+      case 'cv-pick': {
+        if (state.cv.busy) break;
+        const input = document.getElementById('cv-file-input');
+        if (input) input.click();
+        break;
+      }
+
+      case 'cv-remove':
+        removeCvQueueItem(target.dataset.key);
+        break;
+
+      case 'cv-clear':
+        clearCvQueue();
+        break;
+
+      case 'cv-submit':
+        await startCvBatch();
+        break;
+
+      case 'cv-retry':
+        await retryCvDocument(target.dataset.id);
+        break;
+
+      case 'cv-download':
+        await downloadCvOriginal(target.dataset.id);
+        break;
+
+      case 'cv-delete': {
+        const cvDoc = DB.getCvDocument(target.dataset.id);
+        if (cvDoc) {
+          askDeleteCvDocument(cvDoc);
+        } else {
+          const queued = state.cv.queue.find(function (item) { return item.documentId === target.dataset.id; });
+          if (queued) {
+            askDeleteCvDocument({ id: queued.documentId, fileName: queued.meta.name, candidateName: '' });
+          }
+        }
+        break;
+      }
+
+      case 'cv-view':
+        focusCvResult(target.dataset.id);
+        break;
+
+      case 'cv-reload':
+        reloadCvView();
+        break;
+
       case 'toggle-nav':
         document.getElementById('app-shell').classList.toggle('nav-open');
         break;
@@ -4772,6 +5524,16 @@
         state.reflectionIndex = null;
         state.privateRepliesOpen = {};
         state.privateReplyDrafts = {};
+        state.cv.tab = 'upload';
+        state.cv.queue = [];
+        state.cv.rejected = [];
+        state.cv.busy = false;
+        state.cv.notice = '';
+        state.cv.error = '';
+        state.cv.loading = false;
+        state.cv.loaded = false;
+        state.cv.processing = {};
+        state.cv.highlight = '';
         state.library = { q: '', category: 'all', department: '', folderId: null };
         applyColorPreferences({});
         document.documentElement.setAttribute('data-density', 'comfortable');
@@ -5333,6 +6095,13 @@
   async function onChange(event) {
     const el = event.target;
 
+    if (el.matches('[data-cv-file-input]')) {
+      const files = Array.prototype.slice.call(el.files || []);
+      el.value = '';
+      if (files.length) addCvFiles(files);
+      return;
+    }
+
     if (el.matches('[data-task-department]')) {
       const form = el.form;
       const picker = form && form.querySelector('[data-assignee-picker]');
@@ -5530,6 +6299,17 @@
   }
 
   function onDragOver(event) {
+    const cvZone = event.target.closest('[data-cv-dropzone]');
+    if (cvZone) {
+      const types = Array.from((event.dataTransfer && event.dataTransfer.types) || []);
+      if (types.indexOf('Files') !== -1 && !state.cv.busy) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        cvZone.classList.add('is-drag');
+      }
+      return;
+    }
+
     const dropZone = event.target.closest('[data-attachment-drop]');
     if (dropZone) {
       const types = Array.from((event.dataTransfer && event.dataTransfer.types) || []);
@@ -5552,6 +6332,13 @@
   }
 
   function onDragLeave(event) {
+    const cvZone = event.target.closest('[data-cv-dropzone]');
+    if (cvZone) {
+      if (event.relatedTarget && cvZone.contains(event.relatedTarget)) return;
+      cvZone.classList.remove('is-drag');
+      return;
+    }
+
     const dropZone = event.target.closest('[data-attachment-drop]');
     if (dropZone) {
       if (event.relatedTarget && dropZone.contains(event.relatedTarget)) return;
@@ -5566,6 +6353,16 @@
   }
 
   async function onDrop(event) {
+    const cvZone = event.target.closest('[data-cv-dropzone]');
+    if (cvZone) {
+      event.preventDefault();
+      cvZone.classList.remove('is-drag');
+      if (!state.cv.busy && event.dataTransfer && event.dataTransfer.files) {
+        addCvFiles(event.dataTransfer.files);
+      }
+      return;
+    }
+
     const dropZone = event.target.closest('[data-attachment-drop]');
     if (dropZone) {
       event.preventDefault();
@@ -5597,6 +6394,34 @@
   // Eventos: teclado
 
   function onKeyDown(event) {
+    const cvTab = event.target.closest('[data-action="cv-tab"]');
+    if (cvTab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) !== -1) {
+      event.preventDefault();
+      const order = ['upload', 'results', 'history'];
+      let index = order.indexOf(state.cv.tab);
+      if (event.key === 'ArrowLeft') index = (index - 1 + order.length) % order.length;
+      else if (event.key === 'ArrowRight') index = (index + 1) % order.length;
+      else if (event.key === 'Home') index = 0;
+      else index = order.length - 1;
+      state.cv.tab = order[index];
+      state.cv.highlight = '';
+      render();
+      setTimeout(function () {
+        const next = document.getElementById('cv-tab-' + state.cv.tab);
+        if (next) next.focus();
+      }, 0);
+      return;
+    }
+
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.closest('[data-cv-dropzone]')) {
+      event.preventDefault();
+      if (!state.cv.busy) {
+        const input = document.getElementById('cv-file-input');
+        if (input) input.click();
+      }
+      return;
+    }
+
     if (event.key === 'Escape') {
       if (emojiPickerEl && !emojiPickerEl.hidden) {
         closeEmojiPicker();

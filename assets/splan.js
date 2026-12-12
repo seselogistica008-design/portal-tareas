@@ -1327,7 +1327,7 @@
       doc.setProperties({
         title: 'Pase de visitante · International',
         subject: 'Pase de visitante',
-        creator: 'Portal de Tareas · Sesé'
+        creator: 'Portal de Tareas'
       });
 
       if (fileHandle) {

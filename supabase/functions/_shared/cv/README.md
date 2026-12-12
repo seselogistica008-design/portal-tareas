@@ -42,7 +42,7 @@ capa adicional y no la única.
 | `CV_AI_PROVIDER` | `openai` (único registrado) |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio; no hay modelo por defecto. Se valida el formato |
-| `PORTAL_URL` | Origen permitido por CORS |
+| `PORTAL_URL` | Origen permitido por CORS. Obligatoria antes del despliegue; si falta, CORS falla cerrado |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Inyectadas por Supabase |
 
 `verify_jwt` y los secretos se configuran en Supabase; no se versionan.
@@ -78,13 +78,17 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **84 pruebas** cubren autorización con JWT simulado, validación del lote, firmas
+Las **99 pruebas** (84 backend + 15 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, concurrencia del reclamo,
-límite de intentos, errores, borrado, descarga y persistencia del estado de
-error (error de PostgreSQL, sin filas y excepción).
+límite de intentos, errores, borrado, descarga, persistencia del estado de
+error y la lógica de la interfaz: acceso, selección, estados, errores y
+ausencia de escrituras directas.
+
+Las pruebas de interfaz son de lógica pura y comprobaciones estáticas; no hay
+navegador automatizado ni DOM real.
 
 No se ejecutaron contra Supabase Storage real, OpenAI real ni el runtime Deno:
 esas comprobaciones quedan para el despliegue controlado. Tampoco se ejecutó la

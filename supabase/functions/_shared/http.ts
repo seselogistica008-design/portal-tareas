@@ -1,18 +1,20 @@
 /* Utilidades HTTP comunes: CORS cerrado al portal, JSON sin caché y lectura
-   de cuerpos con límite. */
+   de cuerpos con límite. PORTAL_URL debe configurarse antes del despliegue;
+   si falta, CORS falla cerrado y el navegador no puede llamar a la función. */
 
 import { HttpError } from './errors.ts';
 
-export const DEFAULT_PORTAL_URL = 'https://seselogistica008-design.github.io/portal-tareas';
 export const MAX_JSON_BYTES = 64 * 1024;
 
 export type CorsHeaders = Record<string, string>;
 
 export function portalOrigin(portalUrl?: string): string {
+  const value = String(portalUrl || '').trim();
+  if (!value) return 'null';
   try {
-    return new URL(portalUrl || DEFAULT_PORTAL_URL).origin;
+    return new URL(value).origin;
   } catch {
-    return new URL(DEFAULT_PORTAL_URL).origin;
+    return 'null';
   }
 }
 

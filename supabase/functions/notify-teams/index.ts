@@ -7,7 +7,7 @@
 //
 // Secrets:
 //   TEAMS_WEBHOOK_URL  URL del workflow de Teams
-//   PORTAL_URL         URL base del portal (opcional)
+//   PORTAL_URL         URL base del portal (obligatoria para CORS y enlaces)
 //
 // Supabase inyecta SUPABASE_URL y SUPABASE_ANON_KEY.
 // Despliega con "Verify JWT" desactivado: la función valida el token a mano
@@ -25,9 +25,9 @@ const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const TEAMS_WEBHOOK_URL = Deno.env.get('TEAMS_WEBHOOK_URL') || '';
-const PORTAL_URL = (Deno.env.get('PORTAL_URL') || 'https://seselogistica008-design.github.io/portal-tareas').replace(/\/+$/, '');
+const PORTAL_URL = (Deno.env.get('PORTAL_URL') || '').replace(/\/+$/, '');
 const PORTAL_ORIGIN = (() => {
-  try { return new URL(PORTAL_URL).origin; } catch { return '*'; }
+  try { return new URL(PORTAL_URL).origin; } catch { return 'null'; }
 })();
 
 const STATUS_LABELS: Record<string, string> = {

@@ -14,7 +14,7 @@
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
-      storageKey: 'tareas-sese-auth'
+      storageKey: 'tareas-auth'
     },
     global: {
       headers: {
@@ -55,6 +55,9 @@
   let libraryFolders = [];
   let libraryDocuments = [];
   let libraryVersions = [];
+  let cvDocuments = [];
+  let cvLoaded = false;
+  let cvLoading = null;
   let ready = false;
   let libraryCleanupRunning = false;
 
@@ -62,6 +65,8 @@
   const AVATAR_BUCKET = 'avatars';
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const LIBRARY_BUCKET = 'library-documents';
+  const CV_BUCKET = 'hr-cvs';
+  const CV_COLUMNS = 'id,uploaded_by,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,processed_at,created_at,updated_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -523,6 +528,9 @@
     libraryFolders = [];
     libraryDocuments = [];
     libraryVersions = [];
+    cvDocuments = [];
+    cvLoaded = false;
+    cvLoading = null;
     ready = false;
   }
 
@@ -2499,6 +2507,249 @@
     return result.data.signedUrl;
   }
 
+  // Resumir CVs (exclusivo de RH). El navegador solo lee cv_documents;
+  // las altas, el procesamiento y el borrado pasan por Edge Functions.
+
+  function cvError(code, status) {
+    const error = new Error(code);
+    error.code = code;
+    error.status = status || 0;
+    return error;
+  }
+
+  function mapCvDocument(row) {
+    const skills = row.skills && typeof row.skills === 'object' && !Array.isArray(row.skills)
+      ? row.skills
+      : {};
+    const additional = row.additional && typeof row.additional === 'object' && !Array.isArray(row.additional)
+      ? row.additional
+      : {};
+
+    return {
+      id: row.id,
+      uploadedBy: row.uploaded_by || null,
+      fileName: row.original_file_name || '',
+      mimeType: row.mime_type || '',
+      sizeBytes: Number(row.size_bytes) || 0,
+      status: row.status || 'pending',
+      attempts: Number(row.attempts) || 0,
+      errorCode: row.error_code || '',
+      candidateName: row.candidate_name || '',
+      summary: row.summary || '',
+      experience: Array.isArray(row.experience) ? row.experience : [],
+      education: Array.isArray(row.education) ? row.education : [],
+      skills: skills,
+      additional: additional,
+      model: row.model || '',
+      promptVersion: row.prompt_version || '',
+      tokensIn: Number(row.tokens_in) || 0,
+      tokensOut: Number(row.tokens_out) || 0,
+      processedAt: row.processed_at || null,
+      createdAt: row.created_at || null,
+      updatedAt: row.updated_at || null
+    };
+  }
+
+  function sortCvDocumentList() {
+    cvDocuments.sort(function (a, b) {
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+  }
+
+  async function invokeCvFunction(name, payload) {
+    const auth = await client.auth.getSession();
+    const current = auth && auth.data ? auth.data.session : null;
+    if (!current || !current.access_token) throw cvError('session_expired', 401);
+
+    const base = String(cfg.supabaseUrl || '').replace(/\/+$/, '');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(function () { controller.abort(); }, 150000)
+      : null;
+    let response;
+    try {
+      response = await fetch(base + '/functions/v1/' + name, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: cfg.supabaseKey,
+          Authorization: 'Bearer ' + current.access_token
+        },
+        body: JSON.stringify(payload || {}),
+        signal: controller ? controller.signal : undefined
+      });
+    } catch (error) {
+      throw cvError('network_error');
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    let body = null;
+    let text = '';
+    try {
+      text = await response.text();
+    } catch (error) {
+      text = '';
+    }
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch (error) {
+        body = null;
+      }
+    }
+
+    if (!response.ok) {
+      const code = body && body.error && body.error.code
+        ? body.error.code
+        : response.status === 401 ? 'session_expired'
+        : response.status === 403 ? 'forbidden'
+        : response.status === 404 ? 'function_unavailable'
+        : response.status === 409 ? 'conflict'
+        : response.status === 413 ? 'file_too_large'
+        : response.status === 422 ? 'invalid_file'
+        : response.status === 429 ? 'rate_limited'
+        : response.status === 503 ? 'ai_disabled'
+        : 'request_failed';
+      throw cvError(code, response.status);
+    }
+
+    return body;
+  }
+
+  async function loadCvDocuments(force) {
+    if (cvLoading && !force) return cvLoading;
+    if (cvLoaded && !force) return cvDocuments;
+
+    cvLoading = (async function () {
+      try {
+        const result = await client
+          .from('cv_documents')
+          .select(CV_COLUMNS)
+          .order('created_at', { ascending: false });
+
+        if (result.error) {
+          if (result.error.code === 'PGRST205') {
+            cvDocuments = [];
+            cvLoaded = true;
+            return cvDocuments;
+          }
+          if (result.error.code === '42501' || result.status === 401) {
+            throw cvError('session_expired', 401);
+          }
+          if (result.status === 403) throw cvError('forbidden', 403);
+          throw cvError('request_failed', result.status || 0);
+        }
+
+        cvDocuments = (result.data || []).map(mapCvDocument);
+        sortCvDocumentList();
+        cvLoaded = true;
+        return cvDocuments;
+      } finally {
+        cvLoading = null;
+      }
+    })();
+
+    return cvLoading;
+  }
+
+  function getCvDocuments() {
+    return cvDocuments;
+  }
+
+  function getCvDocument(id) {
+    return cvDocuments.find(function (document) { return document.id === id; }) || null;
+  }
+
+  async function createCvBatch(payload) {
+    const body = await invokeCvFunction('cv-create', payload);
+    const expected = payload && Array.isArray(payload.files) ? payload.files.length : 0;
+
+    if (!body || body.ok !== true || !Array.isArray(body.documents) || body.documents.length !== expected) {
+      throw cvError('invalid_response');
+    }
+
+    return body.documents.map(function (document) {
+      if (!document || !document.id || !document.path || !document.token) {
+        throw cvError('invalid_response');
+      }
+      return {
+        id: document.id,
+        path: document.path,
+        token: document.token,
+        expiresIn: Number(document.expiresIn) || 0
+      };
+    });
+  }
+
+  async function uploadCvFile(path, token, file, mimeType) {
+    if (!path || !token || !file) throw cvError('upload_failed');
+
+    const result = await client
+      .storage
+      .from(CV_BUCKET)
+      .uploadToSignedUrl(path, token, file, {
+        upsert: false,
+        contentType: mimeType
+      });
+
+    if (result.error) {
+      const status = Number(result.error.statusCode || result.error.status || 0);
+      const message = String(result.error.message || '');
+      if (status === 409 || /already exists|duplicate/i.test(message)) {
+        // La subida pudo completarse aunque se perdiera la respuesta.
+        return { path: path, duplicate: true };
+      }
+      throw cvError('upload_failed', status);
+    }
+    return result.data;
+  }
+
+  async function reloadCvDocument(id) {
+    const result = await client
+      .from('cv_documents')
+      .select(CV_COLUMNS)
+      .eq('id', id)
+      .maybeSingle();
+
+    if (result.error) {
+      if (result.status === 401) throw cvError('session_expired', 401);
+      if (result.status === 403) throw cvError('forbidden', 403);
+      throw cvError('request_failed', result.status || 0);
+    }
+
+    if (!result.data) {
+      cvDocuments = cvDocuments.filter(function (document) { return document.id !== id; });
+      return null;
+    }
+
+    const mapped = mapCvDocument(result.data);
+    const index = cvDocuments.findIndex(function (document) { return document.id === id; });
+    if (index === -1) cvDocuments.push(mapped);
+    else cvDocuments[index] = mapped;
+    sortCvDocumentList();
+    return mapped;
+  }
+
+  async function processCvDocument(id) {
+    const body = await invokeCvFunction('cv-process', { documentId: id });
+    if (!body || body.ok !== true) throw cvError('invalid_response');
+    return await reloadCvDocument(id);
+  }
+
+  async function deleteCvDocument(id) {
+    await invokeCvFunction('cv-delete', { documentId: id });
+    cvDocuments = cvDocuments.filter(function (document) { return document.id !== id; });
+  }
+
+  async function getCvDownloadUrl(id) {
+    const body = await invokeCvFunction('cv-download', { documentId: id });
+    if (!body || body.ok !== true || typeof body.url !== 'string' || !body.url) {
+      throw cvError('invalid_response');
+    }
+    return body.url;
+  }
+
   function exportData() {
     if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede descargar respaldos.');
     return JSON.stringify({
@@ -2613,6 +2864,16 @@
     getLibraryVersionUrl: getLibraryVersionUrl,
     getLibraryVersionPreviewUrl: getLibraryVersionPreviewUrl,
     downloadLibraryVersionFile: downloadLibraryVersionFile,
+
+    getCvDocuments: getCvDocuments,
+    getCvDocument: getCvDocument,
+    loadCvDocuments: loadCvDocuments,
+    createCvBatch: createCvBatch,
+    uploadCvFile: uploadCvFile,
+    processCvDocument: processCvDocument,
+    reloadCvDocument: reloadCvDocument,
+    deleteCvDocument: deleteCvDocument,
+    getCvDownloadUrl: getCvDownloadUrl,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,
