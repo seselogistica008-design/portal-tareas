@@ -197,3 +197,19 @@ test('registro: openai válido devuelve el proveedor configurado', () => {
   assert.equal(provider?.id, 'openai');
   assert.equal(provider?.model, 'modelo-ficticio-2026');
 });
+
+test('registro: CV_AI_ENABLED ausente sigue desactivado por defecto', () => {
+  assert.equal(createAiProvider({}), null);
+  assert.equal(createAiProvider({ CV_AI_ENABLED: undefined }), null);
+});
+
+test('registro: sin CV_AI_PROVIDER se conserva OpenAI por defecto', () => {
+  const provider = createAiProvider({
+    CV_AI_ENABLED: 'true',
+    OPENAI_API_KEY: 'k',
+    OPENAI_MODEL: 'modelo-ficticio-2026'
+  });
+  assert.ok(provider);
+  assert.equal(provider?.id, 'openai');
+  assert.equal(provider?.model, 'modelo-ficticio-2026');
+});
