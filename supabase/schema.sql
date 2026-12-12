@@ -1,5 +1,5 @@
 -- ============================================================
---  Portal de Tareas · Sesé
+--  Portal de Tareas
 --  Esquema completo para Supabase (PostgreSQL + Auth + RLS)
 --
 --  Para una instalación nueva:

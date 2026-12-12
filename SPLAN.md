@@ -4,6 +4,8 @@
 
 La sección **Splan** del portal lee correos `.eml` de Splan, extrae los datos de la visita y genera un PDF con una página por visitante.
 
+El PDF es un **pase de visitante International**, un documento operativo independiente de la identidad visual del portal. Su logo, textos y formato se conservan tal cual.
+
 Todo ocurre en el navegador:
 
 - No sube los `.eml` a Supabase.

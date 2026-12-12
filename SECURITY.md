@@ -11,7 +11,7 @@ El repositorio y GitHub Pages son públicos. Eso significa que cualquier persona
 - El código HTML, CSS y JavaScript.
 - El esquema de referencia `supabase/schema.sql` y las políticas RLS que contiene.
 - La URL del proyecto de Supabase y la `publishable key`.
-- Los recursos de marca (logotipo, fondo).
+- Los iconos neutros y recursos de identidad.
 
 Lo que **no** se publica en el repositorio son las tareas, los correos, los comentarios, los adjuntos ni los datos de las personas: esos viven en Supabase y están protegidos por autenticación y RLS.
 

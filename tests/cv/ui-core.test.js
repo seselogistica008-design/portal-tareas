@@ -214,3 +214,43 @@ test('estático: dimensiones de los iconos PWA', () => {
   assert.deepEqual(pngSize('assets/pwa/icon-maskable-512.png'), [512, 512]);
   assert.deepEqual(pngSize('assets/pwa/apple-touch-icon.png'), [180, 180]);
 });
+
+test('estático: identidad neutra en documentación e instrucciones', () => {
+  const trackedIdentityFiles = [
+    'AGENTS.md',
+    'README.md',
+    'SECURITY.md',
+    'NOTIFICATIONS.md',
+    'supabase/schema.sql',
+    'supabase/functions/.env.example',
+    'supabase/functions/notify-teams/index.ts'
+  ];
+  // .opencode/ es configuración local ignorada por Git; se revisa si existe.
+  const localIdentityFiles = [
+    '.opencode/README.md',
+    '.opencode/agents/portal.md',
+    '.opencode/agents/portal-backend.md',
+    '.opencode/agents/portal-frontend.md',
+    '.opencode/agents/portal-reviewer.md',
+    '.opencode/agents/portal-scout.md',
+    '.opencode/skills/portal-arquitectura/SKILL.md',
+    '.opencode/skills/pwa-release/SKILL.md',
+    '.opencode/skills/ui-marca/SKILL.md'
+  ].filter((file) => fs.existsSync(path.join(root, file)));
+  const corporate = /Sesé|SESE|seselogistica|tareas-sese|Grupo CC|Logística Grupo/i;
+
+  for (const file of trackedIdentityFiles.concat(localIdentityFiles)) {
+    assert.ok(!corporate.test(read(file)), 'referencia corporativa en ' + file);
+  }
+
+  // El pase de visitante es un documento operativo y debe conservarse.
+  const splanDoc = read('SPLAN.md');
+  const splanCode = read('assets/splan.js');
+  assert.ok(splanDoc.includes('PASE DE VISITANTE INTERNATIONAL'));
+  assert.ok(splanDoc.includes('Logo de International'));
+  assert.ok(splanCode.includes('PASE DE VISITANTE INTERNATIONAL'));
+  assert.ok(splanCode.includes('alt="International"'));
+  assert.ok(splanCode.includes("doc.text('INTERNATIONAL'"));
+  assert.ok(!corporate.test(splanDoc));
+  assert.ok(!corporate.test(splanCode));
+});

@@ -173,7 +173,7 @@ function adaptiveCard(title: string, text: string, facts: Fact[], taskId: string
     type: 'AdaptiveCard',
     version: '1.5',
     body: [
-      { type: 'TextBlock', text: 'Sesé · Portal de Tareas', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
+      { type: 'TextBlock', text: 'Portal de Tareas', size: 'Small', weight: 'Bolder', color: 'Accent', spacing: 'None' },
       { type: 'TextBlock', text: title, size: 'Medium', weight: 'Bolder', wrap: true, spacing: 'Small' },
       { type: 'TextBlock', text: text, wrap: true, spacing: 'Small' },
       {
