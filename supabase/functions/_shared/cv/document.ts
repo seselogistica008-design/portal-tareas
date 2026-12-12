@@ -151,7 +151,7 @@ function strongSectionKind(text: string, allowInstitution = true): SectionKind |
   if (
     allowInstitution &&
     value.length <= 90 &&
-    /(universidad|instituto|escuela|colegio|licenciatura|ingenieria|grado|master|doctorado|bachillerato|preparatoria)\b/.test(value)
+    /(licenciatura|ingenieria|maestria|doctorado|posgrado|diplomado|bachillerato|preparatoria|tecnico superior)\b/.test(value)
   ) {
     return 'education';
   }
@@ -222,19 +222,6 @@ function classifyWithoutHeadings(blocks: DocumentBlock[]): DocumentSection[] {
   return sections;
 }
 
-function mergeSections(sections: DocumentSection[]): DocumentSection[] {
-  const merged: DocumentSection[] = [];
-  for (const section of sections) {
-    const previous = merged[merged.length - 1];
-    if (previous && previous.kind === section.kind && section.kind !== 'unknown') {
-      previous.blocks.push(...section.blocks);
-    } else {
-      merged.push(section);
-    }
-  }
-  return merged;
-}
-
 export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] {
   if (!blocks.length) return [];
 
@@ -296,7 +283,7 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
     sections[0].title = SECTION_LABELS.profile;
   }
 
-  return mergeSections(sections);
+  return sections;
 }
 
 export function buildDocument(pages: ExtractedPage[]): ReconstructedDocument {
@@ -403,9 +390,9 @@ function detectColumnSplit(items: PdfTextItem[]): number | null {
 }
 
 /** Separa columnas solo con evidencia suficiente: hueco claro, líneas de ambos
- *  lados con rango vertical compartido y sin líneas mixtas dentro del cuerpo.
- *  Las líneas mixtas de cabecera o pie se conservan en su posición, de modo que
- *  un documento de una columna mantiene su orden de lectura. */
+ *  lados con rango vertical compartido, ritmo vertical comparable y sin líneas
+ *  mixtas dentro del cuerpo. Las líneas mixtas de cabecera o pie se conservan
+ *  en su posición, y los títulos centrados intercalados no se separan. */
 function arrangePdfLines(items: PdfTextItem[]): PdfLine[] {
   const lines = groupPdfLines(items);
   const split = detectColumnSplit(items);
@@ -442,6 +429,26 @@ function arrangePdfLines(items: PdfTextItem[]): PdfLine[] {
   const rightRange = range(right);
   const overlap = Math.min(leftRange.max, rightRange.max) - Math.max(leftRange.min, rightRange.min);
   if (overlap <= 0) return lines;
+
+  const gap = (column: PdfLine[]) => {
+    const gaps = column.slice(1).map((line, index) => Math.abs(line.y - column[index].y));
+    return median(gaps);
+  };
+  const leftGap = gap(left);
+  const rightGap = gap(right);
+  if (leftGap <= 0 || rightGap <= 0) return lines;
+  if (Math.max(leftGap, rightGap) > Math.min(leftGap, rightGap) * 1.8) return lines;
+
+  // Fechas alineadas a la derecha en líneas propias se conservan junto a su
+  // empresa/puesto en lugar de agruparse al final.
+  const dateLines = (column: PdfLine[]) => column.filter((line) => {
+    const text = line.items.map((item) => item.str).join(' ').trim();
+    return /(19|20)\d{2}/.test(text) && text.split(/\s+/).length <= 6;
+  }).length;
+  if (dateLines(left) >= Math.ceil(left.length * 0.6) ||
+    dateLines(right) >= Math.ceil(right.length * 0.6)) {
+    return lines;
+  }
 
   return [
     ...lines.slice(0, firstBody),

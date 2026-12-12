@@ -167,7 +167,13 @@ function listItemText(value: string): string {
 }
 
 function hasPageBreakBefore(fragment: string): boolean {
-  return /<w:pageBreakBefore\b/i.test(fragment);
+  const match = /<w:pageBreakBefore\b([^>]*?)\/?>/i.exec(fragment);
+  if (!match) return false;
+  if (/\bw:val="(?:0|false|off)"/i.test(match[1] || '')) return false;
+  const preceding = fragment.slice(0, match.index);
+  const open = preceding.lastIndexOf('<w:pPrChange');
+  const close = preceding.lastIndexOf('</w:pPrChange>');
+  return open <= close;
 }
 
 function hasPageBreakAfter(fragment: string): boolean {
@@ -181,13 +187,18 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
   const blocks: DocumentBlock[] = [];
   const token = /<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g;
   let page = 1;
+  let pageAlreadyStarted = false;
   let match: RegExpExecArray | null;
 
   while ((match = token.exec(xml)) !== null) {
     const fragment = match[0];
     const isTable = fragment.startsWith('<w:tbl');
-    const breakBefore = !isTable && hasPageBreakBefore(fragment);
-    if (breakBefore) page += 1;
+    const startsPage = !isTable &&
+      !pageAlreadyStarted &&
+      hasPageBreakBefore(fragment) &&
+      (page > 1 || blocks.length > 0);
+    if (startsPage) page += 1;
+    pageAlreadyStarted = false;
 
     if (isTable) {
       const rows: string[][] = [];
@@ -232,7 +243,10 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
       }
     }
 
-    if (!breakBefore && hasPageBreakAfter(fragment)) page += 1;
+    if (!startsPage && hasPageBreakAfter(fragment)) {
+      page += 1;
+      pageAlreadyStarted = true;
+    }
   }
 
   return blocks;

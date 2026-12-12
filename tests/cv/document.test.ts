@@ -160,6 +160,62 @@ test('PDF: una columna con cabecera centrada no se reordena', () => {
   ]);
 });
 
+test('PDF: títulos centrados intercalados no se separan como columna', () => {
+  const pages = buildPdfPages([{
+    page: 1,
+    items: [
+      pdfItem('Nombre Apellido', 40, 740, 16),
+      pdfItem('Experiencia profesional', 150, 700, 12),
+      pdfItem('Ficosa North America', 40, 680, 10),
+      pdfItem('Asistente de producción', 40, 660, 10),
+      pdfItem('Soporte técnico', 40, 640, 10),
+      pdfItem('Formación académica', 150, 600, 12),
+      pdfItem('Universidad Ficticia', 40, 580, 10),
+      pdfItem('Ingeniería en Sistemas', 40, 560, 10),
+      pdfItem('Habilidades', 150, 520, 12),
+      pdfItem('SQL', 40, 500, 10),
+      pdfItem('Excel', 40, 480, 10)
+    ]
+  }]);
+
+  assert.deepEqual(pages[0].blocks.map((block) => block.text), [
+    'Nombre Apellido',
+    'Experiencia profesional',
+    'Ficosa North America',
+    'Asistente de producción',
+    'Soporte técnico',
+    'Formación académica',
+    'Universidad Ficticia',
+    'Ingeniería en Sistemas',
+    'Habilidades',
+    'SQL',
+    'Excel'
+  ]);
+});
+
+test('PDF: fechas en líneas propias no se separan como columna', () => {
+  const pages = buildPdfPages([{
+    page: 1,
+    items: [
+      pdfItem('Ficosa North America', 40, 700, 10),
+      pdfItem('2018-2024', 400, 680, 10),
+      pdfItem('Asistente de producción', 40, 660, 10),
+      pdfItem('2020-2022', 400, 640, 10),
+      pdfItem('Otra empresa', 40, 620, 10),
+      pdfItem('2022-2024', 400, 600, 10)
+    ]
+  }]);
+
+  assert.deepEqual(pages[0].blocks.map((block) => block.text), [
+    'Ficosa North America',
+    '2018-2024',
+    'Asistente de producción',
+    '2020-2022',
+    'Otra empresa',
+    '2022-2024'
+  ]);
+});
+
 test('PDF: no confunde una fila empresa/fecha con dos columnas', () => {
   const pages = buildPdfPages([{
     page: 1,
@@ -263,6 +319,27 @@ test('DOCX: pageBreakBefore, br type=page y lastRenderedPageBreak', () => {
   assert.deepEqual(blocks.map((block) => block.page), [1, 2, 2, 3, 4, 5]);
 });
 
+test('DOCX: un salto entre párrafos no cuenta dos veces', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:r><w:t>Primera</w:t></w:r><w:r><w:lastRenderedPageBreak/></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Segunda</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Tercera</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  assert.deepEqual(docxXmlToBlocks(xml).map((block) => block.page), [1, 2, 2]);
+});
+
+test('DOCX: pageBreakBefore desactivado o en el primer párrafo no inventa páginas', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Primera</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore w:val="0"/></w:pPr><w:r><w:t>Segunda</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore w:val="off"/></w:pPr><w:r><w:t>Tercera</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pPrChange><w:pPr><w:pageBreakBefore/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>Cuarta</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  assert.deepEqual(docxXmlToBlocks(xml).map((block) => block.page), [1, 1, 1, 1]);
+});
+
 test('secciones: reconoce encabezados convencionales y conserva contexto', () => {
   const pageOne: DocumentBlock[] = [
     { kind: 'heading', text: 'Perfil profesional', page: 1 },
@@ -333,6 +410,42 @@ test('secciones: una viñeta que menciona una universidad no cambia de sección'
   assert.equal(sections.length, 1);
   assert.equal(sections[0].kind, 'experience');
   assert.equal(sections[0].blocks.length, 2);
+});
+
+test('secciones: una mención institucional en experiencia no abre formación', () => {
+  const sections = reconstructSections([
+    { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+    { kind: 'paragraph', text: 'Instituto de Investigación – Analista', page: 1 },
+    { kind: 'paragraph', text: 'Universidad: capacitación interna', page: 1 }
+  ]);
+
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].kind, 'experience');
+  assert.equal(sections[0].blocks.length, 2);
+});
+
+test('secciones: un título de grado sin encabezado abre formación', () => {
+  const sections = reconstructSections([
+    { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+    { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+    { kind: 'paragraph', text: 'Licenciatura en Administración', page: 1 },
+    { kind: 'paragraph', text: 'Universidad Ficticia', page: 1 }
+  ]);
+
+  assert.deepEqual(sections.map((section) => section.kind), ['experience', 'education']);
+  assert.equal(sections[1].blocks.length, 2);
+});
+
+test('secciones: encabezados repetidos conservan su título', () => {
+  const sections = reconstructSections([
+    { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+    { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+    { kind: 'heading', text: 'Experiencia profesional', page: 2 },
+    { kind: 'paragraph', text: 'Otra empresa', page: 2 }
+  ]);
+
+  assert.equal(sections.length, 2);
+  assert.ok(sections.every((section) => section.title === 'Experiencia profesional'));
 });
 
 test('secciones: variantes de encabezados y clasificación sin títulos', () => {
