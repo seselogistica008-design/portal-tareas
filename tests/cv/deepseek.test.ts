@@ -125,16 +125,43 @@ test('DeepSeek: error HTTP se convierte en ai_request_failed', async () => {
   await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_request_failed'));
 });
 
-test('DeepSeek: timeout o fallo de red se convierte en ai_request_failed', async () => {
+test('DeepSeek: el timeout aborta una petición pendiente y se convierte en ai_request_failed', async () => {
   let receivedSignal: AbortSignal | undefined;
-  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    receivedSignal = init?.signal as AbortSignal | undefined;
-    throw new DOMException('The operation was aborted', 'AbortError');
+  let settled = false;
+
+  const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    return new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal as AbortSignal | undefined;
+      receivedSignal = signal;
+      if (!signal) {
+        reject(new Error('falta AbortSignal'));
+        return;
+      }
+
+      const onAbort = () => {
+        settled = true;
+        reject(new DOMException('The operation was aborted', 'AbortError'));
+      };
+
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
   }) as typeof fetch;
 
-  const provider = new DeepSeekProvider({ apiKey: 'k', model: 'm', timeoutMs: 5, fetchImpl });
-  await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_request_failed'));
+  const provider = new DeepSeekProvider({ apiKey: 'k', model: 'm', timeoutMs: 50, fetchImpl });
+  const pending = provider.analyze('texto');
+
   assert.ok(receivedSignal);
+  assert.equal(receivedSignal.aborted, false);
+  assert.equal(settled, false);
+
+  await assert.rejects(() => pending, isAiCode('ai_request_failed'));
+
+  assert.equal(receivedSignal.aborted, true);
+  assert.equal(settled, true);
 });
 
 test('DeepSeek: JSON con forma incorrecta se convierte en schema_invalid', async () => {
