@@ -1,0 +1,142 @@
+/* Orquestación pura de cv-process. Las dependencias se inyectan para poder
+   probar el flujo completo con Node, sin Deno, sin Supabase y sin red. */
+
+import {
+  MAX_ATTEMPTS,
+  MAX_FILE_BYTES,
+  MAX_TEXT_CHARS,
+  STALE_PROCESSING_MS
+} from './constants.ts';
+import { assertKindForMime, normalizeText } from './files.ts';
+import { AiError, ExtractError, isAiError, isExtractError } from '../errors.ts';
+import type { CvErrorCode } from '../errors.ts';
+import type { AiResult } from './ai/types.ts';
+
+export interface CvDocumentState {
+  id: string;
+  storagePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  status: string;
+  attempts: number;
+  updatedAt: string;
+}
+
+export interface ProcessDeps {
+  findVisible(id: string): Promise<CvDocumentState | null>;
+  claim(id: string, expectedStatus: string, expectedAttempts: number): Promise<boolean>;
+  download(path: string): Promise<Uint8Array>;
+  extract(bytes: Uint8Array, mimeType: string, storagePath: string): Promise<string>;
+  analyze(text: string): Promise<AiResult>;
+  saveCompleted(id: string, result: AiResult, attempts: number): Promise<void>;
+  markError(id: string, code: CvErrorCode, attempts: number): Promise<void>;
+  now(): number;
+}
+
+export type ProcessConflictReason = 'completed' | 'processing' | 'attempts' | 'claimed';
+
+export type ProcessOutcome =
+  | { status: 'completed'; candidateName: string | null; attempts: number; model: string }
+  | { status: 'error'; code: CvErrorCode; attempts: number }
+  | { status: 'conflict'; reason: ProcessConflictReason }
+  | { status: 'not_found' };
+
+function isStale(doc: CvDocumentState, now: number): boolean {
+  const updated = Date.parse(doc.updatedAt);
+  if (!Number.isFinite(updated)) return false;
+  return now - updated > STALE_PROCESSING_MS;
+}
+
+export async function processCvDocument(
+  documentId: string,
+  deps: ProcessDeps
+): Promise<ProcessOutcome> {
+  const doc = await deps.findVisible(documentId);
+  if (!doc) return { status: 'not_found' };
+
+  const attempts = Number.isFinite(doc.attempts) ? doc.attempts : 0;
+
+  if (doc.status === 'completed') {
+    return { status: 'conflict', reason: 'completed' };
+  }
+  if (attempts >= MAX_ATTEMPTS) {
+    return { status: 'conflict', reason: 'attempts' };
+  }
+  if (doc.status === 'processing' && !isStale(doc, deps.now())) {
+    return { status: 'conflict', reason: 'processing' };
+  }
+  if (doc.status !== 'pending' && doc.status !== 'error' && doc.status !== 'processing') {
+    return { status: 'conflict', reason: 'processing' };
+  }
+
+  const claimed = await deps.claim(doc.id, doc.status, attempts);
+  if (!claimed) return { status: 'conflict', reason: 'claimed' };
+
+  const nextAttempts = attempts + 1;
+
+  try {
+    let bytes: Uint8Array;
+    try {
+      bytes = await deps.download(doc.storagePath);
+    } catch {
+      throw new ExtractError('download_failed');
+    }
+
+    if (!bytes || bytes.length < 1) {
+      throw new ExtractError('invalid_file');
+    }
+    if (bytes.length > MAX_FILE_BYTES) {
+      throw new ExtractError('file_too_large');
+    }
+
+    assertKindForMime(bytes, doc.mimeType);
+
+    let rawText: string;
+    try {
+      rawText = await deps.extract(bytes, doc.mimeType, doc.storagePath);
+    } catch (error) {
+      if (isExtractError(error)) throw error;
+      throw new ExtractError('extract_failed');
+    }
+
+    const text = normalizeText(rawText);
+    if (text.length < 40) throw new ExtractError('extract_failed');
+    if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+
+    const promptText = text;
+
+    let result: AiResult;
+    try {
+      result = await deps.analyze(promptText);
+    } catch (error) {
+      if (isAiError(error)) throw error;
+      throw new AiError('ai_request_failed');
+    }
+
+    try {
+      await deps.saveCompleted(doc.id, result, nextAttempts);
+    } catch {
+      throw new AiError('save_failed');
+    }
+
+    return {
+      status: 'completed',
+      candidateName: result.analysis.candidateName,
+      attempts: nextAttempts,
+      model: result.model
+    };
+  } catch (error) {
+    const code: CvErrorCode = isExtractError(error) || isAiError(error)
+      ? error.code
+      : 'internal';
+
+    try {
+      await deps.markError(doc.id, code, nextAttempts);
+    } catch {
+      // Si tampoco se puede marcar el error, el documento queda en processing
+      // y podrá reclamarse como obsoleto pasados 15 minutos.
+    }
+
+    return { status: 'error', code, attempts: nextAttempts };
+  }
+}
