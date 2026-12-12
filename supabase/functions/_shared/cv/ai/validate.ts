@@ -99,10 +99,19 @@ function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
+/** Elimina frases que solo aportan el marcador de dato ausente. */
+function stripUnspecified(text: string): string {
+  return (text.match(/[^.!?]+[.!?]?/g) || [])
+    .filter((sentence) => !/No especificad[oa]s?/i.test(sentence))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function validateCvAnalysis(value: unknown): CvAnalysis {
   if (!isRecord(value)) fail();
 
-  const summary = readString(value.summary, 4000);
+  const summary = stripUnspecified(readString(value.summary, 4000));
   const words = wordCount(summary);
   if (words < 1 || words > SUMMARY_HARD_MAX_WORDS) {
     throw new AiError('summary_length');
