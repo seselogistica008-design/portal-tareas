@@ -28,20 +28,24 @@ documento. Un fallo en un documento no detiene el resto del lote.
   una frase como “Experiencia en logística…” sigue siendo contenido.
 - La reconstrucción es mixta: conserva encabezados confiables y clasifica
   bloques sin título solo cuando hay evidencia fuerte (`Licenciatura…`,
-  `Habilidades:…`, `Idiomas:…`, etc.). Los nombres de instituciones por sí solos
-  no abren una sección; en documentos sin encabezados siguen ayudando a
-  clasificar. Los bloques ambiguos no se eliminan.
+  `Máster…`, `Habilidades:…`, `Idiomas:…`, etc.). Los nombres de instituciones
+  por sí solos no abren una sección; si el título de grado aparece después, la
+  institución pasa con él a formación. En documentos sin encabezados las
+  instituciones siguen ayudando a clasificar. Los bloques ambiguos no se
+  eliminan.
 - DOCX reconoce `w:lastRenderedPageBreak`, `w:br type="page"` y
-  `w:pageBreakBefore` sin duplicar el salto, incluso entre párrafos adyacentes.
-  Se ignoran `w:pageBreakBefore` desactivados (`w:val="0|false|off"`), los
-  cambios registrados y el salto forzado en el primer párrafo. `pageBreakBefore`
-  se aplica antes del párrafo; los saltos dentro de un párrafo se aplican al
-  bloque completo y no se parte el texto.
+  `w:pageBreakBefore` sin duplicar el salto entre párrafos adyacentes ni en
+  tablas: los marcadores se clasifican por su posición (inicio, medio o fin del
+  fragmento). Se ignoran `w:pageBreakBefore` desactivados
+  (`w:val="0|false|off"`), los cambios registrados y el salto forzado en el
+  primer párrafo. `pageBreakBefore` se aplica antes del párrafo; los saltos
+  dentro de un párrafo se aplican al bloque completo y no se parte el texto.
 - En PDF, la separación en dos columnas solo se aplica con un hueco geométrico
-  claro, líneas propias de cada lado con rango vertical compartido, ritmo
-  vertical comparable y sin líneas mixtas dentro del cuerpo. Las cabeceras o
-  pies a todo el ancho y los títulos centrados intercalados se conservan en su
-  posición. En caso contrario se mantiene el orden de lectura disponible.
+  claro, al menos tres líneas por lado, extensión vertical comparable, ritmo
+  vertical similar, columna derecha alineada y sin líneas mixtas dentro del
+  cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
+  intercalados y las fechas en líneas propias se conservan en su posición. En
+  caso contrario se mantiene el orden de lectura disponible.
 - `cv-process` sigue haciendo **una sola llamada** al proveedor por CV. El texto
   que recibe incluye secciones, páginas y tablas; no se añaden llamadas por etapa.
 - Las etapas 3–5 (hechos con evidencia, relaciones y validación final) quedan
@@ -207,7 +211,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **171 pruebas** (150 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **176 pruebas** (155 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica

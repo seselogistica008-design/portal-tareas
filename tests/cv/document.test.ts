@@ -216,6 +216,35 @@ test('PDF: fechas en líneas propias no se separan como columna', () => {
   ]);
 });
 
+test('PDF: un bloque corto de títulos centrados no se separa como columna', () => {
+  const pages = buildPdfPages([{
+    page: 1,
+    items: [
+      pdfItem('Cuerpo uno', 40, 760, 10),
+      pdfItem('Cuerpo dos', 40, 740, 10),
+      pdfItem('Experiencia', 150, 700, 12),
+      pdfItem('Profesional', 150, 680, 12),
+      pdfItem('Y logros', 150, 660, 12),
+      pdfItem('Cuerpo tres', 40, 640, 10),
+      pdfItem('Cuerpo cuatro', 40, 620, 10),
+      pdfItem('Cuerpo cinco', 40, 600, 10),
+      pdfItem('Cuerpo seis', 40, 580, 10)
+    ]
+  }]);
+
+  assert.deepEqual(pages[0].blocks.map((block) => block.text), [
+    'Cuerpo uno',
+    'Cuerpo dos',
+    'Experiencia',
+    'Profesional',
+    'Y logros',
+    'Cuerpo tres',
+    'Cuerpo cuatro',
+    'Cuerpo cinco',
+    'Cuerpo seis'
+  ]);
+});
+
 test('PDF: no confunde una fila empresa/fecha con dos columnas', () => {
   const pages = buildPdfPages([{
     page: 1,
@@ -340,6 +369,39 @@ test('DOCX: pageBreakBefore desactivado o en el primer párrafo no inventa pági
   assert.deepEqual(docxXmlToBlocks(xml).map((block) => block.page), [1, 1, 1, 1]);
 });
 
+test('DOCX: marcador final y salto del siguiente párrafo no se duplican', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:r><w:t>Primera</w:t></w:r><w:r><w:lastRenderedPageBreak/></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Segunda</w:t></w:r><w:r><w:lastRenderedPageBreak/></w:r></w:p>
+    <w:p><w:r><w:t>Tercera</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  assert.deepEqual(docxXmlToBlocks(xml).map((block) => block.page), [1, 2, 3]);
+});
+
+test('DOCX: un salto dentro de una tabla avanza una sola página', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:r><w:t>Antes</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r><w:t>Celda</w:t></w:r><w:r><w:lastRenderedPageBreak/></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:p><w:r><w:t>Después</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  const blocks = docxXmlToBlocks(xml);
+  assert.deepEqual(blocks.map((block) => block.text), ['Antes', 'Celda', 'Después']);
+  assert.deepEqual(blocks.map((block) => block.page), [1, 1, 2]);
+});
+
+test('DOCX: los párrafos vacíos previos no ocultan un salto', () => {
+  const xml = `<w:document><w:body>
+    <w:p></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Texto</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  assert.deepEqual(docxXmlToBlocks(xml).map((block) => [block.text, block.page]), [['Texto', 2]]);
+});
+
 test('secciones: reconoce encabezados convencionales y conserva contexto', () => {
   const pageOne: DocumentBlock[] = [
     { kind: 'heading', text: 'Perfil profesional', page: 1 },
@@ -428,12 +490,25 @@ test('secciones: un título de grado sin encabezado abre formación', () => {
   const sections = reconstructSections([
     { kind: 'heading', text: 'Experiencia profesional', page: 1 },
     { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
-    { kind: 'paragraph', text: 'Licenciatura en Administración', page: 1 },
-    { kind: 'paragraph', text: 'Universidad Ficticia', page: 1 }
+    { kind: 'paragraph', text: 'Universidad Ficticia', page: 1 },
+    { kind: 'paragraph', text: 'Licenciatura en Administración', page: 1 }
   ]);
 
   assert.deepEqual(sections.map((section) => section.kind), ['experience', 'education']);
-  assert.equal(sections[1].blocks.length, 2);
+  assert.deepEqual(sections[1].blocks.map((block) => block.text), [
+    'Universidad Ficticia',
+    'Licenciatura en Administración'
+  ]);
+});
+
+test('secciones: máster y grado también abren formación', () => {
+  const sections = reconstructSections([
+    { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+    { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+    { kind: 'paragraph', text: 'Máster en Dirección', page: 1 }
+  ]);
+
+  assert.deepEqual(sections.map((section) => section.kind), ['experience', 'education']);
 });
 
 test('secciones: encabezados repetidos conservan su título', () => {

@@ -167,18 +167,44 @@ function listItemText(value: string): string {
 }
 
 function hasPageBreakBefore(fragment: string): boolean {
-  const match = /<w:pageBreakBefore\b([^>]*?)\/?>/i.exec(fragment);
-  if (!match) return false;
-  if (/\bw:val="(?:0|false|off)"/i.test(match[1] || '')) return false;
-  const preceding = fragment.slice(0, match.index);
-  const open = preceding.lastIndexOf('<w:pPrChange');
-  const close = preceding.lastIndexOf('</w:pPrChange>');
-  return open <= close;
+  const token = /<w:pageBreakBefore\b([^>]*?)\/?>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(fragment)) !== null) {
+    const attrs = match[1] || '';
+    if (/\bw:val\s*=\s*["'](?:0|false|off)["']/i.test(attrs)) continue;
+    const preceding = fragment.slice(0, match.index);
+    const open = preceding.lastIndexOf('<w:pPrChange');
+    const close = preceding.lastIndexOf('</w:pPrChange>');
+    if (open > close) continue;
+    return true;
+  }
+  return false;
 }
 
-function hasPageBreakAfter(fragment: string): boolean {
-  return /<w:lastRenderedPageBreak\b/i.test(fragment) ||
-    /<w:br\b[^>]*w:type="page"/i.test(fragment);
+/** Posición de los saltos dentro de un fragmento: antes del primer texto,
+ *  entre textos o después del último. Así un marcador de continuación no se
+ *  cuenta dos veces con el `pageBreakBefore` del párrafo siguiente. */
+function pageBreakInfo(fragment: string): { start: boolean; middle: boolean; end: boolean } {
+  const textToken = /<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/gi;
+  let firstText = -1;
+  let lastTextEnd = -1;
+  let textMatch: RegExpExecArray | null;
+  while ((textMatch = textToken.exec(fragment)) !== null) {
+    if (firstText < 0) firstText = textMatch.index;
+    lastTextEnd = textMatch.index + textMatch[0].length;
+  }
+
+  const breakToken = /<w:lastRenderedPageBreak\b[^>]*\/>|<w:br\b[^>]*w:type\s*=\s*["']page["'][^>]*\/>/gi;
+  let start = false;
+  let middle = false;
+  let end = false;
+  let breakMatch: RegExpExecArray | null;
+  while ((breakMatch = breakToken.exec(fragment)) !== null) {
+    if (firstText < 0 || breakMatch.index < firstText) start = true;
+    else if (breakMatch.index >= lastTextEnd) end = true;
+    else middle = true;
+  }
+  return { start, middle, end };
 }
 
 /** Extrae párrafos, listas y tablas de word/document.xml conservando el orden.
@@ -187,18 +213,21 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
   const blocks: DocumentBlock[] = [];
   const token = /<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g;
   let page = 1;
+  let seenFragment = false;
   let pageAlreadyStarted = false;
   let match: RegExpExecArray | null;
 
   while ((match = token.exec(xml)) !== null) {
     const fragment = match[0];
     const isTable = fragment.startsWith('<w:tbl');
-    const startsPage = !isTable &&
-      !pageAlreadyStarted &&
-      hasPageBreakBefore(fragment) &&
-      (page > 1 || blocks.length > 0);
+    const info = pageBreakInfo(fragment);
+    const explicitBreak = /<w:br\b[^>]*w:type\s*=\s*["']page["']/i.test(fragment);
+    const startsPage = !pageAlreadyStarted &&
+      (seenFragment || explicitBreak) &&
+      ((!isTable && hasPageBreakBefore(fragment)) || info.start);
     if (startsPage) page += 1;
     pageAlreadyStarted = false;
+    seenFragment = true;
 
     if (isTable) {
       const rows: string[][] = [];
@@ -243,7 +272,7 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
       }
     }
 
-    if (!startsPage && hasPageBreakAfter(fragment)) {
+    if (info.middle || info.end) {
       page += 1;
       pageAlreadyStarted = true;
     }

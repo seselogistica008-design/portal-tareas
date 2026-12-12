@@ -151,7 +151,7 @@ function strongSectionKind(text: string, allowInstitution = true): SectionKind |
   if (
     allowInstitution &&
     value.length <= 90 &&
-    /(licenciatura|ingenieria|maestria|doctorado|posgrado|diplomado|bachillerato|preparatoria|tecnico superior)\b/.test(value)
+    /(licenciatura|ingenieria|maestria|master|magister|doctorado|posgrado|diplomado|grado|bachillerato|preparatoria|tecnico superior)\b/.test(value)
   ) {
     return 'education';
   }
@@ -179,6 +179,16 @@ function inferKindFromText(text: string): SectionKind {
     return 'education';
   }
   return 'additional';
+}
+
+/** Línea que parece el nombre de una institución educativa, no un puesto ni
+ *  una actividad. Solo se usa para arrastrarla cuando después aparece un
+ *  título de grado. */
+function isInstitutionLine(text: string): boolean {
+  const value = normalizeForMatch(text).trim();
+  if (!value || value.length > 90) return false;
+  if (value.includes(':') || /[–—]| - /.test(value)) return false;
+  return /^(universidad|instituto|escuela|colegio|centro de estudios|tecnologico|politecnico)\b/.test(value);
 }
 
 function classifyWithoutHeadings(blocks: DocumentBlock[]): DocumentSection[] {
@@ -260,11 +270,18 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
 
     const strong = strongSectionKind(block.text, block.kind !== 'list');
     if (strong && strong !== current.kind) {
+      const carried: DocumentBlock[] = [];
+      if (strong === 'education' && current) {
+        const previous = current.blocks[current.blocks.length - 1];
+        if (previous && previous.kind !== 'list' && isInstitutionLine(previous.text)) {
+          carried.push(current.blocks.pop() as DocumentBlock);
+        }
+      }
       current = {
         kind: strong,
         title: SECTION_LABELS[strong],
-        page: block.page,
-        blocks: []
+        page: carried.length ? carried[0].page : block.page,
+        blocks: carried
       };
       sections.push(current);
     }
@@ -419,7 +436,7 @@ function arrangePdfLines(items: PdfTextItem[]): PdfLine[] {
   const body = lines.slice(firstBody, lastBody + 1);
   const left = body.filter((line) => line.items[0].x < split);
   const right = body.filter((line) => line.items[0].x >= split);
-  if (left.length < 2 || right.length < 2) return lines;
+  if (left.length < 3 || right.length < 3) return lines;
 
   const range = (column: PdfLine[]) => ({
     min: Math.min(...column.map((line) => line.y)),
@@ -430,6 +447,10 @@ function arrangePdfLines(items: PdfTextItem[]): PdfLine[] {
   const overlap = Math.min(leftRange.max, rightRange.max) - Math.max(leftRange.min, rightRange.min);
   if (overlap <= 0) return lines;
 
+  const leftSpan = leftRange.max - leftRange.min;
+  const rightSpan = rightRange.max - rightRange.min;
+  if (Math.min(leftSpan, rightSpan) < Math.max(leftSpan, rightSpan) * 0.4) return lines;
+
   const gap = (column: PdfLine[]) => {
     const gaps = column.slice(1).map((line, index) => Math.abs(line.y - column[index].y));
     return median(gaps);
@@ -438,6 +459,11 @@ function arrangePdfLines(items: PdfTextItem[]): PdfLine[] {
   const rightGap = gap(right);
   if (leftGap <= 0 || rightGap <= 0) return lines;
   if (Math.max(leftGap, rightGap) > Math.min(leftGap, rightGap) * 1.8) return lines;
+
+  // Un título centrado cambia su x según su longitud; una columna real está
+  // alineada a la izquierda.
+  const rightLefts = right.map((line) => line.items[0].x);
+  if (Math.max(...rightLefts) - Math.min(...rightLefts) > 8) return lines;
 
   // Fechas alineadas a la derecha en líneas propias se conservan junto a su
   // empresa/puesto en lugar de agruparse al final.
