@@ -42,6 +42,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - `resources.created_by` e `id` están protegidos por `resources_protect`; solo el superadministrador general o las operaciones con `auth.uid()` NULL pueden cambiarlos.
 - La sección **QR a PDF** procesa las imágenes localmente en el navegador; no las envía a Supabase ni a un servidor. El OCR también se ejecuta localmente con Tesseract.js.
 - La sección **Splan** procesa los correos `.eml`, sus QR y sus datos localmente en el navegador; no los envía a Supabase ni a un servidor. El historial local solo guarda identificadores y hashes, no nombres ni direcciones.
+- La sección **Resumir CVs** es exclusiva de RH: `is_cv_hr()` exige un perfil activo de Recursos Humanos y excluye explícitamente al administrador general. Los CV viven en el bucket privado `hr-cvs` y el documento original se abre con URLs firmadas de vida corta (60 segundos) generadas solo dentro de la vista de RH. Esas URLs no deben registrarse en logs, guardarse en el historial del navegador ni compartirse con personas ajenas a RH. No hay borrado automático: RH elimina cada candidato manualmente y con confirmación.
 
 ## Lista de comprobación
 

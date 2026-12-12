@@ -3050,7 +3050,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -3063,10 +3063,12 @@ as $$
   );
 $$;
 
+-- Solo authenticated: la policy se evalua con el JWT del usuario. Las Edge
+-- Functions validan el perfil con ese mismo JWT, nunca con service_role.
 revoke all on function public.is_cv_hr() from public;
 revoke all on function public.is_cv_hr() from anon;
 revoke all on function public.is_cv_hr() from service_role;
-grant execute on function public.is_cv_hr() to authenticated, service_role;
+grant execute on function public.is_cv_hr() to authenticated;
 
 create table if not exists public.cv_documents (
   id uuid primary key default gen_random_uuid(),
@@ -3074,7 +3076,7 @@ create table if not exists public.cv_documents (
   original_file_name text not null
     check (char_length(btrim(original_file_name)) between 1 and 255),
   storage_path text not null unique
-    check (storage_path ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f-]{36}\.(pdf|docx)$'),
+    check (storage_path ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(pdf|docx)$'),
   -- Los .doc antiguos no se admiten: el runtime no puede convertirlos y el
   -- resumen saldria incompleto. RH debe convertir a PDF o DOCX.
   mime_type text not null
@@ -3155,8 +3157,11 @@ create policy "cv_documents_select_hr"
   using (public.is_cv_hr());
 
 -- Lectura para poder firmar URLs temporales del documento original.
--- No hay policies de escritura: subida y borrado usan URLs firmadas emitidas
--- por las Edge Functions, y las filas las modifica service_role.
+-- Las URLs firmadas deben caducar en pocos minutos (60 segundos es suficiente),
+-- generarse solo dentro de la vista de RH y nunca registrarse en logs,
+-- guardarse en el historial del navegador ni compartirse con personas ajenas
+-- a RH. La policy no concede escritura: la subida usa una URL firmada emitida
+-- por la Edge Function y el borrado lo ejecuta service_role.
 drop policy if exists "hr_cvs_storage_read" on storage.objects;
 create policy "hr_cvs_storage_read"
   on storage.objects
