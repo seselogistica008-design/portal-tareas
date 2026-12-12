@@ -142,6 +142,8 @@ export function validateFactsResponse(
       referenced.push(block);
     }
 
+    let associatedUnitIds: string[] = [];
+
     if (unitId !== null) {
       const unit = index.units.get(unitId);
       if (!unit) fail();
@@ -149,18 +151,27 @@ export function validateFactsResponse(
       for (const blockId of blockIds) {
         if (!unit.blockIds.includes(blockId)) fail();
       }
+      associatedUnitIds = [unitId];
     } else if (CATEGORIES_WITH_REQUIRED_UNIT.includes(factCategory)) {
       fail();
+    } else {
+      associatedUnitIds = Array.from(new Set(
+        blockIds.flatMap((blockId) => index.blockUnits.get(blockId) || [])
+      ));
+      // Si el bloque pertenece a una unidad, su tipo también debe ser
+      // compatible. Si no hay unidad asociada, no se inventa una.
+      for (const id of associatedUnitIds) {
+        const unit = index.units.get(id);
+        if (unit && !FACT_COMPATIBLE_UNIT_KINDS[factCategory].includes(unit.kind)) {
+          fail();
+        }
+      }
     }
 
     // Una unidad heurística o no fiable puede respaldar el texto, pero no
-    // convertir el hecho en confirmado. Si no se declaró unidad, se revisan
-    // las unidades que contienen los bloques citados.
+    // convertir el hecho en confirmado.
     if (status === 'explicit') {
-      const unitIds = unitId !== null
-        ? [unitId]
-        : blockIds.flatMap((blockId) => index.blockUnits.get(blockId) || []);
-      if (unitIds.some((id) => index.units.get(id)?.reliability !== 'reliable')) {
+      if (associatedUnitIds.some((id) => index.units.get(id)?.reliability !== 'reliable')) {
         status = 'ambiguous';
       }
     }

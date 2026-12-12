@@ -142,6 +142,7 @@ test('acepta identidad con unit_id nulo y evidencia real', () => {
 
   assert.equal(facts.length, 1);
   assert.equal(facts[0].unitId, null);
+  assert.equal(facts[0].status, 'explicit');
   assert.equal(facts[0].evidence[0].text, 'Ana Ficticia');
 });
 
@@ -273,6 +274,41 @@ test('las categorías restantes solo aceptan sus unidades compatibles', () => {
     }, document),
     isSchemaInvalid
   );
+});
+
+test('skill con unit_id nulo rechaza un bloque de experiencia', () => {
+  const document = makeFactsDocument();
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'skill',
+        field: 'technical',
+        value: 'Ficosa North America',
+        status: 'explicit',
+        unit_id: null,
+        block_ids: [blockId(document, 'Ficosa North America')]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('skill con unit_id nulo acepta un bloque de habilidades', () => {
+  const document = makeFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      category: 'skill',
+      field: 'technical',
+      value: 'SQL',
+      status: 'explicit',
+      unit_id: null,
+      block_ids: [blockId(document, 'SQL')]
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].status, 'explicit');
+  assert.equal(facts[0].unitId, null);
 });
 
 test('una unidad unreliable no produce un hecho confirmado', () => {
