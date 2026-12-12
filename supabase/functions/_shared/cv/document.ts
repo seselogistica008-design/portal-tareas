@@ -135,14 +135,6 @@ function normalizeForMatch(value: string): string {
     .toLowerCase();
 }
 
-function looksLikeHeadingLabel(text: string): boolean {
-  const value = String(text || '').trim();
-  if (!value || value.length > 60) return false;
-  if (value.split(/\s+/).length > 4) return false;
-  if (/[.;!?]$/.test(value)) return false;
-  return true;
-}
-
 function strongSectionKind(text: string, allowInstitution = true): SectionKind | null {
   const value = normalizeForMatch(text);
   if (/(responsabilidades|actividades|logros|funciones|empresa|puesto)\s*[:\-]/.test(value)) {
@@ -247,14 +239,15 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
 
   for (const block of blocks) {
     const exactKind = sectionKindForExactHeading(block.text);
-    const headingKind = sectionKindForHeading(block.text);
-    const isHeading = (exactKind !== null && block.kind !== 'list' && block.kind !== 'table') ||
-      (block.kind === 'heading' && headingKind !== null && looksLikeHeadingLabel(block.text));
+    // Solo un título exacto abre sección. Un párrafo con estilo de título pero
+    // texto descriptivo se conserva como contenido: ante ambigüedad, no se
+    // descarta información.
+    const isHeading = exactKind !== null && block.kind !== 'list' && block.kind !== 'table';
 
     if (isHeading) {
       flushPending();
       current = {
-        kind: exactKind || headingKind || 'unknown',
+        kind: exactKind,
         title: block.text,
         page: block.page,
         blocks: []

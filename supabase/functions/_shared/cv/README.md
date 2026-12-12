@@ -24,8 +24,10 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `document.ts` reconoce secciones por títulos convencionales y variantes; si no
   hay títulos, aplica una clasificación heurística por contenido.
 - Los encabezados solo se aceptan si el texto coincide exactamente con un título
-  conocido o si usa estilo de título/formato superior y parece un rótulo corto;
-  una frase como “Experiencia en logística…” sigue siendo contenido.
+  conocido o una de sus variantes. Un párrafo con estilo de título cuyo texto es
+  descriptivo (`Experiencia en logística`, `Formación en administración`,
+  `Habilidades para el trabajo en equipo`) se conserva como contenido: ante
+  ambigüedad nunca se descarta información.
 - La reconstrucción es mixta: conserva encabezados confiables y clasifica
   bloques sin título solo cuando hay evidencia fuerte (`Licenciatura…`,
   `Máster…`, `Habilidades:…`, `Idiomas:…`, etc.). Los nombres de instituciones
@@ -92,12 +94,12 @@ capa adicional y no la única.
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
 `jsonb_typeof(additional) = 'object'`. La migración correctiva
-`20261212013000_fix_cv_documents_additional_object.sql` debe aplicarse después
-de `20261212012022_add_resumir_cvs_hr_schema`; convierte arrays, escalares y
-NULL a `{}` y conserva los objetos existentes. Debe ejecutarse sin
+`20261212013000_fix_cv_documents_additional_object.sql` **ya está aplicada** en
+el proyecto Supabase de producción (estado confirmado); convierte arrays,
+escalares y NULL a `{}` y conserva los objetos existentes. `supabase/schema.sql`
+refleja el estado final. En un entorno nuevo, la migración debe ejecutarse sin
 procesamientos activos porque el trigger `updated_at` puede refrescar las filas
-corregidas. **Todavía no está aplicada a Supabase.** `supabase/schema.sql` ya
-representa el estado final esperado.
+corregidas.
 
 ## Eliminación y concurrencia
 
@@ -131,7 +133,7 @@ representa el estado final esperado.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento |
+| `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento. En el proyecto de producción se habilitó con autorización para pruebas controladas con CV ficticios |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -188,7 +190,11 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. `CV_AI_ENABLED` debe permanecer en `false` mientras tanto.
+proveedor. La IA está habilitada en producción con autorización únicamente para
+**pruebas controladas con CV ficticios**; los CV reales siguen sujetos a
+revisión de privacidad, protección de datos y autorización expresa. Los valores
+concretos de secretos, modelo y cuota no se versionan: se configuran en Supabase
+y deben verificarse allí antes de cualquier operación.
 
 El modelo indicado en `OPENAI_MODEL` debe existir y soportar Structured
 Outputs. El registro valida su formato, pero no lo consulta contra la API; un
@@ -213,7 +219,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **178 pruebas** (157 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **179 pruebas** (158 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica

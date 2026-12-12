@@ -286,6 +286,36 @@ test('DOCX: el estilo de título no sacrifica frases largas', () => {
   ]);
 });
 
+test('DOCX: títulos descriptivos cortos se conservan como contenido', () => {
+  const xml = `<w:document><w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Experiencia profesional</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Experiencia en logística</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Formación en administración</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Habilidades para el trabajo en equipo</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Formación académica</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Universidad Ficticia</w:t></w:r></w:p>
+  </w:body></w:document>`;
+
+  const blocks = docxXmlToBlocks(xml);
+  const sections = reconstructSections(blocks);
+  assert.deepEqual(sections.map((section) => section.kind), ['experience', 'education']);
+  assert.deepEqual(sections[0].blocks.map((block) => block.text), [
+    'Experiencia en logística',
+    'Formación en administración',
+    'Habilidades para el trabajo en equipo'
+  ]);
+  assert.equal(sections[1].blocks[0].text, 'Universidad Ficticia');
+
+  const prompt = documentToPromptText(buildDocument([{ number: 1, blocks }]));
+  for (const text of [
+    'Experiencia en logística',
+    'Formación en administración',
+    'Habilidades para el trabajo en equipo'
+  ]) {
+    assert.equal(prompt.split(text).length - 1, 1, text);
+  }
+});
+
 test('DOCX: conserva encabezado, párrafo, lista, tabla y salto de página', () => {
   const xml = `<w:document><w:body>
     <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Experiencia profesional</w:t></w:r></w:p>
