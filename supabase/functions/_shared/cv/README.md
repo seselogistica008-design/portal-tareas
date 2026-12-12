@@ -109,8 +109,11 @@ capa adicional y no la única.
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
 filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
-borrables. La migración aditiva versionada es
-`supabase/migrations/20261212020000_add_cv_attempt_id.sql`; no se ejecutó.
+borrables. La migración aditiva
+`20261212020000_add_cv_attempt_id.sql` **ya está aplicada y verificada** en el
+proyecto Supabase de producción: `public.cv_documents.attempt_id` es `uuid`,
+nullable y sin valor por defecto; no se realizó backfill. `supabase/schema.sql`
+refleja el estado final.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
@@ -129,9 +132,11 @@ corregidas.
   autorización, el guardado y el marcado de error exigen ese token, no solo el
   número de intento. Un worker antiguo no puede guardar aunque `attempts` se
   reutilice.
-- `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones antes de autenticar:
-  `cv-process` responde 503 y no llama a `claimDocument`. Se usa para ventanas de
-  migración o rollback; está desactivada por defecto.
+- `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones **después** de
+  autenticar y autorizar, antes de reclamar o modificar un documento:
+  `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
+  permiso recibe 401/403 y no puede inferir el estado de la compuerta. Se usa
+  para ventanas de migración o rollback; está desactivada por defecto.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
   `DELETE_GRACE_MS` (10 minutos), superior al máximo de ejecución de una Edge
@@ -157,8 +162,8 @@ corregidas.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento. En el proyecto de producción se habilitó con autorización para pruebas controladas con CV ficticios |
-| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 antes de autenticar. Ausente o `false` en operación normal |
+| `CV_AI_ENABLED` | `false` en producción. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere autorización expresa y separada |
+| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Ausente o `false` en operación normal |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -225,11 +230,13 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. La IA está habilitada en producción con autorización únicamente para
-**pruebas controladas con CV ficticios**; los CV reales siguen sujetos a
-revisión de privacidad, protección de datos y autorización expresa. Los valores
-concretos de secretos, modelo y cuota no se versionan: se configuran en Supabase
-y deben verificarse allí antes de cualquier operación.
+proveedor. La IA permanece deshabilitada en producción (`CV_AI_ENABLED=false`);
+no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta
+operativa independiente y no habilita la IA. La activación de IA requiere
+autorización expresa y separada, además de la revisión de privacidad, protección
+de datos y las condiciones del proveedor. Los valores concretos de secretos,
+modelo y cuota no se versionan: se configuran en Supabase y deben verificarse
+allí antes de cualquier operación.
 
 El modelo indicado en `OPENAI_MODEL` debe existir y soportar Structured
 Outputs. El registro valida su formato, pero no lo consulta contra la API; un
@@ -254,7 +261,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **209 pruebas** (188 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **213 pruebas** (192 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, concurrencia
