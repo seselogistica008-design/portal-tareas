@@ -166,6 +166,15 @@ function listItemText(value: string): string {
     .trim();
 }
 
+function hasPageBreakBefore(fragment: string): boolean {
+  return /<w:pageBreakBefore\b/i.test(fragment);
+}
+
+function hasPageBreakAfter(fragment: string): boolean {
+  return /<w:lastRenderedPageBreak\b/i.test(fragment) ||
+    /<w:br\b[^>]*w:type="page"/i.test(fragment);
+}
+
 /** Extrae párrafos, listas y tablas de word/document.xml conservando el orden.
  *  No intenta reconstruir columnas ni estilos complejos. */
 export function docxXmlToBlocks(xml: string): DocumentBlock[] {
@@ -176,8 +185,11 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
 
   while ((match = token.exec(xml)) !== null) {
     const fragment = match[0];
+    const isTable = fragment.startsWith('<w:tbl');
+    const breakBefore = !isTable && hasPageBreakBefore(fragment);
+    if (breakBefore) page += 1;
 
-    if (fragment.startsWith('<w:tbl')) {
+    if (isTable) {
       const rows: string[][] = [];
       const rowToken = /<w:tr\b[\s\S]*?<\/w:tr>/g;
       let rowMatch: RegExpExecArray | null;
@@ -220,7 +232,7 @@ export function docxXmlToBlocks(xml: string): DocumentBlock[] {
       }
     }
 
-    if (/<w:lastRenderedPageBreak\b/i.test(fragment)) page += 1;
+    if (!breakBefore && hasPageBreakAfter(fragment)) page += 1;
   }
 
   return blocks;

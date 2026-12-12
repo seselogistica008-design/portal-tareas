@@ -128,28 +128,55 @@ export function createDocument(pages: ExtractedPage[]): ExtractedDocument {
   };
 }
 
-function inferKindFromText(text: string): SectionKind {
-  const value = String(text || '')
+function normalizeForMatch(value: string): string {
+  return String(value || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+}
+
+function looksLikeHeadingLabel(text: string): boolean {
+  const value = String(text || '').trim();
+  if (!value || value.length > 60) return false;
+  if (value.split(/\s+/).length > 4) return false;
+  if (/[.;!?]$/.test(value)) return false;
+  return true;
+}
+
+function strongSectionKind(text: string, allowInstitution = true): SectionKind | null {
+  const value = normalizeForMatch(text);
+  if (/(responsabilidades|actividades|logros|funciones|empresa|puesto)\s*[:\-]/.test(value)) {
+    return 'experience';
+  }
+  if (
+    allowInstitution &&
+    value.length <= 90 &&
+    /(universidad|instituto|escuela|colegio|licenciatura|ingenieria|grado|master|doctorado|bachillerato|preparatoria)\b/.test(value)
+  ) {
+    return 'education';
+  }
+  if (/(habilidades|competencias|conocimientos|herramientas|tecnologias)\s*[:\-]/.test(value)) {
+    return 'skills';
+  }
+  if (/(certificaciones|certificados|cursos|licencias)\s*[:\-]/.test(value)) {
+    return 'certifications';
+  }
+  if (/(idiomas|lenguas)\s*[:\-]/.test(value)) {
+    return 'languages';
+  }
+  return null;
+}
+
+function inferKindFromText(text: string): SectionKind {
+  const value = normalizeForMatch(text);
   if (/(19|20)\d{2}\s*(a|-|–|—|hasta)\s*((19|20)\d{2}|actual|presente)/.test(value)) {
     return 'experience';
   }
-  if (/(empresa|puesto|responsabilidad|actividad|experiencia|trabajo|empleo|practica|servicio social)/.test(value)) {
+  if (/(empresa|puesto|responsabilidad|actividad|practica|servicio social|empleo)/.test(value)) {
     return 'experience';
   }
-  if (/(universidad|instituto|escuela|colegio|licenciatura|ingenieria|grado|master|doctorado|formacion|educacion)/.test(value)) {
+  if (/(universidad|instituto|escuela|colegio|licenciatura|ingenieria|grado|master|doctorado|bachillerato|preparatoria)/.test(value)) {
     return 'education';
-  }
-  if (/(habilidad|competencia|conocimiento|herramienta|tecnologia|software)/.test(value)) {
-    return 'skills';
-  }
-  if (/(certificacion|certificado|curso|licencia)/.test(value)) {
-    return 'certifications';
-  }
-  if (/(idioma|ingles|espanol|frances|aleman)/.test(value)) {
-    return 'languages';
   }
   return 'additional';
 }
@@ -163,7 +190,7 @@ function classifyWithoutHeadings(blocks: DocumentBlock[]): DocumentSection[] {
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index];
     const next = blocks[index + 1];
-    let kind = inferKindFromText(block.text);
+    let kind = strongSectionKind(block.text) || inferKindFromText(block.text);
 
     // Una empresa suele aparecer justo antes de su periodo o puesto.
     if (
@@ -195,32 +222,42 @@ function classifyWithoutHeadings(blocks: DocumentBlock[]): DocumentSection[] {
   return sections;
 }
 
+function mergeSections(sections: DocumentSection[]): DocumentSection[] {
+  const merged: DocumentSection[] = [];
+  for (const section of sections) {
+    const previous = merged[merged.length - 1];
+    if (previous && previous.kind === section.kind && section.kind !== 'unknown') {
+      previous.blocks.push(...section.blocks);
+    } else {
+      merged.push(section);
+    }
+  }
+  return merged;
+}
+
 export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] {
   if (!blocks.length) return [];
 
   const sections: DocumentSection[] = [];
+  const pending: DocumentBlock[] = [];
   let current: DocumentSection | null = null;
 
+  const flushPending = () => {
+    if (!pending.length) return;
+    sections.push(...classifyWithoutHeadings(pending));
+    pending.length = 0;
+  };
+
   for (const block of blocks) {
-    const kind = sectionKindForHeading(block.text);
     const exactKind = sectionKindForExactHeading(block.text);
-    const headingLike = block.kind === 'heading' ||
-      (exactKind !== null && block.text.length <= 80 && block.kind !== 'list' && block.kind !== 'table');
+    const headingKind = sectionKindForHeading(block.text);
+    const isHeading = (exactKind !== null && block.kind !== 'list' && block.kind !== 'table') ||
+      (block.kind === 'heading' && headingKind !== null && looksLikeHeadingLabel(block.text));
 
-    if (exactKind && headingLike) {
+    if (isHeading) {
+      flushPending();
       current = {
-        kind: exactKind,
-        title: block.text,
-        page: block.page,
-        blocks: []
-      };
-      sections.push(current);
-      continue;
-    }
-
-    if (kind && block.kind === 'heading') {
-      current = {
-        kind,
+        kind: exactKind || headingKind || 'unknown',
         title: block.text,
         page: block.page,
         blocks: []
@@ -230,9 +267,15 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
     }
 
     if (!current) {
+      pending.push(block);
+      continue;
+    }
+
+    const strong = strongSectionKind(block.text, block.kind !== 'list');
+    if (strong && strong !== current.kind) {
       current = {
-        kind: 'unknown',
-        title: SECTION_LABELS.unknown,
+        kind: strong,
+        title: SECTION_LABELS[strong],
         page: block.page,
         blocks: []
       };
@@ -241,8 +284,9 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
     current.blocks.push(block);
   }
 
-  const recognized = sections.filter((section) => section.kind !== 'unknown');
-  if (!recognized.length) return classifyWithoutHeadings(blocks);
+  flushPending();
+
+  if (!sections.length) return classifyWithoutHeadings(blocks);
 
   if (
     sections[0].kind === 'unknown' &&
@@ -252,7 +296,7 @@ export function reconstructSections(blocks: DocumentBlock[]): DocumentSection[] 
     sections[0].title = SECTION_LABELS.profile;
   }
 
-  return sections;
+  return mergeSections(sections);
 }
 
 export function buildDocument(pages: ExtractedPage[]): ReconstructedDocument {
@@ -326,6 +370,87 @@ function groupPdfLines(items: PdfTextItem[]): PdfLine[] {
     });
 }
 
+function pdfItemX(item: PdfTextItem): number {
+  return Number(item.transform?.[4]) || 0;
+}
+
+/** Solo propone un corte cuando hay un hueco horizontal claro y al menos tres
+ *  fragmentos de texto a cada lado. Las comprobaciones de lectura se hacen
+ *  después, línea a línea. */
+function detectColumnSplit(items: PdfTextItem[]): number | null {
+  const usable = items.filter((item) => typeof item.str === 'string' && item.str.trim());
+  if (usable.length < 6) return null;
+
+  const xs = usable.map(pdfItemX).sort((left, right) => left - right);
+  let gap = 0;
+  let split = 0;
+  for (let index = 0; index < xs.length - 1; index += 1) {
+    const candidate = xs[index + 1] - xs[index];
+    if (candidate > gap) {
+      gap = candidate;
+      split = (xs[index] + xs[index + 1]) / 2;
+    }
+  }
+
+  const width = xs[xs.length - 1] - xs[0];
+  if (gap < Math.max(30, width * 0.12)) return null;
+
+  const leftItems = usable.filter((item) => pdfItemX(item) < split);
+  const rightItems = usable.filter((item) => pdfItemX(item) >= split);
+  if (leftItems.length < 3 || rightItems.length < 3) return null;
+
+  return split;
+}
+
+/** Separa columnas solo con evidencia suficiente: hueco claro, líneas de ambos
+ *  lados con rango vertical compartido y sin líneas mixtas dentro del cuerpo.
+ *  Las líneas mixtas de cabecera o pie se conservan en su posición, de modo que
+ *  un documento de una columna mantiene su orden de lectura. */
+function arrangePdfLines(items: PdfTextItem[]): PdfLine[] {
+  const lines = groupPdfLines(items);
+  const split = detectColumnSplit(items);
+  if (split === null) return lines;
+
+  const mixesColumns = (line: PdfLine) =>
+    line.items.some((item) => item.x < split) && line.items.some((item) => item.x >= split);
+  const firstBody = lines.findIndex((line) => !mixesColumns(line));
+  if (firstBody < 0) return lines;
+
+  let lastBody = -1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (!mixesColumns(lines[index])) {
+      lastBody = index;
+      break;
+    }
+  }
+  if (lastBody <= firstBody) return lines;
+
+  for (let index = firstBody; index <= lastBody; index += 1) {
+    if (mixesColumns(lines[index])) return lines;
+  }
+
+  const body = lines.slice(firstBody, lastBody + 1);
+  const left = body.filter((line) => line.items[0].x < split);
+  const right = body.filter((line) => line.items[0].x >= split);
+  if (left.length < 2 || right.length < 2) return lines;
+
+  const range = (column: PdfLine[]) => ({
+    min: Math.min(...column.map((line) => line.y)),
+    max: Math.max(...column.map((line) => line.y))
+  });
+  const leftRange = range(left);
+  const rightRange = range(right);
+  const overlap = Math.min(leftRange.max, rightRange.max) - Math.max(leftRange.min, rightRange.min);
+  if (overlap <= 0) return lines;
+
+  return [
+    ...lines.slice(0, firstBody),
+    ...left,
+    ...right,
+    ...lines.slice(lastBody + 1)
+  ];
+}
+
 function median(values: number[]): number {
   if (!values.length) return 10;
   const sorted = values.slice().sort((left, right) => left - right);
@@ -345,7 +470,7 @@ export function buildPdfPages(
 ): ExtractedPage[] {
   const prepared = pages.map((page) => ({
     page: page.page,
-    lines: groupPdfLines(page.items)
+    lines: arrangePdfLines(page.items)
   }));
   const allSizes = prepared.flatMap((page) => page.lines.map((line) => line.size));
   const bodySize = median(allSizes);
@@ -363,7 +488,7 @@ export function buildPdfPages(
           items: listItems(text)
         };
       }
-      const knownHeading = sectionKindForHeading(text) !== null;
+      const knownHeading = sectionKindForExactHeading(text) !== null;
       const largeHeading = text.length <= 90 && line.size >= bodySize * 1.25;
       return {
         kind: knownHeading || largeHeading ? 'heading' as const : 'paragraph' as const,
