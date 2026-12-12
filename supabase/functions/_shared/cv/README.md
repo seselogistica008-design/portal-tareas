@@ -129,9 +129,11 @@ corregidas.
   autorización, el guardado y el marcado de error exigen ese token, no solo el
   número de intento. Un worker antiguo no puede guardar aunque `attempts` se
   reutilice.
-- `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones antes de autenticar:
-  `cv-process` responde 503 y no llama a `claimDocument`. Se usa para ventanas de
-  migración o rollback; está desactivada por defecto.
+- `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones **después** de
+  autenticar y autorizar, antes de reclamar o modificar un documento:
+  `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
+  permiso recibe 401/403 y no puede inferir el estado de la compuerta. Se usa
+  para ventanas de migración o rollback; está desactivada por defecto.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
   `DELETE_GRACE_MS` (10 minutos), superior al máximo de ejecución de una Edge
@@ -158,7 +160,7 @@ corregidas.
 | Variable | Uso |
 |---|---|
 | `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento. En el proyecto de producción se habilitó con autorización para pruebas controladas con CV ficticios |
-| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 antes de autenticar. Ausente o `false` en operación normal |
+| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Ausente o `false` en operación normal |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -254,7 +256,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **209 pruebas** (188 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **213 pruebas** (192 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, concurrencia

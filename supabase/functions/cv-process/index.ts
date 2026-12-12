@@ -14,7 +14,8 @@ import {
 } from '../_shared/http.ts';
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
-import { UUID_RE, isProcessingPaused } from '../_shared/cv/constants.ts';
+import { UUID_RE } from '../_shared/cv/constants.ts';
+import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createAiProvider } from '../_shared/cv/ai/registry.ts';
 import type { AiProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvText } from '../_shared/cv/extract.ts';
@@ -64,16 +65,16 @@ Deno.serve(async (request) => {
     return errorResponse(new HttpError(405, 'invalid_request'), cors);
   }
 
-  // Compuerta operativa: se comprueba antes de autenticar o reclamar. Así una
-  // ventana de migración/despliegue no puede crear intentos nuevos.
-  if (isProcessingPaused(env.CV_PROCESSING_PAUSED)) {
-    return errorResponse(new HttpError(503, 'processing_paused'), cors);
-  }
-
   let documentId = '';
 
   try {
-    const auth = await requireCvHr(request, env);
+    // Primero autenticación/autorización; después la pausa. Un usuario sin
+    // sesión o sin permiso recibe 401/403 y no puede inferir el estado de la
+    // compuerta.
+    const auth = await requireAuthorizedProcessing(
+      () => requireCvHr(request, env),
+      env.CV_PROCESSING_PAUSED
+    );
     checkRateLimit(`cv-process:${auth.userId}`, 30, 60_000);
 
     const body = await readJson(request);
