@@ -2,6 +2,7 @@
    librerías externas: recibe páginas/bloques y reconstruye secciones. */
 
 import { normalizeText } from './files.ts';
+import { segmentSectionUnits } from './units.ts';
 
 export type DocumentBlockKind = 'heading' | 'paragraph' | 'list' | 'table';
 
@@ -347,30 +348,36 @@ function formatBlock(block: DocumentBlock): string {
   return prefix + blockContent(block);
 }
 
-function unitReliability(section: DocumentSection): DocumentUnitReliability {
-  if (section.kind === 'unknown' || !section.blocks.length) return 'unreliable';
-  // Un título exacto es la única evidencia fuerte disponible en fase 0.1.
-  // La segmentación fina por periodos/empresa llegará en la etapa 4.
-  return sectionKindForExactHeading(section.title) !== null ? 'reliable' : 'heuristic';
-}
-
-/** Construye una unidad por sección. No incluye texto del CV, solo IDs y
- *  metadatos; la etapa 4 refinará los límites por puesto/tabla. */
+/** Construye las unidades segmentadas por tipo de sección. No incluye texto
+ *  del CV, solo IDs y metadatos. Los documentos de una sola entrada conservan
+ *  una unidad por sección. */
 export function buildDocumentUnits(sections: DocumentSection[]): DocumentUnit[] {
-  return sections.map((section, index) => {
-    const pages = section.blocks.map((block) => block.page).filter((page) => page > 0);
-    return {
-      id: `u${index + 1}`,
-      sectionId: section.id || '',
-      kind: section.kind,
-      pageStart: pages.length ? Math.min(...pages) : section.page,
-      pageEnd: pages.length ? Math.max(...pages) : section.page,
-      blockIds: section.blocks
-        .map((block) => block.id)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0),
-      reliability: unitReliability(section)
-    };
-  });
+  const units: DocumentUnit[] = [];
+
+  for (const section of sections) {
+    const drafts = segmentSectionUnits(
+      section,
+      (title) => sectionKindForExactHeading(title) !== null
+    );
+    for (const draft of drafts) {
+      const ids = new Set(draft.blockIds);
+      const pages = section.blocks
+        .filter((block) => block.id && ids.has(block.id))
+        .map((block) => block.page)
+        .filter((page) => page > 0);
+      units.push({
+        id: `u${units.length + 1}`,
+        sectionId: section.id || '',
+        kind: section.kind,
+        pageStart: pages.length ? Math.min(...pages) : section.page,
+        pageEnd: pages.length ? Math.max(...pages) : section.page,
+        blockIds: draft.blockIds,
+        reliability: draft.reliability
+      });
+    }
+  }
+
+  return units;
 }
 
 export function documentToPromptText(document: ReconstructedDocument): string {
@@ -402,15 +409,41 @@ export function documentToEvidencePromptText(document: ReconstructedDocument): s
         blocks: document.blocks
       }];
 
+  const blockById = new Map<string, DocumentBlock>();
+  for (const block of document.blocks) {
+    if (block.id) blockById.set(block.id, block);
+  }
+
+  const unitsBySection = new Map<string, DocumentUnit[]>();
+  for (const unit of document.units || []) {
+    const current = unitsBySection.get(unit.sectionId) || [];
+    current.push(unit);
+    unitsBySection.set(unit.sectionId, current);
+  }
+
   return sections.map((section) => {
-    const unit = (document.units || []).find((candidate) => candidate.sectionId === section.id);
     const title = section.title || SECTION_LABELS[section.kind] || SECTION_LABELS.unknown;
-    const header = '## ' + (unit ? `[${unit.id}] ` : '') + title;
-    const content = section.blocks.map((block) => {
-      const blockId = block.id || '?';
-      return `[${blockId}|p.${block.page}] ` + blockContent(block);
-    }).join('\n');
-    return header + '\n' + content;
+    const units = section.id ? unitsBySection.get(section.id) || [] : [];
+
+    if (!units.length) {
+      const content = section.blocks.map((block) => {
+        const blockId = block.id || '?';
+        return `[${blockId}|p.${block.page}] ` + blockContent(block);
+      }).join('\n');
+      return '## ' + title + '\n' + content;
+    }
+
+    return units.map((unit) => {
+      const content = unit.blockIds
+        .map((blockId) => blockById.get(blockId))
+        .filter((block): block is DocumentBlock => Boolean(block))
+        .map((block) => {
+          const blockId = block.id || '?';
+          return `[${blockId}|p.${block.page}] ` + blockContent(block);
+        })
+        .join('\n');
+      return '## [' + unit.id + '] ' + title + '\n' + content;
+    }).join('\n\n');
   }).join('\n\n');
 }
 

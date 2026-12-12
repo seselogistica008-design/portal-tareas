@@ -319,6 +319,41 @@ test('skill con unit_id nulo acepta un bloque de habilidades', () => {
   assert.equal(facts[0].unitId, null);
 });
 
+test('un hecho de una experiencia no puede citar bloques de otra', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+      { kind: 'paragraph', text: 'Asistente de producción', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 },
+      { kind: 'list', text: 'Soporte técnico', page: 1, items: ['Soporte técnico'] },
+      { kind: 'paragraph', text: 'Empresa Ficticia', page: 1 },
+      { kind: 'paragraph', text: 'Analista', page: 1 },
+      { kind: 'paragraph', text: '2024-2026', page: 1 },
+      { kind: 'list', text: 'Análisis de datos', page: 1, items: ['Análisis de datos'] }
+    ]
+  }]);
+
+  const firstUnit = document.units.find((unit) => unit.kind === 'experience');
+  assert.ok(firstUnit);
+  const secondCompany = blockId(document, 'Empresa Ficticia');
+
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        category: 'experience',
+        field: 'company',
+        value: 'Empresa Ficticia',
+        status: 'explicit',
+        unit_id: firstUnit.id,
+        block_ids: [secondCompany]
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
 test('una unidad unreliable no produce un hecho confirmado', () => {
   const document = makeFactsDocument();
   document.units[0].reliability = 'unreliable';

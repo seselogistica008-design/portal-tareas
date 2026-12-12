@@ -114,9 +114,36 @@ documento. Un fallo en un documento no detiene el resto del lote.
   deshabilitada (`CV_AI_ENABLED=false`).
 - Solo identidad/contacto permitidos: `full_name`, `email`, `phone`, `location`.
   No se extraen puntuaciones, recomendaciones ni atributos personales sensibles.
-- Pendiente para la fase 4: relaciones entre hechos, unidades finas y
-  agrupaciones empresa/puesto. Pendiente para la fase 5: validación final,
-  contradicciones y resumen desde hechos verificados.
+- La fase 4 segmenta unidades y mantiene la relación hecho→unidad. Pendiente
+  para la fase 5: validación final, contradicciones y resumen desde hechos
+  verificados.
+
+## Fase 4 · unidades documentales y relaciones
+
+- `units.ts` segmenta cada sección sin cambiar `DocumentUnit` ni
+  `FACT_COMPATIBLE_UNIT_KINDS`. Cada bloque pertenece a exactamente una unidad;
+  los bloques que no pueden asignarse con seguridad van a una unidad residual
+  `unreliable`.
+- Experiencia y formación usan periodos como anclas. Solo se separan entradas
+  cuando cada una tiene **exactamente dos** cabeceras contiguas (empresa+puesto
+  o institución+programa) antes del periodo. Varios periodos sin cabeceras
+  independientes, o con tres líneas contiguas ambiguas, no se separan: la
+  sección queda en una unidad `heuristic`.
+- Certificaciones y cursos: una unidad por bloque independiente. Una lista con
+  varios ítems en el mismo bloque queda en una sola unidad `heuristic`; una tabla
+  en la sección se marca `unreliable`.
+- Habilidades, idiomas, perfil e información adicional conservan una unidad por
+  sección. El título exacto no basta para `reliable`: se exige contenido y una
+  asignación sin ambigüedad.
+- `documentToEvidencePromptText` recorre todas las unidades de una sección,
+  repite el título con cada `[uN]` y no omite ni duplica bloques.
+- La relación hecho→unidad sigue siendo `fact.unitId`; no se añade una capa de
+  relaciones ni se conecta al flujo legacy. `facts/validate.ts` no se debilita:
+  sigue comprobando bloque, unidad, pertenencia, categoría, confiabilidad y
+  valor.
+- Limitaciones: tablas y listas multiítem no se parten a nivel de fila/ítem;
+  certificaciones repartidas en varios bloques pueden quedar en unidades
+  separadas; cabeceras de más de dos líneas son ambiguas y no se segmentan.
 
 ## Seguridad
 
@@ -300,10 +327,10 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **244 pruebas** (223 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **255 pruebas** (234 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, concurrencia
