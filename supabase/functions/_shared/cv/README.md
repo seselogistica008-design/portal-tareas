@@ -15,6 +15,21 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 Flujo: `cv-create` → subida directa con `uploadToSignedUrl` → `cv-process` por
 documento. Un fallo en un documento no detiene el resto del lote.
 
+## Extracción estructurada (etapa 1)
+
+- `extract.ts` produce un `ReconstructedDocument` con páginas, bloques y texto.
+- PDF conserva páginas y líneas a partir de los items de texto de pdfjs.
+- DOCX conserva párrafos, listas, tablas, estilos de encabezado y saltos de página
+  razonables.
+- `document.ts` reconoce secciones por títulos convencionales y variantes; si no
+  hay títulos, aplica una clasificación heurística por contenido.
+- `cv-process` sigue haciendo **una sola llamada** al proveedor por CV. El texto
+  que recibe incluye secciones, páginas y tablas; no se añaden llamadas por etapa.
+- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) quedan
+  pendientes. No hay OCR ni visión artificial en esta entrega.
+- Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
+  forma heurística; los PDF escaneados o imágenes no se leen.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -166,10 +181,10 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **146 pruebas** (125 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **153 pruebas** (132 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica

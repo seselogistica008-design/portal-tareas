@@ -2,7 +2,7 @@
    dependencias npm y solo se ejecuta en Supabase Edge Functions (Deno).
    Las versiones están fijadas a propósito. */
 
-import { extractText, getDocumentProxy } from 'npm:unpdf@3.0.0';
+import { getDocumentProxy } from 'npm:unpdf@3.0.0';
 import { unzipSync } from 'npm:fflate@0.8.4';
 
 import { ExtractError } from '../errors.ts';
@@ -13,13 +13,12 @@ import {
   MAX_ZIP_ENTRIES,
   MIME_PDF
 } from './constants.ts';
-import {
-  docxXmlToText,
-  validateZipEntries
-} from './files.ts';
+import { docxXmlToBlocks, docxXmlToText, validateZipEntries } from './files.ts';
 import type { ZipEntryInfo } from './files.ts';
+import { buildDocument, buildPdfPages, documentToPromptText } from './document.ts';
+import type { PdfTextItem, ReconstructedDocument } from './document.ts';
 
-export async function extractPdfText(bytes: Uint8Array): Promise<string> {
+export async function extractPdfDocument(bytes: Uint8Array): Promise<ReconstructedDocument> {
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
 
   try {
@@ -37,10 +36,17 @@ export async function extractPdfText(bytes: Uint8Array): Promise<string> {
     if (!Number.isFinite(pages) || pages < 1) throw new ExtractError('extract_failed');
     if (pages > MAX_PDF_PAGES) throw new ExtractError('pdf_too_many_pages');
 
-    const pageNumbers = Array.from({ length: pages }, (_, index) => index + 1);
-    const result = await extractText(pdf, { mergePages: true, pages: pageNumbers });
-    const text = Array.isArray(result.text) ? result.text.join('\n') : result.text;
-    return typeof text === 'string' ? text : '';
+    const pageData: Array<{ page: number; items: PdfTextItem[] }> = [];
+    for (let pageNumber = 1; pageNumber <= pages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      pageData.push({
+        page: pageNumber,
+        items: content.items as PdfTextItem[]
+      });
+    }
+
+    return buildDocument(buildPdfPages(pageData));
   } catch (error) {
     if (error instanceof ExtractError) throw error;
     throw new ExtractError('extract_failed');
@@ -53,7 +59,7 @@ export async function extractPdfText(bytes: Uint8Array): Promise<string> {
   }
 }
 
-export function extractDocxText(bytes: Uint8Array): string {
+function readDocxXml(bytes: Uint8Array): string {
   const entries: ZipEntryInfo[] = [];
 
   try {
@@ -90,22 +96,51 @@ export function extractDocxText(bytes: Uint8Array): string {
 
   if (!documentXml) throw new ExtractError('invalid_file');
 
-  let xml: string;
   try {
-    xml = new TextDecoder('utf-8', { fatal: false }).decode(documentXml);
+    return new TextDecoder('utf-8', { fatal: false }).decode(documentXml);
   } catch {
     throw new ExtractError('extract_failed');
   }
+}
 
-  const text = docxXmlToText(xml);
+export function extractDocxDocument(bytes: Uint8Array): ReconstructedDocument {
+  const blocks = docxXmlToBlocks(readDocxXml(bytes));
+  if (!blocks.length) throw new ExtractError('extract_failed');
+
+  const pageNumbers = Array.from(new Set(blocks.map((block) => block.page)))
+    .sort((left, right) => left - right);
+  const pages = pageNumbers.map((number) => ({
+    number,
+    blocks: blocks.filter((block) => block.page === number)
+  }));
+
+  return buildDocument(pages);
+}
+
+export async function extractPdfText(bytes: Uint8Array): Promise<string> {
+  return (await extractPdfDocument(bytes)).text;
+}
+
+export function extractDocxText(bytes: Uint8Array): string {
+  const text = docxXmlToText(readDocxXml(bytes));
   if (!text) throw new ExtractError('extract_failed');
   return text;
+}
+
+export async function extractCvDocument(
+  bytes: Uint8Array,
+  mimeType: string
+): Promise<ReconstructedDocument> {
+  if (mimeType === MIME_PDF) return await extractPdfDocument(bytes);
+  return extractDocxDocument(bytes);
 }
 
 export async function extractCvText(
   bytes: Uint8Array,
   mimeType: string
 ): Promise<string> {
-  if (mimeType === MIME_PDF) return await extractPdfText(bytes);
-  return extractDocxText(bytes);
+  const document = await extractCvDocument(bytes, mimeType);
+  // Deja que cv-process aplique su umbral mínimo sobre el texto real.
+  if (document.text.length < 40) return document.text;
+  return documentToPromptText(document);
 }

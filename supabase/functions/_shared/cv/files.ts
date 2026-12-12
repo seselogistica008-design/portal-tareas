@@ -10,6 +10,7 @@ import {
   MIME_PDF,
   UUID_RE
 } from './constants.ts';
+import type { DocumentBlock } from './document.ts';
 
 export type FileKind = 'pdf' | 'docx' | 'unknown';
 
@@ -156,4 +157,71 @@ export function docxXmlToText(xml: string): string {
   }
 
   return normalizeText(output);
+}
+
+function listItemText(value: string): string {
+  return value
+    .replace(/^[•·▪◦*\-–—]\s+/, '')
+    .replace(/^\d+[.)]\s+/, '')
+    .trim();
+}
+
+/** Extrae párrafos, listas y tablas de word/document.xml conservando el orden.
+ *  No intenta reconstruir columnas ni estilos complejos. */
+export function docxXmlToBlocks(xml: string): DocumentBlock[] {
+  const blocks: DocumentBlock[] = [];
+  const token = /<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g;
+  let page = 1;
+  let match: RegExpExecArray | null;
+
+  while ((match = token.exec(xml)) !== null) {
+    const fragment = match[0];
+
+    if (fragment.startsWith('<w:tbl')) {
+      const rows: string[][] = [];
+      const rowToken = /<w:tr\b[\s\S]*?<\/w:tr>/g;
+      let rowMatch: RegExpExecArray | null;
+
+      while ((rowMatch = rowToken.exec(fragment)) !== null) {
+        const cells: string[] = [];
+        const cellToken = /<w:tc\b[\s\S]*?<\/w:tc>/g;
+        let cellMatch: RegExpExecArray | null;
+
+        while ((cellMatch = cellToken.exec(rowMatch[0])) !== null) {
+          cells.push(docxXmlToText(cellMatch[0]));
+        }
+        if (cells.some(Boolean)) rows.push(cells);
+      }
+
+      if (rows.length) {
+        blocks.push({
+          kind: 'table',
+          text: rows.map((row) => row.join(' | ')).join('\n'),
+          page,
+          rows
+        });
+      }
+    } else {
+      const text = docxXmlToText(fragment);
+      if (text) {
+        const style = /<w:pStyle\b[^>]*w:val="([^"]+)"/i.exec(fragment);
+        const styleName = style ? style[1].toLowerCase() : '';
+        const heading = /^(heading|t[ií]?tulo|titulo|title|subtitle)/i.test(styleName);
+        const list = /<w:numPr\b/i.test(fragment) ||
+          /^[•·▪◦*\-–—]\s+/.test(text) ||
+          /^\d+[.)]\s+/.test(text);
+
+        blocks.push({
+          kind: heading ? 'heading' : list ? 'list' : 'paragraph',
+          text,
+          page,
+          ...(list ? { items: [listItemText(text)] } : {})
+        });
+      }
+    }
+
+    if (/<w:lastRenderedPageBreak\b/i.test(fragment)) page += 1;
+  }
+
+  return blocks;
 }
