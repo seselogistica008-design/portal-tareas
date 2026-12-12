@@ -37,7 +37,7 @@ interface DeepSeekResponse {
   };
 }
 
-const JSON_INSTRUCTION = `${SYSTEM_PROMPT}
+const JSON_INSTRUCTION = \`\${SYSTEM_PROMPT}
 
 La respuesta debe ser un único objeto JSON válido, sin bloques Markdown.
 Incluye siempre todas estas claves y respeta exactamente sus nombres y tipos:
@@ -77,7 +77,7 @@ Incluye siempre todas estas claves y respeta exactamente sus nombres y tipos:
     "notes": []
   }
 }
-Si no hay elementos en una lista, devuelve []. No omitas claves obligatorias.`;
+Si no hay elementos en una lista, devuelve []. No omitas claves obligatorias.\`;
 
 export class DeepSeekProvider implements AiProvider {
   id = 'deepseek';
@@ -110,10 +110,10 @@ export class DeepSeekProvider implements AiProvider {
 
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+      response = await this.fetchImpl(\`\${this.baseUrl}/chat/completions\`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${this.apiKey}`,
+          Authorization: \`Bearer \${this.apiKey}\`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(body),
