@@ -1,6 +1,6 @@
-/* Registro de proveedores. Hoy solo OpenAI; Gemini o Mistral se añaden aquí
-   implementando AiProvider, sin tocar cv-process. El proveedor simulado no se
-   registra nunca en producción: se inyecta solo en pruebas. */
+/* Registro de proveedores. OpenAI y DeepSeek implementan AiProvider sin
+   cambiar cv-process. El proveedor simulado no se registra en producción:
+   se inyecta solo en pruebas. */
 
 import { AiError } from '../../errors.ts';
 import type { FunctionEnv } from '../../auth.ts';
