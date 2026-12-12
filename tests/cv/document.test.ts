@@ -362,6 +362,43 @@ test('secciones: variantes de encabezados y clasificación sin títulos', () => 
     .some((block) => block.text === 'Ficosa North America'));
 });
 
+test('prompt: conserva todo el contenido sin duplicarlo en secciones mixtas', () => {
+  const pages = buildPdfPages([{
+    page: 1,
+    items: [
+      pdfItem('Nombre Apellido', 40, 720, 16),
+      pdfItem('Experiencia profesional', 40, 700, 16),
+      pdfItem('Ficosa North America', 40, 680, 10),
+      pdfItem('Asistente de producción', 40, 660, 10),
+      pdfItem('Formación académica', 40, 640, 16),
+      pdfItem('Universidad Ficticia', 40, 620, 10),
+      pdfItem('Habilidades: SQL, Excel', 40, 600, 10),
+      pdfItem('Idiomas: Español, Inglés', 40, 580, 10)
+    ]
+  }]);
+
+  const document = buildDocument(pages);
+  assert.deepEqual(document.sections.map((section) => section.kind), [
+    'profile',
+    'experience',
+    'education',
+    'skills',
+    'languages'
+  ]);
+
+  const prompt = documentToPromptText(document);
+  for (const text of [
+    'Nombre Apellido',
+    'Ficosa North America',
+    'Asistente de producción',
+    'Universidad Ficticia',
+    'Habilidades: SQL, Excel',
+    'Idiomas: Español, Inglés'
+  ]) {
+    assert.equal(prompt.split(text).length - 1, 1, text);
+  }
+});
+
 test('prompt: conserva secciones, páginas, listas y tablas sin duplicar bloques', () => {
   const document = buildDocument([{
     number: 1,
