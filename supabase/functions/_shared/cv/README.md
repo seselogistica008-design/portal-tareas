@@ -27,9 +27,10 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - El bucket `hr-cvs` es privado; solo hay policy de lectura para RH.
 - Los logs solo contienen identificadores, códigos y duración. No se registran
   CV, nombres, rutas de Storage ni URLs firmadas.
-- El contenido del CV se marca como no confiable en el prompt. La validación
-  del servidor rechaza campos inesperados o incompletos; OpenAI también aplica
-  Structured Outputs. Ningún proveedor genera puntuaciones ni recomendaciones.
+- El contenido del CV se marca como no confiable en el prompt. El servidor
+  valida los campos requeridos y sus límites, y persiste solo la estructura
+  permitida; OpenAI también aplica Structured Outputs. Ningún proveedor genera
+  puntuaciones ni recomendaciones.
 
 Las funciones deben desplegarse con `verify_jwt = true`. Además, cada función
 vuelve a validar el JWT y el perfil, de modo que el ajuste del gateway es una
