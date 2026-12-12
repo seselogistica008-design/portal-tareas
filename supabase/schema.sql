@@ -1885,6 +1885,22 @@ create index if not exists private_space_replies_entry_idx
 create index if not exists private_space_replies_author_idx
   on public.private_space_replies(author_id);
 
+-- Reacciones de Mi espacio: una sola por persona y entrada (un corazón).
+create table if not exists public.private_space_reactions (
+  id uuid primary key default gen_random_uuid(),
+  entry_id uuid not null references public.private_space_entries(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  kind text not null default 'heart' check (kind = 'heart'),
+  created_at timestamptz not null default now(),
+  constraint private_space_reactions_entry_user_key unique (entry_id, user_id)
+);
+
+create index if not exists private_space_reactions_entry_idx
+  on public.private_space_reactions(entry_id, created_at);
+
+create index if not exists private_space_reactions_user_idx
+  on public.private_space_reactions(user_id);
+
 do $$
 begin
   if exists (
@@ -2151,6 +2167,7 @@ create trigger private_space_replies_protect
 
 alter table public.private_space_entries enable row level security;
 alter table public.private_space_replies enable row level security;
+alter table public.private_space_reactions enable row level security;
 
 drop policy if exists "private_space_entries_select_members" on public.private_space_entries;
 create policy "private_space_entries_select_members"
@@ -2215,6 +2232,35 @@ create policy "private_space_replies_delete_members"
   for delete
   to authenticated
   using (public.is_private_space_member());
+
+-- Las reacciones no se editan: se crean y se quitan. Cada persona solo
+-- puede crear y borrar la suya, aunque ambas se ven en Mi espacio.
+drop policy if exists "private_space_reactions_select_members" on public.private_space_reactions;
+create policy "private_space_reactions_select_members"
+  on public.private_space_reactions
+  for select
+  to authenticated
+  using (public.is_private_space_member());
+
+drop policy if exists "private_space_reactions_insert_members" on public.private_space_reactions;
+create policy "private_space_reactions_insert_members"
+  on public.private_space_reactions
+  for insert
+  to authenticated
+  with check (
+    public.is_private_space_member()
+    and user_id = auth.uid()
+  );
+
+drop policy if exists "private_space_reactions_delete_own" on public.private_space_reactions;
+create policy "private_space_reactions_delete_own"
+  on public.private_space_reactions
+  for delete
+  to authenticated
+  using (
+    public.is_private_space_member()
+    and user_id = auth.uid()
+  );
 
 alter table public.private_space_images enable row level security;
 
@@ -2285,6 +2331,10 @@ grant select, insert, update, delete on public.private_space_entries to authenti
 revoke all on public.private_space_replies from public;
 revoke all on public.private_space_replies from anon;
 grant select, insert, update, delete on public.private_space_replies to authenticated;
+
+revoke all on public.private_space_reactions from public;
+revoke all on public.private_space_reactions from anon;
+grant select, insert, delete on public.private_space_reactions to authenticated;
 
 revoke all on public.private_space_images from public;
 revoke all on public.private_space_images from anon;

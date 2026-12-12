@@ -3475,9 +3475,65 @@
       photosHTML +
       '<div class="private-entry-foot">' +
         '<span>' + (edited ? 'Editada ' + timeAgo(entry.updatedAt) : 'Sin cambios desde su creación') + '</span>' +
+        privateSpaceReactionHTML(entry) +
       '</div>' +
       privateSpaceRepliesSectionHTML(entry) +
     '</article>';
+  }
+
+  function privateSpaceReactionHTML(entry) {
+    const reactions = DB.getPrivateSpaceReactions(entry.id);
+    const mine = !!(state.user && DB.hasPrivateSpaceReaction(entry.id, state.user.id));
+    const count = reactions.length;
+    const actionLabel = mine ? 'Quitar me encanta' : 'Me encanta';
+    const countLabel = count === 1 ? '1 reacción' : count + ' reacciones';
+    const ariaLabel = count ? actionLabel + ', ' + countLabel : actionLabel;
+
+    return '<button type="button" class="private-heart-btn' + (mine ? ' is-reacted' : '') + '"' +
+      ' data-action="toggle-space-reaction" data-id="' + esc(entry.id) + '"' +
+      ' aria-pressed="' + (mine ? 'true' : 'false') + '"' +
+      ' aria-label="' + esc(ariaLabel) + '" title="' + esc(actionLabel) + '">' +
+      icon('heart', 15) +
+      '<span class="private-heart-count"' + (count ? '' : ' hidden') + '>' + count + '</span>' +
+    '</button>';
+  }
+
+  function applyPrivateSpaceReaction(button, result) {
+    if (!button || !result) return;
+    const reacted = !!result.reacted;
+    const count = Number(result.count) || 0;
+    const actionLabel = reacted ? 'Quitar me encanta' : 'Me encanta';
+    const countLabel = count === 1 ? '1 reacción' : count + ' reacciones';
+    button.classList.toggle('is-reacted', reacted);
+    button.setAttribute('aria-pressed', reacted ? 'true' : 'false');
+    button.setAttribute('aria-label', count ? actionLabel + ', ' + countLabel : actionLabel);
+    button.title = actionLabel;
+    const countEl = button.querySelector('.private-heart-count');
+    if (countEl) {
+      countEl.textContent = String(count);
+      countEl.hidden = count === 0;
+    }
+    button.classList.remove('is-bumping');
+    // Reinicia la animación para que se note cada reacción nueva.
+    void button.offsetWidth;
+    if (reacted) button.classList.add('is-bumping');
+  }
+
+  async function togglePrivateSpaceReaction(entryId, button) {
+    if (!entryId || !button || button.dataset.pending === '1') return;
+    // Se bloquea con marca lógica en lugar de disabled para no perder el foco
+    // de teclado mientras viaja la petición.
+    button.dataset.pending = '1';
+    button.setAttribute('aria-disabled', 'true');
+    try {
+      const result = await DB.togglePrivateSpaceReaction(entryId);
+      applyPrivateSpaceReaction(button, result);
+    } catch (err) {
+      toast(err.message || 'No se pudo guardar la reacción.', 'error');
+    } finally {
+      delete button.dataset.pending;
+      button.removeAttribute('aria-disabled');
+    }
   }
 
   function privateSpaceQuickNoteHTML() {
@@ -5373,6 +5429,10 @@
         if (entry) askDeletePrivateSpaceEntry(entry);
         break;
       }
+
+      case 'toggle-space-reaction':
+        await togglePrivateSpaceReaction(target.dataset.id, target);
+        break;
 
       case 'toggle-space-replies':
         togglePrivateSpaceReplies(target.dataset.id);
