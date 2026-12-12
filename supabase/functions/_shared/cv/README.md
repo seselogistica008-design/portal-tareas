@@ -69,7 +69,9 @@ capa adicional y no la única.
 | `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento |
 | `CV_AI_PROVIDER` | `openai` (único registrado) |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
-| `OPENAI_MODEL` | Obligatorio; no hay modelo por defecto. Se valida el formato |
+| `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
+| `DEEPSEEK_API_KEY` | Secreto de Supabase; solo se usa si `CV_AI_PROVIDER=deepseek` |
+| `DEEPSEEK_MODEL` | `deepseek-flash` o `deepseek-v4-pro`; obligatorio para DeepSeek |
 | `PORTAL_URL` | Origen permitido por CORS. Obligatoria antes del despliegue; si falta, CORS falla cerrado |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Inyectadas por Supabase |
 
@@ -85,6 +87,22 @@ cambia.
 
 `store:false` desactiva el almacenamiento de la respuesta en OpenAI. **No** es
 Zero Data Retention ni sustituye al acuerdo de tratamiento de datos.
+
+DeepSeek usa Chat Completions con `response_format: { type: 'json_object' }`.
+Ese modo garantiza JSON válido, pero no aplica un JSON Schema estricto; por eso
+la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
+aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
+solo el texto extraído localmente, nunca el PDF/DOCX original.
+
+**Privacidad:** los términos de DeepSeek Open Platform exigen que el operador
+de la aplicación cuente con consentimiento u otra base legal para procesar y
+delegar datos personales. Sus condiciones también contemplan un uso limitado
+de Inputs/Outputs para operar, desarrollar o mejorar el servicio, con opción
+de solicitar exclusión por sus canales de contacto. No se debe asumir que
+DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
+No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
+aviso de privacidad, la transferencia/encargo de datos y las condiciones del
+proveedor. `CV_AI_ENABLED` debe permanecer en `false` mientras tanto.
 
 El modelo indicado en `OPENAI_MODEL` debe existir y soportar Structured
 Outputs. El registro valida su formato, pero no lo consulta contra la API; un
