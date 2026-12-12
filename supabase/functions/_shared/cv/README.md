@@ -109,8 +109,11 @@ capa adicional y no la única.
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
 filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
-borrables. La migración aditiva versionada es
-`supabase/migrations/20261212020000_add_cv_attempt_id.sql`; no se ejecutó.
+borrables. La migración aditiva
+`20261212020000_add_cv_attempt_id.sql` **ya está aplicada y verificada** en el
+proyecto Supabase de producción: `public.cv_documents.attempt_id` es `uuid`,
+nullable y sin valor por defecto; no se realizó backfill. `supabase/schema.sql`
+refleja el estado final.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
@@ -159,7 +162,7 @@ corregidas.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento. En el proyecto de producción se habilitó con autorización para pruebas controladas con CV ficticios |
+| `CV_AI_ENABLED` | `false` en producción. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere autorización expresa y separada |
 | `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Ausente o `false` en operación normal |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
@@ -227,11 +230,13 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. La IA está habilitada en producción con autorización únicamente para
-**pruebas controladas con CV ficticios**; los CV reales siguen sujetos a
-revisión de privacidad, protección de datos y autorización expresa. Los valores
-concretos de secretos, modelo y cuota no se versionan: se configuran en Supabase
-y deben verificarse allí antes de cualquier operación.
+proveedor. La IA permanece deshabilitada en producción (`CV_AI_ENABLED=false`);
+no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta
+operativa independiente y no habilita la IA. La activación de IA requiere
+autorización expresa y separada, además de la revisión de privacidad, protección
+de datos y las condiciones del proveedor. Los valores concretos de secretos,
+modelo y cuota no se versionan: se configuran en Supabase y deben verificarse
+allí antes de cualquier operación.
 
 El modelo indicado en `OPENAI_MODEL` debe existir y soportar Structured
 Outputs. El registro valida su formato, pero no lo consulta contra la API; un
