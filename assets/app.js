@@ -91,6 +91,8 @@
       busy: false,
       notice: '',
       noticeType: 'info',
+      noticeKey: 0,
+      expanded: {},
       error: '',
       loading: false,
       loaded: false,
@@ -111,6 +113,9 @@
   let emojiTargetId = '';
   let emojiCategoryId = 'caritas';
   let emojiPickerEl = null;
+  let cvNoticeTimer = null;
+  let cvNoticeDeadline = 0;
+  let cvNoticeSequence = 0;
 
   const appEl = document.getElementById('app');
   const modalRoot = document.getElementById('modal-root');
@@ -728,6 +733,9 @@
     }
     if (route.name === 'splan' && window.SplanTool) {
       window.SplanTool.mount(document.getElementById('splan-root'));
+    }
+    if (route.name === 'cvs') {
+      scheduleCvNoticeDismiss();
     }
   }
 
@@ -3596,10 +3604,76 @@
     '</span>';
   }
 
+  function clearCvNoticeTimer() {
+    if (cvNoticeTimer !== null) {
+      clearTimeout(cvNoticeTimer);
+      cvNoticeTimer = null;
+    }
+  }
+
+  function clearCvNotice() {
+    clearCvNoticeTimer();
+    state.cv.notice = '';
+    state.cv.noticeType = 'info';
+    state.cv.noticeKey = 0;
+    cvNoticeDeadline = 0;
+  }
+
+  function setCvNotice(message, type) {
+    clearCvNoticeTimer();
+    const text = String(message || '');
+    state.cv.notice = text;
+    state.cv.noticeType = type || 'info';
+    cvNoticeSequence += 1;
+    state.cv.noticeKey = text ? cvNoticeSequence : 0;
+    cvNoticeDeadline = text ? Date.now() + CvCore.cvNoticeDuration(state.cv.noticeType) : 0;
+  }
+
+  function scheduleCvNoticeDismiss() {
+    clearCvNoticeTimer();
+    if (!state.cv.notice || !state.cv.noticeKey) return;
+
+    const notice = document.querySelector('.cv-notice[data-cv-notice-key]');
+    if (!notice || notice.getAttribute('data-cv-notice-key') !== String(state.cv.noticeKey)) return;
+
+    const key = String(state.cv.noticeKey);
+    const remaining = Math.max(0, cvNoticeDeadline - Date.now());
+    function expireNotice() {
+      if (String(state.cv.noticeKey) === key) {
+        state.cv.notice = '';
+        state.cv.noticeType = 'info';
+        state.cv.noticeKey = 0;
+        cvNoticeDeadline = 0;
+      }
+    }
+
+    cvNoticeTimer = setTimeout(function () {
+      cvNoticeTimer = null;
+      const current = document.querySelector('.cv-notice[data-cv-notice-key]');
+      if (!current || current.getAttribute('data-cv-notice-key') !== key) {
+        expireNotice();
+        return;
+      }
+
+      current.classList.add('is-leaving');
+      cvNoticeTimer = setTimeout(function () {
+        cvNoticeTimer = null;
+        const still = document.querySelector('.cv-notice[data-cv-notice-key]');
+        if (!still || still.getAttribute('data-cv-notice-key') !== key) {
+          expireNotice();
+          return;
+        }
+
+        still.remove();
+        expireNotice();
+      }, 300);
+    }, remaining);
+  }
+
   function cvNoticeHTML() {
     if (!state.cv.notice) return '';
     const type = state.cv.noticeType || 'info';
-    return '<div class="cv-notice is-' + esc(type) + '" role="status">' +
+    return '<div class="cv-notice is-' + esc(type) + '" role="status" data-cv-notice-key="' + esc(String(state.cv.noticeKey || 0)) + '">' +
       icon(type === 'error' ? 'alert' : type === 'success' ? 'checkCircle' : 'info', 16) +
       '<p>' + esc(state.cv.notice) + '</p>' +
     '</div>';
@@ -3650,12 +3724,13 @@
     state.cv.queue = [];
     state.cv.rejected = [];
     state.cv.busy = false;
-    state.cv.notice = '';
+    clearCvNotice();
     state.cv.error = '';
     state.cv.loading = false;
     state.cv.loaded = false;
     state.cv.processing = {};
     state.cv.highlight = '';
+    state.cv.expanded = {};
     render();
   }
 
@@ -3665,8 +3740,7 @@
       handleCvSessionExpired();
       return;
     }
-    state.cv.notice = info.message;
-    state.cv.noticeType = info.code === 'ai_disabled' ? 'info' : 'error';
+    setCvNotice(info.message, info.code === 'ai_disabled' ? 'info' : 'error');
     if (info.code !== 'ai_disabled') toast(info.message, 'error');
     render();
   }
@@ -3758,7 +3832,7 @@
     }
 
     state.cv.busy = true;
-    state.cv.notice = '';
+    clearCvNotice();
     state.cv.rejected = [];
     state.cv.error = '';
     pending.forEach(function (item) {
@@ -3833,6 +3907,7 @@
     const toProcess = state.cv.queue.filter(function (item) {
       return item.uploaded && item.documentId && item.status !== 'completed';
     });
+    let processedCount = 0;
 
     for (const item of toProcess) {
       if (state.cv.processing[item.documentId]) continue;
@@ -3845,6 +3920,7 @@
       try {
         await DB.processCvDocument(item.documentId);
         item.status = 'completed';
+        processedCount += 1;
       } catch (error) {
         const info = CvCore.normalizeCvError(error);
         await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
@@ -3852,8 +3928,7 @@
         if (info.code === 'ai_disabled') {
           item.status = 'ready';
           item.error = '';
-          state.cv.notice = info.message;
-          state.cv.noticeType = 'info';
+          setCvNotice(info.message, 'info');
           state.cv.busy = false;
           state.cv.loaded = false;
           delete state.cv.processing[item.documentId];
@@ -3881,10 +3956,8 @@
 
     const failed = state.cv.queue.some(function (item) { return item.status === 'error'; });
     state.cv.queue = state.cv.queue.filter(function (item) { return item.status !== 'completed'; });
-    state.cv.notice = failed
-      ? 'Lote terminado con incidencias. Revisa el estado de cada archivo.'
-      : 'Lote procesado. Revisa Resultados.';
-    state.cv.noticeType = failed ? 'error' : 'success';
+    const notice = CvCore.cvBatchNotice(processedCount, failed);
+    setCvNotice(notice.message, notice.type);
     state.cv.loaded = false;
     render();
   }
@@ -3898,19 +3971,18 @@
     }
 
     state.cv.processing[id] = true;
-    state.cv.notice = '';
+    clearCvNotice();
     render();
 
     try {
       await DB.processCvDocument(id);
-      state.cv.notice = 'Documento procesado.';
-      state.cv.noticeType = 'success';
+      const notice = CvCore.cvBatchNotice(1, false);
+      setCvNotice(notice.message, notice.type);
     } catch (error) {
       await DB.reloadCvDocument(id).catch(function () { return null; });
       const info = CvCore.normalizeCvError(error);
       if (info.code === 'ai_disabled') {
-        state.cv.notice = info.message;
-        state.cv.noticeType = 'info';
+        setCvNotice(info.message, 'info');
       } else {
         handleCvError(error);
       }
@@ -3977,15 +4049,14 @@
           const result = await DB.deleteCvDocument(doc.id);
           state.cv.queue = state.cv.queue.filter(function (item) { return item.documentId !== doc.id; });
           if (result && result.pending) {
-            state.cv.notice = cvPendingDeleteNotice(result.retryAfter);
-            state.cv.noticeType = 'info';
+            setCvNotice(cvPendingDeleteNotice(result.retryAfter), 'info');
             closeModal();
             render();
             toast('Eliminación pendiente', 'info');
             return;
           }
-          state.cv.notice = 'CV eliminado.';
-          state.cv.noticeType = 'success';
+          state.cv.expanded = CvCore.setCvResultExpanded(state.cv.expanded, doc.id, false);
+          setCvNotice('CV eliminado.', 'success');
           closeModal();
           render();
           toast('CV eliminado', 'info');
@@ -4000,6 +4071,7 @@
   function focusCvResult(id) {
     state.cv.tab = 'results';
     state.cv.highlight = id;
+    state.cv.expanded = CvCore.setCvResultExpanded(state.cv.expanded, id, true);
     render();
     setTimeout(function () {
       const target = document.querySelector('[data-cv-result="' + id + '"]');
@@ -4144,6 +4216,9 @@
 
   function cvResultCard(doc) {
     const title = CvCore.resultTitle(doc);
+    const expanded = CvCore.isCvResultExpanded(state.cv.expanded, doc.id);
+    const role = CvCore.cvResultRole(doc);
+    const bodyId = 'cv-result-body-' + doc.id;
     const summary = CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
       return '<p>' + esc(paragraph) + '</p>';
     }).join('');
@@ -4161,14 +4236,22 @@
         '<div class="cv-result-title">' +
           '<h2>' + esc(title) + '</h2>' +
           '<p class="cv-result-meta">' + esc(doc.fileName || 'Archivo') + ' · ' + esc(formatDateShort(doc.processedAt || doc.createdAt)) + '</p>' +
+          (role ? '<p class="cv-result-role">' + esc(role) + '</p>' : '') +
         '</div>' +
-        cvStatusChip(doc.status) +
+        '<div class="cv-result-head-actions">' +
+          cvStatusChip(doc.status) +
+          '<button type="button" class="btn btn-ghost btn-sm cv-result-toggle" data-action="cv-result-toggle" data-id="' + esc(doc.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="' + esc(bodyId) + '">' +
+            icon(expanded ? 'eyeOff' : 'eye', 15) + (expanded ? ' Ocultar resumen' : ' Ver resumen') +
+          '</button>' +
+        '</div>' +
       '</div>' +
-      '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
-      '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
-      '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
-      '<section class="cv-section"><h3>Conocimientos y habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
-      '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>' +
+      '<div class="cv-result-body" id="' + esc(bodyId) + '"' + (expanded ? '' : ' hidden') + '>' +
+        '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
+        '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
+        '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
+        '<section class="cv-section"><h3>Conocimientos y habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
+        '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>' +
+      '</div>' +
       '<div class="cv-result-foot">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 15) + ' Descargar original</button>' +
         '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 15) + ' Eliminar</button>' +
@@ -5273,6 +5356,22 @@
         await retryCvDocument(target.dataset.id);
         break;
 
+      case 'cv-result-toggle': {
+        const id = target.dataset.id;
+        state.cv.expanded = CvCore.toggleCvResultExpanded(state.cv.expanded, id);
+        render();
+        setTimeout(function () {
+          const buttons = document.querySelectorAll('[data-action="cv-result-toggle"]');
+          for (let index = 0; index < buttons.length; index += 1) {
+            if (buttons[index].dataset.id === id) {
+              buttons[index].focus();
+              break;
+            }
+          }
+        }, 0);
+        break;
+      }
+
       case 'cv-download':
         await downloadCvOriginal(target.dataset.id);
         break;
@@ -5613,7 +5712,8 @@
         state.cv.queue = [];
         state.cv.rejected = [];
         state.cv.busy = false;
-        state.cv.notice = '';
+        clearCvNotice();
+        state.cv.expanded = {};
         state.cv.error = '';
         state.cv.loading = false;
         state.cv.loaded = false;

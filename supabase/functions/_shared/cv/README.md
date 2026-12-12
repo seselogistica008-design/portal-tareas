@@ -152,12 +152,13 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **136 pruebas** (120 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **141 pruebas** (120 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
-de la interfaz: acceso, selección, estados, errores y ausencia de escrituras
-directas.
+de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
+CVs, avisos temporales, expansión independiente de resultados y ausencia de
+escrituras directas.
 
 Las pruebas de DeepSeek usan un `fetch` simulado y cubren respuesta válida,
 JSON inválido o vacío, truncado, rechazo, error HTTP, timeout, validación del
