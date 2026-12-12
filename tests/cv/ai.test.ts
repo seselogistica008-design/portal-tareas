@@ -276,6 +276,57 @@ test('varias oraciones con decimales se conservan al limpiar el marcador', () =>
   assert.equal(analysis.summary, 'Gestionó 3.75 toneladas. Redujo costos en 12.5 por ciento.');
 });
 
+test('conserva una razón social con S.A. de C.V. y descarta la oración del marcador', () => {
+  const summary = 'Trabajó en Grupo Empresarial, S.A. de C.V. durante varios años. No especificado.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(analysis.summary, 'Trabajó en Grupo Empresarial, S.A. de C.V. durante varios años.');
+});
+
+test('conserva una razón social con S. de R.L. de C.V.', () => {
+  const summary = 'Transportes Ejemplo, S. de R.L. de C.V. opera en la región. No especificado.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(analysis.summary, 'Transportes Ejemplo, S. de R.L. de C.V. opera en la región.');
+});
+
+test('conserva nombres con S.A. y C.V. en la misma oración', () => {
+  const summary = 'Prestó servicios a Soluciones Ficticias, S.A. y a Bienes Ejemplo, C.V. durante 2024. No especificado.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(
+    analysis.summary,
+    'Prestó servicios a Soluciones Ficticias, S.A. y a Bienes Ejemplo, C.V. durante 2024.'
+  );
+});
+
+test('conserva títulos profesionales Ing. y Lic. dentro del resumen', () => {
+  const summary = 'El Ing. Juan Pérez y la Lic. Ana López colaboraron en el proyecto. No especificado.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(analysis.summary, 'El Ing. Juan Pérez y la Lic. Ana López colaboraron en el proyecto.');
+});
+
+test('conserva razones sociales y decimales en el mismo resumen', () => {
+  const summary = 'El Ing. Juan Pérez trabajó en Grupo Empresarial, S.A. de C.V. y procesó 3.75 toneladas. No especificado.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(
+    analysis.summary,
+    'El Ing. Juan Pérez trabajó en Grupo Empresarial, S.A. de C.V. y procesó 3.75 toneladas.'
+  );
+});
+
+test('conserva abreviaturas al recortar una cláusula con el marcador', () => {
+  const summary = 'Trabajó en Transportes Ejemplo, S. de R.L. de C.V. durante 4.5 años y su expectativa salarial aparece como No especificado.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(
+    analysis.summary,
+    'Trabajó en Transportes Ejemplo, S. de R.L. de C.V. durante 4.5 años.'
+  );
+});
+
+test('un resumen sin marcador conserva abreviaturas y decimales exactamente', () => {
+  const summary = 'El Ing. Juan Pérez trabajó en Grupo Empresarial, S.A. de C.V. durante 4.5 años. También colaboró con Transportes Ejemplo, S. de R.L. de C.V.';
+  const analysis = validateCvAnalysis(apiAnalysis({ summary }));
+  assert.equal(analysis.summary, summary);
+});
+
 test('validateCvAnalysis normaliza "No especificado" y acepta resumen habitual', () => {
   const analysis = validateCvAnalysis(apiAnalysis({
     candidate_name: 'No especificado',

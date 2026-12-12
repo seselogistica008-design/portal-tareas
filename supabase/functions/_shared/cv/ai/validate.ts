@@ -258,8 +258,57 @@ function cleanSentence(sentence: string): string | null {
   return finishSentence(kept);
 }
 
-/** Divide en oraciones sin romper decimales: un punto entre dígitos no es un
- *  final de oración. */
+const PROFESSIONAL_ABBREVIATIONS = new Set([
+  'ing', 'lic', 'licda', 'dr', 'dra', 'mtro', 'mtra', 'arq', 'cp', 'cpa',
+  'cont', 'tsu', 'qfb', 'isc', 'lcc', 'lcp', 'psic', 'nut', 'prof', 'profa',
+  'sr', 'sra', 'srta', 'phd', 'md', 'mvz', 'ma', 'mc', 'mi', 'mba', 'mpa',
+  'msi', 'mph', 'dba', 'edd', 'av', 'tel', 'col'
+]);
+
+const COMPANY_ABBREVIATIONS = new Set([
+  's', 'sa', 'cv', 'rl', 'sc', 'ac', 'sapi', 'sab', 'sas', 'sap', 'rlc'
+]);
+
+function tokenEndingAt(text: string, index: number): string {
+  let start = index;
+  while (start > 0 && /[\p{L}.]/u.test(text[start - 1])) start -= 1;
+  return text.slice(start, index + 1);
+}
+
+function nextNonSpace(text: string, index: number): string {
+  let cursor = index + 1;
+  while (cursor < text.length && /\s/.test(text[cursor])) cursor += 1;
+  return text[cursor] || '';
+}
+
+/** Decide si el punto en `index` cierra una oración. Protege decimales,
+ *  abreviaturas profesionales y razones sociales; ante duda, no corta. */
+function isSentenceEnd(text: string, index: number): boolean {
+  const previous = text[index - 1] || '';
+  const next = text[index + 1] || '';
+  if (/\d/.test(previous) && /\d/.test(next)) return false;
+  // Un punto seguido de letra o dígito sin espacio es interno (dominio,
+  // inicial, abreviatura) y no cierra oración.
+  if (/[\p{L}\p{N}]/u.test(next)) return false;
+
+  const token = tokenEndingAt(text, index);
+  const base = token.slice(0, -1);
+  if (!base) return true;
+
+  const compact = normalizeForWords(base).replace(/\./g, '');
+  const singleUpper = /^\p{Lu}$/u.test(base);
+  const hasInnerDot = base.includes('.');
+  if (singleUpper) return false;
+  if (PROFESSIONAL_ABBREVIATIONS.has(compact)) return false;
+
+  const nextUpper = /^\p{Lu}/u.test(nextNonSpace(text, index));
+  if (COMPANY_ABBREVIATIONS.has(compact) || (hasInnerDot && compact.length <= 6)) {
+    return nextUpper;
+  }
+  return true;
+}
+
+/** Divide en oraciones sin romper decimales, abreviaturas ni razones sociales. */
 function splitSentences(text: string): string[] {
   const sentences: string[] = [];
   let start = 0;
@@ -267,9 +316,7 @@ function splitSentences(text: string): string[] {
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
     if (char !== '.' && char !== '!' && char !== '?') continue;
-    if (char === '.' && /\d/.test(text[index - 1] || '') && /\d/.test(text[index + 1] || '')) {
-      continue;
-    }
+    if (char === '.' && !isSentenceEnd(text, index)) continue;
 
     let end = index + 1;
     while (end < text.length && /[.!?]/.test(text[end])) end += 1;
