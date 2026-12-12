@@ -127,8 +127,15 @@ test('acepta fechas incompletas sin completarlas', () => {
 test('acepta identidad con unit_id nulo y evidencia real', () => {
   const document = buildDocument([{
     number: 1,
-    blocks: [{ kind: 'paragraph', text: 'Ana Ficticia', page: 1 }]
+    blocks: [
+      { kind: 'heading', text: 'Perfil profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ana Ficticia', page: 1 }
+    ]
   }]);
+  const profileUnit = document.units[0];
+  assert.equal(profileUnit.kind, 'profile');
+  assert.equal(profileUnit.reliability, 'reliable');
+
   const facts = validateFactsResponse({
     facts: [{
       category: 'identity',
@@ -144,6 +151,7 @@ test('acepta identidad con unit_id nulo y evidencia real', () => {
   assert.equal(facts[0].unitId, null);
   assert.equal(facts[0].status, 'explicit');
   assert.equal(facts[0].evidence[0].text, 'Ana Ficticia');
+  assert.equal(facts[0].evidence[0].section, 'Perfil profesional');
 });
 
 test('rechaza un bloque inexistente', () => {
