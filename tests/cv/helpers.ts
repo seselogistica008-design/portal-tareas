@@ -68,6 +68,7 @@ export function makeDoc(overrides: Partial<CvDocumentState> = {}): CvDocumentSta
     sizeBytes: 2048,
     status: 'pending',
     attempts: 0,
+    createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     errorCode: '',
     ...overrides

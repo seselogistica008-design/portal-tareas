@@ -1,6 +1,6 @@
 /* Orquestación pura de cv-download. */
 
-import { SIGNED_DOWNLOAD_SECONDS } from './constants.ts';
+import { SIGNED_DOWNLOAD_SECONDS, isDeletePendingCode } from './constants.ts';
 
 export interface DownloadableDocument {
   id: string;
@@ -27,7 +27,7 @@ export async function createCvDownload(
 
   // Una tumba de eliminación ya no debe firmar URLs de descarga aunque el
   // objeto siga existiendo durante el plazo de seguridad.
-  if (String(doc.errorCode || '') === 'delete_pending') {
+  if (isDeletePendingCode(String(doc.errorCode || ''))) {
     return { status: 'not_found' };
   }
 

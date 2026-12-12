@@ -5,7 +5,8 @@ import {
   MAX_ATTEMPTS,
   MAX_FILE_BYTES,
   MAX_TEXT_CHARS,
-  STALE_PROCESSING_MS
+  STALE_PROCESSING_MS,
+  isDeletePendingCode
 } from './constants.ts';
 import { assertKindForMime, normalizeText } from './files.ts';
 import { AiError, ExtractError, isAiError, isExtractError } from '../errors.ts';
@@ -19,6 +20,7 @@ export interface CvDocumentState {
   sizeBytes: number;
   status: string;
   attempts: number;
+  createdAt: string;
   updatedAt: string;
   errorCode: string;
 }
@@ -62,7 +64,7 @@ export async function processCvDocument(
   const doc = await deps.findVisible(documentId);
   if (!doc) return { status: 'not_found' };
 
-  if (String(doc.errorCode || '') === 'delete_pending') {
+  if (isDeletePendingCode(String(doc.errorCode || ''))) {
     return { status: 'conflict', reason: 'deleted' };
   }
 

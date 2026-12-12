@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 
 import { deleteCvDocument } from '../../supabase/functions/_shared/cv/delete.ts';
 import type { DeleteDeps, DeletableDocument } from '../../supabase/functions/_shared/cv/delete.ts';
-import { DELETE_GRACE_MS } from '../../supabase/functions/_shared/cv/constants.ts';
+import {
+  DELETE_GRACE_MS,
+  DELETE_PENDING,
+  DELETE_PENDING_UPLOAD,
+  SIGNED_UPLOAD_SECONDS,
+  UPLOAD_URL_ISSUE_MARGIN_MS
+} from '../../supabase/functions/_shared/cv/constants.ts';
 import { createCvDownload } from '../../supabase/functions/_shared/cv/download.ts';
 import type { DownloadDeps } from '../../supabase/functions/_shared/cv/download.ts';
 import { makeDoc } from './helpers.ts';
@@ -15,8 +21,8 @@ function makeDeleteDeps(
   const calls: string[] = [];
   const deps: DeleteDeps = {
     findVisible: async () => doc,
-    markDeleting: async (id, status, attempts) => {
-      calls.push(`mark:${status}:${attempts}`);
+    markDeleting: async (id, status, attempts, code) => {
+      calls.push(`mark:${status}:${attempts}:${code}`);
       return true;
     },
     removeObject: async (path) => {
@@ -33,6 +39,54 @@ function makeDeleteDeps(
   return { deps, calls };
 }
 
+function makeMutableDeps(initial: DeletableDocument, startNow: number) {
+  let current: DeletableDocument | null = { ...initial };
+  let nowMs = startNow;
+  let markCalls = 0;
+  let removeCalls = 0;
+  let rowCalls = 0;
+
+  const deps: DeleteDeps = {
+    findVisible: async () => current ? { ...current } : null,
+    markDeleting: async (id, status, attempts, code) => {
+      markCalls += 1;
+      if (
+        !current ||
+        current.id !== id ||
+        current.status !== status ||
+        current.attempts !== attempts
+      ) return false;
+
+      current = {
+        ...current,
+        status: 'error',
+        errorCode: code,
+        updatedAt: new Date(nowMs).toISOString()
+      };
+      return true;
+    },
+    removeObject: async () => {
+      removeCalls += 1;
+      return { ok: true };
+    },
+    deleteRow: async () => {
+      rowCalls += 1;
+      current = null;
+      return { ok: true };
+    },
+    now: () => nowMs
+  };
+
+  return {
+    deps,
+    advance(ms: number) { nowMs += ms; },
+    get current() { return current; },
+    get markCalls() { return markCalls; },
+    get removeCalls() { return removeCalls; },
+    get rowCalls() { return rowCalls; }
+  };
+}
+
 test('borra un documento completado: marca, elimina el objeto y después la fila', async () => {
   const doc = makeDoc({ status: 'completed', attempts: 1 });
   const { deps, calls } = makeDeleteDeps(doc);
@@ -40,7 +94,7 @@ test('borra un documento completado: marca, elimina el objeto y después la fila
   const outcome = await deleteCvDocument(doc.id, deps);
   assert.equal(outcome.status, 'deleted');
   assert.deepEqual(calls, [
-    'mark:completed:1',
+    `mark:completed:1:${DELETE_PENDING}`,
     `remove:${doc.storagePath}`,
     `delete:${doc.id}`
   ]);
@@ -60,15 +114,15 @@ test('un documento en procesamiento deja una tumba y no borra de inmediato', asy
   const outcome = await deleteCvDocument(doc.id, deps);
   assert.equal(outcome.status, 'pending');
   assert.equal(outcome.status === 'pending' ? outcome.retryAfter : 0, DELETE_GRACE_MS / 1000);
-  assert.deepEqual(calls, ['mark:processing:1']);
+  assert.deepEqual(calls, [`mark:processing:1:${DELETE_PENDING}`]);
 });
 
-test('una tumba reciente sigue pendiente y no toca Storage', async () => {
+test('una tumba de worker reciente sigue pendiente y no toca Storage', async () => {
   const updatedAt = new Date(Date.now() - 60 * 1000).toISOString();
   const doc = makeDoc({
     status: 'error',
     attempts: 1,
-    errorCode: 'delete_pending',
+    errorCode: DELETE_PENDING,
     updatedAt
   });
   const { deps, calls } = makeDeleteDeps(doc);
@@ -80,12 +134,12 @@ test('una tumba reciente sigue pendiente y no toca Storage', async () => {
   assert.deepEqual(calls, []);
 });
 
-test('tras el plazo de gracia se purga la tumba sin volver a marcarla', async () => {
+test('tras la gracia de worker se purga la tumba sin volver a marcarla', async () => {
   const updatedAt = new Date(Date.now() - DELETE_GRACE_MS - 60 * 1000).toISOString();
   const doc = makeDoc({
     status: 'error',
     attempts: 1,
-    errorCode: 'delete_pending',
+    errorCode: DELETE_PENDING,
     updatedAt
   });
   const { deps, calls } = makeDeleteDeps(doc);
@@ -110,7 +164,7 @@ test('si Storage falla no se borra la fila', async () => {
   const outcome = await deleteCvDocument(doc.id, deps);
   assert.equal(outcome.status, 'storage_error');
   assert.deepEqual(calls, [
-    'mark:completed:1',
+    `mark:completed:1:${DELETE_PENDING}`,
     `remove:${doc.storagePath}`
   ]);
 });
@@ -186,7 +240,7 @@ test('tras borrar el objeto, un fallo de fila se puede reintentar', async () => 
 
   const deps: DeleteDeps = {
     findVisible: async () => current ? { ...current } : null,
-    markDeleting: async (id, status, attempts) => {
+    markDeleting: async (id, status, attempts, code) => {
       if (
         !current ||
         current.id !== id ||
@@ -197,7 +251,7 @@ test('tras borrar el objeto, un fallo de fila se puede reintentar', async () => 
       current = {
         ...current,
         status: 'error',
-        errorCode: 'delete_pending',
+        errorCode: code,
         updatedAt: new Date(nowMs).toISOString()
       };
       return true;
@@ -217,7 +271,7 @@ test('tras borrar el objeto, un fallo de fila se puede reintentar', async () => 
 
   const first = await deleteCvDocument(makeDoc().id, deps);
   assert.equal(first.status, 'db_error');
-  assert.equal(current && current.errorCode, 'delete_pending');
+  assert.equal(current && current.errorCode, DELETE_PENDING);
 
   nowMs += DELETE_GRACE_MS + 1000;
   const second = await deleteCvDocument(makeDoc().id, deps);
@@ -247,31 +301,125 @@ test('si falla la marca condicional no se toca Storage ni la fila', async () => 
   assert.deepEqual(calls, []);
 });
 
-test('un pendiente sin intentos espera la gracia por si la subida sigue en curso', async () => {
-  const doc = makeDoc({ status: 'pending', attempts: 0 });
+test('un pending espera la caducidad de la URL, no solo la gracia de worker', async () => {
+  const t0 = Date.parse('2026-01-01T00:00:00.000Z');
+  const doc = makeDoc({
+    status: 'pending',
+    attempts: 0,
+    createdAt: new Date(t0).toISOString(),
+    updatedAt: new Date(t0).toISOString()
+  });
+  const store = makeMutableDeps(doc, t0);
+
+  const first = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(first.status, 'pending');
+  assert.equal(store.current && store.current.errorCode, DELETE_PENDING_UPLOAD);
+  assert.equal(
+    first.status === 'pending' ? first.retryAfter : 0,
+    SIGNED_UPLOAD_SECONDS + UPLOAD_URL_ISSUE_MARGIN_MS / 1000
+  );
+  assert.equal(store.markCalls, 1);
+  assert.equal(store.removeCalls, 0);
+  assert.equal(store.rowCalls, 0);
+
+  store.advance(DELETE_GRACE_MS + 60 * 1000);
+  const second = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(second.status, 'pending');
+  assert.equal(store.markCalls, 1);
+  assert.equal(store.removeCalls, 0);
+  assert.equal(store.rowCalls, 0);
+});
+
+test('una subida completada antes de caducar la URL se borra en la purga posterior', async () => {
+  const t0 = Date.parse('2026-01-01T00:00:00.000Z');
+  const doc = makeDoc({
+    status: 'pending',
+    attempts: 0,
+    createdAt: new Date(t0).toISOString(),
+    updatedAt: new Date(t0).toISOString()
+  });
+  const store = makeMutableDeps(doc, t0);
+
+  const first = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(first.status, 'pending');
+
+  // El cliente termina la subida pasado el plazo de worker pero antes de que
+  // caduque el token. El objeto existe; la tumba sigue pendiente.
+  store.advance(DELETE_GRACE_MS + 60 * 1000);
+  const second = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(second.status, 'pending');
+  assert.equal(store.markCalls, 1);
+  assert.equal(store.removeCalls, 0);
+
+  // Agotado SIGNED_UPLOAD_SECONDS + margen, la URL ya no puede recrear nada.
+  store.advance(SIGNED_UPLOAD_SECONDS * 1000 + UPLOAD_URL_ISSUE_MARGIN_MS);
+  const third = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(third.status, 'deleted');
+  assert.equal(store.markCalls, 1);
+  assert.equal(store.removeCalls, 1);
+  assert.equal(store.rowCalls, 1);
+  assert.equal(store.current, null);
+});
+
+test('un pending creado hace más de dos horas se purga en la misma llamada', async () => {
+  const old = new Date(
+    Date.now() - SIGNED_UPLOAD_SECONDS * 1000 - UPLOAD_URL_ISSUE_MARGIN_MS - 60 * 1000
+  ).toISOString();
+  const doc = makeDoc({
+    status: 'pending',
+    attempts: 0,
+    // `updated_at` es reciente, pero la URL se emitió tras `created_at`.
+    // La decisión debe basarse en `created_at`, no en `updated_at`.
+    createdAt: old,
+    updatedAt: new Date().toISOString()
+  });
   const { deps, calls } = makeDeleteDeps(doc);
 
   const outcome = await deleteCvDocument(doc.id, deps);
-  assert.equal(outcome.status, 'pending');
-  assert.deepEqual(calls, ['mark:pending:0']);
+  assert.equal(outcome.status, 'deleted');
+  assert.deepEqual(calls, [
+    `mark:pending:0:${DELETE_PENDING_UPLOAD}`,
+    `remove:${doc.storagePath}`,
+    `delete:${doc.id}`
+  ]);
 });
 
-test('un pendiente con intentos se trata como worker vivo', async () => {
-  const doc = makeDoc({ status: 'pending', attempts: 1 });
-  const { deps, calls } = makeDeleteDeps(doc);
+test('processing mantiene la gracia de worker y no espera la URL de subida', async () => {
+  const t0 = Date.parse('2026-01-01T00:00:00.000Z');
+  const doc = makeDoc({
+    status: 'processing',
+    attempts: 1,
+    createdAt: new Date(t0).toISOString(),
+    updatedAt: new Date(t0).toISOString()
+  });
+  const store = makeMutableDeps(doc, t0);
 
-  const outcome = await deleteCvDocument(doc.id, deps);
-  assert.equal(outcome.status, 'pending');
-  assert.deepEqual(calls, ['mark:pending:1']);
+  const first = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(first.status, 'pending');
+  assert.equal(store.current && store.current.errorCode, DELETE_PENDING);
+  assert.equal(store.markCalls, 1);
+
+  store.advance(DELETE_GRACE_MS - 1000);
+  const second = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(second.status, 'pending');
+  assert.equal(store.markCalls, 1);
+  assert.equal(store.removeCalls, 0);
+
+  store.advance(2000);
+  const third = await deleteCvDocument(doc.id, store.deps);
+  assert.equal(third.status, 'deleted');
+  assert.equal(store.markCalls, 1);
+  assert.equal(store.removeCalls, 1);
+  assert.equal(store.rowCalls, 1);
 });
 
-test('un estado desconocido espera la gracia en lugar de purgar', async () => {
+test('un estado desconocido espera la caducidad de la URL por seguridad', async () => {
   const doc = makeDoc({ status: 'unknown', attempts: 1 });
   const { deps, calls } = makeDeleteDeps(doc);
 
   const outcome = await deleteCvDocument(doc.id, deps);
   assert.equal(outcome.status, 'pending');
-  assert.deepEqual(calls, ['mark:unknown:1']);
+  assert.deepEqual(calls, [`mark:unknown:1:${DELETE_PENDING_UPLOAD}`]);
 });
 
 test('descarga: firma 60 segundos con la ruta de PostgreSQL', async () => {
@@ -292,23 +440,25 @@ test('descarga: firma 60 segundos con la ruta de PostgreSQL', async () => {
 });
 
 test('descarga: una tumba de eliminación no firma URL', async () => {
-  let signed = false;
-  const doc = makeDoc({ status: 'error', errorCode: 'delete_pending' });
-  const deps: DownloadDeps = {
-    findVisible: async () => ({
-      id: doc.id,
-      storagePath: doc.storagePath,
-      errorCode: doc.errorCode
-    }),
-    sign: async () => {
-      signed = true;
-      return 'https://example.test/no-deberia-firmarse';
-    }
-  };
+  for (const errorCode of [DELETE_PENDING, DELETE_PENDING_UPLOAD]) {
+    let signed = false;
+    const doc = makeDoc({ status: 'error', errorCode });
+    const deps: DownloadDeps = {
+      findVisible: async () => ({
+        id: doc.id,
+        storagePath: doc.storagePath,
+        errorCode: doc.errorCode
+      }),
+      sign: async () => {
+        signed = true;
+        return 'https://example.test/no-deberia-firmarse';
+      }
+    };
 
-  const outcome = await createCvDownload(doc.id, deps);
-  assert.equal(outcome.status, 'not_found');
-  assert.equal(signed, false);
+    const outcome = await createCvDownload(doc.id, deps);
+    assert.equal(outcome.status, 'not_found');
+    assert.equal(signed, false);
+  }
 });
 
 test('descarga: documento inexistente', async () => {

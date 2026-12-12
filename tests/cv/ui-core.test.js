@@ -94,7 +94,12 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 9 }), true);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 10 }), false);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending' }), false);
+  assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending_upload' }), false);
   assert.equal(CvCore.canRetryCv({ status: 'completed', attempts: 1 }), false);
+  assert.equal(CvCore.isDeletePending('delete_pending'), true);
+  assert.equal(CvCore.isDeletePending('delete_pending_upload'), true);
+  assert.equal(CvCore.isDeletePending('extract_failed'), false);
+  assert.match(CvCore.errorMessage('delete_pending_upload'), /URL de subida/i);
 });
 
 test('errores: sesión expirada, permisos, IA desactivada y red', () => {

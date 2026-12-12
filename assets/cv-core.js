@@ -59,6 +59,7 @@
     storage_sign_failed: 'No se pudo preparar la subida del documento.',
     storage_delete_failed: 'No se pudo eliminar el archivo del almacenamiento.',
     delete_pending: 'Eliminación pendiente. Vuelve a intentarlo cuando termine el plazo de seguridad.',
+    delete_pending_upload: 'Eliminación pendiente hasta que caduque la URL de subida.',
     internal: 'Ocurrió un error interno. Intenta de nuevo.',
     unknown: 'Ocurrió un error inesperado.'
   };
@@ -181,9 +182,14 @@
     return STATUS_LABELS[status] ? 'is-' + status : 'is-unknown';
   }
 
+  function isDeletePending(errorCode) {
+    var code = String(errorCode || '');
+    return code === 'delete_pending' || code === 'delete_pending_upload';
+  }
+
   function canRetryCv(doc) {
     if (!doc) return false;
-    if (String(doc.errorCode || '') === 'delete_pending') return false;
+    if (isDeletePending(doc.errorCode)) return false;
     var attempts = Number(doc.attempts) || 0;
     return (doc.status === 'pending' || doc.status === 'error') && attempts < MAX_ATTEMPTS;
   }
@@ -304,6 +310,7 @@
     buildCreatePayload: buildCreatePayload,
     statusLabel: statusLabel,
     statusClass: statusClass,
+    isDeletePending: isDeletePending,
     canRetryCv: canRetryCv,
     errorMessage: errorMessage,
     normalizeCvError: normalizeCvError,

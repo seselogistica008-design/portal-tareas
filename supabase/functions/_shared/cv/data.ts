@@ -7,7 +7,12 @@ import { createClient } from 'npm:@supabase/supabase-js@2.120.0';
 import type { FunctionEnv } from '../auth.ts';
 import { HttpError } from '../errors.ts';
 import { logEvent } from '../log.ts';
-import { BUCKET, PROMPT_VERSION } from './constants.ts';
+import {
+  BUCKET,
+  NON_TOMBSTONE_FILTER,
+  PROMPT_VERSION,
+  isDeletePendingCode
+} from './constants.ts';
 import { persistMarkError } from './mark-error.ts';
 import type { CvDocumentState } from './process.ts';
 import type { AiResult } from './ai/types.ts';
@@ -20,6 +25,7 @@ interface CvRow {
   size_bytes: number;
   status: string;
   attempts: number;
+  created_at: string;
   updated_at: string;
   error_code: string | null;
 }
@@ -32,6 +38,7 @@ export function mapCvRow(row: CvRow): CvDocumentState {
     sizeBytes: Number(row.size_bytes) || 0,
     status: row.status,
     attempts: Number(row.attempts) || 0,
+    createdAt: row.created_at,
     updatedAt: row.updated_at,
     errorCode: row.error_code || ''
   };
@@ -68,7 +75,7 @@ export async function findVisibleDocument(
   const client = userClient(env, token);
   const { data, error } = await client
     .from('cv_documents')
-    .select('id,storage_path,mime_type,size_bytes,status,attempts,updated_at,error_code')
+    .select('id,storage_path,mime_type,size_bytes,status,attempts,created_at,updated_at,error_code')
     .eq('id', documentId)
     .maybeSingle();
 
@@ -129,7 +136,7 @@ export async function claimDocument(
     .eq('status', expectedStatus)
     .eq('attempts', expectedAttempts)
     // Un error normal se puede reintentar; una tumba de eliminación no.
-    .or('error_code.is.null,error_code.neq.delete_pending')
+    .or(NON_TOMBSTONE_FILTER)
     .select('id');
 
   if (error) return false;
@@ -162,17 +169,24 @@ export async function markDeleting(
   env: FunctionEnv,
   documentId: string,
   expectedStatus: string,
-  expectedAttempts: number
+  expectedAttempts: number,
+  tombstoneCode: string
 ): Promise<boolean> {
+  if (!isDeletePendingCode(tombstoneCode)) return false;
+
   const client = serviceClient(env);
   const { data, error } = await client
     .from('cv_documents')
-    .update({ status: 'error', error_code: 'delete_pending', processed_at: null })
+    .update({
+      status: 'error',
+      error_code: tombstoneCode,
+      processed_at: null
+    })
     .eq('id', documentId)
     .eq('status', expectedStatus)
     .eq('attempts', expectedAttempts)
     // No se vuelve a marcar una tumba ya existente.
-    .or('error_code.is.null,error_code.neq.delete_pending')
+    .or(NON_TOMBSTONE_FILTER)
     .select('id');
 
   if (error) return false;

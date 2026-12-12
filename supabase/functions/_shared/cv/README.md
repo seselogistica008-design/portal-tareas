@@ -38,17 +38,21 @@ capa adicional y no la única.
 
 - `cv-process` reclama con una actualización condicional por `status` y
   `attempts`; al reclamar limpia `error_code` para que un reintento normal no
-  quede bloqueado, pero no puede reclamar una tumba `delete_pending`. Antes de
+  quede bloqueado, pero no puede reclamar una tumba de eliminación. Antes de
   llamar al proveedor renueva la autorización con otra actualización
   condicional que exige `error_code IS NULL`.
-- `cv-delete` nunca borra primero y pregunta después. Si el documento está en
-  `processing` o `pending`, lo convierte en una tumba `error` +
-  `delete_pending`. Esa marca invalida al worker y su autorización previa a la
-  IA falla; en `pending` también deja tiempo a que una subida en curso termine.
-- La purga de una tumba espera `DELETE_GRACE_MS` (10 minutos), un plazo
-  superior al máximo de ejecución de una Edge Function (400 s). Hasta entonces
-  la respuesta es `202` con `pending: true` y `retryAfter`; una llamada
-  posterior completa la eliminación.
+- Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
+  `delete_pending_upload` para uno que estuvo `pending`. La primera espera
+  `DELETE_GRACE_MS` (10 minutos), superior al máximo de ejecución de una Edge
+  Function (400 s). La segunda espera a que caduque cualquier URL de subida
+  firmada: `created_at + SIGNED_UPLOAD_SECONDS (2 h) +
+  UPLOAD_URL_ISSUE_MARGIN_MS (15 min)`. El margen cubre el tiempo entre el
+  INSERT y la emisión de la URL, la emisión secuencial de hasta 15 URLs y el
+  desfase de relojes.
+- Mientras la tumba está pendiente, la respuesta es `202` con `pending: true` y
+  `retryAfter`; una llamada posterior completa la eliminación. `created_at` es
+  la cota inferior de emisión; el margen garantiza que la purga ocurra después
+  de la caducidad real, no de `updated_at`.
 - Los estados sin worker ni subida en curso (`completed`, `error`) se marcan y
   purgan en la misma llamada. La marca condicional impide que un reclamo nuevo
   gane la carrera entre la lectura y el borrado del objeto.
@@ -105,7 +109,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **119 pruebas** (103 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **121 pruebas** (105 backend + 16 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, concurrencia del reclamo,
 límite de intentos, errores, borrado con tumba y plazo de gracia, carreras
 entre workers, descarga, persistencia del estado de error y la lógica de la
@@ -130,10 +134,11 @@ comprobaciones de bytes, ZIP y XML que las rodean.
 - Borrar un documento en `processing` no cancela una llamada a IA ya iniciada:
   deja una tumba y la purga espera el plazo de seguridad. Un worker que aún no
   había autorizado la llamada ya no puede enviar el CV.
-- Una URL de subida firmada sigue vigente 2 horas. Si un navegador completa una
-  subida después de la purga de una fila `pending`, el objeto quedaría huérfano.
-  La gracia de 10 minutos cubre el caso normal, pero la URL no se puede revocar
-  desde el servidor.
+- Una URL de subida firmada sigue vigente 2 horas y no se puede revocar desde
+  el servidor. Por eso una fila `pending` no se purga hasta `created_at +
+  2 h + 15 min`; así una subida tardía no puede recrear el objeto después de
+  borrar la fila. La contrapartida es que la eliminación de un `pending`
+  reciente puede tardar hasta unas 2 h 15 min en completarse.
 - Al borrar un CV `completed`, primero se marca `delete_pending` y después se
   borra Storage. Si Storage falla, el resultado deja de mostrarse hasta que se
   complete el reintento; la fila y el objeto se conservan.

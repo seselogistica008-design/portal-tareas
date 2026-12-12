@@ -3893,10 +3893,23 @@
     );
   }
 
+  function cvPendingDeleteNotice(seconds) {
+    const totalMinutes = Math.max(1, Math.ceil((Number(seconds) || 0) / 60));
+    if (totalMinutes >= 60) {
+      const hours = Math.floor(totalMinutes / 60);
+      const minutes = totalMinutes % 60;
+      return 'Eliminación pendiente. La URL de subida sigue vigente; podrás completarla en ' +
+        hours + (hours === 1 ? ' hora' : ' horas') +
+        (minutes ? ' y ' + minutes + ' min' : '') + '.';
+    }
+    return 'Eliminación pendiente. Por seguridad, podrás completarla en ' +
+      totalMinutes + (totalMinutes === 1 ? ' minuto.' : ' minutos.');
+  }
+
   function askDeleteCvDocument(doc) {
     if (!doc || !doc.id) return;
     const title = CvCore.displayText(doc.candidateName || doc.fileName);
-    const deleting = String(doc.errorCode || '') === 'delete_pending';
+    const deleting = CvCore.isDeletePending(doc.errorCode);
     confirmDialog({
       title: deleting ? 'Completar eliminación' : 'Eliminar CV',
       message: deleting
@@ -3908,7 +3921,7 @@
           const result = await DB.deleteCvDocument(doc.id);
           state.cv.queue = state.cv.queue.filter(function (item) { return item.documentId !== doc.id; });
           if (result && result.pending) {
-            state.cv.notice = 'Eliminación pendiente. Por seguridad, el borrado definitivo se completa tras unos minutos; vuelve a intentarlo más tarde.';
+            state.cv.notice = cvPendingDeleteNotice(result.retryAfter);
             state.cv.noticeType = 'info';
             closeModal();
             render();
@@ -4132,7 +4145,7 @@
 
     return '<div class="cv-history">' + documents.map(function (doc) {
       const processing = !!state.cv.processing[doc.id];
-      const deleting = String(doc.errorCode || '') === 'delete_pending';
+      const deleting = CvCore.isDeletePending(doc.errorCode);
       const canDownload = (doc.status === 'completed' || doc.status === 'error') && !deleting;
       return '<article class="card cv-history-row">' +
         '<div class="cv-history-main">' +

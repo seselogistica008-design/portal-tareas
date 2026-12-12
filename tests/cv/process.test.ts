@@ -6,7 +6,11 @@ import { processCvDocument } from '../../supabase/functions/_shared/cv/process.t
 import type { CvDocumentState, ProcessDeps } from '../../supabase/functions/_shared/cv/process.ts';
 import { deleteCvDocument } from '../../supabase/functions/_shared/cv/delete.ts';
 import type { DeleteDeps } from '../../supabase/functions/_shared/cv/delete.ts';
-import { DELETE_GRACE_MS } from '../../supabase/functions/_shared/cv/constants.ts';
+import {
+  DELETE_GRACE_MS,
+  DELETE_PENDING,
+  isDeletePendingCode
+} from '../../supabase/functions/_shared/cv/constants.ts';
 import { AiError, ExtractError } from '../../supabase/functions/_shared/errors.ts';
 import type { AiResult } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import { makeDoc, pdfBytes, validAnalysis } from './helpers.ts';
@@ -330,7 +334,7 @@ class FakeCvStore {
       this.doc.id !== id ||
       this.doc.status !== status ||
       this.doc.attempts !== attempts ||
-      this.doc.errorCode === 'delete_pending'
+      isDeletePendingCode(this.doc.errorCode)
     ) return false;
 
     this.doc.status = 'processing';
@@ -388,7 +392,12 @@ class FakeCvStore {
     this.touch();
   };
 
-  markDeleting = async (id: string, status: string, attempts: number) => {
+  markDeleting = async (
+    id: string,
+    status: string,
+    attempts: number,
+    code: string
+  ) => {
     this.markCalls.push({ status, attempts });
     if (
       this.deleted ||
@@ -398,7 +407,7 @@ class FakeCvStore {
     ) return false;
 
     this.doc.status = 'error';
-    this.doc.errorCode = 'delete_pending';
+    this.doc.errorCode = code;
     this.touch();
     return true;
   };
@@ -478,7 +487,7 @@ test('una eliminación durante la extracción impide que el worker llame a la IA
 
   assert.equal(deletion.status, 'pending');
   assert.equal(store.doc.status, 'error');
-  assert.equal(store.doc.errorCode, 'delete_pending');
+  assert.equal(store.doc.errorCode, DELETE_PENDING);
   assert.equal(store.removedPaths.length, 0);
   assert.equal(store.deletedRows.length, 0);
 
@@ -488,7 +497,7 @@ test('una eliminación durante la extracción impide que el worker llame a la IA
   assert.equal(outcome.status, 'conflict');
   assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
   assert.equal(analyzed, 0);
-  assert.equal(store.doc.errorCode, 'delete_pending');
+  assert.equal(store.doc.errorCode, DELETE_PENDING);
   assert.equal(store.deletedRows.length, 0);
 });
 
@@ -526,8 +535,8 @@ test('un proceso que leyó un error antes de la tumba no puede reclamarlo despu�
 
   const deletion = deleteCvDocument(store.doc.id, {
     findVisible: store.findVisible,
-    markDeleting: async (id, status, attempts) => {
-      const marked = await store.markDeleting(id, status, attempts);
+    markDeleting: async (id, status, attempts, code) => {
+      const marked = await store.markDeleting(id, status, attempts, code);
       markDone.resolve();
       return marked;
     },
@@ -540,7 +549,7 @@ test('un proceso que leyó un error antes de la tumba no puede reclamarlo despu�
   });
 
   await markDone.promise;
-  assert.equal(store.doc.errorCode, 'delete_pending');
+  assert.equal(store.doc.errorCode, DELETE_PENDING);
 
   releaseFind.resolve();
   const outcome = await worker;
@@ -548,7 +557,7 @@ test('un proceso que leyó un error antes de la tumba no puede reclamarlo despu�
   assert.equal(outcome.status, 'conflict');
   assert.equal(claimed, true);
   assert.equal(analyzed, 0);
-  assert.equal(store.doc.errorCode, 'delete_pending');
+  assert.equal(store.doc.errorCode, DELETE_PENDING);
 
   releaseStorage.resolve();
   const deletionOutcome = await deletion;
@@ -652,7 +661,14 @@ test('el reclamo limpia el error anterior y no resucita una tumba', () => {
     'utf8'
   );
   assert.match(source, /attempts: expectedAttempts \+ 1, error_code: null/);
-  assert.match(source, /\.or\('error_code\.is\.null,error_code\.neq\.delete_pending'\)/);
+  assert.match(source, /\.or\(NON_TOMBSTONE_FILTER\)/);
+
+  const constants = readFileSync(
+    new URL('../../supabase/functions/_shared/cv/constants.ts', import.meta.url),
+    'utf8'
+  );
+  assert.match(constants, /error_code\.neq\.delete_pending/);
+  assert.match(constants, /error_code\.neq\.delete_pending_upload/);
 });
 
 test('un worker antiguo no puede marcar error sobre un intento posterior', async () => {

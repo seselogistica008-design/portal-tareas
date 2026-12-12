@@ -20,6 +20,33 @@ export const STALE_PROCESSING_MS = 15 * 60 * 1000;
 // superior al máximo de ejecución de una Edge Function (400 s en planes de
 // pago), para que ningún worker anterior siga vivo cuando la fila desaparezca.
 export const DELETE_GRACE_MS = 10 * 60 * 1000;
+
+// Tumbas de eliminación. Se distinguen para no retrasar un worker más de lo
+// necesario, pero mantener la fila y el objeto hasta que una posible URL de
+// subida firmada haya caducado.
+export const DELETE_PENDING = 'delete_pending';
+export const DELETE_PENDING_UPLOAD = 'delete_pending_upload';
+
+// Las URLs se emiten después del INSERT de la fila. Este margen cubre el tiempo
+// máximo de `cv-create` (400 s), la emisión secuencial de hasta 15 URLs y el
+// desfase de relojes entre PostgreSQL y Storage. Con él, `created_at +
+// SIGNED_UPLOAD_SECONDS + UPLOAD_URL_ISSUE_MARGIN_MS` es una cota superior
+// segura de la caducidad real de cualquier URL emitida para esa fila.
+export const UPLOAD_URL_ISSUE_MARGIN_MS = 15 * 60 * 1000;
+
+// Filtro PostgREST compartido: permite reintentar errores normales, pero no
+// reclamar ni volver a marcar una tumba de eliminación.
+export const NON_TOMBSTONE_FILTER =
+  'error_code.is.null,error_code.neq.delete_pending,error_code.neq.delete_pending_upload';
+
+export function isDeletePendingCode(code: string): boolean {
+  return code === DELETE_PENDING || code === DELETE_PENDING_UPLOAD;
+}
+
+export function isPendingUploadCode(code: string): boolean {
+  return code === DELETE_PENDING_UPLOAD;
+}
+
 export const PROMPT_VERSION = 'cv-v1';
 
 export const MIME_PDF = 'application/pdf';
