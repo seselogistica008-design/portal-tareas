@@ -15,6 +15,52 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 Flujo: `cv-create` → subida directa con `uploadToSignedUrl` → `cv-process` por
 documento. Un fallo en un documento no detiene el resto del lote.
 
+## Extracción estructurada (etapa 1)
+
+- `extract.ts` produce un `ReconstructedDocument` con páginas, bloques y texto.
+- PDF conserva páginas y líneas a partir de los items de texto de pdfjs.
+- DOCX conserva párrafos, listas, tablas, estilos de encabezado y saltos de página
+  razonables.
+- `document.ts` reconoce secciones por títulos convencionales y variantes; si no
+  hay títulos, aplica una clasificación heurística por contenido.
+- Los encabezados solo se aceptan si el texto coincide exactamente con un título
+  conocido o una de sus variantes. Un párrafo con estilo de título cuyo texto es
+  descriptivo (`Experiencia en logística`, `Formación en administración`,
+  `Habilidades para el trabajo en equipo`) se conserva como contenido: ante
+  ambigüedad nunca se descarta información.
+- La reconstrucción es mixta: conserva encabezados confiables y clasifica
+  bloques sin título solo cuando hay evidencia fuerte (`Licenciatura…`,
+  `Máster…`, `Habilidades:…`, `Idiomas:…`, etc.). Los nombres de instituciones
+  por sí solos no abren una sección; si el título de grado aparece después, la
+  institución pasa con él a formación. En documentos sin encabezados las
+  instituciones siguen ayudando a clasificar. Los bloques ambiguos no se
+  eliminan.
+- DOCX reconoce `w:lastRenderedPageBreak`, `w:br type="page"` y
+  `w:pageBreakBefore` sin duplicar el salto entre párrafos adyacentes ni en
+  tablas: los marcadores se clasifican por su posición (inicio, medio o fin del
+  fragmento) y los saltos consecutivos se colapsan en una sola transición. Se
+  ignoran `w:pageBreakBefore` desactivados (`w:val="0|false|off"`), los cambios
+  registrados y el salto forzado en el primer fragmento; un `w:br type="page"`
+  explícito al inicio sí puede abrir una página nueva. `pageBreakBefore` se
+  aplica antes del párrafo; los saltos dentro de un párrafo se aplican al bloque
+  completo y no se parte el texto.
+- En PDF, la separación en dos columnas solo se aplica con un hueco geométrico
+  claro, al menos tres líneas por lado, extensión vertical comparable, ritmo
+  vertical similar, columna derecha alineada y sin líneas mixtas dentro del
+  cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
+  intercalados y las fechas en líneas propias se conservan en su posición. En
+  caso contrario se mantiene el orden de lectura disponible.
+- `cv-process` sigue haciendo **una sola llamada** al proveedor por CV. El texto
+  que recibe incluye secciones, páginas y tablas; no se añaden llamadas por etapa.
+- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) quedan
+  pendientes. No hay OCR ni visión artificial en esta entrega.
+- Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
+  forma heurística; si ambas columnas comparten líneas base, se mantiene el
+  orden vertical y no se separan. Los PDF escaneados o imágenes no se leen.
+- Los encabezados y pies DOCX (`word/header*.xml`, `word/footer*.xml`) no se
+  extraen todavía: solo se procesa `word/document.xml`. Se pospone para resolver
+  relaciones, duplicados por página y procedencia sin añadir riesgo ZIP.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -48,12 +94,12 @@ capa adicional y no la única.
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
 `jsonb_typeof(additional) = 'object'`. La migración correctiva
-`20261212013000_fix_cv_documents_additional_object.sql` debe aplicarse después
-de `20261212012022_add_resumir_cvs_hr_schema`; convierte arrays, escalares y
-NULL a `{}` y conserva los objetos existentes. Debe ejecutarse sin
+`20261212013000_fix_cv_documents_additional_object.sql` **ya está aplicada** en
+el proyecto Supabase de producción (estado confirmado); convierte arrays,
+escalares y NULL a `{}` y conserva los objetos existentes. `supabase/schema.sql`
+refleja el estado final. En un entorno nuevo, la migración debe ejecutarse sin
 procesamientos activos porque el trigger `updated_at` puede refrescar las filas
-corregidas. **Todavía no está aplicada a Supabase.** `supabase/schema.sql` ya
-representa el estado final esperado.
+corregidas.
 
 ## Eliminación y concurrencia
 
@@ -87,7 +133,7 @@ representa el estado final esperado.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento |
+| `CV_AI_ENABLED` | `false` por defecto. Sin `true`, `cv-process` responde 503 y no modifica el documento. En el proyecto de producción se habilitó con autorización para pruebas controladas con CV ficticios |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -113,7 +159,10 @@ DeepSeek usa Chat Completions con `response_format: { type: 'json_object' }`.
 Ese modo garantiza JSON válido, pero no aplica un JSON Schema estricto; por eso
 la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
 aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
-solo el texto extraído localmente, nunca el PDF/DOCX original.
+solo el texto extraído localmente, nunca el PDF/DOCX original. El prompt le pide
+buscar empresas e instituciones en los encabezados textuales, las líneas
+anteriores y el contexto inmediato; no se le atribuye acceso a imágenes ni a
+encabezados o pies que no se hayan extraído.
 
 El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
 reserva `No especificado` para campos ausentes dentro de un registro real; no
@@ -126,9 +175,21 @@ se deben crear registros vacíos solo para rellenar esas listas.
   más corto. Solo se rechaza vacío.
 - Debe incluir trayectoria, especialidades, conocimientos y último puesto y
   empresa cuando existan. No debe enumerar todos los empleos ni repetir datos.
+- No debe contener el texto `No especificado`: el validador descarta las
+  oraciones que solo contienen el marcador y, cuando una oración mezcla datos
+  útiles con el marcador, recorta únicamente la cláusula del dato ausente si el
+  corte es seguro. La limpieza preserva decimales, abreviaturas, razones
+  sociales y no altera los resúmenes sin marcador. Si el recorte pudiera perder
+  información o dejar una frase rota, se rechaza la respuesta
+  (`schema_invalid`); si el resumen queda vacío, se rechaza por longitud
+  (`summary_length`). En los registros estructurados,
+  empresa e institución se buscan en los encabezados textuales, las líneas
+  anteriores y el contexto antes de darlas por ausentes. El validador descarta
+  experiencias y formaciones sin información real (campos vacíos o solo
+  `No especificado`) y conserva los registros parciales con datos útiles.
 - El motivo de separación y la expectativa salarial solo se incluyen si
   aparecen explícitamente en el CV.
-- `PROMPT_VERSION` pasa a `cv-v2`. El contrato JSON y los campos estructurados
+- `PROMPT_VERSION` pasa a `cv-v3`. El contrato JSON y los campos estructurados
   de experiencia, educación, habilidades e información adicional no cambian.
 
 **Privacidad:** los términos de DeepSeek Open Platform exigen que el operador
@@ -139,7 +200,11 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. `CV_AI_ENABLED` debe permanecer en `false` mientras tanto.
+proveedor. La IA está habilitada en producción con autorización únicamente para
+**pruebas controladas con CV ficticios**; los CV reales siguen sujetos a
+revisión de privacidad, protección de datos y autorización expresa. Los valores
+concretos de secretos, modelo y cuota no se versionan: se configuran en Supabase
+y deben verificarse allí antes de cualquier operación.
 
 El modelo indicado en `OPENAI_MODEL` debe existir y soportar Structured
 Outputs. El registro valida su formato, pero no lo consulta contra la API; un
@@ -161,11 +226,12 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **145 pruebas** (124 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
-de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, concurrencia
+Las **199 pruebas** (178 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
+segura del resumen, filtrado de registros vacíos, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
@@ -216,6 +282,9 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 - Al borrar un CV `completed`, primero se marca `delete_pending` y después se
   borra Storage. Si Storage falla, el resultado deja de mostrarse hasta que se
   complete el reintento; la fila y el objeto se conservan.
+- La extracción actual lee texto de PDF/DOCX con capa de texto. Un PDF
+  escaneado o una imagen no se OCR automáticamente; la lectura de imágenes
+  requiere una fase aparte con revisión de privacidad y coste.
 - La comprobación de páginas del PDF ocurre después de abrirlo; un PDF muy
   complejo puede consumir CPU/memoria antes de rechazarse.
 - La verificación de formato real ocurre en `cv-process`; `cv-create` solo

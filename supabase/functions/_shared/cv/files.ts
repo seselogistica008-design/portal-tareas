@@ -10,6 +10,7 @@ import {
   MIME_PDF,
   UUID_RE
 } from './constants.ts';
+import type { DocumentBlock } from './document.ts';
 
 export type FileKind = 'pdf' | 'docx' | 'unknown';
 
@@ -156,4 +157,132 @@ export function docxXmlToText(xml: string): string {
   }
 
   return normalizeText(output);
+}
+
+function listItemText(value: string): string {
+  return value
+    .replace(/^[•·▪◦*\-–—]\s+/, '')
+    .replace(/^\d+[.)]\s+/, '')
+    .trim();
+}
+
+function hasPageBreakBefore(fragment: string): boolean {
+  const token = /<w:pageBreakBefore\b([^>]*?)\/?>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(fragment)) !== null) {
+    const attrs = match[1] || '';
+    if (/\bw:val\s*=\s*["'](?:0|false|off)["']/i.test(attrs)) continue;
+    const preceding = fragment.slice(0, match.index);
+    const open = preceding.lastIndexOf('<w:pPrChange');
+    const close = preceding.lastIndexOf('</w:pPrChange>');
+    if (open > close) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Posición de los saltos dentro de un fragmento: antes del primer texto,
+ *  entre textos o después del último. Así un marcador de continuación no se
+ *  cuenta dos veces con el `pageBreakBefore` del párrafo siguiente. */
+function pageBreakInfo(fragment: string): { start: boolean; middle: boolean; end: boolean } {
+  const textToken = /<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/gi;
+  let firstText = -1;
+  let lastTextEnd = -1;
+  let textMatch: RegExpExecArray | null;
+  while ((textMatch = textToken.exec(fragment)) !== null) {
+    if (firstText < 0) firstText = textMatch.index;
+    lastTextEnd = textMatch.index + textMatch[0].length;
+  }
+
+  const breakToken = /<w:lastRenderedPageBreak\b[^>]*\/>|<w:br\b[^>]*w:type\s*=\s*["']page["'][^>]*\/>/gi;
+  let start = false;
+  let middle = false;
+  let end = false;
+  let breakMatch: RegExpExecArray | null;
+  while ((breakMatch = breakToken.exec(fragment)) !== null) {
+    if (firstText < 0 || breakMatch.index < firstText) start = true;
+    else if (breakMatch.index >= lastTextEnd) end = true;
+    else middle = true;
+  }
+  return { start, middle, end };
+}
+
+/** Extrae párrafos, listas y tablas de word/document.xml conservando el orden.
+ *  No intenta reconstruir columnas ni estilos complejos. */
+export function docxXmlToBlocks(xml: string): DocumentBlock[] {
+  const blocks: DocumentBlock[] = [];
+  const token = /<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g;
+  let page = 1;
+  let seenFragment = false;
+  let pendingPageStart = false;
+  let match: RegExpExecArray | null;
+
+  while ((match = token.exec(xml)) !== null) {
+    const fragment = match[0];
+    const isTable = fragment.startsWith('<w:tbl');
+    const info = pageBreakInfo(fragment);
+    const explicitBreak = /<w:br\b[^>]*w:type\s*=\s*["']page["']/i.test(fragment);
+    // `pageBreakBefore` se ignora en el primer fragmento (Word no crea una
+    // página vacía); un salto explícito al inicio sí puede abrirla.
+    const startsPage = (seenFragment && !isTable && hasPageBreakBefore(fragment)) ||
+      (info.start && (seenFragment || explicitBreak));
+    if (startsPage && !pendingPageStart) {
+      page += 1;
+      pendingPageStart = true;
+    }
+
+    const beforeCount = blocks.length;
+    if (isTable) {
+      const rows: string[][] = [];
+      const rowToken = /<w:tr\b[\s\S]*?<\/w:tr>/g;
+      let rowMatch: RegExpExecArray | null;
+
+      while ((rowMatch = rowToken.exec(fragment)) !== null) {
+        const cells: string[] = [];
+        const cellToken = /<w:tc\b[\s\S]*?<\/w:tc>/g;
+        let cellMatch: RegExpExecArray | null;
+
+        while ((cellMatch = cellToken.exec(rowMatch[0])) !== null) {
+          cells.push(docxXmlToText(cellMatch[0]));
+        }
+        if (cells.some(Boolean)) rows.push(cells);
+      }
+
+      if (rows.length) {
+        blocks.push({
+          kind: 'table',
+          text: rows.map((row) => row.join(' | ')).join('\n'),
+          page,
+          rows
+        });
+      }
+    } else {
+      const text = docxXmlToText(fragment);
+      if (text) {
+        const style = /<w:pStyle\b[^>]*w:val="([^"]+)"/i.exec(fragment);
+        const styleName = style ? style[1].toLowerCase() : '';
+        const heading = /^(heading|t[ií]?tulo|titulo|title|subtitle)/i.test(styleName);
+        const list = /<w:numPr\b/i.test(fragment) ||
+          /^[•·▪◦*\-–—]\s+/.test(text) ||
+          /^\d+[.)]\s+/.test(text);
+
+        blocks.push({
+          kind: heading ? 'heading' : list ? 'list' : 'paragraph',
+          text,
+          page,
+          ...(list ? { items: [listItemText(text)] } : {})
+        });
+      }
+    }
+
+    if (blocks.length > beforeCount) pendingPageStart = false;
+
+    if (info.middle || info.end) {
+      page += 1;
+      pendingPageStart = true;
+    }
+    seenFragment = true;
+  }
+
+  return blocks;
 }
