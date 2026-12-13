@@ -127,8 +127,12 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Experiencia y formación usan periodos como anclas. Solo se separan entradas
   cuando cada una tiene **exactamente dos** cabeceras contiguas y válidas
   (empresa+puesto o institución+programa) antes del periodo. Las cabeceras deben
-  parecer de cabecera, no responsabilidades o descripciones. Sin periodo y sin
-  cabecera válida, la sección no es `reliable`: queda en una unidad `heuristic`.
+  parecer de cabecera, no responsabilidades o descripciones, y aportar señales
+  **complementarias y distintas**: organización+puesto, institución+grado o
+  certificación+emisor. Si solo una línea tiene señal, o ambas son del mismo
+  tipo, la sección no es `reliable`: queda en una unidad `heuristic`.
+- Los nombres propios cuentan como organización o institución sin exigir
+  palabras literales como «Empresa» o «Universidad»; una línea genérica no.
 - Certificaciones y cursos se agrupan igual: nombre/emisor + periodo. Varias
   certificaciones con cabeceras y periodos propios se separan; sin anclas
   suficientes se conserva una sola unidad `heuristic` en lugar de una por bloque.
@@ -332,7 +336,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **262 pruebas** (241 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **267 pruebas** (246 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, concurrencia

@@ -17,7 +17,7 @@ export interface UnitDraft {
 const PERIOD_RANGE = /(19|20)\d{2}\s*(?:-|–|—|a|hasta)\s*(?:(19|20)\d{2}|actual|presente|hoy)/i;
 const MONTHS = /(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)/i;
 const DESCRIPTION_MARKERS = /responsabilidad|actividad|funci[oó]n(?:es)?|logro|encargad[oa]\s+de|realic[eéó]|gesti[oó]n\s+de|apoyo\s+a|soporte\s+a|manejo\s+de|conocimientos|habilidades|experiencia\s+en|dedicad[oa]\s+a/i;
-const EXPERIENCE_ROLE = /asistente|analista|gerente|jefe|supervisor|coordinador|ingeniero|licenciado|contador|administrador|operador|auxiliar|t[eé]cnico|becario|practicante|director|subdirector|especialista|consultor|agente|promotor|vendedor|recepcionista|secretari[oa]|chofer|operario|montacarguista|almacenista|producci[oó]n|log[ií]stica|calidad|mantenimiento|ventas|compras|recursos\s+humanos/i;
+const EXPERIENCE_ROLE = /asistente|analista|gerente|jefe|supervisor|coordinador|ingeniero|licenciado|contador|administrador|operador|auxiliar|t[eé]cnico|becario|practicante|director|subdirector|especialista|consultor|agente|promotor|vendedor|recepcionista|secretari[oa]|chofer|operario|montacarguista|almacenista|producci[oó]n|log[ií]stica|calidad|mantenimiento|ventas|compras|recursos\s+humanos|puesto|cargo/i;
 const EXPERIENCE_ORG = /empresa|compañ[ií]a|corporativo|grupo|industrias|servicios|log[ií]stica|s\.a\.|s\.\s+de\s+r\.l\.|c\.v\.|sapi|sab|banco|hotel|tienda|planta|f[aá]brica|manufactura|transporte|distribuci[oó]n|comercial|consultor[ií]a|instituto|universidad|escuela/i;
 const EDUCATION_INSTITUTION = /universidad|instituto|escuela|colegio|centro|tecnol[oó]gico|politecnico|facultad|academia/i;
 const EDUCATION_DEGREE = /licenciatura|ingenier[ií]a|maestr[ií]a|doctorado|grado|bachillerato|preparatoria|t[eé]cnico\s+superior|diplomado|especialidad|posgrado/i;
@@ -65,9 +65,57 @@ function isHeaderText(block: DocumentBlock): boolean {
   return !/[.;!?]$/.test(text) || /(?:s\.a\.|s\. de r\.l\.|c\.v\.|sapi|sab)$/i.test(text);
 }
 
-/** Dos líneas contiguas solo son una cabecera de entrada si además tienen
- *  señales del tipo de sección. No se aceptan dos responsabilidades o
- *  descripciones como cabecera. */
+type HeaderSignal =
+  | 'organization'
+  | 'role'
+  | 'institution'
+  | 'degree'
+  | 'certification'
+  | 'issuer';
+
+/** Nombre propio plausible: al menos dos palabras capitalizadas o una sigla.
+ *  No exige palabras como «Empresa» o «Universidad». */
+function isProperName(text: string): boolean {
+  const words = compact(text).split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 8) return false;
+  if (!/^\p{Lu}/u.test(words[0])) return false;
+  const capitalized = words.filter((word) => /^\p{Lu}/u.test(word)).length;
+  return capitalized >= 2 || /^[\p{Lu}\d&.-]{2,}$/u.test(words[0]);
+}
+
+function headerSignal(kind: DocumentSection['kind'], text: string): HeaderSignal | null {
+  if (kind === 'experience') {
+    if (EXPERIENCE_ROLE.test(text)) return 'role';
+    if (EXPERIENCE_ORG.test(text) || isProperName(text)) return 'organization';
+    return null;
+  }
+
+  if (kind === 'education') {
+    const degree = EDUCATION_DEGREE.test(text);
+    const institution = EDUCATION_INSTITUTION.test(text);
+    if (degree && !institution) return 'degree';
+    if (institution && !degree) return 'institution';
+    if (degree && institution) return null;
+    return isProperName(text) ? 'institution' : null;
+  }
+
+  if (kind === 'certifications') {
+    const name = CERTIFICATION_NAME.test(text);
+    const issuer = CERTIFICATION_ISSUER.test(text);
+    if (name && !issuer) return 'certification';
+    if (issuer && !name) return 'issuer';
+    if (name && issuer) return null;
+    return isProperName(text) ? 'issuer' : null;
+  }
+
+  return null;
+}
+
+/** Dos líneas contiguas solo son una cabecera si además de parecer cabecera
+ *  tienen señales complementarias y distintas: organización+puesto,
+ *  institución+grado o certificación+emisor. Si solo una línea tiene señal, o
+ *  ambas tienen la misma, no hay evidencia suficiente para declararla
+ *  `reliable`. */
 function validEntryHeaders(
   section: DocumentSection,
   periodIndex: number
@@ -77,24 +125,33 @@ function validEntryHeaders(
   const pair = headers.map((index) => section.blocks[index]);
   if (!pair.every(isHeaderText)) return false;
 
+  if (section.kind === 'experience' && pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) {
+    return false;
+  }
+  if (section.kind === 'education' && pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) {
+    return false;
+  }
+  if (
+    section.kind === 'certifications' &&
+    pair.some((block) => CERTIFICATION_DESCRIPTION.test(block.text))
+  ) {
+    return false;
+  }
+
+  const signals = pair.map((block) => headerSignal(section.kind, block.text));
+  if (signals.some((signal) => signal === null)) return false;
+  const distinct = new Set(signals);
+  if (distinct.size !== 2) return false;
+
   if (section.kind === 'experience') {
-    if (pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) return false;
-    return pair.some((block) => EXPERIENCE_ROLE.test(block.text)) ||
-      pair.some((block) => EXPERIENCE_ORG.test(block.text));
+    return distinct.has('organization') && distinct.has('role');
   }
-
   if (section.kind === 'education') {
-    if (pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) return false;
-    return pair.some((block) => EDUCATION_INSTITUTION.test(block.text)) ||
-      pair.some((block) => EDUCATION_DEGREE.test(block.text));
+    return distinct.has('institution') && distinct.has('degree');
   }
-
   if (section.kind === 'certifications') {
-    if (pair.some((block) => CERTIFICATION_DESCRIPTION.test(block.text))) return false;
-    return pair.some((block) => CERTIFICATION_NAME.test(block.text)) ||
-      pair.some((block) => CERTIFICATION_ISSUER.test(block.text));
+    return distinct.has('certification') && distinct.has('issuer');
   }
-
   return false;
 }
 

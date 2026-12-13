@@ -337,6 +337,86 @@ test('una sección con tabla se degrada y no inventa unidades', () => {
   assertCoverage(document);
 });
 
+test('una cabecera con solo una señal reconocible no es reliable', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Asistente de producción', page: 1 },
+      { kind: 'paragraph', text: 'Persona con iniciativa', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
+test('una formación con solo una señal de institución no es reliable', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Formación académica', page: 1 },
+      { kind: 'paragraph', text: 'Universidad Ficticia', page: 1 },
+      { kind: 'paragraph', text: 'Turno matutino', page: 1 },
+      { kind: 'paragraph', text: '2015-2019', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
+test('pareja de dos certificaciones sin emisor queda en heuristic', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Certificaciones', page: 1 },
+      { kind: 'paragraph', text: 'Certificación en seguridad', page: 1 },
+      { kind: 'paragraph', text: 'Certificación en calidad', page: 1 },
+      { kind: 'paragraph', text: '2020', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
+test('pareja de dos instituciones sin grado queda en heuristic', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Formación académica', page: 1 },
+      { kind: 'paragraph', text: 'Universidad Uno', page: 1 },
+      { kind: 'paragraph', text: 'Universidad Dos', page: 1 },
+      { kind: 'paragraph', text: '2015-2019', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
+test('pareja de dos puestos sin organización queda en heuristic', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Analista', page: 1 },
+      { kind: 'paragraph', text: 'Supervisor', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
 test('el prompt de evidencia representa todas las unidades sin duplicar bloques', () => {
   const document = twoExperiences();
   const prompt = documentToEvidencePromptText(document);
