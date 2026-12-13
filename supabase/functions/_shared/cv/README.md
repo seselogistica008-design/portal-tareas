@@ -114,9 +114,10 @@ documento. Un fallo en un documento no detiene el resto del lote.
   deshabilitada (`CV_AI_ENABLED=false`).
 - Solo identidad/contacto permitidos: `full_name`, `email`, `phone`, `location`.
   No se extraen puntuaciones, recomendaciones ni atributos personales sensibles.
-- La fase 4 segmenta unidades y mantiene la relación hecho→unidad. Pendiente
-  para la fase 5: validación final, contradicciones y resumen desde hechos
-  verificados.
+- La fase 4 segmenta unidades y mantiene la relación hecho→unidad. La fase 5A
+  valida hechos, detecta contradicciones y construye un resumen seguro y
+  trazable. Pendiente para la fase 5B: integración con el flujo completo y
+  validación en producción.
 
 ## Fase 4 · unidades documentales y relaciones
 
@@ -151,6 +152,32 @@ documento. Un fallo en un documento no detiene el resto del lote.
   emisor preceden al periodo; cabeceras de más de dos líneas son ambiguas y no
   se segmentan.
 
+## Fase 5A · validación determinista y resumen seguro
+
+- Módulo aislado en `analysis/`, sin conexión a `cv-process` ni persistencia.
+- `analysis/validate.ts` valida el `CvFact[]` ya normalizado contra el
+  `ReconstructedDocument`: IDs únicos, categoría/campo permitidos, valor no vacío
+  y dentro de límites, evidencia existente y consistente con bloque/página,
+  correspondencia `blockIds`↔`evidence`, pertenencia a la unidad, compatibilidad
+  categoría/unidad, estados `explicit`/`ambiguous` y confiabilidad de la unidad.
+  Un hecho puede quedar `valid`, `ambiguous`, `invalid` o `not_summarizable`.
+- `analysis/contradictions.ts` aplica reglas conservadoras: periodo imposible
+  (bloqueante), periodos distintos en una unidad, valores distintos del mismo
+  campo, variación de puestos, nombres de candidato incompatibles, duplicados y
+  periodos superpuestos entre unidades. Un periodo superpuesto es solo un aviso;
+  dos empleos distintos no son contradicción.
+- `analysis/warnings.ts` define códigos estables, severidades `info`/`warning`/
+  `error` y mensajes estáticos sin texto del CV.
+- `analysis/summary.ts` genera un resumen determinista solo con hechos válidos,
+  explícitos y no bloqueados por contradicciones. Cada afirmación conserva
+  `factIds`; el resumen expone `factIds` y `excludedFactIds`. No inventa datos,
+  no completa fechas, no infiere niveles ni logros y no rellena palabras.
+- `analysis/pipeline.ts` orquesta todo. Ante un fallo inesperado conserva los
+  hechos como ambiguos, emite `validation_failed` y devuelve un resumen
+  insuficiente; nunca presenta un resultado parcial como completo.
+- Fallback: sin hechos válidos, todos ambiguos, contradicciones relevantes,
+  error de validación o resumen vacío → estado explícito `insufficient` con
+  advertencias, conservando los hechos válidos disponibles.
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -333,13 +360,14 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **267 pruebas** (246 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **293 pruebas** (272 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
-procesamiento, IDs/unidades documentales, hechos con evidencia, concurrencia
+procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
+hechos, contradicciones y resumen seguro, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios

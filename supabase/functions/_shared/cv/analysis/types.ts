@@ -1,0 +1,112 @@
+/* Contratos de la fase 5A: validación determinista, contradicciones,
+   advertencias y resumen seguro. No se persiste ni se conecta al flujo legacy. */
+
+import type { CvFact } from '../facts/types.ts';
+
+export type WarningSeverity = 'info' | 'warning' | 'error';
+
+export type WarningCode =
+  // Validación de hechos.
+  | 'empty_fact_id'
+  | 'duplicate_fact_id'
+  | 'invalid_category'
+  | 'invalid_field'
+  | 'invalid_status'
+  | 'empty_value'
+  | 'value_too_long'
+  | 'too_many_refs'
+  | 'missing_evidence'
+  | 'missing_unit'
+  | 'unknown_block'
+  | 'unknown_unit'
+  | 'block_outside_unit'
+  | 'incompatible_unit'
+  | 'evidence_mismatch'
+  | 'unsupported_value'
+  | 'unit_not_reliable'
+  | 'not_summarizable'
+  // Contradicciones.
+  | 'period_invalid'
+  | 'period_conflict'
+  | 'period_overlap'
+  | 'incomplete_period'
+  | 'field_conflict'
+  | 'position_variation'
+  | 'identity_conflict'
+  | 'duplicate_value'
+  // Resumen y orquestación.
+  | 'summary_unavailable'
+  | 'summary_insufficient'
+  | 'validation_failed';
+
+export interface CvWarning {
+  code: WarningCode;
+  severity: WarningSeverity;
+  message: string;
+  factIds: string[];
+  blockIds: string[];
+  unitIds: string[];
+}
+
+/** `valid` puede usarse; `ambiguous` existe pero no confirma; `invalid` no
+ *  cumple el contrato; `not_summarizable` es válido pero no debe ir al resumen
+ *  (por ejemplo, contacto). */
+export type FactValidity = 'valid' | 'ambiguous' | 'invalid' | 'not_summarizable';
+
+export interface ValidatedFact {
+  fact: CvFact;
+  validity: FactValidity;
+  issueCodes: WarningCode[];
+}
+
+export interface FactValidationResult {
+  facts: ValidatedFact[];
+  issues: CvWarning[];
+}
+
+export interface CvContradiction {
+  code: WarningCode;
+  severity: WarningSeverity;
+  factIds: string[];
+  unitIds: string[];
+  /** Una contradicción bloqueante excluye sus hechos del resumen. */
+  blocking: boolean;
+}
+
+export type SummaryStatus = 'ok' | 'partial' | 'insufficient';
+
+export interface SummaryStatement {
+  text: string;
+  factIds: string[];
+}
+
+export type SummarySectionKind =
+  | 'experience'
+  | 'education'
+  | 'skills'
+  | 'certifications'
+  | 'languages'
+  | 'additional';
+
+export interface SummarySection {
+  kind: SummarySectionKind;
+  heading: string;
+  statements: SummaryStatement[];
+}
+
+export interface SafeSummary {
+  status: SummaryStatus;
+  sections: SummarySection[];
+  /** Hechos usados en alguna afirmación, en orden de aparición. */
+  factIds: string[];
+  /** Hechos válidos que no se usaron por ambigüedad, invalidación o
+   *  contradicción. */
+  excludedFactIds: string[];
+}
+
+export interface CvAnalysisResult {
+  facts: ValidatedFact[];
+  contradictions: CvContradiction[];
+  warnings: CvWarning[];
+  summary: SafeSummary;
+}

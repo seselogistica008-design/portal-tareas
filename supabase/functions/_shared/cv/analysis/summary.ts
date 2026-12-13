@@ -1,0 +1,302 @@
+/* Resumen seguro y determinista (fase 5A). Solo usa hechos válidos y
+   explícitos, no afectados por contradicciones bloqueantes. Cada afirmación
+   conserva los IDs de los hechos que la respaldan. No hay IA ni relleno. */
+
+import type { CvFact } from '../facts/types.ts';
+import type {
+  CvContradiction,
+  SafeSummary,
+  SummarySection,
+  SummarySectionKind,
+  ValidatedFact
+} from './types.ts';
+
+const MISSING_VALUE = /^no\s+especificad[oa]s?\.?$/i;
+
+const SKILL_LABELS: Record<string, string> = {
+  technical: 'Habilidades técnicas',
+  tool: 'Herramientas',
+  administrative: 'Habilidades administrativas',
+  operational: 'Conocimientos operativos',
+  other: 'Otros conocimientos'
+};
+
+function normalized(value: string): string {
+  return String(value || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('es');
+}
+
+function isUsableValue(value: string): boolean {
+  const text = String(value || '').trim();
+  return Boolean(text) && !MISSING_VALUE.test(text);
+}
+
+function blockingFactIds(contradictions: CvContradiction[]): Set<string> {
+  const ids = new Set<string>();
+  for (const contradiction of contradictions) {
+    if (!contradiction.blocking) continue;
+    for (const id of contradiction.factIds) ids.add(id);
+  }
+  return ids;
+}
+
+function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const groupKey = key(item);
+    const current = map.get(groupKey) || [];
+    current.push(item);
+    map.set(groupKey, current);
+  }
+  return map;
+}
+
+function first(facts: CvFact[], field: string): CvFact | undefined {
+  return facts.find((fact) => fact.field === field);
+}
+
+function all(facts: CvFact[], field: string): CvFact[] {
+  return facts.filter((fact) => fact.field === field);
+}
+
+function sortedKeys(map: Map<string, unknown>): string[] {
+  return Array.from(map.keys()).sort((left, right) =>
+    left.localeCompare(right, 'es', { numeric: true })
+  );
+}
+
+function makeSection(kind: SummarySectionKind, heading: string): SummarySection {
+  return { kind, heading, statements: [] };
+}
+
+function addStatement(
+  section: SummarySection,
+  text: string,
+  factIds: string[]
+): void {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return;
+  const existing = section.statements.find(
+    (statement) => normalized(statement.text) === normalized(clean)
+  );
+  if (existing) {
+    existing.factIds = Array.from(new Set([...existing.factIds, ...factIds]));
+    return;
+  }
+  section.statements.push({ text: clean, factIds: Array.from(new Set(factIds)) });
+}
+
+function pushSection(sections: SummarySection[], section: SummarySection): void {
+  if (section.statements.length) sections.push(section);
+}
+
+export function emptySummary(status: SafeSummary['status'] = 'insufficient'): SafeSummary {
+  return { status, sections: [], factIds: [], excludedFactIds: [] };
+}
+
+export function buildSafeSummary(
+  facts: ValidatedFact[],
+  contradictions: CvContradiction[]
+): SafeSummary {
+  const blocked = blockingFactIds(contradictions);
+  const usable: CvFact[] = [];
+  const excluded = new Set<string>();
+
+  for (const entry of facts) {
+    const fact = entry.fact;
+    if (
+      entry.validity !== 'valid' ||
+      fact.status !== 'explicit' ||
+      blocked.has(fact.id) ||
+      !isUsableValue(fact.value)
+    ) {
+      excluded.add(fact.id);
+      continue;
+    }
+    usable.push(fact);
+  }
+
+  const sections: SummarySection[] = [];
+
+  const experienceFacts = usable.filter((fact) => fact.category === 'experience');
+  const experienceSection = makeSection('experience', 'Experiencia profesional');
+  const experienceGroups = groupBy(experienceFacts, (fact) => fact.unitId || 'sin-unidad');
+  for (const key of sortedKeys(experienceGroups)) {
+    const group = experienceGroups.get(key) || [];
+    const company = first(group, 'company');
+    const positions = all(group, 'position');
+    const period = first(group, 'period');
+
+    if (positions.length && company) {
+      for (const position of positions) {
+        addStatement(
+          experienceSection,
+          `${position.value} en ${company.value}.`,
+          [position.id, company.id]
+        );
+      }
+    } else if (positions.length) {
+      for (const position of positions) {
+        addStatement(experienceSection, `Puesto: ${position.value}.`, [position.id]);
+      }
+    } else if (company) {
+      addStatement(experienceSection, `Experiencia en ${company.value}.`, [company.id]);
+    }
+
+    if (period) addStatement(experienceSection, `Periodo: ${period.value}.`, [period.id]);
+    for (const fact of all(group, 'responsibility')) {
+      addStatement(experienceSection, `Responsabilidades: ${fact.value}.`, [fact.id]);
+    }
+    for (const fact of all(group, 'activity')) {
+      addStatement(experienceSection, `Actividades: ${fact.value}.`, [fact.id]);
+    }
+    for (const fact of all(group, 'tool')) {
+      addStatement(experienceSection, `Herramientas: ${fact.value}.`, [fact.id]);
+    }
+  }
+  pushSection(sections, experienceSection);
+
+  const educationFacts = usable.filter((fact) => fact.category === 'education');
+  const educationSection = makeSection('education', 'Formación académica');
+  const educationGroups = groupBy(educationFacts, (fact) => fact.unitId || 'sin-unidad');
+  for (const key of sortedKeys(educationGroups)) {
+    const group = educationGroups.get(key) || [];
+    const institution = first(group, 'institution');
+    const program = first(group, 'program');
+    const level = first(group, 'level');
+    const period = first(group, 'period');
+
+    if (program && institution) {
+      addStatement(
+        educationSection,
+        `${program.value} en ${institution.value}.`,
+        [program.id, institution.id]
+      );
+    } else if (institution) {
+      addStatement(educationSection, `Formación en ${institution.value}.`, [institution.id]);
+    } else if (program) {
+      addStatement(educationSection, `Formación: ${program.value}.`, [program.id]);
+    }
+
+    if (level) addStatement(educationSection, `Nivel: ${level.value}.`, [level.id]);
+    if (period) addStatement(educationSection, `Periodo: ${period.value}.`, [period.id]);
+  }
+  pushSection(sections, educationSection);
+
+  const skillFacts = usable.filter((fact) => fact.category === 'skill');
+  const skillsSection = makeSection('skills', 'Habilidades');
+  const skillGroups = groupBy(skillFacts, (fact) => fact.field);
+  for (const field of sortedKeys(skillGroups)) {
+    const group = skillGroups.get(field) || [];
+    const label = SKILL_LABELS[field] || 'Conocimientos';
+    addStatement(
+      skillsSection,
+      `${label}: ${group.map((fact) => fact.value).join(', ')}.`,
+      group.map((fact) => fact.id)
+    );
+  }
+  pushSection(sections, skillsSection);
+
+  const certificationFacts = usable.filter((fact) =>
+    fact.category === 'certification' || fact.category === 'course'
+  );
+  const certificationsSection = makeSection('certifications', 'Certificaciones y cursos');
+  const certificationGroups = groupBy(
+    certificationFacts,
+    (fact) => [fact.category, fact.unitId || 'sin-unidad'].join('|')
+  );
+  for (const key of sortedKeys(certificationGroups)) {
+    const group = certificationGroups.get(key) || [];
+    const name = first(group, 'name');
+    const issuer = first(group, 'issuer');
+    const period = first(group, 'period');
+    const label = group[0]?.category === 'course' ? 'Curso' : 'Certificación';
+
+    if (name) {
+      const detail = [
+        issuer ? issuer.value : '',
+        period ? period.value : ''
+      ].filter(Boolean).join(' · ');
+      addStatement(
+        certificationsSection,
+        `${label}: ${name.value}${detail ? ' · ' + detail : ''}.`,
+        [name.id, issuer?.id, period?.id].filter((id): id is string => Boolean(id))
+      );
+    } else if (issuer) {
+      addStatement(certificationsSection, `Emisor: ${issuer.value}.`, [issuer.id]);
+    } else if (period) {
+      addStatement(certificationsSection, `Periodo: ${period.value}.`, [period.id]);
+    }
+  }
+  pushSection(sections, certificationsSection);
+
+  const languageFacts = usable.filter((fact) => fact.category === 'language');
+  const languagesSection = makeSection('languages', 'Idiomas');
+  const languageGroups = groupBy(languageFacts, (fact) => fact.unitId || 'sin-unidad');
+  for (const key of sortedKeys(languageGroups)) {
+    const group = languageGroups.get(key) || [];
+    const names = all(group, 'name');
+    const levels = all(group, 'level');
+    if (names.length) {
+      const level = levels[0];
+      addStatement(
+        languagesSection,
+        names.map((fact) => fact.value).join(', ') +
+          (level ? ` (nivel: ${level.value})` : '') + '.',
+        [...names.map((fact) => fact.id), ...(level ? [level.id] : [])]
+      );
+    } else {
+      for (const level of levels) {
+        addStatement(languagesSection, `Nivel de idioma: ${level.value}.`, [level.id]);
+      }
+    }
+  }
+  pushSection(sections, languagesSection);
+
+  const additionalFacts = usable.filter((fact) => fact.category === 'additional');
+  const additionalSection = makeSection('additional', 'Información adicional');
+  for (const fact of additionalFacts) {
+    if (fact.field === 'availability') {
+      addStatement(additionalSection, `Disponibilidad: ${fact.value}.`, [fact.id]);
+    } else {
+      addStatement(additionalSection, `Nota: ${fact.value}.`, [fact.id]);
+    }
+  }
+  pushSection(sections, additionalSection);
+
+  const factIds: string[] = [];
+  for (const section of sections) {
+    for (const statement of section.statements) {
+      for (const id of statement.factIds) {
+        if (!factIds.includes(id)) factIds.push(id);
+      }
+    }
+  }
+
+  // Ningún hecho usable queda fuera en silencio: si no se pudo representar,
+  // se informa como excluido. Los datos de identidad no forman parte del
+  // resumen profesional y no lo degradan.
+  const used = new Set(factIds);
+  const unrepresented: CvFact[] = [];
+  for (const fact of usable) {
+    if (used.has(fact.id)) continue;
+    excluded.add(fact.id);
+    if (fact.category !== 'identity') unrepresented.push(fact);
+  }
+
+  const hasUncertainty =
+    facts.some((entry) => entry.validity === 'ambiguous' || entry.validity === 'invalid') ||
+    contradictions.some((contradiction) => contradiction.blocking);
+
+  const status = !sections.length
+    ? 'insufficient'
+    : hasUncertainty || unrepresented.length
+      ? 'partial'
+      : 'ok';
+
+  return {
+    status,
+    sections,
+    factIds,
+    excludedFactIds: Array.from(excluded)
+  };
+}
