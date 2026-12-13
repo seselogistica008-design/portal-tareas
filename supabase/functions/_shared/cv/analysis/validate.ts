@@ -66,10 +66,19 @@ export function validateFacts(
 ): FactValidationResult {
   const index = indexDocument(document);
   const issues: CvWarning[] = [];
-  const seenIds = new Set<string>();
+  const source = Array.isArray(facts) ? facts : [];
+
+  // Primer recorrido: un ID repetido no es inequívoco para ninguno de sus
+  // hechos, así que todos se invalidan (no solo el segundo).
+  const idCounts = new Map<string, number>();
+  for (const fact of source) {
+    const id = typeof fact?.id === 'string' ? fact.id.trim() : '';
+    if (id) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+  }
+
   const validated: ValidatedFact[] = [];
 
-  for (const fact of Array.isArray(facts) ? facts : []) {
+  for (const fact of source) {
     const codes: WarningCode[] = [];
     const factId = typeof fact?.id === 'string' ? fact.id.trim() : '';
     const blockIds = Array.isArray(fact?.blockIds)
@@ -87,10 +96,8 @@ export function validateFacts(
 
     if (!factId) {
       add('empty_fact_id');
-    } else if (seenIds.has(factId)) {
+    } else if ((idCounts.get(factId) || 0) > 1) {
       add('duplicate_fact_id');
-    } else {
-      seenIds.add(factId);
     }
 
     const category = fact?.category as FactCategory;

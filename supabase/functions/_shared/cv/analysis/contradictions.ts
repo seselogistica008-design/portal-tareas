@@ -9,6 +9,8 @@ interface ParsedPeriod {
   end: number | null;
   openEnd: boolean;
   precision: 'year' | 'month' | 'unknown';
+  /** Ambos extremos tienen mes identificable. */
+  monthComparable: boolean;
 }
 
 const MONTHS: Record<string, number> = {
@@ -27,34 +29,69 @@ function normalized(value: string): string {
 
 function parsePeriod(raw: string): ParsedPeriod {
   const text = normalized(raw);
-  const years = (text.match(/\b(19|20)\d{2}\b/g) || []).map(Number);
-  const monthMatch = text.match(/\b(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)\b/);
-  const month = monthMatch ? MONTHS[monthMatch[1]] : null;
-  const precision = monthMatch ? 'month' : years.length ? 'year' : 'unknown';
+  const years: Array<{ value: number; index: number }> = [];
+  const yearToken = /\b(19|20)\d{2}\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = yearToken.exec(text)) !== null) {
+    years.push({ value: Number(match[0]), index: match.index });
+  }
+
+  const months: Array<{ value: number; index: number }> = [];
+  const monthToken = /\b(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)\b/g;
+  while ((match = monthToken.exec(text)) !== null) {
+    months.push({ value: MONTHS[match[1]], index: match.index });
+  }
+
   const openEnd = /\b(actual|presente|hoy|vigente)\b/.test(text);
-
-  const toMonths = (year: number, monthNumber: number | null) =>
-    year * 12 + ((monthNumber || 1) - 1);
-
-  if (years.length >= 2) {
+  if (!years.length) {
     return {
-      start: toMonths(years[0], month),
-      end: toMonths(years[1], month),
-      openEnd: false,
-      precision
+      start: null,
+      end: null,
+      openEnd,
+      precision: 'unknown',
+      monthComparable: false
     };
   }
+
+  // Cada mes se asigna al año más cercano y no se reutiliza: el mes inicial no
+  // se copia al extremo final.
+  const assigned = new Map<number, number>();
+  for (const month of months) {
+    let best = -1;
+    let bestDistance = Infinity;
+    years.forEach((year, index) => {
+      if (assigned.has(index)) return;
+      const distance = Math.abs(month.index - year.index);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = index;
+      }
+    });
+    if (best >= 0) assigned.set(best, month.value);
+  }
+
+  const toMonths = (year: number, month: number | null) =>
+    year * 12 + ((month || 1) - 1);
+  const startMonth = assigned.has(0) ? assigned.get(0) as number : null;
+  const endMonth = years.length >= 2 && assigned.has(1) ? assigned.get(1) as number : null;
 
   if (years.length === 1) {
     return {
-      start: toMonths(years[0], month),
+      start: toMonths(years[0].value, startMonth),
       end: null,
       openEnd,
-      precision
+      precision: startMonth ? 'month' : 'year',
+      monthComparable: false
     };
   }
 
-  return { start: null, end: null, openEnd, precision };
+  return {
+    start: toMonths(years[0].value, startMonth),
+    end: toMonths(years[1].value, endMonth),
+    openEnd: false,
+    precision: startMonth !== null && endMonth !== null ? 'month' : 'year',
+    monthComparable: startMonth !== null && endMonth !== null
+  };
 }
 
 function rangesOverlap(left: ParsedPeriod, right: ParsedPeriod): boolean {
@@ -96,17 +133,27 @@ export function detectContradictions(facts: ValidatedFact[]): CvContradiction[] 
   for (const entry of usable) {
     if (entry.fact.field !== 'period') continue;
     const parsed = parsePeriod(entry.fact.value);
-    if (parsed.start !== null && parsed.end !== null && parsed.end < parsed.start) {
+    const startYear = parsed.start !== null ? Math.floor(parsed.start / 12) : null;
+    const endYear = parsed.end !== null ? Math.floor(parsed.end / 12) : null;
+    const sameYear = startYear !== null && endYear !== null && startYear === endYear;
+    const impossible =
+      startYear !== null && endYear !== null &&
+      (endYear < startYear ||
+        (sameYear && (parsed.end as number) < (parsed.start as number) && parsed.monthComparable));
+
+    if (impossible) {
       add('period_invalid', [entry.fact.id], entry.fact.unitId ? [entry.fact.unitId] : [], true);
     } else if (!parsed.openEnd && (parsed.start === null || parsed.end === null)) {
       add('incomplete_period', [entry.fact.id], entry.fact.unitId ? [entry.fact.unitId] : []);
     }
   }
 
-  // Valores distintos del mismo campo dentro de una misma unidad.
+  // Valores distintos del mismo campo dentro de una misma unidad real.
   const byUnitField = new Map<string, ValidatedFact[]>();
   for (const entry of usable) {
-    const key = [unitKey(entry), entry.fact.category, entry.fact.field].join('|');
+    const unitId = entry.fact.unitId;
+    if (!unitId) continue;
+    const key = [unitId, entry.fact.category, entry.fact.field].join('|');
     const current = byUnitField.get(key) || [];
     current.push(entry);
     byUnitField.set(key, current);

@@ -161,11 +161,14 @@ documento. Un fallo en un documento no detiene el resto del lote.
   correspondencia `blockIds`↔`evidence`, pertenencia a la unidad, compatibilidad
   categoría/unidad, estados `explicit`/`ambiguous` y confiabilidad de la unidad.
   Un hecho puede quedar `valid`, `ambiguous`, `invalid` o `not_summarizable`.
+  Un ID repetido invalida a **todos** los hechos que lo usan, no solo al segundo.
 - `analysis/contradictions.ts` aplica reglas conservadoras: periodo imposible
   (bloqueante), periodos distintos en una unidad, valores distintos del mismo
   campo, variación de puestos, nombres de candidato incompatibles, duplicados y
-  periodos superpuestos entre unidades. Un periodo superpuesto es solo un aviso;
-  dos empleos distintos no son contradicción.
+  periodos superpuestos entre unidades. Los conflictos de campo solo se comparan
+  dentro de una unidad real; los hechos sin unidad no se agrupan artificialmente.
+  Los meses inicial y final se interpretan por separado. Un periodo superpuesto
+  es solo un aviso; dos empleos distintos no son contradicción.
 - `analysis/warnings.ts` define códigos estables, severidades `info`/`warning`/
   `error` y mensajes estáticos sin texto del CV.
 - `analysis/summary.ts` genera un resumen determinista solo con hechos válidos,
@@ -363,7 +366,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **293 pruebas** (272 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **299 pruebas** (278 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de

@@ -138,16 +138,36 @@ test('rechaza evidencia con bloque inexistente', () => {
   assert.ok(result.issues.some((issue) => issue.code === 'unknown_block'));
 });
 
-test('marca identificadores duplicados', () => {
+test('marca identificadores duplicados como inválidos para todos', () => {
   const document = makeDoc();
   const result = validateFacts([
     makeFact(document, { anchor: 'Ficosa North America', id: 'f1' }),
     makeFact(document, { anchor: 'Asistente de producción', id: 'f1', field: 'position' })
   ], document);
 
-  assert.equal(validityOf(result, 'f1'), 'valid');
-  assert.ok(result.issues.some((issue) => issue.code === 'duplicate_fact_id'));
-  assert.equal(result.facts.filter((entry) => entry.validity === 'invalid').length, 1);
+  const duplicated = result.facts.filter((entry) => entry.fact.id === 'f1');
+  assert.equal(duplicated.length, 2);
+  assert.ok(duplicated.every((entry) => entry.validity === 'invalid'));
+  const warning = result.issues.find((issue) => issue.code === 'duplicate_fact_id');
+  assert.ok(warning);
+  assert.deepEqual(warning.factIds, ['f1']);
+});
+
+test('tres hechos con el mismo ID quedan inválidos y fuera del resumen', () => {
+  const document = makeDoc();
+  const result = runCvAnalysis([
+    makeFact(document, { anchor: 'Ficosa North America', id: 'f1' }),
+    makeFact(document, { anchor: 'Asistente de producción', id: 'f1', field: 'position' }),
+    makeFact(document, { anchor: '2018-2024', id: 'f1', field: 'period' })
+  ], document);
+
+  const duplicated = result.facts.filter((entry) => entry.fact.id === 'f1');
+  assert.equal(duplicated.length, 3);
+  assert.ok(duplicated.every((entry) => entry.validity === 'invalid'));
+  assert.equal(result.summary.factIds.includes('f1'), false);
+  assert.equal(result.summary.excludedFactIds.filter((id) => id === 'f1').length, 1);
+  assert.equal(result.summary.status, 'insufficient');
+  assert.ok(result.warnings.some((warning) => warning.code === 'duplicate_fact_id'));
 });
 
 test('rechaza un bloque que no pertenece a la unidad', () => {
@@ -225,6 +245,90 @@ test('una unidad heuristic o unreliable no confirma el hecho', () => {
   ], document);
 
   assert.equal(validityOf(second, 'f2'), 'ambiguous');
+});
+
+test('dos hechos sin unidad y con valores distintos no generan conflicto de campo', () => {
+  const document = makeDoc();
+  const contradictions = detectContradictions([
+    asValidated(document, {
+      anchor: 'Ficosa North America',
+      id: 'f1',
+      category: 'additional',
+      field: 'note',
+      unitId: null,
+      value: 'Nota uno'
+    }),
+    asValidated(document, {
+      anchor: 'Asistente de producción',
+      id: 'f2',
+      category: 'additional',
+      field: 'note',
+      unitId: null,
+      value: 'Nota dos'
+    })
+  ]);
+
+  assert.equal(contradictions.some((entry) => entry.code === 'field_conflict'), false);
+});
+
+test('dos identidades sin unidad generan identity_conflict, no field_conflict', () => {
+  const document = makeDoc();
+  const contradictions = detectContradictions([
+    asValidated(document, {
+      anchor: 'Ana Ficticia',
+      id: 'f1',
+      category: 'identity',
+      field: 'full_name',
+      unitId: null
+    }),
+    asValidated(document, {
+      anchor: 'Ana Ficticia',
+      id: 'f2',
+      category: 'identity',
+      field: 'full_name',
+      unitId: null,
+      value: 'Otra Persona'
+    })
+  ]);
+
+  assert.ok(contradictions.some((entry) => entry.code === 'identity_conflict'));
+  assert.equal(contradictions.some((entry) => entry.code === 'field_conflict'), false);
+});
+
+test('dos empresas distintas en la misma unidad siguen siendo conflicto bloqueante', () => {
+  const document = makeDoc();
+  const contradictions = detectContradictions([
+    asValidated(document, { anchor: 'Ficosa North America', id: 'f1', value: 'Empresa A' }),
+    asValidated(document, { anchor: 'Ficosa North America', id: 'f2', value: 'Empresa B' })
+  ]);
+
+  const conflict = contradictions.find((entry) => entry.code === 'field_conflict');
+  assert.ok(conflict);
+  assert.equal(conflict.blocking, true);
+});
+
+test('dos empresas distintas en unidades distintas no generan conflicto de campo', () => {
+  const document = makeDoc();
+  const contradictions = detectContradictions([
+    asValidated(document, { anchor: 'Ficosa North America', id: 'f1', value: 'Empresa A' }),
+    asValidated(document, { anchor: 'Empresa Ficticia', id: 'f2', value: 'Empresa B' })
+  ]);
+
+  assert.equal(contradictions.some((entry) => entry.code === 'field_conflict'), false);
+});
+
+test('los meses del periodo se interpretan por separado', () => {
+  const document = makeDoc();
+  const check = (value: string) => detectContradictions([
+    asValidated(document, { anchor: '2018-2024', id: 'f1', field: 'period', value })
+  ]);
+
+  assert.equal(check('dic 2020 - ene 2021').some((entry) => entry.code === 'period_invalid'), false);
+  assert.equal(check('dic 2021 - ene 2021').some((entry) => entry.code === 'period_invalid'), true);
+  assert.equal(check('2018-2024').some((entry) => entry.code === 'period_invalid'), false);
+  assert.equal(check('2018').some((entry) => entry.code === 'period_invalid'), false);
+  assert.equal(check('2018').some((entry) => entry.code === 'incomplete_period'), true);
+  assert.equal(check('mar 2020 - 2020').some((entry) => entry.code === 'period_invalid'), false);
 });
 
 test('el contacto válido queda fuera del resumen sin ser inválido', () => {
