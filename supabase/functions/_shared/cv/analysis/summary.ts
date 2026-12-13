@@ -243,18 +243,30 @@ export function buildSafeSummary(
     const group = languageGroups.get(key) || [];
     const names = all(group, 'name');
     const levels = all(group, 'level');
-    if (names.length) {
-      const level = levels[0];
+
+    // Compartir la unidad de sección no demuestra una relación individual.
+    // Solo asociamos un nombre y un nivel si son los únicos candidatos y
+    // comparten al menos un bloque de evidencia.
+    const onlyName = names.length === 1 ? names[0] : undefined;
+    const onlyLevel = levels.length === 1 ? levels[0] : undefined;
+    const sharedBlock = Boolean(onlyName && onlyLevel && onlyName.blockIds.some(
+      (blockId) => onlyLevel.blockIds.includes(blockId)
+    ));
+
+    if (onlyName && onlyLevel && sharedBlock) {
       addStatement(
         languagesSection,
-        names.map((fact) => fact.value).join(', ') +
-          (level ? ` (nivel: ${level.value})` : '') + '.',
-        [...names.map((fact) => fact.id), ...(level ? [level.id] : [])]
+        `${onlyName.value} (nivel: ${onlyLevel.value}).`,
+        [onlyName.id, onlyLevel.id]
       );
-    } else {
-      for (const level of levels) {
-        addStatement(languagesSection, `Nivel de idioma: ${level.value}.`, [level.id]);
-      }
+      continue;
+    }
+
+    for (const name of names) {
+      addStatement(languagesSection, `${name.value}.`, [name.id]);
+    }
+    for (const level of levels) {
+      addStatement(languagesSection, `Nivel de idioma: ${level.value}.`, [level.id]);
     }
   }
   pushSection(sections, languagesSection);

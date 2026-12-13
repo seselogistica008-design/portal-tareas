@@ -40,7 +40,10 @@ function makeDoc(): ReconstructedDocument {
       { kind: 'paragraph', text: 'Instituto Ficticio', page: 1 },
       { kind: 'paragraph', text: '2020', page: 1 },
       { kind: 'heading', text: 'Idiomas', page: 1 },
-      { kind: 'paragraph', text: 'Inglés', page: 1 }
+      { kind: 'paragraph', text: 'Inglés', page: 1 },
+      { kind: 'paragraph', text: 'Español', page: 1 },
+      { kind: 'paragraph', text: 'B2', page: 1 },
+      { kind: 'paragraph', text: 'C1', page: 1 }
     ]
   }]);
 }
@@ -522,6 +525,52 @@ test('idiomas y niveles sin unidad no se asocian arbitrariamente', () => {
     ),
     false
   );
+});
+
+test('dos idiomas y dos niveles en la misma unidad no se asocian', () => {
+  const document = makeDoc();
+  const languageUnit = unitForBlock(document, 'Inglés');
+  const summary = buildSafeSummary([
+    asValidated(document, { anchor: 'Español', id: 'f1', category: 'language', field: 'name', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'B2', id: 'f2', category: 'language', field: 'level', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'Inglés', id: 'f3', category: 'language', field: 'name', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'C1', id: 'f4', category: 'language', field: 'level', unitId: languageUnit.id })
+  ], []);
+
+  const texts = summaryTexts(summary);
+  assert.ok(texts.includes('Español.'));
+  assert.ok(texts.includes('Inglés.'));
+  assert.ok(texts.includes('Nivel de idioma: B2.'));
+  assert.ok(texts.includes('Nivel de idioma: C1.'));
+  assert.equal(texts.some((text) => text.includes('(nivel:')), false);
+  assert.equal(summary.factIds.some((id) => summary.excludedFactIds.includes(id)), false);
+  assert.equal(new Set([...summary.factIds, ...summary.excludedFactIds]).size, 4);
+});
+
+test('dos idiomas y un nivel en la misma unidad no atribuyen el nivel a ambos', () => {
+  const document = makeDoc();
+  const languageUnit = unitForBlock(document, 'Inglés');
+  const summary = buildSafeSummary([
+    asValidated(document, { anchor: 'Español', id: 'f1', category: 'language', field: 'name', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'Inglés', id: 'f2', category: 'language', field: 'name', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'B2', id: 'f3', category: 'language', field: 'level', unitId: languageUnit.id })
+  ], []);
+
+  const texts = summaryTexts(summary);
+  assert.deepEqual(texts, ['Español.', 'Inglés.', 'Nivel de idioma: B2.']);
+});
+
+test('un idioma y dos niveles en la misma unidad no eligen el primero', () => {
+  const document = makeDoc();
+  const languageUnit = unitForBlock(document, 'Inglés');
+  const summary = buildSafeSummary([
+    asValidated(document, { anchor: 'Inglés', id: 'f1', category: 'language', field: 'name', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'B2', id: 'f2', category: 'language', field: 'level', unitId: languageUnit.id }),
+    asValidated(document, { anchor: 'C1', id: 'f3', category: 'language', field: 'level', unitId: languageUnit.id })
+  ], []);
+
+  const texts = summaryTexts(summary);
+  assert.deepEqual(texts, ['Inglés.', 'Nivel de idioma: B2.', 'Nivel de idioma: C1.']);
 });
 
 test('idioma y nivel dentro de la misma unidad conservan la asociación', () => {
