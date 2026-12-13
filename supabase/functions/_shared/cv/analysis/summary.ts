@@ -202,7 +202,10 @@ export function buildSafeSummary(
   const certificationsSection = makeSection('certifications', 'Certificaciones y cursos');
   const certificationGroups = groupBy(
     certificationFacts,
-    (fact) => [fact.category, fact.unitId || 'sin-unidad'].join('|')
+    // Sin unidad no hay relación documental: cada hecho es independiente.
+    (fact) => fact.unitId
+      ? `unit|${fact.category}|${fact.unitId}`
+      : `fact|${fact.id}`
   );
   for (const key of sortedKeys(certificationGroups)) {
     const group = certificationGroups.get(key) || [];
@@ -231,7 +234,11 @@ export function buildSafeSummary(
 
   const languageFacts = usable.filter((fact) => fact.category === 'language');
   const languagesSection = makeSection('languages', 'Idiomas');
-  const languageGroups = groupBy(languageFacts, (fact) => fact.unitId || 'sin-unidad');
+  const languageGroups = groupBy(
+    languageFacts,
+    // Sin unidad no se asocian niveles con nombres: cada hecho va aparte.
+    (fact) => fact.unitId ? `unit|${fact.unitId}` : `fact|${fact.id}`
+  );
   for (const key of sortedKeys(languageGroups)) {
     const group = languageGroups.get(key) || [];
     const names = all(group, 'name');

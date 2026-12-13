@@ -103,6 +103,16 @@ function asValidated(document: ReconstructedDocument, options: FactOptions): Val
   return { fact: makeFact(document, options), validity: 'valid', issueCodes: [] };
 }
 
+function summaryTexts(summary: ReturnType<typeof buildSafeSummary>): string[] {
+  return summary.sections.flatMap((section) =>
+    section.statements.map((statement) => statement.text)
+  );
+}
+
+function summaryStatements(summary: ReturnType<typeof buildSafeSummary>) {
+  return summary.sections.flatMap((section) => section.statements);
+}
+
 test('valida hechos explícitos correctos', () => {
   const document = makeDoc();
   const result = validateFacts([
@@ -329,6 +339,216 @@ test('los meses del periodo se interpretan por separado', () => {
   assert.equal(check('2018').some((entry) => entry.code === 'period_invalid'), false);
   assert.equal(check('2018').some((entry) => entry.code === 'incomplete_period'), true);
   assert.equal(check('mar 2020 - 2020').some((entry) => entry.code === 'period_invalid'), false);
+});
+
+test('certificaciones sin unidad no se combinan entre sí', () => {
+  const document = makeDoc();
+  const facts = [
+    asValidated(document, {
+      anchor: 'Certificación en seguridad',
+      id: 'f1',
+      category: 'certification',
+      field: 'name',
+      unitId: null,
+      value: 'Certificación A'
+    }),
+    asValidated(document, {
+      anchor: 'Instituto Ficticio',
+      id: 'f2',
+      category: 'certification',
+      field: 'issuer',
+      unitId: null,
+      value: 'Instituto A'
+    }),
+    asValidated(document, {
+      anchor: 'Certificación en seguridad',
+      id: 'f3',
+      category: 'certification',
+      field: 'name',
+      unitId: null,
+      value: 'Certificación B'
+    }),
+    asValidated(document, {
+      anchor: 'Instituto Ficticio',
+      id: 'f4',
+      category: 'certification',
+      field: 'issuer',
+      unitId: null,
+      value: 'Instituto B'
+    }),
+    asValidated(document, {
+      anchor: 'Ana Ficticia',
+      id: 'f5',
+      category: 'identity',
+      field: 'full_name'
+    })
+  ];
+
+  const summary = buildSafeSummary(facts, []);
+  const texts = summaryTexts(summary);
+
+  assert.ok(texts.includes('Certificación: Certificación A.'));
+  assert.ok(texts.includes('Certificación: Certificación B.'));
+  assert.ok(texts.includes('Emisor: Instituto A.'));
+  assert.ok(texts.includes('Emisor: Instituto B.'));
+  assert.equal(
+    texts.some((text) => text.includes('Certificación A') && text.includes('Instituto B')),
+    false
+  );
+  assert.equal(
+    texts.some((text) => text.includes('Certificación A') && text.includes('Certificación B')),
+    false
+  );
+
+  const statementA = summaryStatements(summary).find((statement) =>
+    statement.text === 'Certificación: Certificación A.'
+  );
+  assert.deepEqual(statementA?.factIds, ['f1']);
+
+  assert.equal(summary.factIds.some((id) => summary.excludedFactIds.includes(id)), false);
+  assert.equal(new Set([...summary.factIds, ...summary.excludedFactIds]).size, 5);
+});
+
+test('dos cursos sin unidad no se combinan', () => {
+  const document = makeDoc();
+  const summary = buildSafeSummary([
+    asValidated(document, {
+      anchor: 'Certificación en seguridad',
+      id: 'f1',
+      category: 'course',
+      field: 'name',
+      unitId: null,
+      value: 'Curso A'
+    }),
+    asValidated(document, {
+      anchor: 'Certificación en seguridad',
+      id: 'f2',
+      category: 'course',
+      field: 'name',
+      unitId: null,
+      value: 'Curso B'
+    })
+  ], []);
+
+  const texts = summaryTexts(summary);
+  assert.ok(texts.includes('Curso: Curso A.'));
+  assert.ok(texts.includes('Curso: Curso B.'));
+  assert.equal(texts.some((text) => text.includes('Curso A') && text.includes('Curso B')), false);
+});
+
+test('una certificación con unidad real conserva la agrupación', () => {
+  const document = makeDoc();
+  const certUnit = unitForBlock(document, 'Certificación en seguridad');
+  const summary = buildSafeSummary([
+    asValidated(document, {
+      anchor: 'Certificación en seguridad',
+      id: 'f1',
+      category: 'certification',
+      field: 'name',
+      unitId: certUnit.id,
+      value: 'Certificación A'
+    }),
+    asValidated(document, {
+      anchor: 'Instituto Ficticio',
+      id: 'f2',
+      category: 'certification',
+      field: 'issuer',
+      unitId: certUnit.id,
+      value: 'Instituto A'
+    }),
+    asValidated(document, {
+      anchor: '2020',
+      id: 'f3',
+      category: 'certification',
+      field: 'period',
+      unitId: certUnit.id
+    })
+  ], []);
+
+  const statement = summaryStatements(summary).find((entry) =>
+    entry.text.includes('Certificación A')
+  );
+  assert.ok(statement);
+  assert.match(statement.text, /Instituto A/);
+  assert.match(statement.text, /2020/);
+  assert.deepEqual(statement.factIds, ['f1', 'f2', 'f3']);
+});
+
+test('idiomas y niveles sin unidad no se asocian arbitrariamente', () => {
+  const document = makeDoc();
+  const summary = buildSafeSummary([
+    asValidated(document, {
+      anchor: 'Inglés',
+      id: 'f1',
+      category: 'language',
+      field: 'name',
+      unitId: null
+    }),
+    asValidated(document, {
+      anchor: 'Inglés',
+      id: 'f2',
+      category: 'language',
+      field: 'name',
+      unitId: null,
+      value: 'Francés'
+    }),
+    asValidated(document, {
+      anchor: 'Inglés',
+      id: 'f3',
+      category: 'language',
+      field: 'level',
+      unitId: null,
+      value: 'B2'
+    }),
+    asValidated(document, {
+      anchor: 'Inglés',
+      id: 'f4',
+      category: 'language',
+      field: 'level',
+      unitId: null,
+      value: 'C1'
+    })
+  ], []);
+
+  const texts = summaryTexts(summary);
+  assert.ok(texts.includes('Inglés.'));
+  assert.ok(texts.includes('Francés.'));
+  assert.ok(texts.includes('Nivel de idioma: B2.'));
+  assert.ok(texts.includes('Nivel de idioma: C1.'));
+  assert.equal(
+    texts.some((text) =>
+      (text.includes('Inglés') || text.includes('Francés')) &&
+      (text.includes('B2') || text.includes('C1'))
+    ),
+    false
+  );
+});
+
+test('idioma y nivel dentro de la misma unidad conservan la asociación', () => {
+  const document = makeDoc();
+  const languageUnit = unitForBlock(document, 'Inglés');
+  const summary = buildSafeSummary([
+    asValidated(document, {
+      anchor: 'Inglés',
+      id: 'f1',
+      category: 'language',
+      field: 'name',
+      unitId: languageUnit.id
+    }),
+    asValidated(document, {
+      anchor: 'Inglés',
+      id: 'f2',
+      category: 'language',
+      field: 'level',
+      unitId: languageUnit.id,
+      value: 'B2'
+    })
+  ], []);
+
+  const statement = summaryStatements(summary).find((entry) => entry.text.includes('Inglés'));
+  assert.ok(statement);
+  assert.equal(statement.text, 'Inglés (nivel: B2).');
+  assert.deepEqual(statement.factIds, ['f1', 'f2']);
 });
 
 test('el contacto válido queda fuera del resumen sin ser inválido', () => {

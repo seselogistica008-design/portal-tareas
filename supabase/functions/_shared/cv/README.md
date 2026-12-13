@@ -174,7 +174,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `analysis/summary.ts` genera un resumen determinista solo con hechos válidos,
   explícitos y no bloqueados por contradicciones. Cada afirmación conserva
   `factIds`; el resumen expone `factIds` y `excludedFactIds`. No inventa datos,
-  no completa fechas, no infiere niveles ni logros y no rellena palabras.
+  no completa fechas, no infiere niveles ni logros y no rellena palabras. Los
+  hechos sin unidad no se agrupan artificialmente: certificaciones, cursos,
+  idiomas y niveles se presentan por separado salvo que compartan una unidad real.
 - `analysis/pipeline.ts` orquesta todo. Ante un fallo inesperado conserva los
   hechos como ambiguos, emite `validation_failed` y devuelve un resumen
   insuficiente; nunca presenta un resultado parcial como completo.
@@ -366,7 +368,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **299 pruebas** (278 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **304 pruebas** (283 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
