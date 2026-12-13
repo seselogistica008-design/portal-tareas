@@ -72,6 +72,35 @@ test('una experiencia conserva una unidad reliable y todos sus bloques', () => {
   assertCoverage(document);
 });
 
+test('una experiencia sin periodos ni cabeceras no es reliable', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
+test('una experiencia con periodo pero sin cabecera identificable no es reliable', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 },
+      { kind: 'list', text: 'Soporte técnico', page: 1, items: ['Soporte técnico'] }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
 test('dos experiencias separadas generan dos unidades sin mezclar bloques', () => {
   const document = twoExperiences();
   assert.equal(document.units.length, 2);
@@ -128,6 +157,22 @@ test('dos experiencias sin cabeceras suficientes no se separan por proximidad', 
   assertCoverage(document);
 });
 
+test('dos párrafos de responsabilidades antes del periodo no crean una entrada', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Gestión de inventarios', page: 1 },
+      { kind: 'paragraph', text: 'Atención al cliente', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
 test('dos estudios separados generan dos unidades de educación', () => {
   const document = buildDocument([{
     number: 1,
@@ -168,7 +213,76 @@ test('una cabecera con tres líneas contiguas es ambigua y no se separa', () => 
   assertCoverage(document);
 });
 
-test('certificaciones independientes generan una unidad por bloque', () => {
+test('una formación sin periodos ni cabeceras no es reliable', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Formación académica', page: 1 },
+      { kind: 'paragraph', text: 'Universidad Ficticia', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
+test('una certificación con nombre, emisor y fecha comparte una unidad', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Certificaciones', page: 1 },
+      { kind: 'paragraph', text: 'Certificación en seguridad', page: 1 },
+      { kind: 'paragraph', text: 'Instituto Ficticio', page: 1 },
+      { kind: 'paragraph', text: '2020', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].kind, 'certifications');
+  assert.equal(document.units[0].reliability, 'reliable');
+  assert.equal(document.units[0].blockIds.length, 3);
+  assertCoverage(document);
+});
+
+test('dos certificaciones independientes generan dos unidades', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Certificaciones', page: 1 },
+      { kind: 'paragraph', text: 'Certificación en seguridad', page: 1 },
+      { kind: 'paragraph', text: 'Instituto Uno', page: 1 },
+      { kind: 'paragraph', text: '2020', page: 1 },
+      { kind: 'paragraph', text: 'Certificación en calidad', page: 1 },
+      { kind: 'paragraph', text: 'Instituto Dos', page: 1 },
+      { kind: 'paragraph', text: '2022', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 2);
+  assert.ok(document.units.every((unit) => unit.kind === 'certifications'));
+  assert.ok(document.units.every((unit) => unit.reliability === 'reliable'));
+  assertCoverage(document);
+});
+
+test('un curso con varios bloques conserva su unidad', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Certificaciones', page: 1 },
+      { kind: 'paragraph', text: 'Curso de Excel avanzado', page: 1 },
+      { kind: 'paragraph', text: 'Academia Ficticia', page: 1 },
+      { kind: 'paragraph', text: '2021', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].blockIds.length, 3);
+  assert.equal(document.units[0].reliability, 'reliable');
+  assertCoverage(document);
+});
+
+test('certificaciones sin anclas suficientes quedan en una unidad heuristic', () => {
   const document = buildDocument([{
     number: 1,
     blocks: [
@@ -179,9 +293,8 @@ test('certificaciones independientes generan una unidad por bloque', () => {
     ]
   }]);
 
-  assert.equal(document.units.length, 3);
-  assert.ok(document.units.every((unit) => unit.kind === 'certifications'));
-  assert.ok(document.units.every((unit) => unit.reliability === 'reliable'));
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
   assertCoverage(document);
 });
 

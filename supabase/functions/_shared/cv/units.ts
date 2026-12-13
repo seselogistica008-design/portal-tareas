@@ -16,6 +16,14 @@ export interface UnitDraft {
 
 const PERIOD_RANGE = /(19|20)\d{2}\s*(?:-|–|—|a|hasta)\s*(?:(19|20)\d{2}|actual|presente|hoy)/i;
 const MONTHS = /(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)/i;
+const DESCRIPTION_MARKERS = /responsabilidad|actividad|funci[oó]n(?:es)?|logro|encargad[oa]\s+de|realic[eéó]|gesti[oó]n\s+de|apoyo\s+a|soporte\s+a|manejo\s+de|conocimientos|habilidades|experiencia\s+en|dedicad[oa]\s+a/i;
+const EXPERIENCE_ROLE = /asistente|analista|gerente|jefe|supervisor|coordinador|ingeniero|licenciado|contador|administrador|operador|auxiliar|t[eé]cnico|becario|practicante|director|subdirector|especialista|consultor|agente|promotor|vendedor|recepcionista|secretari[oa]|chofer|operario|montacarguista|almacenista|producci[oó]n|log[ií]stica|calidad|mantenimiento|ventas|compras|recursos\s+humanos/i;
+const EXPERIENCE_ORG = /empresa|compañ[ií]a|corporativo|grupo|industrias|servicios|log[ií]stica|s\.a\.|s\.\s+de\s+r\.l\.|c\.v\.|sapi|sab|banco|hotel|tienda|planta|f[aá]brica|manufactura|transporte|distribuci[oó]n|comercial|consultor[ií]a|instituto|universidad|escuela/i;
+const EDUCATION_INSTITUTION = /universidad|instituto|escuela|colegio|centro|tecnol[oó]gico|politecnico|facultad|academia/i;
+const EDUCATION_DEGREE = /licenciatura|ingenier[ií]a|maestr[ií]a|doctorado|grado|bachillerato|preparatoria|t[eé]cnico\s+superior|diplomado|especialidad|posgrado/i;
+const CERTIFICATION_NAME = /certificaci[oó]n|certificado|curso|diplomado|seminario|taller|programa|acreditaci[oó]n/i;
+const CERTIFICATION_ISSUER = /instituto|universidad|escuela|centro|colegio|organismo|asociaci[oó]n|secretar[ií]a|gobierno|empresa|fundaci[oó]n|academia|c[aá]mara|consejo/i;
+const CERTIFICATION_DESCRIPTION = /responsabilidad|actividad|funci[oó]n(?:es)?|logro/i;
 
 function compact(text: string): string {
   return String(text || '').replace(/\s+/g, ' ').trim();
@@ -48,6 +56,48 @@ function headersBefore(blocks: DocumentBlock[], periodIndex: number): number[] {
   return headers;
 }
 
+function isHeaderText(block: DocumentBlock): boolean {
+  if (block.kind === 'list' || block.kind === 'table') return false;
+  const text = compact(block.text);
+  if (text.length < 3 || text.length > 90) return false;
+  if (text.split(' ').length > 12) return false;
+  if (/^[•·▪◦*\-–—]\s+/.test(text)) return false;
+  return !/[.;!?]$/.test(text) || /(?:s\.a\.|s\. de r\.l\.|c\.v\.|sapi|sab)$/i.test(text);
+}
+
+/** Dos líneas contiguas solo son una cabecera de entrada si además tienen
+ *  señales del tipo de sección. No se aceptan dos responsabilidades o
+ *  descripciones como cabecera. */
+function validEntryHeaders(
+  section: DocumentSection,
+  periodIndex: number
+): boolean {
+  const headers = headersBefore(section.blocks, periodIndex);
+  if (headers.length !== 2) return false;
+  const pair = headers.map((index) => section.blocks[index]);
+  if (!pair.every(isHeaderText)) return false;
+
+  if (section.kind === 'experience') {
+    if (pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) return false;
+    return pair.some((block) => EXPERIENCE_ROLE.test(block.text)) ||
+      pair.some((block) => EXPERIENCE_ORG.test(block.text));
+  }
+
+  if (section.kind === 'education') {
+    if (pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) return false;
+    return pair.some((block) => EDUCATION_INSTITUTION.test(block.text)) ||
+      pair.some((block) => EDUCATION_DEGREE.test(block.text));
+  }
+
+  if (section.kind === 'certifications') {
+    if (pair.some((block) => CERTIFICATION_DESCRIPTION.test(block.text))) return false;
+    return pair.some((block) => CERTIFICATION_NAME.test(block.text)) ||
+      pair.some((block) => CERTIFICATION_ISSUER.test(block.text));
+  }
+
+  return false;
+}
+
 function blockIds(blocks: DocumentBlock[]): string[] {
   return blocks
     .map((block) => block.id)
@@ -77,9 +127,9 @@ function fallbackUnit(
   }];
 }
 
-/** Experiencia y formación comparten estructura: periodos como anclas y una
- *  cabecera de al menos dos líneas por entrada. Varios periodos sin cabeceras
- *  independientes no se separan: se conservan en una unidad heurística. */
+/** Experiencia, formación y certificaciones comparten estructura: periodos
+ *  como anclas y una cabecera de exactamente dos líneas con señales del tipo de
+ *  sección. Varios periodos sin cabeceras independientes no se separan. */
 function segmentEntrySection(
   section: DocumentSection,
   isExactTitle: (title: string) => boolean
@@ -94,18 +144,29 @@ function segmentEntrySection(
     .filter(({ block }) => isPeriodAnchor(block))
     .map(({ index }) => index);
 
-  if (periods.length <= 1) return fallbackUnit(section, isExactTitle);
+  const exact = isExactTitle(section.title);
+  if (periods.length <= 1) {
+    if (!section.blocks.length) {
+      return [{ blockIds: [], reliability: 'unreliable' }];
+    }
+    const anchored = periods.length === 1 && validEntryHeaders(section, periods[0]);
+    return [{
+      blockIds: blockIds(section.blocks),
+      reliability: exact && anchored ? 'reliable' : 'heuristic'
+    }];
+  }
 
   const starts: number[] = [];
   for (const periodIndex of periods) {
     const headers = headersBefore(section.blocks, periodIndex);
-    // Una entrada independiente necesita exactamente una cabecera de empresa +
-    // puesto (o institución + programa). Más líneas contiguas son ambiguas:
-    // podrían ser parte de la entrada anterior. No se separa a ciegas.
-    if (headers.length !== 2) return [{
-      blockIds: blockIds(section.blocks),
-      reliability: 'heuristic'
-    }];
+    // Una entrada independiente necesita exactamente dos cabeceras válidas.
+    // No basta con dos líneas contiguas ni con un periodo suelto.
+    if (headers.length !== 2 || !validEntryHeaders(section, periodIndex)) {
+      return [{
+        blockIds: blockIds(section.blocks),
+        reliability: 'heuristic'
+      }];
+    }
     const start = headers[0];
     if (starts.length && start <= starts[starts.length - 1]) {
       return [{
@@ -129,33 +190,14 @@ function segmentEntrySection(
     const end = index + 1 < starts.length ? starts[index + 1] : section.blocks.length;
     drafts.push({
       blockIds: blockIds(section.blocks.slice(start, end)),
-      reliability: isExactTitle(section.title) ? 'reliable' : 'heuristic'
+      reliability: exact ? 'reliable' : 'heuristic'
     });
   }
 
-  return drafts.length ? drafts : fallbackUnit(section, isExactTitle);
-}
-
-/** Certificaciones y cursos: cada bloque es una entrada independiente. Si un
- *  bloque contiene varios ítems de lista o es una tabla, no se puede partir sin
- *  granularidad de evidencia; se degrada la confiabilidad. */
-function segmentCertificationSection(
-  section: DocumentSection,
-  isExactTitle: (title: string) => boolean
-): UnitDraft[] {
-  if (!section.blocks.length) return fallbackUnit(section, isExactTitle);
-  if (hasTable(section.blocks)) return [{
+  return drafts.length ? drafts : [{
     blockIds: blockIds(section.blocks),
-    reliability: 'unreliable'
+    reliability: 'heuristic'
   }];
-
-  return section.blocks.map((block) => {
-    const multipleItems = block.kind === 'list' && Array.isArray(block.items) && block.items.length > 1;
-    return {
-      blockIds: block.id ? [block.id] : [],
-      reliability: isExactTitle(section.title) && !multipleItems ? 'reliable' : 'heuristic'
-    };
-  });
 }
 
 /** Garantiza una sola aparición por bloque y agrega un residual degradado si
@@ -188,10 +230,8 @@ export function segmentSectionUnits(
   switch (section.kind) {
     case 'experience':
     case 'education':
-      drafts = segmentEntrySection(section, isExactTitle);
-      break;
     case 'certifications':
-      drafts = segmentCertificationSection(section, isExactTitle);
+      drafts = segmentEntrySection(section, isExactTitle);
       break;
     case 'profile':
     case 'skills':

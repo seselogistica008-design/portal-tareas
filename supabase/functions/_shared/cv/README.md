@@ -125,13 +125,14 @@ documento. Un fallo en un documento no detiene el resto del lote.
   los bloques que no pueden asignarse con seguridad van a una unidad residual
   `unreliable`.
 - Experiencia y formación usan periodos como anclas. Solo se separan entradas
-  cuando cada una tiene **exactamente dos** cabeceras contiguas (empresa+puesto
-  o institución+programa) antes del periodo. Varios periodos sin cabeceras
-  independientes, o con tres líneas contiguas ambiguas, no se separan: la
-  sección queda en una unidad `heuristic`.
-- Certificaciones y cursos: una unidad por bloque independiente. Una lista con
-  varios ítems en el mismo bloque queda en una sola unidad `heuristic`; una tabla
-  en la sección se marca `unreliable`.
+  cuando cada una tiene **exactamente dos** cabeceras contiguas y válidas
+  (empresa+puesto o institución+programa) antes del periodo. Las cabeceras deben
+  parecer de cabecera, no responsabilidades o descripciones. Sin periodo y sin
+  cabecera válida, la sección no es `reliable`: queda en una unidad `heuristic`.
+- Certificaciones y cursos se agrupan igual: nombre/emisor + periodo. Varias
+  certificaciones con cabeceras y periodos propios se separan; sin anclas
+  suficientes se conserva una sola unidad `heuristic` en lugar de una por bloque.
+  Una tabla en la sección se marca `unreliable`.
 - Habilidades, idiomas, perfil e información adicional conservan una unidad por
   sección. El título exacto no basta para `reliable`: se exige contenido y una
   asignación sin ambigüedad.
@@ -142,8 +143,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   sigue comprobando bloque, unidad, pertenencia, categoría, confiabilidad y
   valor.
 - Limitaciones: tablas y listas multiítem no se parten a nivel de fila/ítem;
-  certificaciones repartidas en varios bloques pueden quedar en unidades
-  separadas; cabeceras de más de dos líneas son ambiguas y no se segmentan.
+  certificaciones repartidas en varios bloques solo se agrupan si el nombre y el
+  emisor preceden al periodo; cabeceras de más de dos líneas son ambiguas y no
+  se segmentan.
 
 ## Seguridad
 
@@ -330,7 +332,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **255 pruebas** (234 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **262 pruebas** (241 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, concurrencia
