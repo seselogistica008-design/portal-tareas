@@ -393,6 +393,26 @@ documento. Un fallo en un documento no detiene el resto del lote.
   referencia. Si un análisis parcial no incluye `summary`, la interfaz muestra
   “Sin resumen seguro disponible” sin ocultar los hechos disponibles.
 
+## Fase 8 · pruebas integrales y límites de validación
+
+- `tests/cv/end-to-end.test.ts` recorre con datos sintéticos:
+  `buildDocument → proveedor simulado → extractCvFacts → runCvAnalysis →
+  buildPersistedAnalysis → payload atómico de saveCompleted → recuperación →
+  CvCore.normalizeAnalysis`. Cubre `ok`, `partial`, documento antiguo, error de
+  proveedor y contrato de trazabilidad sin documento completo.
+- `tests/cv/security-static.test.ts` comprueba la clave pública `anon`, ausencia
+  de `service_role`/secretos en frontend, ausencia de escrituras o almacenamiento
+  de evidencias en el navegador, RLS exclusiva de RH, grants de solo lectura,
+  migración sin cambios de RLS/grants y logs sin contenido del CV.
+- `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
+  versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
+  capa de datos y la interfaz.
+- La suite completa queda en **394 pruebas** (366 backend + 28 interfaz).
+- Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
+  disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
+  pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
+  tampoco se ejecutan en estas pruebas.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -581,15 +601,16 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **377 pruebas** (349 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **394 pruebas** (366 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
 hechos, contradicciones y resumen seguro, integración del pipeline con
-`cv-process`, persistencia versionada y trazabilidad, concurrencia
+`cv-process`, persistencia versionada y trazabilidad, pruebas integrales,
+seguridad estática, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
