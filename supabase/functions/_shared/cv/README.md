@@ -413,6 +413,16 @@ documento. Un fallo en un documento no detiene el resto del lote.
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
   tampoco se ejecutan en estas pruebas.
 
+## Fase 9 · preparación de despliegue
+
+- La auditoría, requisitos de variables, Storage, migración, procedimiento por
+  etapas, criterios de aceptación y reversión están en
+  [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+- Decisión: **listo con observaciones para entorno de pruebas**, no para
+  producción. La migración de fase 6 sigue pendiente y debe aplicarse antes de
+  desplegar `cv-process`.
+- No se ejecutaron SQL, migraciones, despliegues ni cambios en Supabase.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
