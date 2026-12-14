@@ -1721,17 +1721,17 @@
     const canDelete = me.role === 'admin' || entry.uploadedBy === me.id;
     const isImage = entry.signedUrl && String(entry.mimeType || '').indexOf('image/') === 0;
     const thumb = isImage
-      ? '<button type="button" class="attachment-thumb" data-action="preview-attachment" data-id="' + entry.id + '" title="Vista previa"><img src="' + esc(entry.signedUrl) + '" alt=""></button>'
+      ? '<button type="button" class="attachment-thumb" data-action="preview-attachment" data-id="' + entry.id + '" data-task-id="' + esc(taskId) + '"' title="Vista previa"><img src="' + esc(entry.signedUrl) + '" alt=""></button>'
       : '<span class="attachment-icon">' + icon('fileText', 17) + '</span>';
 
     return '<div class="attachment-row">' +
       thumb +
       '<div class="attachment-main">' +
-        '<button type="button" class="attachment-name" data-action="preview-attachment" data-id="' + entry.id + '" title="Ver ' + esc(entry.fileName) + '">' + attachmentCode(entry) + '</button>' +
+        '<button type="button" class="attachment-name" data-action="preview-attachment" data-id="' + entry.id + '" data-task-id="' + esc(taskId) + '"' title="Ver ' + esc(entry.fileName) + '">' + attachmentCode(entry) + '</button>' +
         '<span class="attachment-meta">' + attachmentExtension(entry) + ' · ' + formatBytes(entry.sizeBytes) + ' · ' + esc(uploader ? uploader.name : 'Alguien') + ' · ' + timeAgo(entry.createdAt) + '</span>' +
       '</div>' +
       '<div class="attachment-actions">' +
-        '<button type="button" class="icon-btn" data-action="preview-attachment" data-id="' + entry.id + '" title="Vista previa" aria-label="Vista previa">' + icon('eye', 15) + '</button>' +
+        '<button type="button" class="icon-btn" data-action="preview-attachment" data-id="' + entry.id + '" data-task-id="' + esc(taskId) + '"' title="Vista previa" aria-label="Vista previa">' + icon('eye', 15) + '</button>' +
         '<button type="button" class="icon-btn" data-action="download-attachment" data-id="' + entry.id + '" title="Descargar" aria-label="Descargar adjunto">' + icon('download', 15) + '</button>' +
         (canDelete ? '<button type="button" class="icon-btn attachment-delete" data-action="delete-attachment" data-id="' + entry.id + '" data-name="' + esc(entry.fileName) + '" title="Eliminar adjunto" aria-label="Eliminar adjunto">' + icon('trash', 15) + '</button>' : '') +
       '</div>' +
