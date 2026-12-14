@@ -657,7 +657,7 @@ test('infraestructura: IDs de bloque, unidades y prompt con evidencia', () => {
   assert.equal(document.units.length, 1);
   assert.equal(document.units[0].id, 'u1');
   assert.equal(document.units[0].sectionId, 's1');
-  assert.equal(document.units[0].reliability, 'reliable');
+  assert.equal(document.units[0].reliability, 'heuristic');
   assert.deepEqual(document.units[0].blockIds, ['b2', 'b3']);
   assert.equal('text' in document.units[0], false);
 

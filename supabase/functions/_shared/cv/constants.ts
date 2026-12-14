@@ -47,9 +47,10 @@ export function isPendingUploadCode(code: string): boolean {
   return code === DELETE_PENDING_UPLOAD;
 }
 
-/** Compuerta operativa: bloquea nuevas reclamaciones sin tocar datos. */
+/** Compuerta operativa fail-closed: solo el valor explícito `false` la
+ *  desactiva. Ausente, vacía o cualquier valor inválido mantiene la pausa. */
 export function isProcessingPaused(value: string | undefined): boolean {
-  return String(value || '').trim().toLowerCase() === 'true';
+  return String(value ?? '').trim().toLowerCase() !== 'false';
 }
 
 export const PROMPT_VERSION = 'cv-v3';

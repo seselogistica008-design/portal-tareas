@@ -67,7 +67,7 @@
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const LIBRARY_BUCKET = 'library-documents';
   const CV_BUCKET = 'hr-cvs';
-  const CV_COLUMNS = 'id,uploaded_by,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,processed_at,created_at,updated_at';
+  const CV_COLUMNS = 'id,uploaded_by,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,processed_at,created_at,updated_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -2603,6 +2603,14 @@
     const additional = row.additional && typeof row.additional === 'object' && !Array.isArray(row.additional)
       ? row.additional
       : {};
+    const analysisResult = row.analysis_result &&
+      typeof row.analysis_result === 'object' &&
+      !Array.isArray(row.analysis_result)
+      ? row.analysis_result
+      : null;
+    const analysisStatus = row.analysis_status === 'ok' || row.analysis_status === 'partial'
+      ? row.analysis_status
+      : null;
 
     return {
       id: row.id,
@@ -2623,6 +2631,8 @@
       promptVersion: row.prompt_version || '',
       tokensIn: Number(row.tokens_in) || 0,
       tokensOut: Number(row.tokens_out) || 0,
+      analysisStatus: analysisStatus,
+      analysisResult: analysisResult,
       processedAt: row.processed_at || null,
       createdAt: row.created_at || null,
       updatedAt: row.updated_at || null

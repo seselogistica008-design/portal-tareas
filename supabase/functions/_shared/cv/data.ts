@@ -10,12 +10,13 @@ import { logEvent } from '../log.ts';
 import {
   BUCKET,
   NON_TOMBSTONE_FILTER,
-  PROMPT_VERSION,
   isDeletePendingCode
 } from './constants.ts';
 import { persistMarkError } from './mark-error.ts';
 import type { CvDocumentState } from './process.ts';
 import type { AiResult } from './ai/types.ts';
+import type { CvAnalysisPersistence } from './analysis/persistence.ts';
+import { buildCompletedUpdatePayload } from './analysis/persistence.ts';
 import type { CvDocumentInsert } from './validation.ts';
 
 interface CvRow {
@@ -139,7 +140,10 @@ export async function claimDocument(
       status: 'processing',
       attempts: expectedAttempts + 1,
       attempt_id: attemptId,
-      error_code: null
+      error_code: null,
+      // Un intento nuevo no hereda la traza de un intento fallido o incompleto.
+      analysis_status: null,
+      analysis_result: null
     })
     .eq('id', documentId)
     .eq('status', expectedStatus)
@@ -225,26 +229,15 @@ export async function saveCompleted(
   env: FunctionEnv,
   documentId: string,
   result: AiResult,
-  attemptId: string
+  attemptId: string,
+  promptVersion: string,
+  analysis: CvAnalysisPersistence
 ): Promise<void> {
+  const payload = buildCompletedUpdatePayload(result, promptVersion, analysis);
   const client = serviceClient(env);
   const { data, error } = await client
     .from('cv_documents')
-    .update({
-      status: 'completed',
-      candidate_name: result.analysis.candidateName,
-      summary: result.analysis.summary,
-      experience: result.analysis.experience,
-      education: result.analysis.education,
-      skills: result.analysis.skills,
-      additional: result.analysis.additional,
-      model: result.model,
-      prompt_version: PROMPT_VERSION,
-      tokens_in: result.usage.inputTokens,
-      tokens_out: result.usage.outputTokens,
-      processed_at: new Date().toISOString(),
-      error_code: null
-    })
+    .update(payload)
     .eq('id', documentId)
     .eq('status', 'processing')
     .eq('attempt_id', attemptId)

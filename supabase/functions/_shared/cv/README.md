@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea filas `pending` y devuelve un token de subida por documento |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, extrae texto, llama al proveedor de IA y guarda el resultado |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda la vista compatible |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo y purga objeto y fila tras el plazo de seguridad |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -52,8 +52,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   caso contrario se mantiene el orden de lectura disponible.
 - `cv-process` sigue haciendo **una sola llamada** al proveedor por CV. El texto
   que recibe incluye secciones, páginas y tablas; no se añaden llamadas por etapa.
-- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) quedan
-  pendientes. No hay OCR ni visión artificial en esta entrega.
+- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) están
+  implementadas e integradas en `cv-process` mediante la fase 5C. Sigue sin
+  haber OCR ni visión artificial en esta entrega.
 - Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
   forma heurística; si ambas columnas comparten líneas base, se mantiene el
   orden vertical y no se separan. Los PDF escaneados o imágenes no se leen.
@@ -67,14 +68,432 @@ documento. Un fallo en un documento no detiene el resto del lote.
   determinista. `buildDocumentUnits` crea una unidad por sección con
   `reliability` (`reliable`, `heuristic`, `unreliable`) y solo guarda IDs y
   metadatos, nunca texto.
-- `documentToEvidencePromptText` serializa los IDs para la futura extracción de
-  hechos. **No se usa en el flujo actual**: `extractCvText` sigue llamando a
-  `documentToPromptText` y el modo legacy no cambia.
-- `StructuredProvider.generate` es la interfaz común para las futuras
-  operaciones de hechos y resumen. OpenAI y DeepSeek la implementan; solo hay
-  pruebas con mocks, sin llamadas reales. `MockStructuredProvider` no usa red.
+- `documentToEvidencePromptText` serializa los IDs para la extracción de hechos;
+  lo usa `extractCvFacts`, no el serializador legacy.
+- `StructuredProvider.generate` es la interfaz común para las operaciones de
+  hechos y resumen. OpenAI y DeepSeek la implementan; solo hay pruebas con mocks,
+  sin llamadas reales. `MockStructuredProvider` no usa red.
 - `attempt_id` y `CV_PROCESSING_PAUSED` son la infraestructura de concurrencia y
-  ventana operativa. No se activa el motor de hechos estructurados.
+  ventana operativa. El motor de hechos está integrado, pero la IA sigue
+  deshabilitada (`CV_AI_ENABLED=false`) hasta autorización expresa.
+
+## Fase 3 · extracción de hechos
+
+- Contrato: `facts/types.ts`. Categorías `identity`, `experience`, `education`,
+  `skill`, `certification`, `course`, `language` y `additional`, con campos
+  permitidos por categoría. Cada hecho tiene `value`, `status`
+  (`explicit`/`ambiguous`), `unit_id` y `block_ids`; el servidor añade `id` y
+  `evidence`.
+- La IA no devuelve citas, páginas ni secciones: solo IDs existentes. El
+  validador (`facts/validate.ts`) comprueba estructura, claves exactas,
+  categorías/campos, límites, bloques existentes, unidades existentes y que cada
+  bloque pertenezca a la unidad declarada. También exige que el valor completo
+  aparezca en **un bloque individual**; no concatena bloques para justificarlo.
+  La evidencia textual y la página se reconstruyen desde `ReconstructedDocument`;
+  una referencia inválida rechaza la respuesta (`schema_invalid`).
+- Compatibilidad categoría/unidad: `experience→experience`,
+  `education→education`, `skill→skills`, `certification→certifications`,
+  `course→certifications` (el reconstructor agrupa cursos ahí),
+  `language→languages`, `identity→profile`, `additional→additional`. Los tipos
+  son los `SectionKind` reales. `unit_id:null` solo se permite donde el contrato
+  lo autoriza; si los bloques pertenecen a unidades, sus `SectionKind` también
+  deben ser compatibles. Una unidad `heuristic` o `unreliable` degrada el hecho a
+  `ambiguous`, incluso si no se declaró `unit_id` pero los bloques pertenecen a
+  una unidad no fiable; no se presenta como confirmado.
+- Limitación: un valor legítimo repartido entre bloques separados se rechaza;
+  una futura ampliación deberá definirlo sin concatenar arbitrariamente.
+- Prompt y esquema: `facts/prompt.ts` y `facts/schema.ts`. El prompt usa
+  `documentToEvidencePromptText` y trata el CV como información no confiable.
+  `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v1`.
+- Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
+  tokens de salida.
+- `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
+  la operación `facts`. La fase 5C lo conecta a `cv-process`: el flujo descarga
+  y reconstruye el documento, extrae hechos y ejecuta validación, contradicciones
+  y resumen seguro antes de guardar. `createStructuredProvider` reutiliza la
+  configuración de proveedores existente: OpenAI y DeepSeek implementan la
+  operación `facts` y se usa el proveedor configurado. Ninguno se ejecuta
+  mientras `CV_AI_ENABLED=false`; DeepSeek sigue sin uso en producción. La IA de
+  producción permanece deshabilitada.
+- Solo identidad/contacto permitidos: `full_name`, `email`, `phone`, `location`.
+  No se extraen puntuaciones, recomendaciones ni atributos personales sensibles.
+- La fase 4 segmenta unidades y mantiene la relación hecho→unidad. La fase 5A
+  valida hechos, detecta contradicciones y construye un resumen seguro y
+  trazable. La fase 5B cubre las pruebas integrales y la fase 5C la integración
+  con `cv-process`; la validación en producción sigue pendiente.
+
+## Fase 4 · unidades documentales y relaciones
+
+- `units.ts` segmenta cada sección sin cambiar `DocumentUnit` ni
+  `FACT_COMPATIBLE_UNIT_KINDS`. Cada bloque pertenece a exactamente una unidad;
+  los bloques que no pueden asignarse con seguridad van a una unidad residual
+  `unreliable`.
+- Experiencia y formación usan periodos como anclas. Solo se separan entradas
+  cuando cada una tiene **exactamente dos** cabeceras contiguas y válidas
+  (empresa+puesto o institución+programa) antes del periodo. Las cabeceras deben
+  parecer de cabecera, no responsabilidades o descripciones, y aportar señales
+  **complementarias y distintas**: organización+puesto, institución+grado o
+  certificación+emisor. Si solo una línea tiene señal, o ambas son del mismo
+  tipo, la sección no es `reliable`: queda en una unidad `heuristic`.
+- Los nombres propios cuentan como organización o institución sin exigir
+  palabras literales como «Empresa» o «Universidad»; una línea genérica no.
+- Certificaciones y cursos se agrupan igual: nombre/emisor + periodo. Varias
+  certificaciones con cabeceras y periodos propios se separan; sin anclas
+  suficientes se conserva una sola unidad `heuristic` en lugar de una por bloque.
+  Una tabla en la sección se marca `unreliable`.
+- Habilidades, idiomas, perfil e información adicional conservan una unidad por
+  sección. El título exacto no basta para `reliable`: se exige contenido y una
+  asignación sin ambigüedad.
+- `documentToEvidencePromptText` recorre todas las unidades de una sección,
+  repite el título con cada `[uN]` y no omite ni duplica bloques.
+- La relación hecho→unidad sigue siendo `fact.unitId`; no se añade una capa de
+  relaciones. `facts/validate.ts` no se debilita: sigue comprobando bloque,
+  unidad, pertenencia, categoría, confiabilidad y valor.
+- Limitaciones: tablas y listas multiítem no se parten a nivel de fila/ítem;
+  certificaciones repartidas en varios bloques solo se agrupan si el nombre y el
+  emisor preceden al periodo; cabeceras de más de dos líneas son ambiguas y no
+  se segmentan.
+
+## Fase 5A · validación determinista y resumen seguro
+
+- Módulo de `analysis/`; la fase 5C lo integra en `cv-process` mediante un
+  adaptador, sin persistir directamente hechos ni advertencias.
+- `analysis/validate.ts` valida el `CvFact[]` ya normalizado contra el
+  `ReconstructedDocument`: IDs únicos, categoría/campo permitidos, valor no vacío
+  y dentro de límites, evidencia existente y consistente con bloque/página,
+  correspondencia `blockIds`↔`evidence`, pertenencia a la unidad, compatibilidad
+  categoría/unidad, estados `explicit`/`ambiguous` y confiabilidad de la unidad.
+  Un hecho puede quedar `valid`, `ambiguous`, `invalid` o `not_summarizable`.
+  Un ID repetido invalida a **todos** los hechos que lo usan, no solo al segundo.
+- `analysis/contradictions.ts` aplica reglas conservadoras: periodo imposible
+  (bloqueante), periodos distintos en una unidad, valores distintos del mismo
+  campo, variación de puestos, nombres de candidato incompatibles, duplicados y
+  periodos superpuestos entre unidades. Los conflictos de campo solo se comparan
+  dentro de una unidad real; los hechos sin unidad no se agrupan artificialmente.
+  Los meses inicial y final se interpretan por separado. Un periodo superpuesto
+  es solo un aviso; dos empleos distintos no son contradicción. Un periodo
+  abierto sin año de inicio (`presente`, `actual`, `vigente`) se marca
+  incompleto; `2018 - presente` no.
+- `analysis/warnings.ts` define códigos estables, severidades `info`/`warning`/
+  `error` y mensajes estáticos sin texto del CV.
+- `analysis/summary.ts` genera un resumen determinista solo con hechos válidos,
+  explícitos y no bloqueados por contradicciones. Cada afirmación conserva
+  `factIds`; el resumen expone `factIds` y `excludedFactIds`. No inventa datos,
+  no completa fechas, no infiere niveles ni logros y no rellena palabras. Los
+  hechos sin unidad no se agrupan artificialmente: certificaciones, cursos,
+  idiomas y niveles se presentan por separado salvo que compartan una unidad real.
+  Compartir la unidad de una sección de idiomas tampoco basta: solo se asocia un
+  nombre con un nivel si son el único nombre y el único nivel del grupo y
+  comparten un bloque de evidencia; en caso contrario se presentan por separado.
+- `analysis/pipeline.ts` orquesta todo. Ante un fallo inesperado conserva los
+  hechos como ambiguos, emite `validation_failed` y devuelve un resumen
+  insuficiente; nunca presenta un resultado parcial como completo. La ruta de
+  excepción solo conserva hechos con ID no vacío y único, descarta todos los que
+  comparten un ID duplicado, advierte `empty_fact_id`/`duplicate_fact_id` y
+  refleja los conservados en `excludedFactIds`.
+- Fallback: sin hechos válidos, todos ambiguos, contradicciones relevantes,
+  error de validación o resumen vacío → estado explícito `insufficient` con
+  advertencias, conservando los hechos válidos disponibles.
+
+## Fase 5B · pruebas integrales y contratos
+
+- Flujo integral cubierto:
+  `CvFact[] → validateFacts() → detectContradictions() → buildSafeSummary() → runCvAnalysis()`.
+- `tests/cv/analysis-integration.test.ts` comprueba evidencia, unidades,
+  duplicados, contradicciones, periodos, idiomas, certificaciones, resumen,
+  trazabilidad y resiliencia con documentos sintéticos.
+- Contratos:
+  - `CvAnalysisResult`: `facts`, `contradictions`, `warnings`, `summary`.
+  - `FactValidationResult`: `facts` validados e `issues`.
+  - `ValidatedFact`: `fact`, `validity`, `issueCodes`; validez `valid`,
+    `ambiguous`, `invalid` o `not_summarizable`.
+  - `CvContradiction`: `code`, `severity`, `factIds`, `unitIds`, `blocking`.
+  - `CvWarning`: `code`, `severity`, `message`, `factIds`, `blockIds`, `unitIds`.
+  - `SafeSummary`: `status`, `sections`, `factIds`, `excludedFactIds`.
+  - `SummarySection`: `kind`, `heading`, `statements`.
+  - `SummaryStatement`: `text`, `factIds`.
+- Reglas comprobadas:
+  - IDs duplicados invalidan **todos** los hechos que los usan.
+  - Conflictos de campo solo dentro de una unidad real; sin unidad no se agrupa.
+  - `period_overlap` solo se emite entre unidades reales distintas; sin unidad
+    o en la misma unidad no se compara.
+  - Los meses inicial y final se interpretan por separado.
+  - Un periodo abierto sin año de inicio es `incomplete_period`; `2020` sin
+    cierre también, pero `2018 - presente` o `2018 - actual` no.
+  - Certificaciones y cursos solo combinan nombre, emisor y periodo cuando hay
+    un único nombre y como máximo un emisor y un periodo en la unidad; en caso
+    contrario se presentan por separado.
+  - Las entradas que no son objetos se descartan con `invalid_fact`; no forman
+    parte de `facts` ni del resumen y no alteran el estado. El resto se proyecta
+    al contrato de `CvFact` sin claves arbitrarias, con el valor recortado y la
+    evidencia conservada.
+  - `summary.factIds` no se solapa con `excludedFactIds`; no hay IDs repetidos
+    dentro de `summary.factIds`.
+  - Trazabilidad: cada `SummaryStatement.factIds` referencia hechos de entrada;
+    `summary.factIds` es la unión sin duplicados de las afirmaciones y
+    `excludedFactIds` contiene todos los hechos de entrada no representados,
+    incluidos inválidos, ambiguos, no resumibles y bloqueados.
+  - Un hecho válido no representado se informa como excluido.
+  - `ok`: sin incertidumbre de validez ni contradicción bloqueante; los avisos
+    no bloqueantes no lo degradan. `partial`: hay exclusiones resumibles o
+    incertidumbre; `insufficient`: no hay secciones. `email`, `phone` y
+    `location` son `not_summarizable`; `full_name` no forma parte del resumen
+    profesional y se excluye por diseño.
+  - Las salidas solo exponen las propiedades del contrato; `ValidatedFact.fact`
+    se proyecta sin claves arbitrarias de la entrada.
+- Limitaciones conocidas: las pruebas usan solo documentos y hechos sintéticos;
+  no miden calidad lingüística ni sustituyen una validación con Deno, que no
+  está disponible en este equipo. La integración con el procesamiento real se
+  completa en la fase 5C; la validación en producción sigue pendiente. El
+  consumidor debe tratar los textos del resumen como texto plano, nunca como
+  HTML.
+- Fuera de alcance de 5B: integración con `cv-process`, persistencia, UI,
+  proveedores e IA. La integración se realiza en la fase 5C.
+
+## Fase 5C · integración con `cv-process`
+
+- Flujo anterior: descarga → `extractCvText` → `AiProvider.analyze(texto)` en una
+  sola llamada legacy → validación del resumen → `saveCompleted`.
+- Flujo actual: descarga → `extractCvDocument` (documento reconstruido con
+  bloques y unidades) → `extractCvFacts` con `StructuredProvider` →
+  `runCvAnalysis` (validación, contradicciones, advertencias y resumen seguro) →
+  `buildLegacyAnalysis` → `saveCompleted`.
+- `integration.ts` expone `runCvPipeline(document, provider)` y devuelve:
+  - `analysis`: vista legacy `AiResult` compatible con las columnas actuales.
+  - `extraction`: hechos, uso, modelo y `FACTS_PROMPT_VERSION`.
+  - `result`: `CvAnalysisResult` completo, con hechos válidos/ambiguos/rechazados,
+    contradicciones, advertencias y resumen.
+  - `status`, `counts`, `warnings` y `contradictions` derivados del resultado.
+- La vista legacy usa solo hechos válidos, explícitos, no bloqueados y presentes
+  en el resumen seguro; nunca promociona un hecho ambiguo. `candidateName` se
+  devuelve solo si hay un único nombre y no existe `identity_conflict`; un nombre
+  de más de 160 caracteres se descarta. El resumen es la unión de afirmaciones
+  seguras, recortado a 12000 caracteres en un límite de palabra: si se recorta,
+  el resultado pasa a `partial`. No se aplican topes artificiales a las listas;
+  experiencia exige empresa o puesto, y formación exige institución o programa.
+  Las entradas con solo periodo o herramientas no crean registros fantasma.
+- Errores: extracción inválida conserva `extract_failed`/`text_too_large`;
+  respuesta de hechos inválida lanza `schema_invalid`; fallo desconocido del
+  proveedor se sanea como `ai_request_failed`; un resumen `insufficient` no se
+  guarda y se marca `summary_length`; un fallo de persistencia es `save_failed`.
+- Resultado parcial: si el resumen es `partial` o la persistencia recorta el
+  resumen, se guarda la vista segura y el resultado de `cv-process` expone
+  `analysisStatus: 'partial'` y `warningCount`. La columna `status` sigue siendo
+  `completed` porque el procesamiento terminó; no significa que todos los hechos
+  se aceptaran. Desde la fase 6 el estado del análisis también se persiste en
+  `analysis_status`. `cv-process` registra los códigos únicos de advertencia y
+  contradicción en el log (sin texto del CV).
+- Persistencia y compatibilidad: no hay cambios de esquema, migraciones, SQL ni
+  RLS. Solo se guardan `candidate_name`, `summary`, `experience`, `education`,
+  `skills`, `additional`, `model`, `prompt_version`, tokens y fechas. Se persiste
+  `FACTS_PROMPT_VERSION` como `prompt_version`. Hasta la fase 5C no cabían en el
+  esquema los hechos completos, unidades, evidencia, contradicciones ni
+  advertencias; la fase 6 los persiste en `analysis_result` (JSONB versionado) y
+  el estado en `analysis_status`. La vista legacy admite un puesto por unidad:
+  puestos adicionales quedan en el resumen, no en `experience`.
+  `additional.languages` contiene solo nombres de idioma únicos; el nivel
+  permanece en el resumen.
+- Duplicación: una sola llamada estructurada de hechos, un solo pipeline y un
+  solo `saveCompleted`; no se llama al análisis legacy en paralelo. El reclamo y
+  el estado `completed` existentes siguen impidiendo reprocesar.
+
+## Fase 6 · persistencia y trazabilidad
+
+- Columnas nuevas en `public.cv_documents`, ambas nullable y sin backfill:
+  - `analysis_status`: `ok`, `partial` o `NULL` (documento antiguo o sin traza).
+  - `analysis_result`: objeto JSONB con contrato `cv-analysis-v1` o `NULL`.
+- `analysis_status` no sustituye a `status`: `status` sigue siendo el estado
+  operativo (`pending`, `processing`, `completed`, `error`).
+- Contrato `cv-analysis-v1` (`analysis/persistence.ts`):
+  - `schema_version`: `"cv-analysis-v1"`.
+  - `units`: `DocumentUnit[]` con IDs, tipo, páginas, `blockIds` y
+    `reliability`; nunca texto del CV.
+  - `facts`: `ValidatedFact[]` con el hecho, su validez y sus códigos; la
+    evidencia conserva el texto exacto del bloque ya citado por el hecho (no se
+    recorta ni se reconstruye), nunca el documento completo.
+  - `contradictions`, `warnings`: estructuras ya producidas por la fase 5A.
+  - `summary`: `SafeSummary` completo con secciones, afirmaciones, `factIds` y
+    `excludedFactIds`.
+- El objeto se construye desde `document.units` y `result` del mismo pipeline;
+  no se vuelve a llamar a la IA, no se reconstruye evidencia desde la vista
+  legacy y no se guardan respuestas crudas ni prompts.
+- Límite: **1 MiB** serializado en UTF-8. Se mide el JSON real; si lo supera se
+  lanza `analysis_too_large` y no se marca el documento como completado. No se
+  truncan unidades, hechos, evidencias ni advertencias. El tamaño medido no
+  incluye la normalización interna de `jsonb` en PostgreSQL; es una cota de
+  aplicación, no un CHECK de base.
+- Guardado atómico: `saveCompleted` valida forma y tamaño y envía en una sola
+  actualización `status`, `analysis_status`, `analysis_result`, campos legacy,
+  modelo, prompt, tokens y fechas. Un fallo no deja un `completed` parcial.
+- El reclamo (`claimDocument`) limpia `analysis_status` y `analysis_result` de
+  forma condicional a `status`/`attempts`, y el guardado sigue exigiendo
+  `attempt_id`, por lo que un worker antiguo no puede sobrescribir la traza.
+- Documentos antiguos: `NULL` en ambas columnas; la capa de datos los expone
+  como `analysisStatus: null` y `analysisResult: null`. No se asume `ok`.
+- Acceso: las evidencias incluyen fragmentos literales del CV y quedan
+  protegidas por la misma policy `cv_documents_select_hr` que el documento
+  original: solo `is_cv_hr()` puede leer la fila. No se añaden INSERT/UPDATE/
+  DELETE para `authenticated` ni se cambia RLS, Storage o `is_cv_hr()`.
+- Privacidad: `analysis_result` puede contener datos personales en las
+  evidencias. No debe aparecer en logs, errores, URLs, telemetría ni diagnóstico.
+  La retención/eliminación requiere aprobación antes de procesar CV reales;
+  mientras tanto solo se usan datos sintéticos. No se autoriza todavía el uso con
+  CV reales ni se ha decidido conservar esos fragmentos en producción.
+- La base no impone la invariante “`completed` siempre con traza”: las filas
+  antiguas y las restauraciones pueden tener `NULL`. La aplicación exige
+  `analysis` en `saveCompleted`; no se añade un CHECK que rompería filas previas
+  o rollbacks. `analysis_status` no admite `insufficient` a propósito: ese
+  estado no se persiste como completado.
+- Orden de despliegue obligatorio: **primero** aplicar y verificar la migración
+  (columnas y constraints), **después** desplegar `cv-process`. El reclamo limpia
+  `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
+  falla y el procesamiento existente se bloquea. La migración local
+  `20261213100000_add_cv_analysis_persistence.sql` está registrada como aplicada
+  en `pruebas` bajo la versión remota `20261214050227` y también fue aplicada en
+  producción; el historial local y remoto de `pruebas` sigue pendiente de
+  reconciliación.
+- Migración:
+  `supabase/migrations/20261213100000_add_cv_analysis_persistence.sql` añade
+  columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
+  El `ADD CHECK` valida la tabla bajo lock; con el tamaño actual de
+  `cv_documents` es aceptable. En `pruebas` se aplicó externamente; esta rama no
+  la ejecutó.
+- Validación posterior en un entorno nuevo: aplicar la migración en una ventana
+  autorizada, verificar las columnas/constraints, procesar un CV sintético,
+  comprobar `analysis_status`/`analysis_result` y consultar de nuevo la fila
+  desde la capa de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la
+  migración en una base desechable, no en producción.
+
+## Fase 7 · interfaz de análisis y trazabilidad
+
+- El detalle de cada resultado de CV incluye una sección **“Análisis del CV”**
+  dentro de la tarjeta existente, sin sustituir el resumen profesional ni las
+  secciones legacy.
+- La lectura se realiza con `CvCore.normalizeAnalysis(doc)` (`assets/cv-core.js`);
+  consume `analysisStatus` y `analysisResult` ya expuestos por la capa de datos.
+  No hay escrituras nuevas ni consultas directas a Supabase desde `app.js`.
+- La interfaz muestra:
+  - Estado del análisis: `ok`, `partial` o sin análisis disponible, separado del
+    estado operativo `status`.
+  - Conteos de hechos totales, válidos, ambiguos, rechazados/excluidos,
+    advertencias y contradicciones.
+  - Hechos agrupados por categoría, con campo, valor, estado, validez, unidad,
+    incidencias y evidencias desplegables (texto literal, página y sección).
+  - Unidades documentales con tipo, rango de páginas, confiabilidad, sección,
+    número de bloques y hechos asociados.
+  - Advertencias y contradicciones con etiquetas comprensibles, severidad,
+    bloqueo, hechos/unidades relacionados y explicación estática del código.
+  - Resumen seguro con estado, secciones, afirmaciones y referencias a
+    `factIds`/`excludedFactIds`, mostrando por separado los hechos incluidos y
+    los excluidos.
+- Los valores técnicos se traducen a etiquetas en español; los identificadores
+  internos solo aparecen como referencias secundarias.
+- Contrato compatible: solo se interpreta `schema_version === "cv-analysis-v1"`.
+  Un resultado ausente, inválido o con versión desconocida muestra “Sin análisis
+  disponible” y no bloquea el resto del detalle. Las filas antiguas con `NULL`
+  siguen funcionando.
+- Todo el contenido se escapa como texto; no se guarda en `localStorage` ni
+  `sessionStorage`, no se registra en consola y no se añaden descargas o
+  ediciones de evidencias.
+- Limitaciones: no hay pruebas de navegador automatizado ni capturas; la
+  verificación es de lógica pura y estática. La vista no modifica el análisis ni
+  presenta el resumen como evaluación definitiva. Las unidades persistidas no
+  conservan el título de sección: se muestra el tipo y el `sectionId` como
+  referencia. Si un análisis parcial no incluye `summary`, la interfaz muestra
+  “Sin resumen seguro disponible” sin ocultar los hechos disponibles.
+
+## Fase 8 · pruebas integrales y límites de validación
+
+- `tests/cv/end-to-end.test.ts` recorre con datos sintéticos:
+  `buildDocument → proveedor simulado → extractCvFacts → runCvAnalysis →
+  buildPersistedAnalysis → payload atómico de saveCompleted → recuperación →
+  CvCore.normalizeAnalysis`. Cubre `ok`, `partial`, documento antiguo, error de
+  proveedor y contrato de trazabilidad sin documento completo.
+- `tests/cv/security-static.test.ts` comprueba la clave pública `anon`, ausencia
+  de `service_role`/secretos en frontend, ausencia de escrituras o almacenamiento
+  de evidencias en el navegador, RLS exclusiva de RH, grants de solo lectura,
+  migración sin cambios de RLS/grants y logs sin contenido del CV.
+- `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
+  versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
+  capa de datos y la interfaz.
+- La suite completa queda en **410 pruebas** (370 backend + 40 interfaz).
+- Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
+  disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
+  pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
+  tampoco se ejecutan en estas pruebas.
+
+## Fase 9 · preparación de despliegue
+
+- La auditoría, requisitos de variables, Storage, migración, procedimiento por
+  etapas, criterios de aceptación y reversión están en
+  [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+- Decisión: **listo para revisión y Pull Request**, no para activar IA ni
+  procesar CV reales. En producción ya están aplicadas
+  `add_cv_analysis_persistence` y desplegadas las cuatro funciones, con
+  `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`; el frontend sigue
+  pendiente de publicación y las pruebas HTTP integrales no se han ejecutado.
+- El estado efectivo de `attempt_id`, `additional` y los CHECK/índices de
+  `analysis_*` en producción no está confirmado; la auditoría de dependencias,
+  el impacto y la comprobación de solo lectura están en `DEPLOYMENT.md` §4.
+- En esta rama no se ejecutaron SQL, migraciones, despliegues ni cambios en
+  Supabase; las migraciones de `pruebas` fueron aplicadas externamente y su
+  historial se documenta en `DEPLOYMENT.md`.
+
+## Correcciones posteriores a la auditoría
+
+- La pausa es fail-closed: solo `CV_PROCESSING_PAUSED=false` la desactiva;
+  ausente, vacía o inválida mantiene el procesamiento pausado.
+- `analysis_too_large` es un error terminal: no se reclama de nuevo ni se llama
+  al proveedor; la interfaz no ofrece reintento para ese código.
+- Si el resumen legacy se recorta, `analysis_status` y el estado del resumen
+  persistido quedan ambos en `partial`; no se truncan hechos ni evidencias.
+- `MockStructuredProvider` se usa en pruebas Node para recorrer el pipeline sin
+  red ni tokens. No se añadió una ruta de proveedor mock al runtime.
+- `DEPLOYMENT.md` incluye la auditoría de `additional` y el aprovisionamiento
+  completo de un Supabase de pruebas.
+
+## Fase 10 · entorno aislado de pruebas
+
+- `index.test.html` es el punto de entrada local de pruebas. No carga
+  `assets/config.js`, no registra Service Worker y no reutiliza cachés de
+  producción.
+- `assets/config.test.example.js` es la plantilla versionada;
+  `assets/config.test.local.js` está ignorado por Git y debe completarse solo con
+  la URL y la publishable key del proyecto `pruebas`
+  (`qaipllwgoocfesloivgj`).
+- `assets/test-config-guard.js` rechaza configuración ausente, otro proyecto,
+  claves arbitrarias, `service_role` o JWT de otro `ref`. `validateTestConfig`
+  acepta el JWT `anon` con `ref` del proyecto de pruebas y el formato
+  `sb_publishable_...`; en ambos casos es solo una validación previa.
+- `verifyTestProject` confirma la pertenencia real con una petición de solo
+  lectura al endpoint REST fijo del proyecto `qaipllwgoocfesloivgj`: exige
+  respuesta HTTP 200 y contenido JSON, no sigue redirecciones y nunca usa la URL
+  de `assets/config.js`.
+  Para `sb_publishable_` envía la clave solo en `apikey`; el JWT clásico viaja
+  también en `Authorization`. Si no hay red, la clave no es aceptada, la
+  respuesta no es JSON o se supera el límite de 10 s, devuelve error.
+- `assets/test-bootstrap.js` no carga el portal hasta que `verifyTestProject`
+  devuelve `ok: true`; si falla, muestra el mensaje y detiene el arranque.
+  Cuando no se puede comprobar el proyecto, no hay arranque ni alternativa con
+  configuración productiva.
+- `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
+  `127.0.0.1`, usando módulos nativos de Node.
+- `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
+- En el proyecto `pruebas` el esquema base y las migraciones CV ya están
+  aplicados, incluida `add_cv_analysis_persistence` bajo la versión remota
+  `20261214050227`; el archivo local conserva el prefijo `20261213100000` y la
+  reconciliación del historial sigue pendiente. Hay dos perfiles sintéticos
+  activos (RH y general) y las funciones siguen sin desplegar en `pruebas`. En
+  producción, la migración `add_cv_analysis_persistence` ya está aplicada y las
+  cuatro funciones están desplegadas y ACTIVE con `verify_jwt=true`. El estado
+  efectivo de `attempt_id`, `additional` y los CHECK/índices de `analysis_*` en
+  producción sigue pendiente de una comprobación de solo lectura; las
+  dependencias y el riesgo de habilitar el procesamiento están en
+  [`DEPLOYMENT.md`](./DEPLOYMENT.md), sección 4.
+- El historial remoto usa versiones distintas de los prefijos locales; la
+  reconciliación está documentada en `DEPLOYMENT.md` y no se ejecutó.
+- No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
+  `CV_PROCESSING_PAUSED=true` siguen vigentes.
 
 ## Seguridad
 
@@ -105,25 +524,30 @@ capa adicional y no la única.
 | `education` | `jsonb`, array | `EducationItem[]` |
 | `skills` | `jsonb`, objeto | `Skills` |
 | `additional` | `jsonb`, objeto | `AdditionalInfo` |
+| `analysis_status` | `text`, nullable | `ok`, `partial` o `NULL` |
+| `analysis_result` | `jsonb`, nullable | `cv-analysis-v1` o `NULL` |
 | `attempt_id` | `uuid`, nullable | Token interno de propiedad del intento; no se expone a la UI |
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
 filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
-borrables. La migración aditiva
-`20261212020000_add_cv_attempt_id.sql` **ya está aplicada y verificada** en el
-proyecto Supabase de producción: `public.cv_documents.attempt_id` es `uuid`,
-nullable y sin valor por defecto; no se realizó backfill. `supabase/schema.sql`
-refleja el estado final.
+borrables. En el proyecto de pruebas `qaipllwgoocfesloivgj` la migración
+`20261212020000_add_cv_attempt_id.sql` (versión remota
+`20261214050222`) **ya está aplicada y verificada**: `public.cv_documents.attempt_id`
+es `uuid`, nullable y sin valor por defecto; no se realizó backfill.
+`supabase/schema.sql` refleja el estado final. La fase 10 no verificó el estado
+de esta migración en producción; debe confirmarse antes de procesar CV reales.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
-`jsonb_typeof(additional) = 'object'`. La migración correctiva
-`20261212013000_fix_cv_documents_additional_object.sql` **ya está aplicada** en
-el proyecto Supabase de producción (estado confirmado); convierte arrays,
-escalares y NULL a `{}` y conserva los objetos existentes. `supabase/schema.sql`
-refleja el estado final. En un entorno nuevo, la migración debe ejecutarse sin
-procesamientos activos porque el trigger `updated_at` puede refrescar las filas
-corregidas.
+`jsonb_typeof(additional) = 'object'`. En el proyecto de pruebas
+`qaipllwgoocfesloivgj` la migración
+`20261212013000_fix_cv_documents_additional_object.sql` (versión remota
+`20261214050219`) **ya está aplicada y verificada**; convierte arrays, escalares
+y SQL `NULL` a `{}` y conserva los objetos existentes. `supabase/schema.sql`
+refleja el estado final. La fase 10 no verificó el estado de esta migración en
+producción; debe confirmarse antes de procesar CV reales. En un entorno nuevo, la
+migración debe ejecutarse sin procesamientos activos porque el trigger
+`updated_at` puede refrescar las filas corregidas.
 
 ## Eliminación y concurrencia
 
@@ -135,8 +559,10 @@ corregidas.
 - `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones **después** de
   autenticar y autorizar, antes de reclamar o modificar un documento:
   `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
-  permiso recibe 401/403 y no puede inferir el estado de la compuerta. Se usa
-  para ventanas de migración o rollback; está desactivada por defecto.
+  permiso recibe 401/403 y no puede inferir el estado de la compuerta. Durante la
+  preparación actual debe permanecer en `true`; retirar la pausa exige
+  autorización expresa, migración aplicada y validación previa. El merge no
+  cambia este valor.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
   `DELETE_GRACE_MS` (10 minutos), superior al máximo de ejecución de una Edge
@@ -160,10 +586,14 @@ corregidas.
 
 ## Variables de entorno
 
+Configuración segura actual del módulo: `CV_AI_ENABLED=false` y
+`CV_PROCESSING_PAUSED=true`. El merge no activa la IA ni retira la pausa; ambos
+cambios requieren autorización expresa y validación previa.
+
 | Variable | Uso |
 |---|---|
 | `CV_AI_ENABLED` | `false` en producción. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere autorización expresa y separada |
-| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Ausente o `false` en operación normal |
+| `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Es fail-closed: ausente, vacía o inválida también pausa. Retirarla requiere autorización expresa, migración aplicada y validación previa |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -199,6 +629,10 @@ reserva `No especificado` para campos ausentes dentro de un registro real; no
 se deben crear registros vacíos solo para rellenar esas listas.
 
 ## Resumen ejecutivo
+
+> Contrato del proveedor legacy (`AiProvider.analyze`). Desde la fase 5C
+> `cv-process` ya no usa este resumen: persiste el resumen seguro determinista
+> descrito arriba. El validador y el prompt se conservan por compatibilidad.
 
 - Objetivo habitual: 120–160 palabras; máximo absoluto: 180.
 - Sin mínimo obligatorio: si el CV tiene poca información, el resumen puede ser
@@ -258,15 +692,20 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **213 pruebas** (192 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **410 pruebas** (370 backend + 40 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
-procesamiento, IDs/unidades documentales, concurrencia
+procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
+hechos, contradicciones y resumen seguro, integración del pipeline con
+`cv-process`, persistencia versionada y trazabilidad, pruebas integrales,
+seguridad estática, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
-carreras entre workers, descarga, persistencia del estado de error y la lógica
+carreras entre workers, descarga, persistencia del estado de error, la guarda del
+entorno de pruebas (clave rechazada, red caída, respuesta no JSON, JWT con y sin
+`ref`, publishable aceptada) y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
 CVs, avisos temporales, expansión independiente de resultados y ausencia de
 escrituras directas.
@@ -288,7 +727,12 @@ local `portal_test`.
 sobre una base desechable cuyo nombre empiece por `portal_cv_migration_test`.
 Cubre objeto conservado, array/escalar/JSON null/SQL NULL normalizados, default,
 `NOT NULL`, CHECK de objeto, restricción ajena intacta y segunda ejecución
-idempotente. **Ninguna de las dos pruebas SQL se ejecutó en este entorno**
+idempotente.
+
+`tests/sql/76_cv_analysis_persistence.sql` prueba en una base desechable
+`portal_cv_analysis_test*` la migración de fase 6: columnas nullable, CHECK de
+`analysis_status`/objeto JSONB, fila antigua sin backfill y rechazo de valores
+inválidos. **Ninguna de las tres pruebas SQL se ejecutó en este entorno**
 porque no hay `psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el

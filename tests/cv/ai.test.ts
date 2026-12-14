@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { OpenAiProvider } from '../../supabase/functions/_shared/cv/ai/openai.ts';
 import { MockAiProvider, MockStructuredProvider, mockAnalysis } from '../../supabase/functions/_shared/cv/ai/mock.ts';
-import { createAiProvider } from '../../supabase/functions/_shared/cv/ai/registry.ts';
+import { createAiProvider, createStructuredProvider } from '../../supabase/functions/_shared/cv/ai/registry.ts';
 import { CV_ANALYSIS_SCHEMA } from '../../supabase/functions/_shared/cv/ai/schema.ts';
 import { SYSTEM_PROMPT } from '../../supabase/functions/_shared/cv/ai/prompt.ts';
 import { validateCvAnalysis } from '../../supabase/functions/_shared/cv/ai/validate.ts';
@@ -580,6 +580,11 @@ test('registro: openai válido devuelve el proveedor configurado', () => {
 test('registro: CV_AI_ENABLED ausente sigue desactivado por defecto', () => {
   assert.equal(createAiProvider({}), null);
   assert.equal(createAiProvider({ CV_AI_ENABLED: undefined }), null);
+});
+
+test('registro estructurado: CV_AI_ENABLED=false impide el proveedor', () => {
+  assert.equal(createStructuredProvider({ CV_AI_ENABLED: 'false' }), null);
+  assert.equal(createStructuredProvider({}), null);
 });
 
 test('registro: sin CV_AI_PROVIDER se conserva OpenAI por defecto', () => {

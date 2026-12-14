@@ -1,5 +1,9 @@
 import type { CvAnalysis } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import type { CvDocumentState } from '../../supabase/functions/_shared/cv/process.ts';
+import type { CvPipelineResult } from '../../supabase/functions/_shared/cv/integration.ts';
+import { CV_ANALYSIS_SCHEMA_VERSION } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
+import { buildDocument } from '../../supabase/functions/_shared/cv/document.ts';
+import type { ReconstructedDocument } from '../../supabase/functions/_shared/cv/document.ts';
 
 export function longSummary(words: number = 140): string {
   return Array.from({ length: words }, (_, index) => `palabra${index + 1}`).join(' ');
@@ -78,6 +82,86 @@ export function makeDoc(overrides: Partial<CvDocumentState> = {}): CvDocumentSta
 
 export function pdfBytes(): Uint8Array {
   return new TextEncoder().encode('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n');
+}
+
+/** Documento sintético con texto suficiente para superar la longitud mínima. */
+export function makePipelineDocument(text?: string): ReconstructedDocument {
+  const content = text || [
+    'Candidata Ficticia',
+    'Experiencia profesional',
+    'Empresa Ficticia',
+    'Analista',
+    '2020 - 2024',
+    'Responsabilidades y actividades del puesto ficticio para pruebas.'
+  ].join('\n');
+  return buildDocument([{
+    number: 1,
+    blocks: content.split('\n').map((line) => ({
+      kind: 'paragraph' as const,
+      text: line,
+      page: 1
+    }))
+  }]);
+}
+
+/** Resultado mínimo del pipeline para inyectar en processCvDocument. */
+export function pipelineResult(
+  candidateName: string = 'Candidata Ficticia',
+  overrides: Partial<CvPipelineResult> = {}
+): CvPipelineResult {
+  const analysis = validAnalysis({ candidateName });
+  return {
+    analysis: {
+      analysis,
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'modelo-ficticio-2026'
+    },
+    extraction: {
+      facts: [],
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'modelo-ficticio-2026',
+      promptVersion: 'cv-facts-v1'
+    },
+    result: {
+      facts: [],
+      contradictions: [],
+      warnings: [],
+      summary: {
+        status: 'ok',
+        sections: [{
+          kind: 'experience',
+          heading: 'Experiencia profesional',
+          statements: [{ text: 'Analista en Empresa Ficticia.', factIds: [] }]
+        }],
+        factIds: [],
+        excludedFactIds: []
+      }
+    },
+    status: 'ok',
+    counts: { valid: 0, ambiguous: 0, rejected: 0, notSummarizable: 0 },
+    warnings: [],
+    contradictions: [],
+    persistenceTruncated: false,
+    persistedAnalysis: {
+      schema_version: CV_ANALYSIS_SCHEMA_VERSION,
+      units: [],
+      facts: [],
+      contradictions: [],
+      warnings: [],
+      summary: {
+        status: 'ok',
+        sections: [{
+          kind: 'experience',
+          heading: 'Experiencia profesional',
+          statements: [{ text: 'Analista en Empresa Ficticia.', factIds: [] }]
+        }],
+        factIds: [],
+        excludedFactIds: []
+      }
+    },
+    persistedBytes: 2,
+    ...overrides
+  };
 }
 
 export function docxHeader(): Uint8Array {

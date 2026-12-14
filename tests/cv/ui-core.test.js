@@ -95,6 +95,8 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 10 }), false);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending' }), false);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending_upload' }), false);
+  assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'analysis_too_large' }), false);
+  assert.match(CvCore.errorMessage('analysis_too_large'), /demasiado grande/i);
   assert.equal(CvCore.canRetryCv({ status: 'completed', attempts: 1 }), false);
   assert.equal(CvCore.isDeletePending('delete_pending'), true);
   assert.equal(CvCore.isDeletePending('delete_pending_upload'), true);
@@ -203,6 +205,282 @@ test('tamaño y orden de documentos', () => {
     { id: 'b', createdAt: '2026-02-01T00:00:00Z' }
   ]);
   assert.deepEqual(sorted.map((item) => item.id), ['b', 'a']);
+});
+
+function analysisFact(id, category, field, value, validity, overrides = {}) {
+  return Object.assign({
+    fact: {
+      id: id,
+      category: category,
+      field: field,
+      value: value,
+      status: 'explicit',
+      unitId: null,
+      blockIds: [],
+      evidence: []
+    },
+    validity: validity,
+    issueCodes: []
+  }, overrides);
+}
+
+function analysisFixture(overrides = {}) {
+  const result = {
+    schema_version: 'cv-analysis-v1',
+    units: [
+      { id: 'u1', sectionId: 's1', kind: 'experience', pageStart: 1, pageEnd: 1, blockIds: ['b1'], reliability: 'reliable' },
+      { id: 'u2', sectionId: 's2', kind: 'education', pageStart: 1, pageEnd: 2, blockIds: ['b2'], reliability: 'heuristic' },
+      { id: 'u3', sectionId: 's3', kind: 'skills', pageStart: 2, pageEnd: 2, blockIds: ['b3'], reliability: 'unreliable' }
+    ],
+    facts: [],
+    contradictions: [],
+    warnings: [],
+    summary: {
+      status: 'ok',
+      sections: [],
+      factIds: [],
+      excludedFactIds: []
+    }
+  };
+  return Object.assign({
+    id: 'doc-analysis',
+    status: 'completed',
+    analysisStatus: 'ok',
+    analysisResult: result,
+    summary: 'Resumen anterior',
+    experience: [],
+    education: [],
+    skills: {},
+    additional: {}
+  }, overrides);
+}
+
+test('análisis CV: ok, todas las categorías y conteos', () => {
+  const doc = analysisFixture();
+  doc.analysisResult.facts = [
+    analysisFact('f1', 'identity', 'full_name', 'Ana Ficticia', 'valid'),
+    analysisFact('f2', 'experience', 'company', 'Empresa Ficticia', 'valid', {
+      fact: {
+        id: 'f2', category: 'experience', field: 'company', value: 'Empresa Ficticia',
+        status: 'explicit', unitId: 'u1', blockIds: ['b1'],
+        evidence: [
+          { blockId: 'b1', page: 1, section: 'Experiencia', text: 'Empresa Ficticia' },
+          { blockId: 'b1', page: 1, section: 'Experiencia', text: 'Analista' }
+        ]
+      }
+    }),
+    analysisFact('f3', 'education', 'program', 'Administración', 'ambiguous'),
+    analysisFact('f4', 'skill', 'technical', 'SQL', 'invalid', { issueCodes: ['unsupported_value'] }),
+    analysisFact('f5', 'certification', 'name', 'Certificación A', 'valid'),
+    analysisFact('f6', 'course', 'name', 'Curso B', 'valid'),
+    analysisFact('f7', 'language', 'name', 'Inglés', 'valid'),
+    analysisFact('f8', 'additional', 'note', 'Disponibilidad inmediata', 'not_summarizable')
+  ];
+  doc.analysisResult.warnings = [{
+    code: 'unit_not_reliable', severity: 'warning', message: 'Unidad no fiable.',
+    factIds: ['f3'], blockIds: [], unitIds: ['u2']
+  }];
+  doc.analysisResult.contradictions = [{
+    code: 'field_conflict', severity: 'warning', factIds: ['f2'], unitIds: ['u1'], blocking: true
+  }];
+  doc.analysisResult.summary = {
+    status: 'partial',
+    sections: [{
+      kind: 'experience', heading: 'Experiencia profesional',
+      statements: [{ text: 'Empresa Ficticia.', factIds: ['f2'] }]
+    }],
+    factIds: ['f2'],
+    excludedFactIds: ['f4', 'f8']
+  };
+
+  const analysis = CvCore.normalizeAnalysis(doc);
+  assert.equal(analysis.available, true);
+  assert.equal(analysis.statusLabel, 'Análisis correcto');
+  assert.deepEqual(analysis.counts, {
+    facts: 8, valid: 5, ambiguous: 1, rejected: 2, warnings: 1, contradictions: 1
+  });
+  assert.equal(analysis.categories.length, 8);
+  assert.equal(analysis.categories.find((category) => category.id === 'experience').label, 'Experiencia laboral');
+  assert.equal(analysis.categories.find((category) => category.id === 'experience').facts[0].evidence.length, 2);
+  assert.equal(analysis.categories.find((category) => category.id === 'skill').facts[0].issues[0].label, 'Valor no respaldado');
+  assert.equal(analysis.categories.find((category) => category.id === 'certification').facts[0].fieldLabel, 'Nombre');
+  assert.equal(analysis.summary.statusLabel, 'Resumen parcial');
+  assert.deepEqual(analysis.summary.factRefs.map((ref) => ref.id), ['f2']);
+  assert.deepEqual(analysis.summary.excludedRefs.map((ref) => ref.id), ['f4', 'f8']);
+});
+
+test('análisis CV: parcial, sin hechos y sin análisis', () => {
+  const partial = analysisFixture({ analysisStatus: 'partial' });
+  partial.analysisResult.summary.status = 'partial';
+  const partialAnalysis = CvCore.normalizeAnalysis(partial);
+  assert.equal(partialAnalysis.statusLabel, 'Análisis parcial');
+  assert.equal(partialAnalysis.summary.statusLabel, 'Resumen parcial');
+
+  const empty = analysisFixture();
+  empty.analysisResult.summary = {
+    status: 'insufficient', sections: [], factIds: [], excludedFactIds: []
+  };
+  const emptyAnalysis = CvCore.normalizeAnalysis(empty);
+  assert.equal(emptyAnalysis.counts.facts, 0);
+  assert.deepEqual(emptyAnalysis.categories, []);
+  assert.match(
+    CvCore.normalizeAnalysis({ status: 'completed', analysisStatus: null, analysisResult: null }).reason,
+    /missing/
+  );
+  assert.equal(CvCore.normalizeAnalysis({}).available, false);
+  assert.equal(CvCore.normalizeAnalysis({ analysisStatus: 'ok', analysisResult: null }).reason, 'invalid');
+  assert.equal(CvCore.analysisStatusClass('ok'), 'is-ok');
+  assert.equal(CvCore.analysisStatusClass('partial'), 'is-partial');
+  assert.equal(CvCore.analysisStatusClass(null), 'is-unavailable');
+});
+
+test('análisis CV: versiones y estructuras desconocidas no rompen la vista', () => {
+  const unsupported = analysisFixture();
+  unsupported.analysisResult.schema_version = 'cv-analysis-v99';
+  assert.equal(CvCore.normalizeAnalysis(unsupported).reason, 'unsupported');
+
+  const invalid = analysisFixture();
+  invalid.analysisResult.facts = 'no-es-un-arreglo';
+  const malformedFacts = CvCore.normalizeAnalysis(invalid);
+  assert.equal(malformedFacts.available, true);
+  assert.equal(malformedFacts.counts.facts, 0);
+
+  const noSummary = analysisFixture();
+  delete noSummary.analysisResult.summary;
+  const withoutSummary = CvCore.normalizeAnalysis(noSummary);
+  assert.equal(withoutSummary.available, true);
+  assert.equal(withoutSummary.summary, null);
+
+  const partialWithoutCollections = analysisFixture();
+  delete partialWithoutCollections.analysisResult.units;
+  delete partialWithoutCollections.analysisResult.warnings;
+  delete partialWithoutCollections.analysisResult.contradictions;
+  const partial = CvCore.normalizeAnalysis(partialWithoutCollections);
+  assert.equal(partial.available, true);
+  assert.deepEqual(partial.units, []);
+  assert.deepEqual(partial.warnings, []);
+
+  const invalidTop = analysisFixture();
+  invalidTop.analysisResult = 'no-es-un-objeto';
+  assert.equal(CvCore.normalizeAnalysis(invalidTop).reason, 'invalid');
+});
+
+test('análisis CV: unidades, advertencias, contradicciones y datos opcionales', () => {
+  const doc = analysisFixture();
+  doc.analysisResult.facts = [
+    analysisFact('f1', 'experience', 'company', 'Empresa Ficticia', 'valid', {
+      fact: {
+        id: 'f1', category: 'experience', field: 'company', value: 'Empresa Ficticia',
+        status: 'explicit', unitId: 'u1', blockIds: ['b1'], evidence: []
+      }
+    }),
+    analysisFact('f2', 'experience', 'position', 'Analista', 'valid')
+  ];
+  doc.analysisResult.contradictions = [{
+    code: 'field_conflict', severity: 'warning', factIds: ['f1'], unitIds: ['u1'], blocking: true
+  }];
+  doc.analysisResult.warnings = [{
+    code: 'unit_not_reliable', severity: 'warning', factIds: ['f1'], unitIds: ['u1']
+  }];
+  const analysis = CvCore.normalizeAnalysis(doc);
+
+  assert.equal(analysis.units[0].reliabilityLabel, 'Confiable');
+  assert.equal(analysis.units[1].reliabilityLabel, 'Heurística');
+  assert.equal(analysis.units[2].reliabilityLabel, 'No confiable');
+  assert.equal(analysis.units[0].factCount, 1);
+  assert.equal(analysis.categories[0].facts[0].evidence.length, 0);
+  assert.equal(analysis.warnings[0].message, 'Unidad no fiable');
+  assert.equal(analysis.contradictions[0].blockingLabel, 'Bloqueante');
+  assert.deepEqual(analysis.contradictions[0].fields, ['Empresa']);
+  assert.equal(typeof analysis.warnings[0].factRefs[0].label, 'string');
+});
+
+test('análisis CV: IDs especiales no contaminan prototipos ni duplican conteos', () => {
+  const doc = analysisFixture();
+  doc.analysisResult.facts = [
+    analysisFact('f1', '__proto__', 'name', 'Valor uno', 'desconocida', {
+      fact: {
+        id: 'f1', category: '__proto__', field: 'name', value: 'Valor uno',
+        status: 'explicit', unitId: '__proto__', blockIds: [], evidence: []
+      }
+    }),
+    analysisFact('f1', 'skill', 'technical', 'Valor duplicado', 'valid')
+  ];
+  doc.analysisResult.warnings = [{
+    code: 'unit_not_reliable', severity: 'warning', factIds: ['__proto__'], unitIds: ['__proto__']
+  }];
+
+  const analysis = CvCore.normalizeAnalysis(doc);
+  assert.equal(analysis.available, true);
+  assert.equal(analysis.counts.facts, 1);
+  assert.equal(analysis.counts.rejected, 1);
+  assert.equal(analysis.categories.find((category) => category.id === 'other').facts.length, 1);
+  assert.equal(analysis.units[0].factCount, 0);
+  assert.equal(Object.prototype.factCount, undefined);
+  assert.equal(analysis.warnings[0].unitRefs[0].label, 'Unidad no disponible');
+  assert.equal(analysis.categories.some((category) => category.id === 'identity'), false);
+});
+
+test('análisis CV: referencias del resumen incluidas, ausentes e inexistentes', () => {
+  const doc = analysisFixture();
+  doc.analysisResult.facts = [
+    analysisFact('f1', 'experience', 'company', 'Empresa Ficticia', 'valid'),
+    analysisFact('f2', 'skill', 'technical', 'SQL', 'valid')
+  ];
+  doc.analysisResult.summary = {
+    status: 'ok',
+    sections: [],
+    factIds: ['f1', 'f-alt'],
+    excludedFactIds: ['f2']
+  };
+
+  const analysis = CvCore.normalizeAnalysis(doc);
+  assert.deepEqual(analysis.summary.factRefs.map((ref) => ref.id), ['f1', 'f-alt']);
+  assert.equal(analysis.summary.factRefs[0].label, 'Empresa Ficticia');
+  assert.equal(analysis.summary.factRefs[1].label, 'Hecho no disponible');
+  assert.deepEqual(analysis.summary.excludedRefs.map((ref) => ref.id), ['f2']);
+  assert.equal(analysis.summary.excludedRefs[0].label, 'SQL');
+
+  doc.analysisResult.summary.factIds = [];
+  doc.analysisResult.summary.excludedFactIds = [];
+  const empty = CvCore.normalizeAnalysis(doc);
+  assert.deepEqual(empty.summary.factRefs, []);
+  assert.deepEqual(empty.summary.excludedRefs, []);
+});
+
+test('estático: el detalle integra el análisis sin sustituir el resumen anterior', () => {
+  const app = read('assets/app.js');
+  const styles = read('assets/styles.css');
+  const core = read('assets/cv-core.js');
+
+  assert.match(app, /Análisis del CV/);
+  assert.match(app, /CvCore\.normalizeAnalysis\(doc\)/);
+  assert.match(app, /cvAnalysisFactsHTML/);
+  assert.match(app, /cvAnalysisUnitsHTML/);
+  assert.match(app, /cvAnalysisWarningsHTML/);
+  assert.match(app, /cvAnalysisContradictionsHTML/);
+  assert.match(app, /cvAnalysisSummaryHTML/);
+  assert.match(app, /Sin evidencia disponible\./);
+  assert.match(app, /Sin advertencias registradas\./);
+  assert.match(app, /Sin contradicciones registradas\./);
+  assert.match(app, /Sin resumen seguro disponible\./);
+  assert.match(app, /Hechos incluidos en el resumen:/);
+  assert.match(app, /summary\.factRefs\.length/);
+  assert.match(app, /Hechos excluidos:/);
+  assert.match(app, /esc\(fact\.value\)/);
+  assert.match(app, /esc\(item\.text\)/);
+  assert.match(app, /esc\(warning\.message\)/);
+  assert.match(app, /esc\(unit\.sectionId\)/);
+  assert.match(app, /Resumen profesional/);
+  assert.match(app, /Experiencia laboral/);
+  assert.match(app, /Formación académica/);
+  assert.match(app, /Conocimientos y habilidades/);
+  assert.match(app, /Información adicional/);
+  assert.match(styles, /\.cv-analysis-counts/);
+  assert.match(styles, /\.cv-analysis-fact/);
+  assert.match(styles, /@media \(max-width: 760px\)[\s\S]*\.cv-analysis-counts/);
+  assert.match(core, /ANALYSIS_SCHEMA_VERSION = 'cv-analysis-v1'/);
+  assert.match(core, /function normalizeAnalysis/);
 });
 
 test('estático: el navegador solo lee cv_documents en la sección CV', () => {

@@ -1,0 +1,15 @@
+# Configuración local de Supabase para el proyecto aislado de pruebas.
+# No contiene secretos. No desplegar desde aquí sin autorización.
+project_id = "qaipllwgoocfesloivgj"
+
+[functions.cv-create]
+verify_jwt = true
+
+[functions.cv-process]
+verify_jwt = true
+
+[functions.cv-delete]
+verify_jwt = true
+
+[functions.cv-download]
+verify_jwt = true

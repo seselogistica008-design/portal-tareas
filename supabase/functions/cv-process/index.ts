@@ -16,9 +16,10 @@ import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
 import { UUID_RE } from '../_shared/cv/constants.ts';
 import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
-import { createAiProvider } from '../_shared/cv/ai/registry.ts';
-import type { AiProvider } from '../_shared/cv/ai/types.ts';
-import { extractCvText } from '../_shared/cv/extract.ts';
+import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
+import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
+import { extractCvDocument } from '../_shared/cv/extract.ts';
+import { runCvPipeline } from '../_shared/cv/integration.ts';
 import {
   authorizeAi,
   claimDocument,
@@ -87,9 +88,9 @@ Deno.serve(async (request) => {
     }
     documentId = (body as { documentId: string }).documentId;
 
-    let aiProvider: AiProvider | null = null;
+    let aiProvider: StructuredProvider | null = null;
     try {
-      aiProvider = createAiProvider(env);
+      aiProvider = createStructuredProvider(env);
     } catch (error) {
       if (isAiError(error) && error.code === 'ai_config') {
         throw new HttpError(500, 'ai_config');
@@ -99,16 +100,17 @@ Deno.serve(async (request) => {
 
     // Sin IA habilitada no se reclama ni se modifica el documento.
     if (!aiProvider) throw new HttpError(503, 'ai_disabled');
-    const provider: AiProvider = aiProvider;
+    const provider: StructuredProvider = aiProvider;
 
     const outcome = await processCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
       download: (path) => downloadDocument(env, path),
-      extract: (bytes, mime) => extractCvText(bytes, mime),
+      extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       authorizeAi: (id, attemptId) => authorizeAi(env, id, attemptId),
-      analyze: (text) => provider.analyze(text),
-      saveCompleted: (id, result, attemptId) => saveCompleted(env, id, result, attemptId),
+      analyzeDocument: (document) => runCvPipeline(document, provider),
+      saveCompleted: (id, result, attemptId, promptVersion, analysis) =>
+        saveCompleted(env, id, result, attemptId, promptVersion, analysis),
       markError: (id, code, attemptId) => markError(env, id, code, attemptId),
       now: () => Date.now()
     });
@@ -118,6 +120,10 @@ Deno.serve(async (request) => {
         outcome: 'completed',
         documentId,
         attempts: outcome.attempts,
+        analysisStatus: outcome.analysisStatus,
+        warningCount: outcome.warningCount,
+        warningCodes: outcome.warningCodes,
+        contradictionCodes: outcome.contradictionCodes,
         ms: Date.now() - started
       });
       return jsonResponse({
@@ -125,7 +131,9 @@ Deno.serve(async (request) => {
         document: {
           id: documentId,
           status: 'completed',
-          candidateName: outcome.candidateName
+          candidateName: outcome.candidateName,
+          analysisStatus: outcome.analysisStatus,
+          warningCount: outcome.warningCount
         }
       }, 200, cors);
     }
