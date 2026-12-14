@@ -1,6 +1,7 @@
 import type { CvAnalysis } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import type { CvDocumentState } from '../../supabase/functions/_shared/cv/process.ts';
 import type { CvPipelineResult } from '../../supabase/functions/_shared/cv/integration.ts';
+import { CV_ANALYSIS_SCHEMA_VERSION } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
 import { buildDocument } from '../../supabase/functions/_shared/cv/document.ts';
 import type { ReconstructedDocument } from '../../supabase/functions/_shared/cv/document.ts';
 
@@ -141,6 +142,24 @@ export function pipelineResult(
     warnings: [],
     contradictions: [],
     persistenceTruncated: false,
+    persistedAnalysis: {
+      schema_version: CV_ANALYSIS_SCHEMA_VERSION,
+      units: [],
+      facts: [],
+      contradictions: [],
+      warnings: [],
+      summary: {
+        status: 'ok',
+        sections: [{
+          kind: 'experience',
+          heading: 'Experiencia profesional',
+          statements: [{ text: 'Analista en Empresa Ficticia.', factIds: [] }]
+        }],
+        factIds: [],
+        excludedFactIds: []
+      }
+    },
+    persistedBytes: 2,
     ...overrides
   };
 }

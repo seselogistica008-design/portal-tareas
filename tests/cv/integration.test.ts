@@ -14,6 +14,7 @@ import { runCvPipeline, buildLegacyAnalysis, buildLegacyView } from '../../supab
 import { runCvAnalysis } from '../../supabase/functions/_shared/cv/analysis/pipeline.ts';
 import { validateFacts } from '../../supabase/functions/_shared/cv/analysis/validate.ts';
 import { processCvDocument } from '../../supabase/functions/_shared/cv/process.ts';
+import type { CvAnalysisPersistence } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
 import { makeDoc as makeCvState, pdfBytes } from './helpers.ts';
 
 interface FactInput {
@@ -132,7 +133,7 @@ function successfulFacts(document: ReconstructedDocument): Array<Record<string, 
 function makeProcessDeps(
   document: ReconstructedDocument,
   provider: StructuredProvider,
-  onSave?: (result: AiResult, promptVersion: string) => void,
+  onSave?: (result: AiResult, promptVersion: string, analysis?: CvAnalysisPersistence) => void,
   onError?: (code: string) => void
 ) {
   return {
@@ -142,8 +143,14 @@ function makeProcessDeps(
     extractDocument: async () => document,
     authorizeAi: async () => true,
     analyzeDocument: (reconstructed: ReconstructedDocument) => runCvPipeline(reconstructed, provider),
-    saveCompleted: async (_id: string, result: AiResult, _attemptId: string, promptVersion?: string) => {
-      onSave?.(result, promptVersion || '');
+    saveCompleted: async (
+      _id: string,
+      result: AiResult,
+      _attemptId: string,
+      promptVersion: string | undefined,
+      analysis?: CvAnalysisPersistence
+    ) => {
+      onSave?.(result, promptVersion || '', analysis);
     },
     markError: async (_id: string, code: string) => {
       onError?.(code);
@@ -456,6 +463,7 @@ test('cv-process ejecuta el pipeline y guarda la vista legacy sin duplicar', asy
   let saved: AiResult | null = null;
   let savedPrompt = '';
   let savedSummary = '';
+  let savedAnalysis: CvAnalysisPersistence | undefined;
   let errorCode = '';
   let saves = 0;
 
@@ -466,11 +474,12 @@ test('cv-process ejecuta el pipeline y guarda la vista legacy sin duplicar', asy
     extractDocument: async () => document,
     authorizeAi: async () => true,
     analyzeDocument: (reconstructed) => runCvPipeline(reconstructed, provider),
-    saveCompleted: async (_id, result, _attemptId, promptVersion) => {
+    saveCompleted: async (_id, result, _attemptId, promptVersion, analysis) => {
       saves += 1;
       saved = result;
       savedPrompt = promptVersion || '';
       savedSummary = result.analysis.summary;
+      savedAnalysis = analysis;
     },
     markError: async (_id, code) => { errorCode = code; },
     now: () => Date.now()
@@ -484,6 +493,11 @@ test('cv-process ejecuta el pipeline y guarda la vista legacy sin duplicar', asy
   assert.match(savedSummary, /Ficosa North America/);
   assert.ok(saved);
   assert.equal(saved.model, 'modelo-ficticio-5c');
+  assert.equal(savedAnalysis?.status, 'ok');
+  assert.equal(savedAnalysis?.result.schema_version, 'cv-analysis-v1');
+  assert.equal(savedAnalysis?.result.units.length, document.units.length);
+  assert.ok((savedAnalysis?.result.facts.length || 0) > 0);
+  assert.ok((savedAnalysis?.result.summary.factIds.length || 0) > 0);
 });
 
 test('cv-process no marca éxito cuando el pipeline no produce resumen', async () => {

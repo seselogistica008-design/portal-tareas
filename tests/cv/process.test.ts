@@ -278,6 +278,12 @@ test('un resultado parcial se guarda y se informa como parcial, no como ok', asy
   });
   const { deps, calls } = makeDeps({ analyzeDocument: async () => partial });
 
+  let savedAnalysis: { status: string; result: { schema_version: string } } | null = null;
+  deps.saveCompleted = async (_id, _result, _attemptId, _promptVersion, analysis) => {
+    savedAnalysis = analysis || null;
+    calls.saves.push({ id: _id, model: _result.model, attemptId: _attemptId });
+  };
+
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'completed');
   if (outcome.status !== 'completed') return;
@@ -287,6 +293,8 @@ test('un resultado parcial se guarda y se informa como parcial, no como ok', asy
   assert.deepEqual(outcome.contradictionCodes, []);
   assert.deepEqual(outcome.counts, { valid: 1, ambiguous: 1, rejected: 0, notSummarizable: 0 });
   assert.equal(calls.saves.length, 1);
+  assert.equal(savedAnalysis?.status, 'partial');
+  assert.equal(savedAnalysis?.result.schema_version, 'cv-analysis-v1');
 });
 
 test('un fallo de la etapa de hechos conserva el código de IA', async () => {
@@ -296,6 +304,34 @@ test('un fallo de la etapa de hechos conserva el código de IA', async () => {
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
   assert.equal(calls.errors[0].code, 'schema_invalid');
+});
+
+test('un análisis demasiado grande no se guarda como completado', async () => {
+  let saved = 0;
+  const { deps, calls } = makeDeps({
+    analyzeDocument: async () => { throw new AiError('analysis_too_large'); },
+    saveCompleted: async () => { saved += 1; }
+  });
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'analysis_too_large');
+  assert.equal(calls.errors[0].code, 'analysis_too_large');
+  assert.equal(saved, 0);
+});
+
+test('un pipeline sin trazabilidad no se guarda como completado', async () => {
+  let saved = 0;
+  const broken = pipelineResult();
+  delete (broken as Partial<typeof broken>).persistedAnalysis;
+  const { deps, calls } = makeDeps({
+    analyzeDocument: async () => broken,
+    saveCompleted: async () => { saved += 1; }
+  });
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'analysis_invalid');
+  assert.equal(calls.errors[0].code, 'analysis_invalid');
+  assert.equal(saved, 0);
 });
 
 test('el prompt de hechos se pasa al guardado', async () => {
