@@ -39,7 +39,6 @@ export const CV_FACTS_SCHEMA = {
             type: 'array',
             minItems: 1,
             maxItems: MAX_FACT_BLOCK_REFS,
-            uniqueItems: true,
             items: { type: 'string', maxLength: MAX_FACT_BLOCK_ID_CHARS }
           }
         }

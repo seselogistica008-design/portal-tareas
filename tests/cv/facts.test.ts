@@ -428,6 +428,18 @@ test('rechaza un hecho sin evidencia', () => {
   );
 });
 
+test('rechaza IDs de bloque duplicados aunque el proveedor no aplique uniqueItems', () => {
+  const document = makeFactsDocument();
+  const id = blockId(document, 'Ficosa North America');
+
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{ ...validFact(document), block_ids: [id, id] }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
 test('rechaza experiencia sin unidad', () => {
   const document = makeFactsDocument();
   assert.throws(
@@ -565,6 +577,7 @@ test('el esquema es estricto y expone los límites del contrato', () => {
   assert.equal(schema.properties.facts.items.additionalProperties, false);
   assert.equal(schema.properties.facts.items.properties.block_ids.minItems, 1);
   assert.equal(schema.properties.facts.items.properties.block_ids.maxItems, 3);
+  assert.equal(Object.hasOwn(schema.properties.facts.items.properties.block_ids, 'uniqueItems'), false);
   assert.equal(schema.properties.facts.items.properties.value.maxLength, MAX_FACT_VALUE_CHARS);
 });
 
