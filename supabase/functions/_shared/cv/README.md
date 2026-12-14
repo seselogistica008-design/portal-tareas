@@ -544,9 +544,26 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Certificaciones y cursos de `cv-profile-v2` usan `name`, `institution` y
   `date`; el adaptador mapea los hechos `name`, `issuer` y `period` a esos
   campos.
-- `hr_candidates` guarda una ficha por candidato; `profile_overrides` queda
-  reservado exclusivamente para correcciones manuales de RH. En esta entrega
-  no se aplican correcciones ni se fusionan candidatos automáticamente.
+- `hr_candidates` guarda una ficha por candidato y `profile_overrides` contiene
+  exclusivamente ajustes manuales de RH como mapa plano de rutas de campo
+  (`candidate.full_name`, `summary`, `experience.0.position`, etc.) a su valor
+  corregido; `null` limpia un campo escalar y `[]` limpia una lista. No se
+  modifican ni se sobrescriben `cv_documents.analysis_profile`,
+  `analysis_result` ni los hechos originales. La ficha mostrada combina ambos
+  en el navegador (`CvCore.normalizeProfile` → `CvCore.applyProfileOverrides`);
+  un campo sin ajuste conserva el valor original y no se inventan campos vacíos.
+- La edición de perfiles está disponible solo para admin RH y pasa por la RPC
+  `update_cv_candidate_profile(p_candidate_id, p_profile_overrides)`
+  (`supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql`):
+  valida rutas, tipos y límites; actualiza solo `hr_candidates.profile_overrides`
+  y registra cada campo cambiado en `hr_candidate_changes` con
+  `changed_by = auth.uid()` y `created_at`. La RPC es `security definer` con
+  `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
+  `profile_overrides` para que no exista una vía sin auditoría. Un miembro RH
+  viewer solo consulta el perfil y su historial, y descarga el original.
+- La UI ofrece «Editar perfil» (solo admin RH) e «Historial» (RH viewer/admin)
+  sin mostrar JSON ni detalles técnicos; los cambios persisten al recargar
+  porque `profile_overrides` se lee de `hr_candidates`.
 - `cv_documents.candidate_id` relaciona el documento con su ficha. La migración
   crea una ficha por cada documento histórico sin candidate_id.
 - `cv_documents.file_sha256` se calcula en el servidor sobre los bytes reales.
@@ -572,7 +589,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Permisos: `is_cv_hr_viewer()` permite consultar y descargar a RH admin o
   miembro activo, nunca al superadmin. `is_cv_hr_admin()` exige RH admin activo.
   `cv-create`, `cv-process` y `cv-delete` usan admin; `cv-download` usa viewer.
-  `hr_candidate_changes` es de solo lectura desde el navegador.
+  `hr_candidate_changes` es de solo lectura desde el navegador y
+  `profile_overrides` solo se modifica mediante la RPC auditada.
 - La ficha de la interfaz muestra datos de contacto, resumen, experiencia,
   formación, habilidades, idiomas, certificaciones, cursos e información
   adicional. No muestra JSON crudo, evidencias, IDs de hechos, prompts, tokens

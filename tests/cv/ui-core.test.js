@@ -731,3 +731,161 @@ test('perfil ausente o inválido devuelve una vista vacía compatible', () => {
   assert.equal(invalid.available, false);
   assert.equal(CvCore.resultTitle({ analysisProfile: invalid, candidateName: 'Nombre legacy' }), 'Nombre legacy');
 });
+
+function overrideBaseProfile() {
+  return {
+    schema_version: 'cv-profile-v2',
+    candidate: {
+      full_name: 'Ana Original',
+      age: 30,
+      email: 'ana@example.test',
+      phone: '+52 55 1234 5678',
+      location: 'Ciudad de México'
+    },
+    summary: 'Resumen original',
+    experience: [{
+      company: 'Acme Corp',
+      position: 'Data Analyst',
+      type: 'formal',
+      period: 'Enero 2020 - Diciembre 2024',
+      responsibilities: ['Build reports'],
+      activities: ['Review metrics'],
+      tools: ['Power BI']
+    }],
+    education: [{
+      institution: 'Universidad Ficticia',
+      program: 'Business Administration',
+      level: 'Bachelor Degree',
+      period: '2015 - 2019',
+      status: null
+    }],
+    skills: {
+      technical: ['SQL'],
+      professional: ['Gestión documental'],
+      tools: ['Power BI']
+    },
+    languages: [{ name: 'Inglés', level: 'B2' }],
+    certifications: [{ name: 'Cloud Fundamentals', institution: 'Acme Institute', date: '2024' }],
+    courses: [{ name: 'Safety Training', institution: 'Acme Academy', date: '2023' }],
+    additional: {
+      availability: 'Inmediata',
+      mobility: null,
+      driver_license: null,
+      salary_expectation: null,
+      achievements: []
+    }
+  };
+}
+
+test('perfil: combina profile_overrides con analysis_profile sin modificar el original', () => {
+  const analysisProfile = overrideBaseProfile();
+  const doc = {
+    analysisProfile: analysisProfile,
+    profileOverrides: {
+      'candidate.full_name': 'Ana Corregida',
+      'candidate.email': null,
+      'summary': '',
+      'experience.0.position': 'Analista de datos',
+      'experience.0.responsibilities': [],
+      'education.0.program': 'Administración de Empresas',
+      'skills.tools': [],
+      'languages.0.level': 'C1',
+      'certifications.0.institution': null,
+      'additional.availability': 'Inmediata',
+      'unknown.field': 'ignorado',
+      'experience.5.position': 'No debe agregarse'
+    }
+  };
+
+  const profile = CvCore.normalizeProfile(doc);
+  assert.equal(profile.candidate.full_name, 'Ana Corregida');
+  assert.equal(profile.candidate.email, null);
+  assert.equal(profile.summary, '');
+  assert.equal(profile.experience.length, 1);
+  assert.equal(profile.experience[0].position, 'Analista de datos');
+  assert.equal(profile.experience[0].company, 'Acme Corp');
+  assert.deepEqual(profile.experience[0].responsibilities, []);
+  assert.deepEqual(profile.experience[0].tools, ['Power BI']);
+  assert.equal(profile.education[0].program, 'Administración de Empresas');
+  assert.equal(profile.education[0].institution, 'Universidad Ficticia');
+  assert.deepEqual(profile.skills.tools, []);
+  assert.deepEqual(profile.skills.technical, ['SQL']);
+  assert.deepEqual(profile.languages, [{ name: 'Inglés', level: 'C1' }]);
+  assert.equal(profile.certifications[0].institution, null);
+  assert.equal(profile.certifications[0].name, 'Cloud Fundamentals');
+  assert.equal(profile.additional.availability, 'Inmediata');
+
+  assert.equal(analysisProfile.candidate.full_name, 'Ana Original');
+  assert.equal(analysisProfile.candidate.email, 'ana@example.test');
+  assert.equal(analysisProfile.summary, 'Resumen original');
+  assert.equal(analysisProfile.experience[0].position, 'Data Analyst');
+  assert.deepEqual(analysisProfile.experience[0].responsibilities, ['Build reports']);
+  assert.ok(!JSON.stringify(profile).includes('unknown.field'));
+  assert.equal(CvCore.profileOverrideCount(doc.profileOverrides), 12);
+
+  const clearedName = CvCore.normalizeProfile({
+    analysisProfile: overrideBaseProfile(),
+    profileOverrides: { 'candidate.full_name': null },
+    candidateName: 'Ana Original',
+    fileName: 'cv.pdf'
+  });
+  assert.equal(clearedName.candidate.full_name, null);
+  assert.equal(CvCore.resultTitle({
+    analysisProfile: overrideBaseProfile(),
+    profileOverrides: { 'candidate.full_name': null },
+    candidateName: 'Ana Original',
+    fileName: 'cv.pdf'
+  }), 'cv.pdf');
+});
+
+test('perfil: diffProfileOverrides guarda solo cambios y permite limpiar valores', () => {
+  const original = CvCore.normalizeProfile({ analysisProfile: overrideBaseProfile() });
+  const edited = JSON.parse(JSON.stringify(original));
+  edited.candidate.phone = '+52 55 0000 0000';
+  edited.candidate.email = null;
+  edited.summary = '';
+  edited.experience[0].position = 'Analista senior';
+  edited.experience[0].responsibilities = ['Elaborar informes'];
+  edited.skills.tools = [];
+
+  const overrides = CvCore.diffProfileOverrides(original, edited);
+  assert.deepEqual(overrides, {
+    'candidate.email': null,
+    'candidate.phone': '+52 55 0000 0000',
+    'summary': '',
+    'experience.0.position': 'Analista senior',
+    'experience.0.responsibilities': ['Elaborar informes'],
+    'skills.tools': []
+  });
+  assert.equal(CvCore.profileOverridesEqual(overrides, overrides), true);
+  assert.equal(CvCore.profileOverridesEqual(overrides, {}), false);
+  assert.equal(CvCore.profileOverridesEqual({}, {}), true);
+
+  const merged = CvCore.normalizeProfile({ analysisProfile: overrideBaseProfile(), profileOverrides: overrides });
+  assert.equal(merged.candidate.email, null);
+  assert.equal(merged.candidate.phone, '+52 55 0000 0000');
+  assert.equal(merged.summary, '');
+  assert.equal(merged.experience[0].position, 'Analista senior');
+  assert.deepEqual(merged.experience[0].responsibilities, ['Elaborar informes']);
+  assert.equal(merged.experience[0].company, 'Acme Corp');
+  assert.deepEqual(merged.skills.tools, []);
+  assert.deepEqual(merged.skills.technical, ['SQL']);
+
+  // Sin ajustes o con valores nulos no se inventan entradas ni se altera el original.
+  const editable = CvCore.applyProfileOverrides(original, { 'experience.0.responsibilities': [] }, { keepEmpty: true });
+  assert.equal(editable.experience.length, original.experience.length);
+  assert.deepEqual(editable.experience[0].responsibilities, []);
+  assert.equal(original.experience[0].responsibilities.length, 1);
+});
+
+test('perfil: etiquetas de auditoría legibles y valores formateados', () => {
+  assert.equal(CvCore.profileOverrideLabel('candidate.full_name'), 'Nombre completo');
+  assert.equal(CvCore.profileOverrideLabel('experience.0.position'), 'Experiencia 1: Puesto');
+  assert.equal(CvCore.profileOverrideLabel('certifications.0.institution'), 'Certificación 1: Institución');
+  assert.equal(CvCore.profileOverrideLabel('campo.desconocido'), 'Campo del perfil');
+  assert.equal(CvCore.formatProfileAuditValue(null), 'Sin valor');
+  assert.equal(CvCore.formatProfileAuditValue(''), 'Sin valor');
+  assert.equal(CvCore.formatProfileAuditValue([]), 'Sin elementos');
+  assert.equal(CvCore.formatProfileAuditValue(['A', 'B']), 'A, B');
+  assert.equal(CvCore.formatProfileAuditValue('Texto'), 'Texto');
+});

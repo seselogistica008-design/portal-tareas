@@ -3095,8 +3095,8 @@ grant execute on function public.delete_library_document(uuid) to authenticated;
 -- estado los hacen las Edge Functions con service_role despues de validar el
 -- perfil, para no confiar en identificadores ni rutas del navegador.
 -- hr_candidates y hr_candidate_changes tienen RLS; las correcciones manuales
--- solo pueden actualizar profile_overrides por admin RH y la auditoria es de
--- solo lectura desde el navegador.
+-- pasan por public.update_cv_candidate_profile() (security definer, admin RH) y
+-- la auditoria es de solo lectura desde el navegador.
 -- No hay borrado automatico: los CV se conservan hasta que RH los elimine.
 
 create or replace function public.is_cv_hr_viewer()
@@ -3285,6 +3285,183 @@ create table if not exists public.hr_candidate_changes (
 create index if not exists hr_candidate_changes_candidate_idx
   on public.hr_candidate_changes(candidate_id, created_at desc);
 
+-- Edicion manual del perfil: actualiza solo profile_overrides y audita cada
+-- campo cambiado. No modifica cv_documents.analysis_profile.
+create or replace function public.update_cv_candidate_profile(
+  p_candidate_id uuid,
+  p_profile_overrides jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_old jsonb;
+  v_key text;
+  v_value jsonb;
+  v_item jsonb;
+  v_type text;
+  v_number numeric;
+  v_old_present boolean;
+  v_new_present boolean;
+  v_old_value jsonb;
+  v_new_value jsonb;
+  v_changed int := 0;
+  v_updated_at timestamptz;
+begin
+  if auth.uid() is null then
+    raise exception 'No hay una sesión activa.' using errcode = '42501';
+  end if;
+
+  if not public.is_cv_hr_admin() then
+    raise exception 'Solo un administrador de RH puede editar el perfil.' using errcode = '42501';
+  end if;
+
+  if p_profile_overrides is null or jsonb_typeof(p_profile_overrides) <> 'object' then
+    raise exception 'El perfil contiene ajustes inválidos.' using errcode = '22023';
+  end if;
+
+  if octet_length(p_profile_overrides::text) > 65536 then
+    raise exception 'El perfil contiene demasiados ajustes.' using errcode = '22023';
+  end if;
+
+  select c.profile_overrides
+    into v_old
+    from public.hr_candidates c
+   where c.id = p_candidate_id
+   for update;
+
+  if not found then
+    raise exception 'Candidato no encontrado.' using errcode = 'P0002';
+  end if;
+
+  v_old := coalesce(v_old, '{}'::jsonb);
+
+  for v_key, v_value in
+    select key, value from jsonb_each(p_profile_overrides)
+  loop
+    v_type := jsonb_typeof(v_value);
+    if char_length(v_key) > 120 then
+      raise exception 'Campo de perfil no permitido.' using errcode = '22023';
+    end if;
+
+    if v_key = 'summary' then
+      if v_type <> 'string' then
+        raise exception 'El resumen del perfil no es válido.' using errcode = '22023';
+      end if;
+      if char_length(v_value #>> '{}') > 5000 then
+        raise exception 'El resumen del perfil es demasiado largo.' using errcode = '22023';
+      end if;
+    elsif v_key ~ '^(candidate\.(full_name|email|phone|location)|experience\.[0-9]{1,2}\.(company|position|period)|education\.[0-9]{1,2}\.(institution|program|level|period|status)|languages\.[0-9]{1,2}\.(name|level)|certifications\.[0-9]{1,2}\.(name|institution|date)|courses\.[0-9]{1,2}\.(name|institution|date)|additional\.(availability|mobility|driver_license|salary_expectation))$' then
+      if v_type <> 'null' then
+        if v_type <> 'string' then
+          raise exception 'Campo de perfil no válido: %', v_key using errcode = '22023';
+        end if;
+        if char_length(v_value #>> '{}') > 500 then
+          raise exception 'Campo de perfil demasiado largo: %', v_key using errcode = '22023';
+        end if;
+      end if;
+    elsif v_key = 'candidate.age' then
+      if v_type <> 'null' then
+        if v_type <> 'number' then
+          raise exception 'La edad del perfil no es válida.' using errcode = '22023';
+        end if;
+        v_number := (v_value #>> '{}')::numeric;
+        if v_number < 0 or v_number > 120 or v_number <> trunc(v_number) then
+          raise exception 'La edad del perfil no es válida.' using errcode = '22023';
+        end if;
+      end if;
+    elsif v_key ~ '^experience\.[0-9]{1,2}\.type$' then
+      if v_type <> 'null' then
+        if v_type <> 'string' then
+          raise exception 'Tipo de experiencia no válido.' using errcode = '22023';
+        end if;
+        if (v_value #>> '{}') not in ('formal', 'internship', 'social_service', 'freelance') then
+          raise exception 'Tipo de experiencia no válido.' using errcode = '22023';
+        end if;
+      end if;
+    elsif v_key ~ '^(experience\.[0-9]{1,2}\.(responsibilities|activities|tools)|skills\.(technical|professional|tools)|additional\.achievements)$' then
+      if v_type <> 'array' then
+        raise exception 'Lista de perfil no válida: %', v_key using errcode = '22023';
+      end if;
+      if jsonb_array_length(v_value) > 100 then
+        raise exception 'Lista de perfil demasiado larga: %', v_key using errcode = '22023';
+      end if;
+      for v_item in select value from jsonb_array_elements(v_value)
+      loop
+        if jsonb_typeof(v_item) <> 'string' then
+          raise exception 'Elemento de lista no válido: %', v_key using errcode = '22023';
+        end if;
+        if char_length(v_item #>> '{}') > 500 or btrim(v_item #>> '{}') = '' then
+          raise exception 'Elemento de lista no válido: %', v_key using errcode = '22023';
+        end if;
+      end loop;
+    else
+      raise exception 'Campo de perfil no permitido: %', v_key using errcode = '22023';
+    end if;
+  end loop;
+
+  for v_key in
+    select all_keys.key
+      from (
+        select key from jsonb_each(v_old)
+        union
+        select key from jsonb_each(p_profile_overrides)
+      ) all_keys
+     order by all_keys.key
+  loop
+    v_old_present := jsonb_exists(v_old, v_key);
+    v_new_present := jsonb_exists(p_profile_overrides, v_key);
+    v_old_value := case when v_old_present then v_old -> v_key else null::jsonb end;
+    v_new_value := case when v_new_present then p_profile_overrides -> v_key else null::jsonb end;
+    if v_old_present = v_new_present and v_old_value = v_new_value then
+      continue;
+    end if;
+    insert into public.hr_candidate_changes (
+      candidate_id,
+      changed_by,
+      field_path,
+      old_value,
+      new_value
+    )
+    values (
+      p_candidate_id,
+      auth.uid(),
+      v_key,
+      v_old_value,
+      v_new_value
+    );
+    v_changed := v_changed + 1;
+  end loop;
+
+  if v_changed = 0 then
+    select c.updated_at
+      into v_updated_at
+      from public.hr_candidates c
+     where c.id = p_candidate_id;
+    return jsonb_build_object(
+      'ok', true,
+      'changed_fields', 0,
+      'profile_overrides', v_old,
+      'updated_at', v_updated_at
+    );
+  end if;
+
+  update public.hr_candidates
+     set profile_overrides = p_profile_overrides
+   where id = p_candidate_id
+  returning updated_at into v_updated_at;
+
+  return jsonb_build_object(
+    'ok', true,
+    'changed_fields', v_changed,
+    'profile_overrides', p_profile_overrides,
+    'updated_at', v_updated_at
+  );
+end;
+$$;
+
 -- Una ficha por cada documento historico sin candidate_id. No se agrupan
 -- documentos por nombre, correo ni similitud en esta fase.
 do $$
@@ -3341,13 +3518,8 @@ create policy "hr_candidates_select_hr"
   to authenticated
   using (public.is_cv_hr_viewer());
 
-drop policy if exists "hr_candidates_update_admin" on public.hr_candidates;
-create policy "hr_candidates_update_admin"
-  on public.hr_candidates
-  for update
-  to authenticated
-  using (public.is_cv_hr_admin())
-  with check (public.is_cv_hr_admin());
+-- Las correcciones de profile_overrides se realizan mediante la RPC auditada
+-- public.update_cv_candidate_profile(); no hay policy de UPDATE directo.
 
 drop policy if exists "hr_candidate_changes_select_hr" on public.hr_candidate_changes;
 create policy "hr_candidate_changes_select_hr"
@@ -3386,12 +3558,17 @@ revoke all on public.hr_candidates from public;
 revoke all on public.hr_candidates from anon;
 revoke all on public.hr_candidates from authenticated;
 grant select on public.hr_candidates to authenticated;
-grant update (profile_overrides) on public.hr_candidates to authenticated;
+-- Sin UPDATE directo: las correcciones pasan por update_cv_candidate_profile().
 
 revoke all on public.hr_candidate_changes from public;
 revoke all on public.hr_candidate_changes from anon;
 revoke all on public.hr_candidate_changes from authenticated;
 grant select on public.hr_candidate_changes to authenticated;
+
+revoke all on function public.update_cv_candidate_profile(uuid, jsonb) from public;
+revoke all on function public.update_cv_candidate_profile(uuid, jsonb) from anon;
+revoke all on function public.update_cv_candidate_profile(uuid, jsonb) from service_role;
+grant execute on function public.update_cv_candidate_profile(uuid, jsonb) to authenticated;
 
 grant select, insert, update, delete on public.hr_candidates to service_role;
 grant select, insert, update, delete on public.hr_candidate_changes to service_role;
@@ -3412,6 +3589,8 @@ comment on column public.cv_documents.analysis_profile is
   'Perfil normalizado cv-profile-v2 construido desde los hechos validados de cv-analysis-v1.';
 comment on table public.hr_candidate_changes is
   'Auditoria inmutable de correcciones manuales. Sin escrituras directas desde el navegador.';
+comment on function public.update_cv_candidate_profile(uuid, jsonb) is
+  'Actualiza solo profile_overrides de un candidato y registra cada cambio en hr_candidate_changes. No modifica analysis_profile.';
 
 
 

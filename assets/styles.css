@@ -4354,6 +4354,63 @@ select {
   border-top: 1px solid var(--line-soft);
 }
 
+.cv-profile-edited-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 14px 0 0;
+  padding: 9px 11px;
+  border: 1px solid var(--primary-line);
+  border-radius: 9px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.cv-profile-edited-note svg { flex-shrink: 0; margin-top: 2px; }
+.modal.cv-profile-modal { width: 780px; }
+.cv-edit-intro {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.cv-edit-section { margin: 0 0 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.cv-edit-section:first-of-type { padding-top: 0; border-top: 0; }
+.cv-edit-section h3 { margin: 0 0 10px; color: var(--text-2); font-size: 12.5px; font-weight: 700; }
+.cv-edit-item {
+  margin: 0 0 12px;
+  padding: 12px 12px 1px;
+  border: 1px solid var(--line-soft);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+.cv-edit-item-head { margin-bottom: 9px; }
+.cv-edit-item-head strong { color: var(--ink); font-size: 12px; }
+.cv-audit-list { display: grid; gap: 10px; }
+.cv-audit-row {
+  padding: 11px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.cv-audit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.cv-audit-head strong { color: var(--ink); font-size: 12px; }
+.cv-audit-head span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.cv-audit-meta { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; }
+.cv-audit-change {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .cv-history-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; }
 .cv-history-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .cv-history-main strong {
@@ -4408,4 +4465,6 @@ select {
   .cv-analysis-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cv-analysis-fact > summary { flex-direction: column; }
   .cv-analysis-badges { justify-content: flex-start; }
+  .cv-audit-head { flex-direction: column; gap: 2px; }
+  .cv-audit-head span { white-space: normal; }
 }

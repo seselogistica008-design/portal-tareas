@@ -128,6 +128,10 @@ existente y el orden de la sección siguiente es obligatorio.
 5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A: candidatos,
    `cv-profile-v2`, hash y auditoría). Debe aplicarse antes de desplegar las
    Edge Functions de la fase 4A.
+6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por
+   RH y auditoría mediante RPC). Añade `update_cv_candidate_profile(uuid, jsonb)`,
+   revoca el UPDATE directo de `profile_overrides` y retira la policy de UPDATE
+   directo. Queda pendiente de aplicar en remoto.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
 
@@ -479,6 +483,7 @@ Secuencia local, en orden:
 2. `20261212020000_add_cv_attempt_id.sql`.
 3. `20261213100000_add_cv_analysis_persistence.sql`.
 4. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
+5. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles y auditoría).
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
 sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
@@ -597,10 +602,11 @@ No usar producción como entorno de pruebas.
 1. Preparar y verificar un entorno Supabase aislado de pruebas.
 2. Respaldar y verificar la base de datos de pruebas.
 3. En un entorno nuevo, aplicar las migraciones del módulo CV en orden, incluidas
-   `20261213100000_add_cv_analysis_persistence.sql` y
-   `20261214100000_add_cv_candidates_profiles.sql`, solo tras reconciliar el
-   historial y con respaldo/autorización. En `pruebas` ya están registradas: no
-   reaplicarlas.
+   `20261213100000_add_cv_analysis_persistence.sql`,
+   `20261214100000_add_cv_candidates_profiles.sql` y
+   `20261214120000_add_cv_profile_overrides_rpc.sql`, solo tras reconciliar el
+   historial y con respaldo/autorización. En `pruebas` ya están registradas las
+   dos primeras: no reaplicarlas; la de edición de perfiles queda pendiente.
 4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
 5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
 6. Verificar sus variables y secretos sin revelar valores.
@@ -727,9 +733,12 @@ y las Edge Functions no se han desplegado allí.
 10. Probar en un navegador real que el cliente Supabase vendorizado acepta la
     publishable key del proyecto QA y completa el login; la guarda solo confirma
     que la clave es aceptada por el gateway.
-11. La fase 4A no implementa fusión/actualización de candidatos, aplicación de
-    `profile_overrides`, auditoría automática de correcciones ni eliminación
-    integral de `hr_candidates`; quedan para la siguiente entrega. Los campos
+11. La fase 4A no implementa fusión/actualización de candidatos ni eliminación
+    integral de `hr_candidates`; quedan pendientes. La edición de perfiles por
+    RH y su auditoría sí están implementadas en la UI y en la RPC
+    `public.update_cv_candidate_profile(uuid, jsonb)`; falta aplicar en remoto
+    `supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql` antes
+    de habilitar la edición. Los campos
     que el contrato de hechos no expone de forma segura (edad, tipo de
     experiencia, estado de formación, movilidad, licencia, expectativa salarial)
     permanecen en `null`. La ficha y el resumen seguro usan `profile_value`

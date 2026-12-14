@@ -4,8 +4,9 @@
 --   hr_candidates, hr_candidate_changes, cv-profile-v2, hash,
 --   is_cv_hr_viewer() / is_cv_hr_admin() y RLS.
 --
--- Requiere la base local portal_test con el esquema y la migración
--- 20261214100000_add_cv_candidates_profiles.sql aplicados.
+-- Requiere la base local portal_test con el esquema y las migraciones
+-- 20261214100000_add_cv_candidates_profiles.sql y
+-- 20261214120000_add_cv_profile_overrides_rpc.sql aplicadas.
 -- No ejecutar contra Supabase ni producción.
 -- ============================================================
 
@@ -68,7 +69,11 @@ begin
   for r in
     select prosecdef, proconfig
     from pg_proc
-    where oid in ('public.is_cv_hr_viewer()'::regprocedure, 'public.is_cv_hr_admin()'::regprocedure)
+    where oid in (
+      'public.is_cv_hr_viewer()'::regprocedure,
+      'public.is_cv_hr_admin()'::regprocedure,
+      'public.update_cv_candidate_profile(uuid, jsonb)'::regprocedure
+    )
   loop
     if not r.prosecdef then raise exception 'CV4A-02: funcion sin security definer'; end if;
     if r.proconfig is null or not exists (
@@ -92,6 +97,13 @@ begin
      or has_function_privilege('service_role', 'public.is_cv_hr_admin()', 'EXECUTE') then
     raise exception 'CV4A-02: service_role con EXECUTE';
   end if;
+  if not has_function_privilege('authenticated', 'public.update_cv_candidate_profile(uuid, jsonb)', 'EXECUTE') then
+    raise exception 'CV4A-02: authenticated sin EXECUTE de edicion de perfil';
+  end if;
+  if has_function_privilege('anon', 'public.update_cv_candidate_profile(uuid, jsonb)', 'EXECUTE')
+     or has_function_privilege('service_role', 'public.update_cv_candidate_profile(uuid, jsonb)', 'EXECUTE') then
+    raise exception 'CV4A-02: anon o service_role con EXECUTE de edicion de perfil';
+  end if;
 end $$;
 
 \echo 'CV4A-03: politicas RLS y privilegios de columnas'
@@ -104,11 +116,16 @@ begin
   where schemaname = 'public'
     and policyname in (
       'hr_candidates_select_hr',
-      'hr_candidates_update_admin',
       'hr_candidate_changes_select_hr',
       'cv_documents_select_hr'
     );
-  if n <> 4 then raise exception 'CV4A-03: politicas %, esperadas 4', n; end if;
+  if n <> 3 then raise exception 'CV4A-03: politicas %, esperadas 3', n; end if;
+
+  select count(*) into n
+  from pg_policies
+  where schemaname = 'public'
+    and policyname = 'hr_candidates_update_admin';
+  if n <> 0 then raise exception 'CV4A-03: sigue existiendo UPDATE directo de hr_candidates'; end if;
 
   select count(*) into n
   from pg_policies
@@ -117,8 +134,8 @@ begin
     and cmd in ('INSERT', 'UPDATE', 'DELETE');
   if n <> 0 then raise exception 'CV4A-03: hr_candidate_changes permite escritura directa'; end if;
 
-  if not has_column_privilege('authenticated', 'public.hr_candidates', 'profile_overrides', 'UPDATE') then
-    raise exception 'CV4A-03: falta UPDATE(profile_overrides) para admin RH';
+  if has_column_privilege('authenticated', 'public.hr_candidates', 'profile_overrides', 'UPDATE') then
+    raise exception 'CV4A-03: authenticated conserva UPDATE directo de profile_overrides';
   end if;
   if has_column_privilege('authenticated', 'public.hr_candidates', 'id', 'UPDATE') then
     raise exception 'CV4A-03: authenticated puede cambiar id de candidato';

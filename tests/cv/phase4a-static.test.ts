@@ -6,6 +6,10 @@ const migration = readFileSync(
   'supabase/migrations/20261214100000_add_cv_candidates_profiles.sql',
   'utf8'
 );
+const profileRpcMigration = readFileSync(
+  'supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql',
+  'utf8'
+);
 const schema = readFileSync('supabase/schema.sql', 'utf8');
 const cloud = readFileSync('assets/cloud.js', 'utf8');
 const core = readFileSync('assets/cv-core.js', 'utf8');
@@ -62,7 +66,40 @@ test('schema.sql refleja el contrato 4A', () => {
   assert.match(schema, /analysis_profile jsonb/);
   assert.match(schema, /create or replace function public\.is_cv_hr_viewer/);
   assert.match(schema, /create or replace function public\.is_cv_hr_admin/);
-  assert.match(schema, /grant update \(profile_overrides\) on public\.hr_candidates to authenticated/);
+  assert.match(schema, /create or replace function public\.update_cv_candidate_profile/);
+  assert.doesNotMatch(schema, /grant update \(profile_overrides\) on public\.hr_candidates to authenticated/);
+  assert.match(profileRpcMigration, /create or replace function public\.update_cv_candidate_profile/);
+  assert.match(profileRpcMigration, /security definer/);
+  assert.match(profileRpcMigration, /set search_path = ''/);
+  assert.match(profileRpcMigration, /public\.is_cv_hr_admin\(\)/);
+  assert.match(profileRpcMigration, /insert into public\.hr_candidate_changes/);
+  assert.match(profileRpcMigration, /changed_by/);
+  assert.match(profileRpcMigration, /auth\.uid\(\)/);
+  assert.match(profileRpcMigration, /revoke update \(profile_overrides\) on public\.hr_candidates from authenticated/);
+  assert.match(profileRpcMigration, /drop policy if exists "hr_candidates_update_admin"/);
+  assert.match(profileRpcMigration, /grant execute on function public\.update_cv_candidate_profile\(uuid, jsonb\) to authenticated/);
+  assert.doesNotMatch(profileRpcMigration, /update\s+public\.cv_documents/i);
+  assert.doesNotMatch(profileRpcMigration, /set\s+analysis_profile/i);
+});
+
+test('edición de perfiles: UI solo admin, ajustes separados y auditoría', () => {
+  assert.match(core, /function normalizeOriginalProfile\(doc\)/);
+  assert.match(core, /function applyProfileOverrides\(profile, overrides, options\)/);
+  assert.match(core, /function diffProfileOverrides\(original, edited\)/);
+  assert.match(core, /function profileOverridesEqual\(left, right\)/);
+  assert.match(cloud, /function saveCvProfileOverrides\(candidateId, overrides\)/);
+  assert.match(cloud, /rpc\('update_cv_candidate_profile'/);
+  assert.match(cloud, /from\('hr_candidate_changes'\)/);
+  assert.match(cloud, /profileOverrides: mappedCandidate\.profileOverrides/);
+  assert.match(cloud, /getCvCandidateChanges: getCvCandidateChanges/);
+  assert.match(app, /const canEditProfile = canManage && profile\.available && !!doc\.candidateId/);
+  assert.match(app, /data-action="cv-edit-profile"/);
+  assert.match(app, /data-form="cv-profile"/);
+  assert.match(app, /handleCvProfileForm/);
+  assert.match(app, /CvCore\.diffProfileOverrides/);
+  assert.match(app, /DB\.saveCvProfileOverrides/);
+  assert.match(app, /data-action="cv-profile-history"/);
+  assert.match(app, /CvCore\.profileOverrideLabel/);
 });
 
 test('Edge Functions exigen admin para escribir y viewer para descargar', () => {
