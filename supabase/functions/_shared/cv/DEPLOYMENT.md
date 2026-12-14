@@ -405,7 +405,9 @@ node tools/serve-test.mjs
 - `assets/config.test.local.js` está en `.gitignore`; nunca se versiona.
 - La guarda `assets/test-config-guard.js` exige exactamente
   `https://qaipllwgoocfesloivgj.supabase.co` y una publishable key reconocida.
-  Para JWT antiguo valida `role='anon'` y `ref` del proyecto. Para
+  Para JWT antiguo valida `role='anon'` y el `ref` declarado en el payload; el
+  resultado `projectRefMatches` indica únicamente esa coincidencia declarada,
+  **no verifica la firma ni la autenticidad de la clave**. Para
   `sb_publishable_...` solo valida el formato: **no demuestra por sí mismo la
   pertenencia al proyecto**. Esa correspondencia debe confirmarse con una
   comprobación de conexión autorizada contra el proyecto esperado. Rechaza

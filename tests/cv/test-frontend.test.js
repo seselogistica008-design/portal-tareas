@@ -36,7 +36,7 @@ test('configuración de pruebas: exige el proyecto aislado exacto', () => {
     supabaseUrl: Guard.TEST_URL,
     supabaseKey: VALID_PUBLISHABLE_KEY
   });
-  assert.equal(newKey.projectVerified, false);
+  assert.equal(newKey.projectRefMatches, false);
   assert.equal(newKey.requiresConnectionCheck, true);
   assert.equal(newKey.keyKind, 'sb_publishable');
 });
@@ -47,7 +47,7 @@ test('configuración de pruebas: acepta JWT anon del proyecto y rechaza claves a
     supabaseKey: fakeJwt({ role: 'anon', ref: Guard.TEST_PROJECT_ID })
   });
   assert.equal(jwt.ok, true);
-  assert.equal(jwt.projectVerified, true);
+  assert.equal(jwt.projectRefMatches, true);
   assert.equal(jwt.requiresConnectionCheck, false);
   assert.equal(jwt.keyKind, 'jwt-anon');
 

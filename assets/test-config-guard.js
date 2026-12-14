@@ -43,7 +43,7 @@
     if (/^sb_publishable_[A-Za-z0-9_-]{8,}$/.test(key)) {
       return {
         valid: true,
-        projectVerified: false,
+        projectRefMatches: false,
         requiresConnectionCheck: true,
         kind: 'sb_publishable'
       };
@@ -54,7 +54,7 @@
     if (payload && payload.role === 'anon' && payload.ref === TEST_PROJECT_ID) {
       return {
         valid: true,
-        projectVerified: true,
+        projectRefMatches: true,
         requiresConnectionCheck: false,
         kind: 'jwt-anon'
       };
@@ -62,7 +62,7 @@
 
     return {
       valid: false,
-      projectVerified: false,
+      projectRefMatches: false,
       requiresConnectionCheck: false,
       kind: 'invalid'
     };
@@ -72,7 +72,7 @@
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
       return {
         ok: false,
-        projectVerified: false,
+        projectRefMatches: false,
         requiresConnectionCheck: false,
         message: MISSING_MESSAGE
       };
@@ -80,7 +80,7 @@
     if (normalizeUrl(config.supabaseUrl) !== TEST_URL) {
       return {
         ok: false,
-        projectVerified: false,
+        projectRefMatches: false,
         requiresConnectionCheck: false,
         message: URL_MESSAGE
       };
@@ -89,7 +89,7 @@
     if (!key) {
       return {
         ok: false,
-        projectVerified: false,
+        projectRefMatches: false,
         requiresConnectionCheck: false,
         message: KEY_MESSAGE
       };
@@ -99,7 +99,7 @@
     if (payload && payload.role === 'service_role') {
       return {
         ok: false,
-        projectVerified: false,
+        projectRefMatches: false,
         requiresConnectionCheck: false,
         message: 'La clave configurada no es una publishable key de pruebas.'
       };
@@ -109,7 +109,7 @@
     if (!info.valid) {
       return {
         ok: false,
-        projectVerified: false,
+        projectRefMatches: false,
         requiresConnectionCheck: false,
         message: KEY_MESSAGE
       };
@@ -117,7 +117,7 @@
 
     return {
       ok: true,
-      projectVerified: info.projectVerified,
+      projectRefMatches: info.projectRefMatches,
       requiresConnectionCheck: info.requiresConnectionCheck,
       keyKind: info.kind,
       message: ''
