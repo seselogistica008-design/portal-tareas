@@ -209,6 +209,55 @@ test('error HTTP se convierte en ai_request_failed', async () => {
   await assert.rejects(() => provider.analyze('texto'), isAiCode('ai_request_failed'));
 });
 
+test('OpenAI registra diagnóstico HTTP sanitizado sin guardar mensajes ni datos del CV', async () => {
+  const originalLog = console.log;
+  const logs: string[] = [];
+  console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+  try {
+    const fetchImpl = (async () => new Response(JSON.stringify({
+      error: {
+        type: 'invalid_request_error',
+        code: 'model_not_found',
+        message: 'NO_LOG_THIS_CV_TEXT ni sk-secret-test'
+      }
+    }), {
+      status: 404,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-request-id': 'req_test_123'
+      }
+    })) as typeof fetch;
+    const provider = new OpenAiProvider({ apiKey: 'sk-secret-test', model: 'modelo-test', fetchImpl });
+    await assert.rejects(() => provider.analyze('NO_LOG_THIS_CV_TEXT'), isAiCode('ai_request_failed'));
+  } finally {
+    console.log = originalLog;
+  }
+  const output = logs.join(' ');
+  assert.match(output, /"httpStatus":404/);
+  assert.match(output, /"providerType":"invalid_request_error"/);
+  assert.match(output, /"providerCode":"model_not_found"/);
+  assert.match(output, /"requestId":"req_test_123"/);
+  assert.doesNotMatch(output, /NO_LOG_THIS_CV_TEXT|sk-secret-test|message/);
+});
+
+test('OpenAI registra solo el nombre del error de red, nunca el mensaje', async () => {
+  const originalLog = console.log;
+  const logs: string[] = [];
+  console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+  try {
+    const fetchImpl = (async () => {
+      throw new TypeError('NO_LOG_THIS_NETWORK_MESSAGE sk-secret-test');
+    }) as typeof fetch;
+    const provider = new OpenAiProvider({ apiKey: 'sk-secret-test', model: 'modelo-test', fetchImpl });
+    await assert.rejects(() => provider.analyze('texto ficticio'), isAiCode('ai_request_failed'));
+  } finally {
+    console.log = originalLog;
+  }
+  const output = logs.join(' ');
+  assert.match(output, /"networkErrorName":"TypeError"/);
+  assert.doesNotMatch(output, /NO_LOG_THIS_NETWORK_MESSAGE|sk-secret-test/);
+});
+
 test('texto que no es JSON se convierte en ai_invalid_json', async () => {
   const fetchImpl = (async () => responseWith({
     status: 'completed',
