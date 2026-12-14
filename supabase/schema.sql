@@ -3302,6 +3302,223 @@ create trigger cv_documents_updated_at
   before update on public.cv_documents
   for each row execute function public.set_updated_at();
 
+-- Reserva atómica por SHA-256. Es una tabla independiente: no se impone un
+-- índice único sobre cv_documents.file_sha256 para no romper documentos
+-- históricos, errores reintentables ni reemplazos.
+create table if not exists public.cv_hash_reservations (
+  file_sha256 text primary key,
+  document_id uuid not null references public.cv_documents(id) on delete cascade,
+  attempt_id uuid not null,
+  state text not null default 'processing',
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint cv_hash_reservations_file_sha256_check
+    check (file_sha256 ~ '^[0-9a-f]{64}$'),
+  constraint cv_hash_reservations_state_check
+    check (state in ('processing', 'completed')),
+  constraint cv_hash_reservations_expiry_check
+    check (
+      (state = 'processing' and expires_at is not null)
+      or (state = 'completed' and expires_at is null)
+    )
+);
+
+create index if not exists cv_hash_reservations_document_idx
+  on public.cv_hash_reservations(document_id);
+
+drop trigger if exists cv_hash_reservations_updated_at on public.cv_hash_reservations;
+create trigger cv_hash_reservations_updated_at
+  before update on public.cv_hash_reservations
+  for each row execute function public.set_updated_at();
+
+-- Finaliza o libera la reserva en la misma transacción que actualiza el
+-- documento. La condición por attempt_id impide que un worker antiguo toque la
+-- reserva de un intento posterior.
+create or replace function public.sync_cv_document_hash_reservation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.status = 'completed'
+     and old.status is distinct from 'completed'
+     and new.file_sha256 is not null then
+    if new.attempt_id is null then
+      raise exception 'El documento completado no tiene un intento asociado.'
+        using errcode = 'P0001';
+    end if;
+
+    update public.cv_hash_reservations r
+       set state = 'completed',
+           attempt_id = new.attempt_id,
+           expires_at = null,
+           updated_at = now()
+     where r.file_sha256 = new.file_sha256
+       and r.document_id = new.id
+       and r.attempt_id = new.attempt_id
+       and r.state = 'processing'
+       and r.expires_at > now();
+
+    if not found then
+      raise exception 'El documento no posee una reserva vigente para su hash.'
+        using errcode = 'P0001';
+    end if;
+  elsif old.status = 'processing'
+        and (new.status <> 'processing'
+             or old.attempt_id is distinct from new.attempt_id) then
+    delete from public.cv_hash_reservations r
+     where r.document_id = old.id
+       and r.state = 'processing'
+       and r.attempt_id = old.attempt_id;
+  elsif old.status = 'completed' and new.status <> 'completed' then
+    delete from public.cv_hash_reservations r
+     where r.document_id = old.id
+       and r.state = 'completed';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists cv_documents_sync_hash_reservation on public.cv_documents;
+create trigger cv_documents_sync_hash_reservation
+  before update on public.cv_documents
+  for each row execute function public.sync_cv_document_hash_reservation();
+
+-- Adquisición atómica de la reserva para un documento en processing.
+create or replace function public.acquire_cv_hash_reservation(
+  p_document_id uuid,
+  p_attempt_id uuid,
+  p_file_sha256 text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_doc record;
+  v_res public.cv_hash_reservations%rowtype;
+  v_owner record;
+begin
+  if p_document_id is null
+     or p_attempt_id is null
+     or p_file_sha256 is null
+     or p_file_sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception 'La reserva de hash no es válida.' using errcode = '22023';
+  end if;
+
+  select d.id, d.status, d.attempt_id, d.error_code
+    into v_doc
+    from public.cv_documents d
+   where d.id = p_document_id
+   for update;
+
+  if not found
+     or v_doc.status <> 'processing'
+     or v_doc.error_code is not null
+     or v_doc.attempt_id is distinct from p_attempt_id then
+    return jsonb_build_object('status', 'lease_lost');
+  end if;
+
+  -- Cubre documentos completados históricos sin fila de reserva y también
+  -- cualquier completado creado por el flujo nuevo.
+  if exists (
+    select 1
+      from public.cv_documents d
+     where d.file_sha256 = p_file_sha256
+       and d.status = 'completed'
+       and d.id <> p_document_id
+  ) then
+    return jsonb_build_object('status', 'duplicate');
+  end if;
+
+  loop
+    select *
+      into v_res
+      from public.cv_hash_reservations r
+     where r.file_sha256 = p_file_sha256
+     for update;
+
+    if found then
+      if v_res.state = 'completed' then
+        -- Revalidar tras el bloqueo: otro worker pudo completar y finalizar
+        -- la reserva mientras esta transacción esperaba.
+        if exists (
+          select 1
+            from public.cv_documents d
+           where d.id = v_res.document_id
+             and d.status = 'completed'
+             and d.file_sha256 = p_file_sha256
+        ) then
+          return jsonb_build_object('status', 'duplicate');
+        end if;
+
+        update public.cv_hash_reservations r
+           set document_id = p_document_id,
+               attempt_id = p_attempt_id,
+               state = 'processing',
+               expires_at = now() + interval '15 minutes',
+               updated_at = now()
+         where r.file_sha256 = p_file_sha256;
+        return jsonb_build_object('status', 'acquired');
+      end if;
+
+      if v_res.expires_at > now() then
+        select d.id, d.status, d.attempt_id, d.error_code
+          into v_owner
+          from public.cv_documents d
+         where d.id = v_res.document_id;
+
+        if found
+           and v_owner.status = 'processing'
+           and v_owner.error_code is null
+           and v_owner.attempt_id = v_res.attempt_id then
+          if v_res.document_id = p_document_id
+             and v_res.attempt_id = p_attempt_id then
+            return jsonb_build_object('status', 'acquired');
+          end if;
+          return jsonb_build_object('status', 'duplicate');
+        end if;
+      end if;
+
+      -- Reserva expirada o propietario inválido (error, tumba, documento
+      -- eliminado o intento posterior): se puede sustituir de forma atómica.
+      update public.cv_hash_reservations r
+         set document_id = p_document_id,
+             attempt_id = p_attempt_id,
+             state = 'processing',
+             expires_at = now() + interval '15 minutes',
+             updated_at = now()
+       where r.file_sha256 = p_file_sha256;
+      return jsonb_build_object('status', 'acquired');
+    end if;
+
+    begin
+      insert into public.cv_hash_reservations (
+        file_sha256,
+        document_id,
+        attempt_id,
+        state,
+        expires_at
+      ) values (
+        p_file_sha256,
+        p_document_id,
+        p_attempt_id,
+        'processing',
+        now() + interval '15 minutes'
+      );
+      return jsonb_build_object('status', 'acquired');
+    exception when unique_violation then
+      -- Otra transacción insertó la misma reserva: bloquear y reevaluar.
+      null;
+    end;
+  end loop;
+end;
+$$;
+
 -- Auditoria de correcciones manuales. Solo lectura desde el navegador.
 create table if not exists public.hr_candidate_changes (
   id uuid primary key default gen_random_uuid(),
@@ -3950,6 +4167,21 @@ revoke all on function public.promote_cv_replacement(uuid) from anon;
 revoke all on function public.promote_cv_replacement(uuid) from authenticated;
 grant execute on function public.promote_cv_replacement(uuid) to service_role;
 
+revoke all on public.cv_hash_reservations from public;
+revoke all on public.cv_hash_reservations from anon;
+revoke all on public.cv_hash_reservations from authenticated;
+revoke all on public.cv_hash_reservations from service_role;
+
+revoke all on function public.sync_cv_document_hash_reservation() from public;
+revoke all on function public.sync_cv_document_hash_reservation() from anon;
+revoke all on function public.sync_cv_document_hash_reservation() from authenticated;
+grant execute on function public.sync_cv_document_hash_reservation() to service_role;
+
+revoke all on function public.acquire_cv_hash_reservation(uuid, uuid, text) from public;
+revoke all on function public.acquire_cv_hash_reservation(uuid, uuid, text) from anon;
+revoke all on function public.acquire_cv_hash_reservation(uuid, uuid, text) from authenticated;
+grant execute on function public.acquire_cv_hash_reservation(uuid, uuid, text) to service_role;
+
 grant select, insert, update, delete on public.hr_candidates to service_role;
 grant select, insert, update, delete on public.hr_candidate_changes to service_role;
 
@@ -3981,6 +4213,22 @@ comment on function public.promote_cv_replacement(uuid) is
   'Activa de forma atómica el nuevo documento como vigente y deja el anterior en tumba delete_pending para su limpieza.';
 comment on function public.prevent_cv_replacement_target_change() is
   'Impide modificar o eliminar el documento vigente mientras existe un reemplazo pendiente o en proceso.';
+comment on table public.cv_hash_reservations is
+  'Reserva atómica por SHA-256 para evitar que dos documentos inicien procesamiento con IA en paralelo. Solo accesible mediante RPC security definer de service_role.';
+comment on column public.cv_hash_reservations.file_sha256 is
+  'SHA-256 hexadecimal que identifica la reserva única.';
+comment on column public.cv_hash_reservations.document_id is
+  'Documento propietario o completado asociado a la reserva.';
+comment on column public.cv_hash_reservations.attempt_id is
+  'Intento propietario de la reserva; impide que un worker antiguo la libere o complete.';
+comment on column public.cv_hash_reservations.state is
+  'processing mientras hay un propietario activo; completed mientras el documento completado siga existiendo.';
+comment on column public.cv_hash_reservations.expires_at is
+  'Caducidad de la reserva processing (15 min, alineada con STALE_PROCESSING_MS). NULL en completed.';
+comment on function public.acquire_cv_hash_reservation(uuid, uuid, text) is
+  'Adquiere de forma atómica la reserva de un SHA-256 para un documento en processing y su attempt_id. Devuelve acquired, duplicate o lease_lost.';
+comment on function public.sync_cv_document_hash_reservation() is
+  'Finaliza la reserva al completar un documento válido y libera solo la reserva del intento anterior al pasar a error, tumba o reclamo.';
 
 
 

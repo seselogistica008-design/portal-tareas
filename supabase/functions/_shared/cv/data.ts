@@ -13,7 +13,11 @@ import {
   isDeletePendingCode
 } from './constants.ts';
 import { persistMarkError } from './mark-error.ts';
-import type { ActivateReplacementResult, CvDocumentState } from './process.ts';
+import type {
+  AcquireHashReservationResult,
+  ActivateReplacementResult,
+  CvDocumentState
+} from './process.ts';
 import type { AiResult } from './ai/types.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCompletedUpdatePayload } from './analysis/persistence.ts';
@@ -92,27 +96,46 @@ export async function findVisibleDocument(
   return mapCvRow(data as CvRow);
 }
 
-/** Detecta un archivo idéntico ya completado. No devuelve contenido ni datos
- *  del candidato: solo evita una segunda llamada a la IA.
- *  Limitación conocida: es una consulta best-effort fuera de una reserva
- *  atómica. Dos documentos con el mismo hash reclamados en paralelo pueden
- *  superar esta comprobación antes de que el primero complete y ambos llamar
- *  a la IA. La reserva atómica queda pendiente de diseño. */
-export async function findCompletedHash(
+/** Adquiere en PostgreSQL la reserva atómica del SHA-256 para este documento
+ *  e intento. No devuelve ni registra el hash ni el propietario de la reserva:
+ *  solo el estado necesario para decidir si puede continuar hacia la IA. */
+export async function acquireCvHashReservation(
   env: FunctionEnv,
-  sha256: string,
-  excludeId: string
-): Promise<string | null> {
+  documentId: string,
+  attemptId: string,
+  sha256: string
+): Promise<AcquireHashReservationResult> {
   const client = serviceClient(env);
-  const { data, error } = await client
-    .from('cv_documents')
-    .select('id')
-    .eq('file_sha256', sha256)
-    .eq('status', 'completed')
-    .neq('id', excludeId)
-    .limit(1);
-  if (error) throw new HttpError(500, 'internal');
-  return Array.isArray(data) && data.length === 1 ? String(data[0].id) : null;
+  let data: unknown = null;
+  let error: unknown = null;
+  try {
+    const result = await client.rpc('acquire_cv_hash_reservation', {
+      p_document_id: documentId,
+      p_attempt_id: attemptId,
+      p_file_sha256: sha256
+    });
+    data = result.data;
+    error = result.error;
+  } catch (caught) {
+    error = caught;
+  }
+
+  if (error) {
+    logEvent('cv-process', {
+      outcome: 'hash_reservation_failed',
+      documentId,
+      code: safeErrorCode(error)
+    });
+    return { status: 'error' };
+  }
+
+  const status = data && typeof data === 'object'
+    ? (data as { status?: unknown }).status
+    : null;
+  if (status === 'acquired' || status === 'duplicate' || status === 'lease_lost') {
+    return { status };
+  }
+  return { status: 'error' };
 }
 
 interface CandidateCleanupResult {

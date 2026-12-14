@@ -21,11 +21,11 @@ import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvDocument } from '../_shared/cv/extract.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import {
+  acquireCvHashReservation,
   activateCvReplacement,
   authorizeAi,
   claimDocument,
   downloadDocument,
-  findCompletedHash,
   findVisibleDocument,
   markError,
   saveCompleted
@@ -119,7 +119,8 @@ Deno.serve(async (request) => {
       activateReplacement: (id) => activateCvReplacement(env, id),
       analyzeDocument: (document) => runCvPipeline(document, provider),
       sha256: (bytes) => sha256Hex(bytes),
-      findCompletedHash: (hash, excludeId) => findCompletedHash(env, hash, excludeId),
+      acquireHashReservation: (id, attemptId, hash) =>
+        acquireCvHashReservation(env, id, attemptId, hash),
       saveCompleted: (id, result, attemptId, promptVersion, analysis, profile, sha256) =>
         saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256),
       markError: (id, code, attemptId, sha256) =>

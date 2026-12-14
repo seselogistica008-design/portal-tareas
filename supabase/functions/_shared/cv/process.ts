@@ -45,6 +45,12 @@ export type ActivateReplacementResult =
   | { status: 'unavailable' }
   | { status: 'error' };
 
+export type AcquireHashReservationResult =
+  | { status: 'acquired' }
+  | { status: 'duplicate' }
+  | { status: 'lease_lost' }
+  | { status: 'error' };
+
 export interface ProcessDeps {
   findVisible(id: string): Promise<CvDocumentState | null>;
   claim(id: string, expectedStatus: string, expectedAttempts: number): Promise<string | null>;
@@ -58,7 +64,11 @@ export interface ProcessDeps {
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(document: ReconstructedDocument): Promise<CvPipelineResult>;
   sha256?(bytes: Uint8Array): Promise<string>;
-  findCompletedHash?(sha256: string, excludeId: string): Promise<string | null>;
+  acquireHashReservation(
+    documentId: string,
+    attemptId: string,
+    sha256: string
+  ): Promise<AcquireHashReservationResult>;
   saveCompleted(
     id: string,
     result: AiResult,
@@ -173,15 +183,22 @@ export async function processCvDocument(
       throw new AiError('internal');
     }
 
-    // Un archivo idéntico ya procesado no vuelve a llamar a la IA. La
-    // reutilización/fusión de candidatos queda para la siguiente entrega.
-    // Limitación: esta comprobación no es una reserva atómica; dos documentos
-    // con el mismo hash reclamados en paralelo pueden superarla antes de que
-    // el primero complete. La reserva atómica queda pendiente de diseño.
-    const duplicate = deps.findCompletedHash
-      ? await deps.findCompletedHash(sha256, doc.id)
-      : null;
-    if (duplicate) throw new AiError('duplicate_file');
+    // La reserva de hash se adquiere en PostgreSQL de forma atómica antes de
+    // extraer o llamar a la IA. Un archivo completado o en procesamiento activo
+    // con el mismo SHA-256 se rechaza sin llamar al proveedor. La reserva queda
+    // ligada a este documento y attempt_id; el trigger de cv_documents la
+    // finaliza al completar o la libera al pasar a error.
+    let reservation: AcquireHashReservationResult;
+    try {
+      reservation = await deps.acquireHashReservation(doc.id, attemptId, sha256);
+    } catch {
+      reservation = { status: 'error' };
+    }
+    if (reservation.status === 'duplicate') throw new AiError('duplicate_file');
+    if (reservation.status === 'lease_lost') {
+      return { status: 'conflict', reason: 'lease_lost' };
+    }
+    if (reservation.status !== 'acquired') throw new AiError('internal');
 
     let document: ReconstructedDocument;
     try {

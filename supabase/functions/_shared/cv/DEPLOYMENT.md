@@ -32,7 +32,7 @@ Supabase, producción ni despliegues.
 | Función | Autenticación | Escritura | Dependencias externas |
 |---|---|---|---|
 | `cv-create` | JWT + `is_cv_hr_admin()` | ficha de candidato + filas `pending` + URLs de subida; con `replaceDocumentId`, fila de reemplazo en el mismo candidato sin mover el vigente | Storage, `service_role`, RPC `prepare_cv_replacement()` |
-| `cv-process` | JWT + `is_cv_hr_admin()`, después pausa/IA | `cv_documents`; activa reemplazo validado y limpia el anterior | Storage, proveedor estructurado, `service_role`, RPC `promote_cv_replacement()` |
+| `cv-process` | JWT + `is_cv_hr_admin()`, después pausa/IA | `cv_documents`; adquiere reserva atómica por hash, activa reemplazo validado y limpia el anterior | Storage, proveedor estructurado, `service_role`, RPC `acquire_cv_hash_reservation()`, RPC `promote_cv_replacement()` |
 | `cv-delete` | JWT + `is_cv_hr_admin()` | tumba y purga; también completa limpieza de un documento anterior reemplazado | Storage, `service_role` |
 | `cv-download` | JWT + `is_cv_hr_viewer()` | ninguna | Storage, `service_role` |
 | `notify-teams` | fuera del módulo CV | notificaciones | `TEAMS_WEBHOOK_URL` |
@@ -140,6 +140,11 @@ existente y el orden de la sección siguiente es obligatorio.
    `prepare_cv_replacement()`/`promote_cv_replacement()`). Debe aplicarse antes
    de desplegar las funciones y el frontend actualizados. Queda pendiente de
    aplicar en remoto.
+9. `20261214150000_add_cv_hash_reservations.sql` (Bloque 3: reserva atómica
+   por SHA-256, RPC `acquire_cv_hash_reservation()` y trigger
+   `sync_cv_document_hash_reservation()`). Debe aplicarse antes de desplegar
+   `cv-process` actualizado; sin la RPC el procesamiento falla cerrado. Queda
+   pendiente de aplicar en remoto.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
 
@@ -159,6 +164,7 @@ frontend usa estas columnas de `public.cv_documents` y de `public.hr_candidates`
 | `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el CHECK de array, la subida puede funcionar pero el guardado final falla; si el default o el tipo no admiten objeto, puede fallar la subida. Las filas antiguas con array se muestran como `{}` |
 | `replaces_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `cv-create` crea reemplazos con este campo; `cv-process`/`data.ts` lo lee para activar; `cloud.js` lo selecciona | El listado del frontend y `findVisibleDocument` fallan si falta la columna; no se puede distinguir un reemplazo |
 | `hr_candidates.current_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `insertDocuments` lo fija en cargas iniciales; `prepare_cv_replacement()` lo conserva; `promote_cv_replacement()` lo mueve; `cloud.js` lo selecciona | El listado de candidatos falla si falta; no se puede determinar el documento vigente |
+| `cv_hash_reservations` | tabla independiente con PK `file_sha256`, `document_id`, `attempt_id`, `state`, `expires_at`; RLS y sin privilegios directos | `acquire_cv_hash_reservation()` la adquiere; el trigger de `cv_documents` la finaliza/libera; `cv-process` la usa antes de extraer/IA | Si falta la tabla o la RPC, `cv-process` falla cerrado y no procesa documentos nuevos; no se debe desplegar el backend sin esta migración |
 
 Columnas base como `id`, `storage_path`, `status`, `attempts`, `error_code`,
 `created_at` y `updated_at` forman parte del esquema inicial y se asumen
@@ -501,6 +507,7 @@ Secuencia local, en orden:
 5. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles y auditoría).
 6. `20261214130000_fix_cv_profile_audit_effective_values.sql` (valores efectivos en auditoría).
 7. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV y limpieza del anterior).
+8. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de duplicados por SHA-256).
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
 sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
@@ -622,12 +629,13 @@ No usar producción como entorno de pruebas.
    `20261213100000_add_cv_analysis_persistence.sql`,
    `20261214100000_add_cv_candidates_profiles.sql`,
    `20261214120000_add_cv_profile_overrides_rpc.sql`,
-   `20261214130000_fix_cv_profile_audit_effective_values.sql` y
-   `20261214140000_add_cv_replacement.sql`, solo tras reconciliar el historial y
-   con respaldo/autorización. En `pruebas` ya están registradas las dos primeras:
-   no reaplicarlas; las de edición de perfiles, auditoría efectiva y reemplazo
-   quedan pendientes. El reemplazo debe aplicarse antes de desplegar las
-   funciones y el frontend actualizados.
+   `20261214130000_fix_cv_profile_audit_effective_values.sql`,
+   `20261214140000_add_cv_replacement.sql` y
+   `20261214150000_add_cv_hash_reservations.sql`, solo tras reconciliar el
+   historial y con respaldo/autorización. En `pruebas` ya están registradas las
+   dos primeras: no reaplicarlas; las de edición de perfiles, auditoría efectiva,
+   reemplazo y reserva de hash quedan pendientes. El reemplazo y la reserva de
+   hash deben aplicarse antes de desplegar las funciones actualizadas.
 4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
 5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
 6. Verificar sus variables y secretos sin revelar valores.
@@ -737,11 +745,13 @@ y las Edge Functions no se han desplegado allí.
    pausa (503), límites, extractor, Storage y revisión de logs reales.
 3. `deno check`, `deno lint` y `deno fmt --check` siguen pendientes porque Deno no
    está disponible.
-4. `tests/sql/76`, `tests/sql/77`, `tests/sql/78` y las pruebas SQL base no se
-   ejecutaron: PostgreSQL/`psql` no están disponibles. No se ejecutan contra
-   Supabase. Las pruebas Node nuevas del Bloque 2
-   (`tests/cv/replacement.test.ts` y `tests/cv/replacement-static.test.ts`)
-   tampoco se ejecutaron en esta revisión.
+4. `tests/sql/76`, `tests/sql/77`, `tests/sql/78`, `tests/sql/79` y las pruebas
+   SQL base no se ejecutaron: PostgreSQL/`psql` no están disponibles. No se
+   ejecutan contra Supabase. Las pruebas Node de los Bloques 2 y 3
+   (`tests/cv/replacement.test.ts`, `tests/cv/replacement-static.test.ts`,
+   `tests/cv/hash-reservation.test.ts` y
+   `tests/cv/hash-reservation-static.test.ts`) tampoco se ejecutaron en esta
+   revisión.
 5. La UI no se ha validado en navegador (responsive, modo oscuro, teclado).
 6. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` deben permanecer así.
    Activar IA o retirar la pausa exige autorización expresa, esquema verificado
@@ -754,9 +764,9 @@ y las Edge Functions no se han desplegado allí.
 9. Confirmar en producción, con la comprobación de solo lectura de la sección 4,
    que existen `attempt_id`, `analysis_status`, `analysis_result`, `candidate_id`,
    `file_sha256`, `analysis_profile`, `hr_candidates`, `hr_candidate_changes`,
-   `is_cv_hr_viewer()`/`is_cv_hr_admin()`, el contrato objeto de `additional` y
-   los CHECK/índices esperados. Sin esa confirmación no se debe habilitar el
-   procesamiento.
+   `cv_hash_reservations`, `is_cv_hr_viewer()`/`is_cv_hr_admin()`, el contrato
+   objeto de `additional` y los CHECK/índices esperados. Sin esa confirmación no
+   se debe habilitar el procesamiento.
 10. Probar en un navegador real que el cliente Supabase vendorizado acepta la
     publishable key del proyecto QA y completa el login; la guarda solo confirma
     que la clave es aceptada por el gateway.
@@ -784,10 +794,17 @@ y las Edge Functions no se han desplegado allí.
     propios, empresas, instituciones, fechas, certificaciones,
     productos/tecnologías y denominaciones oficiales se conservan siempre
     literales desde `value`.
-    `findCompletedHash()` no es una reserva
-    atómica: dos documentos con el mismo hash reclamados en paralelo pueden
-    llamar a la IA antes de que el primero complete; la reserva atómica queda
-    pendiente. La limpieza de fichas en `deleteDocumentRows()` y en el rollback
+    El Bloque 3 sustituye la comprobación best-effort `findCompletedHash()` por
+    una reserva atómica en `cv_hash_reservations`, adquirida con
+    `acquire_cv_hash_reservation()` y finalizada/liberada por el trigger
+    `sync_cv_document_hash_reservation()`. La migración
+    `20261214150000_add_cv_hash_reservations.sql` queda pendiente de aplicar en
+    remoto; sin ella `cv-process` falla cerrado al no poder reservar el hash. La
+    reserva no añade un índice único sobre `cv_documents.file_sha256` y conserva
+    los documentos históricos sin hash, los errores reintentables y los
+    reemplazos. La prueba SQL local `tests/sql/79_cv_hash_reservation.sql`
+    requiere `dblink` y no se ejecutó en este entorno. La limpieza de fichas en
+    `deleteDocumentRows()` y en el rollback
     de `insertDocuments()` borra solo candidatos sin documento asociado, verifica
     errores y filas borradas de Supabase, registra
     `candidate_cleanup_failed`/`document_cleanup_failed` con etapa, conteos y

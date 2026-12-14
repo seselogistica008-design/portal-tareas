@@ -68,7 +68,7 @@
     delete_pending: 'Eliminación pendiente. Vuelve a intentarlo cuando termine el plazo de seguridad.',
     delete_pending_upload: 'Eliminación pendiente hasta que caduque la URL de subida.',
     analysis_too_large: 'El análisis generado es demasiado grande para guardarse. No se reintentará automáticamente.',
-    duplicate_file: 'Este archivo ya fue procesado. La reutilización automática se habilitará en una próxima entrega.',
+    duplicate_file: 'Este archivo ya fue procesado o se está procesando. No se enviará de nuevo a la IA.',
     processing_paused: 'El procesamiento de CVs está pausado temporalmente.',
     replacement_conflict: 'El CV ya no está disponible para reemplazo o hay otro reemplazo en curso.',
     replacement_failed: 'No se pudo confirmar el reemplazo del CV. Revisa el estado de los documentos antes de reintentar.',

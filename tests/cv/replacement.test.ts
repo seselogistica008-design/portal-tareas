@@ -50,6 +50,7 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): {
     download: async () => pdfBytes(),
     extractDocument: async () => makePipelineDocument(),
     authorizeAi: async () => true,
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     analyzeDocument: async () => pipelineResult(),
     saveCompleted: async () => {},
     markError: async (_id, code, attemptId) => {
@@ -178,6 +179,28 @@ test('reemplazo: un fallo de activación se registra como replacement_failed', a
   assert.equal(outcome.status, 'error');
   assert.equal(outcome.status === 'error' ? outcome.code : '', 'replacement_failed');
   assert.equal(calls.errors[0].code, 'replacement_failed');
+});
+
+test('reemplazo: un duplicado por hash no activa ni elimina el CV vigente', async () => {
+  let activations = 0;
+  let analyzed = 0;
+  const { deps } = makeDeps({
+    acquireHashReservation: async () => ({ status: 'duplicate' }),
+    activateReplacement: async () => {
+      activations += 1;
+      return { status: 'ok', replacedDocumentId: OLD_ID, cleanup: 'deleted' };
+    },
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    }
+  });
+
+  const outcome = await processCvDocument(NEW_ID, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'duplicate_file');
+  assert.equal(activations, 0);
+  assert.equal(analyzed, 0);
 });
 
 test('reemplazo: si falla el análisis tras activar conserva el nuevo en error y la limpieza pendiente', async () => {

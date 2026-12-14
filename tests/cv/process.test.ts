@@ -42,6 +42,7 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; ca
       calls.authorizations.push({ id, attemptId });
       return true;
     },
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     analyzeDocument: async () => pipelineResult(),
     saveCompleted: async (id, result, attemptId) => {
       calls.saves.push({ id, model: result.model, attemptId });
@@ -567,6 +568,7 @@ function storeProcessDeps(
     download: async () => pdfBytes(),
     extractDocument: async () => makePipelineDocument(),
     authorizeAi: store.authorizeAi,
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     analyzeDocument: () => store.analyze('Candidata Ficticia'),
     saveCompleted: store.saveCompleted,
     markError: store.markError,
@@ -886,7 +888,7 @@ test('procesa con SHA-256 del servidor y persiste perfil y análisis juntos', as
 
   const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
     sha256: async () => hash,
-    findCompletedHash: async () => null,
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     saveCompleted: async (
       id,
       result,
@@ -918,7 +920,7 @@ test('un hash ya completado no llama a la IA y marca duplicate_file', async () =
 
   const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
     sha256: async () => hash,
-    findCompletedHash: async () => 'otro-documento',
+    acquireHashReservation: async () => ({ status: 'duplicate' }),
     analyzeDocument: async () => {
       analyzed += 1;
       return store.analyze('No debe ejecutarse');
@@ -939,4 +941,86 @@ test('un hash ya completado no llama a la IA y marca duplicate_file', async () =
   assert.equal(store.doc.status, 'error');
   assert.equal(store.doc.errorCode, 'duplicate_file');
   assert.equal(errorHash, hash);
+});
+
+test('la reserva de hash se adquiere antes de extraer y con el attempt_id reclamado', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const hash = 'd'.repeat(64);
+  const calls: string[] = [];
+  let acquiredWith: { id: string; attemptId: string; sha: string } | null = null;
+
+  const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
+    sha256: async () => {
+      calls.push('sha');
+      return hash;
+    },
+    acquireHashReservation: async (id, attemptId, sha) => {
+      calls.push('reserve');
+      acquiredWith = { id, attemptId, sha };
+      return { status: 'acquired' };
+    },
+    extractDocument: async () => {
+      calls.push('extract');
+      return makePipelineDocument();
+    },
+    authorizeAi: async (id, attemptId) => {
+      calls.push('authorize');
+      return store.authorizeAi(id, attemptId);
+    },
+    analyzeDocument: async () => {
+      calls.push('analyze');
+      return store.analyze('Candidata Ficticia');
+    }
+  }));
+
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(calls, ['sha', 'reserve', 'extract', 'authorize', 'analyze']);
+  assert.deepEqual(acquiredWith, {
+    id: store.doc.id,
+    attemptId: 'attempt-1',
+    sha: hash
+  });
+});
+
+test('una reserva con lease perdido no llama a la IA ni marca error', async () => {
+  let analyzed = 0;
+  let errors = 0;
+  const { deps } = makeDeps({
+    acquireHashReservation: async () => ({ status: 'lease_lost' }),
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    },
+    markError: async () => {
+      errors += 1;
+    }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+  assert.equal(errors, 0);
+});
+
+test('un fallo de la RPC de reserva no llama a la IA y deja error', async () => {
+  let analyzed = 0;
+  let errorCode = '';
+  const { deps } = makeDeps({
+    sha256: async () => 'e'.repeat(64),
+    acquireHashReservation: async () => ({ status: 'error' }),
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    },
+    markError: async (_id, code) => {
+      errorCode = code;
+    }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'internal');
+  assert.equal(analyzed, 0);
+  assert.equal(errorCode, 'internal');
 });
