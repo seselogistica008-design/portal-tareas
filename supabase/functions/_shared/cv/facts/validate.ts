@@ -219,3 +219,53 @@ export function validateFactsResponse(
 
   return facts;
 }
+
+
+/**
+ * Valida cada hecho de forma independiente. Una sola referencia incorrecta o
+ * un campo semánticamente inválido no debe descartar todos los hechos válidos
+ * del CV. La evidencia de cada hecho aceptado sigue pasando por el validador
+ * estricto original; los hechos inválidos se excluyen, nunca se "corrigen".
+ */
+export function validateFactsResponseSafely(
+  value: unknown,
+  document: ReconstructedDocument
+): CvFact[] {
+  if (!isRecord(value) || !hasExactKeys(value, TOP_LEVEL_KEYS)) fail();
+  if (!Array.isArray(value.facts)) fail();
+  if (value.facts.length > MAX_FACTS) fail();
+
+  // Valida el índice documental incluso si el proveedor devolvió cero hechos.
+  validateFactsResponse({ facts: [] }, document);
+
+  const facts: CvFact[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of value.facts) {
+    try {
+      const validated = validateFactsResponse({ facts: [raw] }, document)[0];
+      if (!validated) continue;
+
+      const duplicateKey = [
+        validated.category,
+        validated.field,
+        validated.value.toLocaleLowerCase('es'),
+        validated.status,
+        validated.unitId || '',
+        validated.blockIds.slice().sort().join(',')
+      ].join('|');
+      if (seen.has(duplicateKey)) continue;
+      seen.add(duplicateKey);
+
+      facts.push({ ...validated, id: `f${facts.length + 1}` });
+    } catch (error) {
+      if (error instanceof AiError && error.code === 'schema_invalid') {
+        // Se omite únicamente el hecho que no supera la validación local.
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return facts;
+}

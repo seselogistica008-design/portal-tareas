@@ -14,7 +14,7 @@ import {
   FACTS_SYSTEM_PROMPT,
   buildFactsUserPrompt
 } from '../../supabase/functions/_shared/cv/facts/prompt.ts';
-import { validateFactsResponse } from '../../supabase/functions/_shared/cv/facts/validate.ts';
+import { validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
 import { extractCvFacts } from '../../supabase/functions/_shared/cv/facts/pipeline.ts';
 import {
   FACTS_MAX_OUTPUT_TOKENS,
@@ -623,4 +623,38 @@ test('la fábrica estructurada reutiliza la configuración existente', () => {
   assert.ok(provider);
   assert.equal(provider?.id, 'openai');
   assert.equal(typeof provider?.generate, 'function');
+});
+
+
+test('el modo resiliente conserva hechos válidos y excluye solo los inválidos', () => {
+  const document = makeFactsDocument();
+  const valid = validFact(document);
+  const facts = validateFactsResponseSafely({
+    facts: [
+      valid,
+      { ...valid, value: 'Dato que no aparece en el CV' },
+      {
+        category: 'skill',
+        field: 'technical',
+        value: 'SQL',
+        status: 'explicit',
+        unit_id: 'u2',
+        block_ids: [blockId(document, 'SQL')]
+      }
+    ]
+  }, document);
+
+  assert.equal(facts.length, 2);
+  assert.equal(facts[0].id, 'f1');
+  assert.equal(facts[0].value, 'Ficosa North America');
+  assert.equal(facts[1].id, 'f2');
+  assert.equal(facts[1].value, 'SQL');
+});
+
+test('el modo resiliente conserva la validación estricta de la estructura raíz', () => {
+  const document = makeFactsDocument();
+  assert.throws(
+    () => validateFactsResponseSafely({ facts: [], extra: true }, document),
+    isSchemaInvalid
+  );
 });

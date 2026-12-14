@@ -5,7 +5,7 @@ import type { ReconstructedDocument } from '../document.ts';
 import type { StructuredProvider } from '../ai/types.ts';
 import { CV_FACTS_SCHEMA, CV_FACTS_SCHEMA_NAME } from './schema.ts';
 import { FACTS_SYSTEM_PROMPT, buildFactsUserPrompt } from './prompt.ts';
-import { validateFactsResponse } from './validate.ts';
+import { validateFactsResponseSafely } from './validate.ts';
 import {
   FACTS_MAX_OUTPUT_TOKENS,
   FACTS_PROMPT_VERSION
@@ -31,7 +31,7 @@ export async function extractCvFacts(
   });
 
   return {
-    facts: validateFactsResponse(response.json, document),
+    facts: validateFactsResponseSafely(response.json, document),
     usage: response.usage,
     model: response.model,
     promptVersion: FACTS_PROMPT_VERSION
