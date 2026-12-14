@@ -3996,7 +3996,14 @@ select {
 .emoji-field input, .emoji-field textarea { padding-right: 42px; }
 .emoji-field textarea { padding-bottom: 32px; }
 .emoji-trigger { position: absolute; top: auto; right: 4px; bottom: 4px; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
-.emoji-trigger:hover, .emoji-trigger[aria-expanded="true"] { background: var(--surface-2); color: var(--primary); }
+.emoji-trigger {
+  transition: color 180ms ease;
+}
+.emoji-trigger:hover,
+.emoji-trigger[aria-expanded="true"] {
+  background: transparent;
+  color: var(--primary);
+}
 .emoji-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .emoji-trigger svg { width: 19px; height: 19px; }
 .emoji-picker { gap: 10px; padding: 12px; border-radius: 16px; }
