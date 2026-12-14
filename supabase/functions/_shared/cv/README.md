@@ -685,11 +685,15 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
      `cv_documents` con ese hash en `completed` (incluidos los históricos sin
      fila de reserva) y devuelve `duplicate` sin llamar a la IA. Si no, bloquea
      la reserva con `FOR UPDATE`:
-     - `processing` vigente de otro documento/intento -> `duplicate`;
-     - `processing` del mismo documento e intento -> `acquired` idempotente;
-     - `processing` expirada o cuyo propietario ya no está activo (error,
-       tumba, intento posterior) -> se sustituye atómicamente por el nuevo
-       propietario;
+     - propietario vigente (documento existente en `processing`, sin
+       `error_code`, con el mismo `attempt_id` y `updated_at` dentro de los
+       últimos 15 min) de otro documento/intento -> `duplicate`, aunque
+       `expires_at` ya haya pasado;
+     - propietario vigente del mismo documento e intento -> `acquired`
+       idempotente y renueva el lease;
+     - propietario realmente obsoleto (`updated_at` con más de 15 min), en
+       `error`/tumba, con intento perdido (`attempt_id` distinto), en otro estado
+       o inexistente -> se sustituye atómicamente por el nuevo propietario;
      - `completed` cuyo documento completado sigue existiendo -> `duplicate`;
      - sin fila -> `INSERT ...` atómico; una colisión `unique_violation` espera
        y reevalúa la fila existente. `lease_lost` si el documento o intento ya no
@@ -712,14 +716,21 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
      reserva. Un worker antiguo no puede liberar ni finalizar la reserva de un
      intento posterior porque todas las operaciones se condicionan por
      `document_id` + `attempt_id`.
-- **Expiración y recuperación:** la reserva `processing` dura 15 minutos,
-  alineada con `STALE_PROCESSING_MS`. Un fallo al marcar `error` o una caída de
-  Edge Function deja la reserva hasta que expire; una recuperación manual de
-  `processing` obsoleto cambia `attempt_id`, el trigger libera la anterior y el
-  nuevo intento adquiere la suya. Otra adquisición puede sustituir una reserva
-  caducada o con propietario inválido de forma atómica. El timeout de reserva
-  es una cota superior al máximo de ejecución de Edge Functions (400 s), por lo
-  que un worker antiguo no sigue vivo cuando la reserva caduca.
+- **Expiración y recuperación:** el lease `expires_at` de una reserva
+  `processing` es de 15 minutos, alineado con `STALE_PROCESSING_MS`. Su
+  expiración **no es suficiente por sí sola** para robar la reserva: la RPC
+  consulta el documento propietario real y solo sustituye si ya no existe, no
+  está en `processing`, tiene `error_code`, perdió su `attempt_id` o su
+  `updated_at` superó los 15 minutos (procesamiento obsoleto). `authorizeAi()`
+  actualiza `updated_at` justo antes de la llamada a IA, por lo que la
+  antigüedad se mide desde el documento propietario y no solo desde la reserva;
+  un propietario con `updated_at` reciente sigue bloqueando aunque `expires_at`
+  haya vencido. Un fallo al marcar `error` o una caída de Edge Function deja la
+  reserva hasta que el documento quede obsoleto o cambie de intento; una
+  recuperación manual de `processing` obsoleto cambia `attempt_id`, el trigger
+  libera la anterior y el nuevo intento adquiere la suya. El umbral de 15 min es
+  una cota superior al máximo de ejecución de Edge Functions (400 s), por lo que
+  un worker antiguo no sigue vivo cuando el propietario se considera obsoleto.
 - **Duplicados y candidatos:** la política es global por hash: un CV idéntico a
   un documento `completed` o en `processing` activo se rechaza con
   `duplicate_file`; no se fusionan candidatos, no se sobrescriben fichas ni
@@ -754,7 +765,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   `portal_test` estructura/permisos y usa dos conexiones `dblink` con
   transacciones concurrentes reales para comprobar que solo una adquiere la
   reserva y la otra queda bloqueada hasta recibir `duplicate`, además de
-  liberación, caducidad, `attempt_id`, completados históricos y documentos sin
+  liberación, reserva expirada con propietario vigente (no se roba), propietario
+  realmente obsoleto (se recupera), `attempt_id`, worker antiguo, completado que
+  sigue bloqueando tras un reintento, completados históricos y documentos sin
   hash. La prueba SQL requiere `dblink` local y no se ejecutó en este entorno.
 - **Limitaciones conocidas:** la detección de duplicados es global y no fusiona
   candidatos; un `duplicate_file` concurrente queda como error reintentable y

@@ -48,6 +48,18 @@ test('reserva hash: RPC atómica solo para service_role y sin escritura directa 
   assert.doesNotMatch(migration, /grant execute on function public\.acquire_cv_hash_reservation[^;]*to (anon|authenticated)/);
 });
 
+test('reserva hash: solo sustituye si el propietario no está vigente según documento e intento', () => {
+  assert.match(migration, /v_owner\.status = 'processing'/);
+  assert.match(migration, /v_owner\.error_code is null/);
+  assert.match(migration, /v_owner\.attempt_id = v_res\.attempt_id/);
+  assert.match(migration, /v_owner\.updated_at is not null/);
+  assert.match(migration, /now\(\) - v_owner\.updated_at <= interval '15 minutes'/);
+  assert.match(migration, /La expiración de expires_at por sí sola NO permite robar/);
+  assert.doesNotMatch(migration, /if v_res\.expires_at > now\(\) then/);
+  assert.match(schema, /now\(\) - v_owner\.updated_at <= interval '15 minutes'/);
+  assert.doesNotMatch(schema, /if v_res\.expires_at > now\(\) then/);
+});
+
 test('reserva hash: trigger finaliza o libera según intento y documento', () => {
   assert.match(migration, /create or replace function public\.sync_cv_document_hash_reservation/);
   assert.match(migration, /r\.attempt_id = new\.attempt_id/);

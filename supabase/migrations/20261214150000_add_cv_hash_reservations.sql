@@ -184,26 +184,35 @@ begin
         return jsonb_build_object('status', 'acquired');
       end if;
 
-      if v_res.expires_at > now() then
-        select d.id, d.status, d.attempt_id, d.error_code
-          into v_owner
-          from public.cv_documents d
-         where d.id = v_res.document_id;
+      select d.id, d.status, d.attempt_id, d.error_code, d.updated_at
+        into v_owner
+        from public.cv_documents d
+       where d.id = v_res.document_id;
 
-        if found
-           and v_owner.status = 'processing'
-           and v_owner.error_code is null
-           and v_owner.attempt_id = v_res.attempt_id then
-          if v_res.document_id = p_document_id
-             and v_res.attempt_id = p_attempt_id then
-            return jsonb_build_object('status', 'acquired');
-          end if;
-          return jsonb_build_object('status', 'duplicate');
+      -- Propietario vigente: mismo intento, processing sin error y updated_at
+      -- reciente. authorizeAi() actualiza updated_at justo antes de la IA, por
+      -- lo que la antigüedad se mide desde el documento, no solo desde la
+      -- reserva. La expiración de expires_at por sí sola NO permite robar la
+      -- reserva si el propietario sigue vigente.
+      if found
+         and v_owner.status = 'processing'
+         and v_owner.error_code is null
+         and v_owner.attempt_id = v_res.attempt_id
+         and v_owner.updated_at is not null
+         and now() - v_owner.updated_at <= interval '15 minutes' then
+        if v_res.document_id = p_document_id
+           and v_res.attempt_id = p_attempt_id then
+          -- Reintento idempotente del mismo intento: renueva el lease.
+          update public.cv_hash_reservations r
+             set expires_at = now() + interval '15 minutes'
+           where r.file_sha256 = p_file_sha256;
+          return jsonb_build_object('status', 'acquired');
         end if;
+        return jsonb_build_object('status', 'duplicate');
       end if;
 
-      -- Reserva expirada o propietario inválido (error, tumba, documento
-      -- eliminado o intento posterior): se puede sustituir de forma atómica.
+      -- Propietario realmente obsoleto (> 15 min desde updated_at), fallido,
+      -- con intento perdido, en otro estado o inexistente: sustitución atómica.
       update public.cv_hash_reservations r
          set document_id = p_document_id,
              attempt_id = p_attempt_id,
@@ -265,8 +274,8 @@ comment on column public.cv_hash_reservations.attempt_id is
 comment on column public.cv_hash_reservations.state is
   'processing mientras hay un propietario activo; completed mientras el documento completado siga existiendo.';
 comment on column public.cv_hash_reservations.expires_at is
-  'Caducidad de la reserva processing (15 min, alineada con STALE_PROCESSING_MS). NULL en completed.';
+  'Lease de la reserva processing (15 min, alineado con STALE_PROCESSING_MS). Su expiración no basta para sustituirla si el documento propietario sigue vigente. NULL en completed.';
 comment on function public.acquire_cv_hash_reservation(uuid, uuid, text) is
-  'Adquiere de forma atómica la reserva de un SHA-256 para un documento en processing y su attempt_id. Devuelve acquired, duplicate o lease_lost.';
+  'Adquiere de forma atómica la reserva de un SHA-256 para un documento en processing y su attempt_id. Devuelve acquired, duplicate o lease_lost; no roba la reserva a un propietario vigente aunque expires_at haya pasado.';
 comment on function public.sync_cv_document_hash_reservation() is
   'Finaliza la reserva al completar un documento válido y libera solo la reserva del intento anterior al pasar a error, tumba o reclamo.';

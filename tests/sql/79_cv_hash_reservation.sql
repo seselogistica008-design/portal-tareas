@@ -345,6 +345,13 @@ begin
   if v_res->>'status' <> 'duplicate' then
     raise exception 'CVHASH-03: el completado no bloqueó el reintento: %', v_res;
   end if;
+  select state, document_id
+    into v_status, v_owner
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash;
+  if v_status <> 'completed' or v_owner is distinct from v_d3 then
+    raise exception 'CVHASH-03: el reintento modificó la reserva completada';
+  end if;
 
   -- Al sacar el completado de completed se libera el hash.
   update public.cv_documents
@@ -406,7 +413,7 @@ begin
   raise notice 'CVHASH-04 OK';
 end $$;
 
-\echo 'CVHASH-05: reserva caducada, intento posterior y protección de worker antiguo'
+\echo 'CVHASH-05: reserva expirada con propietario vigente, propietario obsoleto y worker antiguo'
 do $$
 declare
   v_d7 uuid := 'b1b1b1b1-0007-4007-8007-000000000007';
@@ -419,6 +426,7 @@ declare
   v_status text;
   v_owner uuid;
   v_attempt uuid;
+  v_rows int;
 begin
   insert into public.cv_documents (
     id, original_file_name, storage_path, mime_type, size_bytes,
@@ -440,13 +448,44 @@ begin
     raise exception 'CVHASH-05: no adquirió D7: %', v_res;
   end if;
 
+  -- La reserva expira, pero D7 sigue en processing con el mismo attempt_id y
+  -- updated_at reciente (como tras authorizeAi): NO se puede robar.
   update public.cv_hash_reservations
      set expires_at = now() - interval '1 minute'
    where file_sha256 = v_hash;
 
   v_res := public.acquire_cv_hash_reservation(v_d8, v_a8, v_hash);
+  if v_res->>'status' <> 'duplicate' then
+    raise exception 'CVHASH-05: se robó la reserva a un propietario vigente: %', v_res;
+  end if;
+  select document_id, attempt_id
+    into v_owner, v_attempt
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash;
+  if v_owner is distinct from v_d7 or v_attempt is distinct from v_a7 then
+    raise exception 'CVHASH-05: la reserva vigente cambió de propietario';
+  end if;
+
+  -- Ahora D7 sí está realmente obsoleto: su procesamiento superó los 15
+  -- minutos desde updated_at. La reserva puede recuperarse.
+  execute 'alter table public.cv_documents disable trigger cv_documents_updated_at';
+  update public.cv_documents
+     set updated_at = now() - interval '16 minutes'
+   where id = v_d7;
+  execute 'alter table public.cv_documents enable trigger cv_documents_updated_at';
+
+  v_res := public.acquire_cv_hash_reservation(v_d8, v_a8, v_hash);
   if v_res->>'status' <> 'acquired' then
-    raise exception 'CVHASH-05: no sustituyó la reserva caducada: %', v_res;
+    raise exception 'CVHASH-05: no sustituyó la reserva de un propietario obsoleto: %', v_res;
+  end if;
+  select document_id, attempt_id, state
+    into v_owner, v_attempt, v_status
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash;
+  if v_owner is distinct from v_d8
+     or v_attempt is distinct from v_a8
+     or v_status <> 'processing' then
+    raise exception 'CVHASH-05: la reserva no pasó al propietario nuevo';
   end if;
 
   -- El worker antiguo de D7 no puede completar con la reserva de D8.
@@ -497,10 +536,28 @@ begin
     raise exception 'CVHASH-05: el nuevo intento no adquirió: %', v_res;
   end if;
 
-  -- Un update condicionado por el intento antiguo no toca la reserva nueva.
+  -- Un worker antiguo del mismo documento (intento A8) no puede completar ni
+  -- marcar error sobre la reserva del intento posterior A8b.
+  update public.cv_documents
+     set status = 'completed',
+         file_sha256 = v_hash,
+         analysis_status = 'ok',
+         analysis_result = '{"schema_version":"cv-analysis-v1"}'::jsonb,
+         analysis_profile = '{"schema_version":"cv-profile-v2"}'::jsonb
+   where id = v_d8 and status = 'processing' and attempt_id = v_a8;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'CVHASH-05: el worker antiguo completó el intento posterior';
+  end if;
+
   update public.cv_documents
      set status = 'error', error_code = 'ai_request_failed', file_sha256 = v_hash
    where id = v_d8 and status = 'processing' and attempt_id = v_a8;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'CVHASH-05: el worker antiguo marcó error sobre el intento posterior';
+  end if;
+
   select document_id, attempt_id, state
     into v_owner, v_attempt, v_status
     from public.cv_hash_reservations
@@ -509,6 +566,13 @@ begin
      or v_attempt is distinct from v_a8b
      or v_status <> 'processing' then
     raise exception 'CVHASH-05: el worker antiguo modificó la reserva nueva';
+  end if;
+  select status, attempt_id
+    into v_status, v_attempt
+    from public.cv_documents
+   where id = v_d8;
+  if v_status <> 'processing' or v_attempt is distinct from v_a8b then
+    raise exception 'CVHASH-05: el documento D8 cambió por el worker antiguo';
   end if;
 
   raise notice 'CVHASH-05 OK';
