@@ -529,25 +529,49 @@ export async function claimDocument(
   return Array.isArray(data) && data.length === 1 ? attemptId : null;
 }
 
-/** Renueva el lease justo antes de la llamada externa. Si la tumba de
- *  eliminación o un intento posterior ganaron, devuelve false y no se llama a IA. */
+/** Autoriza la llamada a IA en una sola transacción de PostgreSQL: valida el
+ *  documento (processing, sin error y con el mismo attempt_id) y que la reserva
+ *  SHA-256 siga existiendo en processing y pertenezca a ese documento e intento.
+ *  Renueva ambos leases; cualquier rechazo o error devuelve false (falla
+ *  cerrado) para que el worker no llame al proveedor. */
 export async function authorizeAi(
   env: FunctionEnv,
   documentId: string,
-  attemptId: string
+  attemptId: string,
+  fileSha256: string
 ): Promise<boolean> {
-  const client = serviceClient(env);
-  const { data, error } = await client
-    .from('cv_documents')
-    .update({ status: 'processing' })
-    .eq('id', documentId)
-    .eq('status', 'processing')
-    .eq('attempt_id', attemptId)
-    .is('error_code', null)
-    .select('id');
+  if (
+    !documentId ||
+    !attemptId ||
+    !/^[0-9a-f]{64}$/.test(fileSha256 || '')
+  ) {
+    return false;
+  }
 
-  if (error) return false;
-  return Array.isArray(data) && data.length === 1;
+  const client = serviceClient(env);
+  let data: unknown = null;
+  let error: unknown = null;
+  try {
+    const result = await client.rpc('authorize_cv_ai_processing', {
+      p_document_id: documentId,
+      p_attempt_id: attemptId,
+      p_file_sha256: fileSha256
+    });
+    data = result.data;
+    error = result.error;
+  } catch (caught) {
+    error = caught;
+  }
+
+  if (error) {
+    logEvent('cv-process', {
+      outcome: 'ai_authorization_failed',
+      documentId,
+      code: safeErrorCode(error)
+    });
+    return false;
+  }
+  return data === true;
 }
 
 /** Marca la tumba de eliminación sin borrar aún la fila ni el objeto. */

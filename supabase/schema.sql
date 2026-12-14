@@ -3528,6 +3528,79 @@ begin
 end;
 $$;
 
+-- Autorización atómica inmediatamente anterior a la llamada a IA.
+-- Bloquea el documento y la reserva SHA-256 en la misma transacción: si otra
+-- transacción recuperó la reserva (propietario realmente obsoleto), la
+-- comprobación posterior al bloqueo ve el propietario nuevo y rechaza al
+-- worker anterior. También renueva el lease del documento y de la reserva.
+create or replace function public.authorize_cv_ai_processing(
+  p_document_id uuid,
+  p_attempt_id uuid,
+  p_file_sha256 text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_doc record;
+  v_res public.cv_hash_reservations%rowtype;
+begin
+  if p_document_id is null
+     or p_attempt_id is null
+     or p_file_sha256 is null
+     or p_file_sha256 !~ '^[0-9a-f]{64}$' then
+    return false;
+  end if;
+
+  -- Bloquear primero el documento (mismo orden que el trigger de
+  -- sincronización y el reclamo de intento) para evitar deadlocks.
+  select d.id, d.status, d.attempt_id, d.error_code
+    into v_doc
+    from public.cv_documents d
+   where d.id = p_document_id
+   for update;
+
+  if not found
+     or v_doc.status <> 'processing'
+     or v_doc.error_code is not null
+     or v_doc.attempt_id is distinct from p_attempt_id then
+    return false;
+  end if;
+
+  -- Bloquear la reserva y validar su propietario real. Si una recuperación
+  -- concurrente la sustituyó mientras esta transacción esperaba, FOR UPDATE
+  -- devuelve la versión confirmada más reciente y la comprobación falla.
+  select *
+    into v_res
+    from public.cv_hash_reservations r
+   where r.file_sha256 = p_file_sha256
+   for update;
+
+  if not found
+     or v_res.file_sha256 is distinct from p_file_sha256
+     or v_res.state <> 'processing'
+     or v_res.document_id is distinct from p_document_id
+     or v_res.attempt_id is distinct from p_attempt_id then
+    return false;
+  end if;
+
+  -- Renovar updated_at del documento (authorizeAi) y el lease de la reserva
+  -- justo antes de la llamada externa. El trigger de sincronización no libera
+  -- la reserva porque status y attempt_id no cambian.
+  update public.cv_documents d
+     set status = 'processing'
+   where d.id = p_document_id;
+
+  update public.cv_hash_reservations r
+     set expires_at = now() + interval '15 minutes'
+   where r.file_sha256 = p_file_sha256;
+
+  return true;
+end;
+$$;
+
 -- Auditoria de correcciones manuales. Solo lectura desde el navegador.
 create table if not exists public.hr_candidate_changes (
   id uuid primary key default gen_random_uuid(),
@@ -4101,6 +4174,7 @@ on conflict (id) do update
 alter table public.hr_candidates enable row level security;
 alter table public.hr_candidate_changes enable row level security;
 alter table public.cv_documents enable row level security;
+alter table public.cv_hash_reservations enable row level security;
 
 drop policy if exists "hr_candidates_select_hr" on public.hr_candidates;
 create policy "hr_candidates_select_hr"
@@ -4191,6 +4265,11 @@ revoke all on function public.acquire_cv_hash_reservation(uuid, uuid, text) from
 revoke all on function public.acquire_cv_hash_reservation(uuid, uuid, text) from authenticated;
 grant execute on function public.acquire_cv_hash_reservation(uuid, uuid, text) to service_role;
 
+revoke all on function public.authorize_cv_ai_processing(uuid, uuid, text) from public;
+revoke all on function public.authorize_cv_ai_processing(uuid, uuid, text) from anon;
+revoke all on function public.authorize_cv_ai_processing(uuid, uuid, text) from authenticated;
+grant execute on function public.authorize_cv_ai_processing(uuid, uuid, text) to service_role;
+
 grant select, insert, update, delete on public.hr_candidates to service_role;
 grant select, insert, update, delete on public.hr_candidate_changes to service_role;
 
@@ -4236,6 +4315,8 @@ comment on column public.cv_hash_reservations.expires_at is
   'Lease de la reserva processing (15 min, alineado con STALE_PROCESSING_MS). Su expiración no basta para sustituirla si el documento propietario sigue vigente. NULL en completed.';
 comment on function public.acquire_cv_hash_reservation(uuid, uuid, text) is
   'Adquiere de forma atómica la reserva de un SHA-256 para un documento en processing y su attempt_id. Devuelve acquired, duplicate o lease_lost; no roba la reserva a un propietario vigente aunque expires_at haya pasado.';
+comment on function public.authorize_cv_ai_processing(uuid, uuid, text) is
+  'Autoriza la llamada a IA solo si el documento sigue en processing sin error, con el mismo attempt_id, y la reserva SHA-256 sigue en processing y pertenece a ese documento e intento. Bloquea ambas filas en la misma transacción y renueva sus leases.';
 comment on function public.sync_cv_document_hash_reservation() is
   'Finaliza la reserva al completar un documento válido y libera solo la reserva del intento anterior al pasar a error, tumba o reclamo.';
 

@@ -10,6 +10,7 @@ const schema = readFileSync('supabase/schema.sql', 'utf8');
 const data = readFileSync('supabase/functions/_shared/cv/data.ts', 'utf8');
 const processSource = readFileSync('supabase/functions/_shared/cv/process.ts', 'utf8');
 const processFn = readFileSync('supabase/functions/cv-process/index.ts', 'utf8');
+const sqlTest = readFileSync('tests/sql/79_cv_hash_reservation.sql', 'utf8');
 const core = readFileSync('assets/cv-core.js', 'utf8');
 const sw = readFileSync('sw.js', 'utf8');
 
@@ -60,6 +61,37 @@ test('reserva hash: solo sustituye si el propietario no está vigente según doc
   assert.doesNotMatch(schema, /if v_res\.expires_at > now\(\) then/);
 });
 
+test('reserva hash: autorización atómica valida documento y reserva en una RPC security definer', () => {
+  const authFunction = migration.slice(
+    migration.indexOf('create or replace function public.authorize_cv_ai_processing'),
+    migration.indexOf('alter table public.cv_hash_reservations enable row level security')
+  );
+  assert.ok(authFunction.length > 0);
+  assert.match(migration, /create or replace function public\.authorize_cv_ai_processing\(/);
+  assert.match(authFunction, /returns boolean/);
+  assert.match(authFunction, /security definer/);
+  assert.match(authFunction, /set search_path = ''/);
+  assert.match(authFunction, /from public\.cv_documents d[\s\S]*for update/);
+  assert.match(authFunction, /from public\.cv_hash_reservations r[\s\S]*for update/);
+  assert.match(authFunction, /v_doc\.status <> 'processing'/);
+  assert.match(authFunction, /v_doc\.error_code is not null/);
+  assert.match(authFunction, /v_doc\.attempt_id is distinct from p_attempt_id/);
+  assert.match(authFunction, /v_res\.file_sha256 is distinct from p_file_sha256/);
+  assert.match(authFunction, /v_res\.state <> 'processing'/);
+  assert.match(authFunction, /v_res\.document_id is distinct from p_document_id/);
+  assert.match(authFunction, /v_res\.attempt_id is distinct from p_attempt_id/);
+  assert.match(authFunction, /update public\.cv_documents d[\s\S]*set status = 'processing'/);
+  assert.match(authFunction, /update public\.cv_hash_reservations r[\s\S]*set expires_at = now\(\) \+ interval '15 minutes'/);
+  assert.match(migration, /revoke all on function public\.authorize_cv_ai_processing\(uuid, uuid, text\) from public/);
+  assert.match(migration, /revoke all on function public\.authorize_cv_ai_processing\(uuid, uuid, text\) from anon/);
+  assert.match(migration, /revoke all on function public\.authorize_cv_ai_processing\(uuid, uuid, text\) from authenticated/);
+  assert.match(migration, /grant execute on function public\.authorize_cv_ai_processing\(uuid, uuid, text\) to service_role/);
+  assert.doesNotMatch(migration, /grant execute on function public\.authorize_cv_ai_processing[^;]*to (anon|authenticated)/);
+  assert.match(schema, /create or replace function public\.authorize_cv_ai_processing/);
+  assert.match(schema, /alter table public\.cv_hash_reservations enable row level security/);
+  assert.match(schema, /grant execute on function public\.authorize_cv_ai_processing\(uuid, uuid, text\) to service_role/);
+});
+
 test('reserva hash: trigger finaliza o libera según intento y documento', () => {
   assert.match(migration, /create or replace function public\.sync_cv_document_hash_reservation/);
   assert.match(migration, /r\.attempt_id = new\.attempt_id/);
@@ -89,4 +121,30 @@ test('reserva hash: cv-process adquiere antes de extraer y nunca llama a IA en d
   assert.doesNotMatch(data, /findCompletedHash/);
   assert.match(core, /Este archivo ya fue procesado o se está procesando/);
   assert.match(sw, /CACHE_VERSION = 'portal-tareas-v82'/);
+});
+
+test('reserva hash: cv-process pasa el SHA-256 a la autorización previa a la IA', () => {
+  assert.match(processSource, /authorizeAi\(id: string, attemptId: string, sha256: string\): Promise<boolean>/);
+  assert.match(processSource, /deps\.authorizeAi\(doc\.id, attemptId, sha256\)/);
+  const authIndex = processSource.indexOf('deps.authorizeAi(doc.id, attemptId, sha256)');
+  const analyzeIndex = processSource.indexOf('deps.analyzeDocument(document)');
+  assert.ok(authIndex > 0 && analyzeIndex > authIndex);
+  const dataAuth = data.slice(
+    data.indexOf('export async function authorizeAi'),
+    data.indexOf('/** Marca la tumba')
+  );
+  assert.match(dataAuth, /rpc\('authorize_cv_ai_processing'/);
+  assert.match(dataAuth, /p_document_id: documentId/);
+  assert.match(dataAuth, /p_attempt_id: attemptId/);
+  assert.match(dataAuth, /p_file_sha256: fileSha256/);
+  assert.doesNotMatch(dataAuth, /\.from\('cv_documents'\)/);
+  assert.match(processFn, /authorizeAi: \(id, attemptId, hash\) => authorizeAi\(env, id, attemptId, hash\)/);
+});
+
+test('reserva hash: SQL cubre autorización A-D y carrera transaccional con dblink', () => {
+  assert.match(sqlTest, /public\.authorize_cv_ai_processing/);
+  assert.match(sqlTest, /CVHASH-07/);
+  assert.match(sqlTest, /CVHASH-08/);
+  assert.match(sqlTest, /query ilike '%authorize_cv_ai_processing%'/);
+  assert.match(sqlTest, /wait_event_type = 'Lock'/);
 });

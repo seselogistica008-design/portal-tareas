@@ -41,7 +41,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría; pendiente de aplicar).
 7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil; pendiente de aplicar).
 8. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior; pendiente de aplicar).
-9. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256; pendiente de aplicar).
+9. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA; pendiente de aplicar).
 
 ## Uso local
 

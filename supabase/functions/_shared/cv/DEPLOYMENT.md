@@ -32,7 +32,7 @@ Supabase, producción ni despliegues.
 | Función | Autenticación | Escritura | Dependencias externas |
 |---|---|---|---|
 | `cv-create` | JWT + `is_cv_hr_admin()` | ficha de candidato + filas `pending` + URLs de subida; con `replaceDocumentId`, fila de reemplazo en el mismo candidato sin mover el vigente | Storage, `service_role`, RPC `prepare_cv_replacement()` |
-| `cv-process` | JWT + `is_cv_hr_admin()`, después pausa/IA | `cv_documents`; adquiere reserva atómica por hash, activa reemplazo validado y limpia el anterior | Storage, proveedor estructurado, `service_role`, RPC `acquire_cv_hash_reservation()`, RPC `promote_cv_replacement()` |
+| `cv-process` | JWT + `is_cv_hr_admin()`, después pausa/IA | `cv_documents`; adquiere reserva atómica por hash, activa reemplazo validado, autoriza la IA y limpia el anterior | Storage, proveedor estructurado, `service_role`, RPC `acquire_cv_hash_reservation()`, RPC `authorize_cv_ai_processing()`, RPC `promote_cv_replacement()` |
 | `cv-delete` | JWT + `is_cv_hr_admin()` | tumba y purga; también completa limpieza de un documento anterior reemplazado | Storage, `service_role` |
 | `cv-download` | JWT + `is_cv_hr_viewer()` | ninguna | Storage, `service_role` |
 | `notify-teams` | fuera del módulo CV | notificaciones | `TEAMS_WEBHOOK_URL` |
@@ -141,9 +141,10 @@ existente y el orden de la sección siguiente es obligatorio.
    de desplegar las funciones y el frontend actualizados. Queda pendiente de
    aplicar en remoto.
 9. `20261214150000_add_cv_hash_reservations.sql` (Bloque 3: reserva atómica
-   por SHA-256, RPC `acquire_cv_hash_reservation()` y trigger
+   por SHA-256, RPC `acquire_cv_hash_reservation()`,
+   `authorize_cv_ai_processing()` y trigger
    `sync_cv_document_hash_reservation()`). Debe aplicarse antes de desplegar
-   `cv-process` actualizado; sin la RPC el procesamiento falla cerrado. Queda
+   `cv-process` actualizado; sin las RPC el procesamiento falla cerrado. Queda
    pendiente de aplicar en remoto.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
@@ -164,7 +165,7 @@ frontend usa estas columnas de `public.cv_documents` y de `public.hr_candidates`
 | `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el CHECK de array, la subida puede funcionar pero el guardado final falla; si el default o el tipo no admiten objeto, puede fallar la subida. Las filas antiguas con array se muestran como `{}` |
 | `replaces_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `cv-create` crea reemplazos con este campo; `cv-process`/`data.ts` lo lee para activar; `cloud.js` lo selecciona | El listado del frontend y `findVisibleDocument` fallan si falta la columna; no se puede distinguir un reemplazo |
 | `hr_candidates.current_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `insertDocuments` lo fija en cargas iniciales; `prepare_cv_replacement()` lo conserva; `promote_cv_replacement()` lo mueve; `cloud.js` lo selecciona | El listado de candidatos falla si falta; no se puede determinar el documento vigente |
-| `cv_hash_reservations` | tabla independiente con PK `file_sha256`, `document_id`, `attempt_id`, `state`, `expires_at`; RLS y sin privilegios directos | `acquire_cv_hash_reservation()` la adquiere; el trigger de `cv_documents` la finaliza/libera; `cv-process` la usa antes de extraer/IA | Si falta la tabla o la RPC, `cv-process` falla cerrado y no procesa documentos nuevos; no se debe desplegar el backend sin esta migración |
+| `cv_hash_reservations` | tabla independiente con PK `file_sha256`, `document_id`, `attempt_id`, `state`, `expires_at`; RLS y sin privilegios directos | `acquire_cv_hash_reservation()` la adquiere; `authorize_cv_ai_processing()` valida en una transacción que la reserva pertenece al documento e intento justo antes de la IA; el trigger de `cv_documents` la finaliza/libera; `cv-process` la usa antes de extraer/IA | Si falta la tabla o alguna RPC, `cv-process` falla cerrado y no procesa documentos nuevos; no se debe desplegar el backend sin esta migración |
 
 Columnas base como `id`, `storage_path`, `status`, `attempts`, `error_code`,
 `created_at` y `updated_at` forman parte del esquema inicial y se asumen
@@ -796,14 +797,18 @@ y las Edge Functions no se han desplegado allí.
     literales desde `value`.
     El Bloque 3 sustituye la comprobación best-effort `findCompletedHash()` por
     una reserva atómica en `cv_hash_reservations`, adquirida con
-    `acquire_cv_hash_reservation()` y finalizada/liberada por el trigger
-    `sync_cv_document_hash_reservation()`. La migración
+    `acquire_cv_hash_reservation()`, autorizada justo antes de la IA con
+    `authorize_cv_ai_processing()` (que bloquea documento y reserva en una sola
+    transacción y valida propietario, intento y hash) y finalizada/liberada por
+    el trigger `sync_cv_document_hash_reservation()`. La migración
     `20261214150000_add_cv_hash_reservations.sql` queda pendiente de aplicar en
-    remoto; sin ella `cv-process` falla cerrado al no poder reservar el hash. La
-    reserva no añade un índice único sobre `cv_documents.file_sha256` y conserva
-    los documentos históricos sin hash, los errores reintentables y los
-    reemplazos. La prueba SQL local `tests/sql/79_cv_hash_reservation.sql`
-    requiere `dblink` y no se ejecutó en este entorno. La limpieza de fichas en
+    remoto; sin ella `cv-process` falla cerrado al no poder reservar o autorizar
+    el hash. La reserva no añade un índice único sobre
+    `cv_documents.file_sha256` y conserva los documentos históricos sin hash, los
+    errores reintentables y los reemplazos. La prueba SQL local
+    `tests/sql/79_cv_hash_reservation.sql` requiere `dblink` y no se ejecutó en
+    este entorno; incluye los casos A–D de autorización y carreras concurrentes
+    entre recuperación y autorización. La limpieza de fichas en
     `deleteDocumentRows()` y en el rollback
     de `insertDocuments()` borra solo candidatos sin documento asociado, verifica
     errores y filas borradas de Supabase, registra

@@ -18,7 +18,7 @@ import { makeDoc, makePipelineDocument, pdfBytes, pipelineResult } from './helpe
 
 interface Calls {
   claims: Array<{ id: string; status: string; attempts: number }>;
-  authorizations: Array<{ id: string; attemptId: string }>;
+  authorizations: Array<{ id: string; attemptId: string; sha256: string }>;
   saves: Array<{ id: string; model: string; attemptId: string }>;
   errors: Array<{ id: string; code: string; attemptId: string }>;
   downloads: string[];
@@ -38,8 +38,8 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; ca
       return pdfBytes();
     },
     extractDocument: async () => makePipelineDocument(),
-    authorizeAi: async (id, attemptId) => {
-      calls.authorizations.push({ id, attemptId });
+    authorizeAi: async (id, attemptId, sha256) => {
+      calls.authorizations.push({ id, attemptId, sha256 });
       return true;
     },
     acquireHashReservation: async () => ({ status: 'acquired' }),
@@ -67,7 +67,10 @@ test('procesa un documento pendiente y guarda el resultado', async () => {
     status: 'pending',
     attempts: 0
   }]);
-  assert.deepEqual(calls.authorizations, [{ id: makeDoc().id, attemptId: 'attempt-test-1' }]);
+  assert.equal(calls.authorizations.length, 1);
+  assert.equal(calls.authorizations[0].id, makeDoc().id);
+  assert.equal(calls.authorizations[0].attemptId, 'attempt-test-1');
+  assert.match(calls.authorizations[0].sha256, /^[0-9a-f]{64}$/);
   assert.equal(calls.saves.length, 1);
   assert.equal(calls.saves[0].attemptId, 'attempt-test-1');
   assert.equal(calls.errors.length, 0);
@@ -479,7 +482,7 @@ class FakeCvStore {
     return attemptId;
   };
 
-  authorizeAi = async (id: string, attemptId: string) => {
+  authorizeAi = async (id: string, attemptId: string, _sha256?: string) => {
     if (
       this.deleted ||
       this.doc.id !== id ||
@@ -599,10 +602,10 @@ test('una eliminación durante la extracción impide que el worker llame a la IA
   let analyzed = 0;
 
   const worker = processCvDocument(store.doc.id, storeProcessDeps(store, {
-    authorizeAi: async (id, attempts) => {
+    authorizeAi: async (id, attempts, sha256) => {
       reachedAuthorization.resolve();
       await releaseAuthorization.promise;
-      return store.authorizeAi(id, attempts);
+      return store.authorizeAi(id, attempts, sha256);
     },
     analyzeDocument: async () => {
       analyzed += 1;
@@ -707,10 +710,10 @@ test('una vez purgada la tumba, el worker pendiente tampoco llama a la IA', asyn
   let analyzed = 0;
 
   const worker = processCvDocument(store.doc.id, storeProcessDeps(store, {
-    authorizeAi: async (id, attempts) => {
+    authorizeAi: async (id, attempts, sha256) => {
       reachedAuthorization.resolve();
       await releaseAuthorization.promise;
-      return store.authorizeAi(id, attempts);
+      return store.authorizeAi(id, attempts, sha256);
     },
     analyzeDocument: async () => {
       analyzed += 1;
@@ -948,6 +951,7 @@ test('la reserva de hash se adquiere antes de extraer y con el attempt_id reclam
   const hash = 'd'.repeat(64);
   const calls: string[] = [];
   let acquiredWith: { id: string; attemptId: string; sha: string } | null = null;
+  let authorizedWith: { id: string; attemptId: string; sha: string } | null = null;
 
   const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
     sha256: async () => {
@@ -963,9 +967,10 @@ test('la reserva de hash se adquiere antes de extraer y con el attempt_id reclam
       calls.push('extract');
       return makePipelineDocument();
     },
-    authorizeAi: async (id, attemptId) => {
+    authorizeAi: async (id, attemptId, sha) => {
       calls.push('authorize');
-      return store.authorizeAi(id, attemptId);
+      authorizedWith = { id, attemptId, sha };
+      return store.authorizeAi(id, attemptId, sha);
     },
     analyzeDocument: async () => {
       calls.push('analyze');
@@ -976,6 +981,11 @@ test('la reserva de hash se adquiere antes de extraer y con el attempt_id reclam
   assert.equal(outcome.status, 'completed');
   assert.deepEqual(calls, ['sha', 'reserve', 'extract', 'authorize', 'analyze']);
   assert.deepEqual(acquiredWith, {
+    id: store.doc.id,
+    attemptId: 'attempt-1',
+    sha: hash
+  });
+  assert.deepEqual(authorizedWith, {
     id: store.doc.id,
     attemptId: 'attempt-1',
     sha: hash

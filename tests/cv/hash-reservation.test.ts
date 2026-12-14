@@ -18,9 +18,46 @@ interface Reservation {
   status: 'processing' | 'completed';
 }
 
-/** Simulación en memoria de la semántica atómica de la RPC/trigger SQL. */
+interface FakeDocumentRecord {
+  status: string;
+  attemptId: string;
+  errorCode: string | null;
+  present: boolean;
+}
+
+/** Simulación en memoria de la semántica atómica de las RPC/trigger SQL. */
 class FakeHashReservations {
   reservations = new Map<string, Reservation>();
+  documents = new Map<string, FakeDocumentRecord>();
+
+  claim(documentId: string, attemptId: string): void {
+    this.documents.set(documentId, {
+      status: 'processing',
+      attemptId,
+      errorCode: null,
+      present: true
+    });
+  }
+
+  setDocument(
+    documentId: string,
+    overrides: Partial<FakeDocumentRecord>
+  ): void {
+    const current = this.documents.get(documentId);
+    this.documents.set(documentId, {
+      status: current?.status ?? 'processing',
+      attemptId: current?.attemptId ?? '',
+      errorCode: current?.errorCode ?? null,
+      present: current?.present ?? true,
+      ...overrides
+    });
+  }
+
+  /** Simula que otro worker recupera una reserva cuyo propietario era obsoleto. */
+  recoverStale(hex: string, documentId: string, attemptId: string): void {
+    this.claim(documentId, attemptId);
+    this.reservations.set(hex, { documentId, attemptId, status: 'processing' });
+  }
 
   acquire = async (
     documentId: string,
@@ -39,6 +76,32 @@ class FakeHashReservations {
     }
     this.reservations.set(hex, { documentId, attemptId, status: 'processing' });
     return { status: 'acquired' };
+  };
+
+  authorize = async (
+    documentId: string,
+    attemptId: string,
+    hex: string
+  ): Promise<boolean> => {
+    const doc = this.documents.get(documentId);
+    if (
+      !doc || !doc.present ||
+      doc.status !== 'processing' ||
+      doc.errorCode !== null ||
+      doc.attemptId !== attemptId
+    ) {
+      return false;
+    }
+    const current = this.reservations.get(hex);
+    if (
+      !current ||
+      current.status !== 'processing' ||
+      current.documentId !== documentId ||
+      current.attemptId !== attemptId
+    ) {
+      return false;
+    }
+    return true;
   };
 
   complete(documentId: string, attemptId: string, hex: string): void {
@@ -75,10 +138,14 @@ function reservationDeps(options: {
 }): ProcessDeps {
   return {
     findVisible: async () => options.doc,
-    claim: async () => options.attemptId,
+    claim: async () => {
+      options.reservations.claim(options.doc.id, options.attemptId);
+      return options.attemptId;
+    },
     download: async () => pdfBytes(),
     extractDocument: async () => makePipelineDocument(),
-    authorizeAi: async () => true,
+    authorizeAi: (id, attemptId, sha) =>
+      options.reservations.authorize(id, attemptId, sha),
     acquireHashReservation: (id, attemptId) =>
       options.reservations.acquire(id, attemptId, HASH),
     analyzeDocument: async () => {
@@ -88,9 +155,11 @@ function reservationDeps(options: {
     },
     saveCompleted: async (id, _result, attemptId, _prompt, _analysis, _profile, sha) => {
       options.reservations.complete(id, attemptId, sha);
+      options.reservations.setDocument(id, { status: 'completed', errorCode: null });
     },
     markError: async (id, code, attemptId) => {
       options.reservations.release(id, attemptId, HASH);
+      options.reservations.setDocument(id, { status: 'error', errorCode: code });
       options.onError?.(code, attemptId);
     },
     sha256: async () => HASH,
@@ -215,4 +284,187 @@ test('reserva: un worker antiguo no puede completar la reserva de un intento pos
   assert.equal(reservations.reservations.get(HASH)?.status, 'processing');
   reservations.complete('doc-a', 'attempt-new', HASH);
   assert.equal(reservations.reservations.get(HASH)?.status, 'completed');
+});
+
+test('autorización: propietario legítimo recibe autorización con su SHA-256 y llama a la IA', async () => {
+  const reservations = new FakeHashReservations();
+  const doc = makeDoc({ id: 'doc-owner', status: 'pending', attempts: 0 });
+  let analyzed = 0;
+  let authArgs: { id: string; attemptId: string; sha: string } | null = null;
+
+  const outcome = await processCvDocument(doc.id, {
+    ...reservationDeps({
+      doc,
+      attemptId: 'attempt-owner',
+      reservations,
+      analyzed: () => { analyzed += 1; }
+    }),
+    authorizeAi: async (id, attemptId, sha) => {
+      authArgs = { id, attemptId, sha };
+      return await reservations.authorize(id, attemptId, sha);
+    }
+  });
+
+  assert.equal(outcome.status, 'completed');
+  assert.equal(analyzed, 1);
+  assert.deepEqual(authArgs, {
+    id: doc.id,
+    attemptId: 'attempt-owner',
+    sha: HASH
+  });
+});
+
+test('autorización: si otro documento recupera la reserva durante la extracción, el worker anterior no llama a la IA', async () => {
+  const reservations = new FakeHashReservations();
+  const docA = makeDoc({ id: 'doc-a', status: 'pending', attempts: 0 });
+  const docB = makeDoc({ id: 'doc-b', status: 'pending', attempts: 0 });
+  const extractStarted = deferred();
+  const releaseExtract = deferred();
+  let analyzed = 0;
+  let errors = 0;
+
+  const workerA = processCvDocument(docA.id, {
+    ...reservationDeps({
+      doc: docA,
+      attemptId: 'attempt-a',
+      reservations,
+      analyzed: () => { analyzed += 1; }
+    }),
+    onError: () => { errors += 1; },
+    extractDocument: async () => {
+      extractStarted.resolve();
+      await releaseExtract.promise;
+      return makePipelineDocument();
+    },
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    }
+  });
+
+  await extractStarted.promise;
+  // A era obsoleto: B recupera la reserva con otro documento e intento.
+  reservations.recoverStale(HASH, docB.id, 'attempt-b');
+  releaseExtract.resolve();
+
+  const outcome = await workerA;
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+  assert.equal(errors, 0);
+  assert.equal(reservations.reservations.get(HASH)?.documentId, docB.id);
+  assert.equal(reservations.reservations.get(HASH)?.attemptId, 'attempt-b');
+});
+
+test('autorización: si el documento cambia a un nuevo attempt_id, el intento anterior no llama a la IA', async () => {
+  const reservations = new FakeHashReservations();
+  const doc = makeDoc({ id: 'doc-c', status: 'pending', attempts: 0 });
+  const extractStarted = deferred();
+  const releaseExtract = deferred();
+  let analyzed = 0;
+
+  const workerOld = processCvDocument(doc.id, {
+    ...reservationDeps({
+      doc,
+      attemptId: 'attempt-old',
+      reservations,
+      analyzed: () => { analyzed += 1; }
+    }),
+    extractDocument: async () => {
+      extractStarted.resolve();
+      await releaseExtract.promise;
+      return makePipelineDocument();
+    },
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    }
+  });
+
+  await extractStarted.promise;
+  reservations.release(doc.id, 'attempt-old', HASH);
+  reservations.claim(doc.id, 'attempt-new');
+  const acquiredNew = await reservations.acquire(doc.id, 'attempt-new', HASH);
+  assert.deepEqual(acquiredNew, { status: 'acquired' });
+  releaseExtract.resolve();
+
+  const outcome = await workerOld;
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+  assert.equal(reservations.reservations.get(HASH)?.attemptId, 'attempt-new');
+});
+
+test('autorización: si el documento se elimina durante la extracción, el worker no llama a la IA', async () => {
+  const reservations = new FakeHashReservations();
+  const doc = makeDoc({ id: 'doc-deleted', status: 'pending', attempts: 0 });
+  const extractStarted = deferred();
+  const releaseExtract = deferred();
+  let analyzed = 0;
+
+  const worker = processCvDocument(doc.id, {
+    ...reservationDeps({
+      doc,
+      attemptId: 'attempt-delete',
+      reservations,
+      analyzed: () => { analyzed += 1; }
+    }),
+    extractDocument: async () => {
+      extractStarted.resolve();
+      await releaseExtract.promise;
+      return makePipelineDocument();
+    },
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    }
+  });
+
+  await extractStarted.promise;
+  reservations.reservations.delete(HASH);
+  reservations.setDocument(doc.id, { present: false });
+  releaseExtract.resolve();
+
+  const outcome = await worker;
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
+});
+
+test('autorización: si el documento deja de ser procesable durante la extracción, el worker no llama a la IA', async () => {
+  const reservations = new FakeHashReservations();
+  const doc = makeDoc({ id: 'doc-error', status: 'pending', attempts: 0 });
+  const extractStarted = deferred();
+  const releaseExtract = deferred();
+  let analyzed = 0;
+
+  const worker = processCvDocument(doc.id, {
+    ...reservationDeps({
+      doc,
+      attemptId: 'attempt-error',
+      reservations,
+      analyzed: () => { analyzed += 1; }
+    }),
+    extractDocument: async () => {
+      extractStarted.resolve();
+      await releaseExtract.promise;
+      return makePipelineDocument();
+    },
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return pipelineResult();
+    }
+  });
+
+  await extractStarted.promise;
+  reservations.setDocument(doc.id, {
+    status: 'error',
+    errorCode: 'ai_request_failed'
+  });
+  releaseExtract.resolve();
+
+  const outcome = await worker;
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
+  assert.equal(analyzed, 0);
 });

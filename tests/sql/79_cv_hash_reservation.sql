@@ -3,8 +3,10 @@
 -- Comprobaciones locales de la reserva atómica por SHA-256:
 --   tabla/permisos, adquisición concurrente real con dos transacciones,
 --   duplicado completado, liberación por error, recuperación de reserva
---   caducada, protección por attempt_id, documentos históricos sin hash y
---   completados históricos con hash.
+--   caducada, protección por attempt_id, autorización atómica previa a IA
+--   (propietario legítimo, reserva recuperada, intento cambiado, documento
+--   eliminado/no procesable y carrera concurrente con dblink), documentos
+--   históricos sin hash y completados históricos con hash.
 --
 -- Requiere la base local portal_test con el esquema y las migraciones
 -- 20261214100000, 20261214120000, 20261214130000, 20261214140000 y
@@ -79,6 +81,7 @@ begin
     from pg_proc
     where oid in (
       'public.acquire_cv_hash_reservation(uuid, uuid, text)'::regprocedure,
+      'public.authorize_cv_ai_processing(uuid, uuid, text)'::regprocedure,
       'public.sync_cv_document_hash_reservation()'::regprocedure
     )
   loop
@@ -98,6 +101,13 @@ begin
   if has_function_privilege('authenticated', 'public.acquire_cv_hash_reservation(uuid, uuid, text)', 'EXECUTE')
      or has_function_privilege('anon', 'public.acquire_cv_hash_reservation(uuid, uuid, text)', 'EXECUTE') then
     raise exception 'CVHASH-01: authenticated o anon con EXECUTE de la RPC';
+  end if;
+  if not has_function_privilege('service_role', 'public.authorize_cv_ai_processing(uuid, uuid, text)', 'EXECUTE') then
+    raise exception 'CVHASH-01: service_role sin EXECUTE de la RPC de autorización';
+  end if;
+  if has_function_privilege('authenticated', 'public.authorize_cv_ai_processing(uuid, uuid, text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.authorize_cv_ai_processing(uuid, uuid, text)', 'EXECUTE') then
+    raise exception 'CVHASH-01: authenticated o anon con EXECUTE de la RPC de autorización';
   end if;
   if has_table_privilege('authenticated', 'public.cv_hash_reservations', 'SELECT')
      or has_table_privilege('authenticated', 'public.cv_hash_reservations', 'INSERT')
@@ -640,15 +650,443 @@ begin
   raise notice 'CVHASH-06 OK';
 end $$;
 
+\echo 'CVHASH-07: autorización atómica previa a IA (propietario legítimo, reserva recuperada, intento cambiado, documento eliminado/no procesable)'
+do $$
+declare
+  v_da uuid := 'b1b1b1b1-0013-4013-8013-000000000013';
+  v_db_owner uuid := 'b1b1b1b1-0014-4014-8014-000000000014';
+  v_db_recover uuid := 'b1b1b1b1-0015-4015-8015-000000000015';
+  v_dc uuid := 'b1b1b1b1-0016-4016-8016-000000000016';
+  v_dd_del uuid := 'b1b1b1b1-0017-4017-8017-000000000017';
+  v_dd_err uuid := 'b1b1b1b1-0018-4018-8018-000000000018';
+  v_aa uuid := 'a1a1a1a1-0013-4013-8013-000000000013';
+  v_ab_owner uuid := 'a1a1a1a1-0014-4014-8014-000000000014';
+  v_ab_recover uuid := 'a1a1a1a1-0015-4015-8015-000000000015';
+  v_ac_old uuid := 'a1a1a1a1-0016-4016-8016-000000000016';
+  v_ac_new uuid := 'a1a1a1a1-0066-4066-8066-000000000066';
+  v_ad_del uuid := 'a1a1a1a1-0017-4017-8017-000000000017';
+  v_ad_err uuid := 'a1a1a1a1-0018-4018-8018-000000000018';
+  v_hash_a text := repeat('7', 64);
+  v_hash_b text := repeat('8', 64);
+  v_hash_c text := repeat('9', 64);
+  v_hash_d_del text := repeat('a', 64);
+  v_hash_d_err text := repeat('b', 64);
+  v_res jsonb;
+  v_state text;
+  v_owner uuid;
+  v_attempt uuid;
+  v_expires timestamptz;
+  v_updated timestamptz;
+begin
+  insert into public.cv_documents (
+    id, original_file_name, storage_path, mime_type, size_bytes,
+    status, attempts, attempt_id
+  ) values
+    (
+      v_da, 'auth-owner.pdf',
+      'b1b1b1b1-0013-4013-8013-000000000013/b2b2b2b2-0013-4013-8013-000000000013.pdf',
+      'application/pdf', 1024, 'processing', 1, v_aa
+    ),
+    (
+      v_db_owner, 'auth-stale-a.pdf',
+      'b1b1b1b1-0014-4014-8014-000000000014/b2b2b2b2-0014-4014-8014-000000000014.pdf',
+      'application/pdf', 1024, 'processing', 1, v_ab_owner
+    ),
+    (
+      v_db_recover, 'auth-stale-b.pdf',
+      'b1b1b1b1-0015-4015-8015-000000000015/b2b2b2b2-0015-4015-8015-000000000015.pdf',
+      'application/pdf', 1024, 'processing', 1, v_ab_recover
+    ),
+    (
+      v_dc, 'auth-attempt.pdf',
+      'b1b1b1b1-0016-4016-8016-000000000016/b2b2b2b2-0016-4016-8016-000000000016.pdf',
+      'application/pdf', 1024, 'processing', 1, v_ac_old
+    ),
+    (
+      v_dd_del, 'auth-deleted.pdf',
+      'b1b1b1b1-0017-4017-8017-000000000017/b2b2b2b2-0017-4017-8017-000000000017.pdf',
+      'application/pdf', 1024, 'processing', 1, v_ad_del
+    ),
+    (
+      v_dd_err, 'auth-error.pdf',
+      'b1b1b1b1-0018-4018-8018-000000000018/b2b2b2b2-0018-4018-8018-000000000018.pdf',
+      'application/pdf', 1024, 'processing', 1, v_ad_err
+    );
+
+  -- Caso A: propietario legítimo.
+  v_res := public.acquire_cv_hash_reservation(v_da, v_aa, v_hash_a);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (A): no adquirió la reserva: %', v_res;
+  end if;
+  if not public.authorize_cv_ai_processing(v_da, v_aa, v_hash_a) then
+    raise exception 'CVHASH-07 (A): el propietario legítimo no fue autorizado';
+  end if;
+  select document_id, attempt_id, state, expires_at
+    into v_owner, v_attempt, v_state, v_expires
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash_a;
+  if v_owner is distinct from v_da
+     or v_attempt is distinct from v_aa
+     or v_state <> 'processing'
+     or v_expires is null
+     or v_expires <= now() then
+    raise exception 'CVHASH-07 (A): la reserva no quedó vigente tras autorizar';
+  end if;
+  select updated_at into v_updated
+    from public.cv_documents where id = v_da;
+  if v_updated is null or now() - v_updated > interval '1 minute' then
+    raise exception 'CVHASH-07 (A): la autorización no renovó updated_at';
+  end if;
+  if public.authorize_cv_ai_processing(v_da, v_aa, repeat('f', 64)) then
+    raise exception 'CVHASH-07 (A): se autorizó con un hash distinto';
+  end if;
+
+  -- El completado posterior sigue finalizando la reserva autorizada.
+  update public.cv_documents
+     set status = 'completed',
+         file_sha256 = v_hash_a,
+         analysis_status = 'ok',
+         analysis_result = '{"schema_version":"cv-analysis-v1"}'::jsonb,
+         analysis_profile = '{"schema_version":"cv-profile-v2"}'::jsonb,
+         summary = 'Resumen ficticio',
+         processed_at = now()
+   where id = v_da;
+  select state into v_state
+    from public.cv_hash_reservations where file_sha256 = v_hash_a;
+  if v_state <> 'completed' then
+    raise exception 'CVHASH-07 (A): el completado no finalizó la reserva';
+  end if;
+  if public.authorize_cv_ai_processing(v_da, v_aa, v_hash_a) then
+    raise exception 'CVHASH-07 (A): se autorizó un documento completado';
+  end if;
+
+  -- Caso B: B recupera la reserva tras quedar A realmente obsoleto; A ya no
+  -- obtiene autorización y B sí.
+  v_res := public.acquire_cv_hash_reservation(v_db_owner, v_ab_owner, v_hash_b);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (B): A no adquirió la reserva: %', v_res;
+  end if;
+  execute 'alter table public.cv_documents disable trigger cv_documents_updated_at';
+  update public.cv_documents
+     set updated_at = now() - interval '16 minutes'
+   where id = v_db_owner;
+  execute 'alter table public.cv_documents enable trigger cv_documents_updated_at';
+  v_res := public.acquire_cv_hash_reservation(v_db_recover, v_ab_recover, v_hash_b);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (B): B no recuperó la reserva: %', v_res;
+  end if;
+  if public.authorize_cv_ai_processing(v_db_owner, v_ab_owner, v_hash_b) then
+    raise exception 'CVHASH-07 (B): A fue autorizado tras recuperar B la reserva';
+  end if;
+  select document_id, attempt_id, state
+    into v_owner, v_attempt, v_state
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash_b;
+  if v_owner is distinct from v_db_recover
+     or v_attempt is distinct from v_ab_recover
+     or v_state <> 'processing' then
+    raise exception 'CVHASH-07 (B): la reserva no permaneció en B';
+  end if;
+  select updated_at into v_updated
+    from public.cv_documents where id = v_db_owner;
+  if v_updated > now() - interval '15 minutes' then
+    raise exception 'CVHASH-07 (B): el rechazo renovó updated_at de A';
+  end if;
+  if not public.authorize_cv_ai_processing(v_db_recover, v_ab_recover, v_hash_b) then
+    raise exception 'CVHASH-07 (B): B no fue autorizado como propietario nuevo';
+  end if;
+
+  -- Caso C: el documento cambia a un nuevo attempt_id; el intento anterior
+  -- no obtiene autorización ni siquiera tras adquirir el nuevo su reserva.
+  v_res := public.acquire_cv_hash_reservation(v_dc, v_ac_old, v_hash_c);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (C): el intento antiguo no adquirió: %', v_res;
+  end if;
+  update public.cv_documents
+     set attempts = 2, attempt_id = v_ac_new
+   where id = v_dc;
+  if exists (select 1 from public.cv_hash_reservations where file_sha256 = v_hash_c) then
+    raise exception 'CVHASH-07 (C): el cambio de intento no liberó la reserva';
+  end if;
+  if public.authorize_cv_ai_processing(v_dc, v_ac_old, v_hash_c) then
+    raise exception 'CVHASH-07 (C): el intento antiguo fue autorizado sin reserva';
+  end if;
+  v_res := public.acquire_cv_hash_reservation(v_dc, v_ac_new, v_hash_c);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (C): el intento nuevo no adquirió: %', v_res;
+  end if;
+  if public.authorize_cv_ai_processing(v_dc, v_ac_old, v_hash_c) then
+    raise exception 'CVHASH-07 (C): el intento antiguo fue autorizado con la reserva nueva';
+  end if;
+  if not public.authorize_cv_ai_processing(v_dc, v_ac_new, v_hash_c) then
+    raise exception 'CVHASH-07 (C): el intento nuevo no fue autorizado';
+  end if;
+
+  -- Caso D: documento eliminado o en estado no procesable.
+  v_res := public.acquire_cv_hash_reservation(v_dd_del, v_ad_del, v_hash_d_del);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (D): el documento a eliminar no adquirió: %', v_res;
+  end if;
+  delete from public.cv_documents where id = v_dd_del;
+  if exists (select 1 from public.cv_hash_reservations where file_sha256 = v_hash_d_del) then
+    raise exception 'CVHASH-07 (D): al eliminar el documento no se borró la reserva';
+  end if;
+  if public.authorize_cv_ai_processing(v_dd_del, v_ad_del, v_hash_d_del) then
+    raise exception 'CVHASH-07 (D): se autorizó un documento eliminado';
+  end if;
+
+  v_res := public.acquire_cv_hash_reservation(v_dd_err, v_ad_err, v_hash_d_err);
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-07 (D): el documento en error no adquirió: %', v_res;
+  end if;
+  update public.cv_documents
+     set status = 'error', error_code = 'ai_request_failed', file_sha256 = v_hash_d_err
+   where id = v_dd_err;
+  if exists (select 1 from public.cv_hash_reservations where file_sha256 = v_hash_d_err) then
+    raise exception 'CVHASH-07 (D): el estado error no liberó la reserva';
+  end if;
+  if public.authorize_cv_ai_processing(v_dd_err, v_ad_err, v_hash_d_err) then
+    raise exception 'CVHASH-07 (D): se autorizó un documento en error';
+  end if;
+
+  raise notice 'CVHASH-07 OK';
+end $$;
+
 rollback;
 
-\echo 'CVHASH-07: la migración es idempotente al reejecutarse'
+-- Fixtures comprometidos para las carreras reales de autorización con dblink:
+-- E1 (obsoleto) y E2 comparten hash1; E3 (vigente) y E4 comparten hash2.
+begin;
+
+insert into public.cv_documents (
+  id, original_file_name, storage_path, mime_type, size_bytes,
+  status, attempts, attempt_id
+) values
+  (
+    'b1b1b1b1-0020-4020-8020-000000000020', 'auth-race-1a.pdf',
+    'b1b1b1b1-0020-4020-8020-000000000020/b2b2b2b2-0020-4020-8020-000000000020.pdf',
+    'application/pdf', 1024, 'processing', 1,
+    'a1a1a1a1-0020-4020-8020-000000000020'
+  ),
+  (
+    'b1b1b1b1-0021-4021-8021-000000000021', 'auth-race-1b.pdf',
+    'b1b1b1b1-0021-4021-8021-000000000021/b2b2b2b2-0021-4021-8021-000000000021.pdf',
+    'application/pdf', 1024, 'processing', 1,
+    'a1a1a1a1-0021-4021-8021-000000000021'
+  ),
+  (
+    'b1b1b1b1-0022-4022-8022-000000000022', 'auth-race-2a.pdf',
+    'b1b1b1b1-0022-4022-8022-000000000022/b2b2b2b2-0022-4022-8022-000000000022.pdf',
+    'application/pdf', 1024, 'processing', 1,
+    'a1a1a1a1-0022-4022-8022-000000000022'
+  ),
+  (
+    'b1b1b1b1-0023-4023-8023-000000000023', 'auth-race-2b.pdf',
+    'b1b1b1b1-0023-4023-8023-000000000023/b2b2b2b2-0023-4023-8023-000000000023.pdf',
+    'application/pdf', 1024, 'processing', 1,
+    'a1a1a1a1-0023-4023-8023-000000000023'
+  );
+
+do $$
+declare
+  v_res jsonb;
+begin
+  v_res := public.acquire_cv_hash_reservation(
+    'b1b1b1b1-0020-4020-8020-000000000020',
+    'a1a1a1a1-0020-4020-8020-000000000020',
+    repeat('c', 64)
+  );
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-08 setup: E1 no adquirió hash1: %', v_res;
+  end if;
+  v_res := public.acquire_cv_hash_reservation(
+    'b1b1b1b1-0022-4022-8022-000000000022',
+    'a1a1a1a1-0022-4022-8022-000000000022',
+    repeat('d', 64)
+  );
+  if v_res->>'status' <> 'acquired' then
+    raise exception 'CVHASH-08 setup: E3 no adquirió hash2: %', v_res;
+  end if;
+end $$;
+
+alter table public.cv_documents disable trigger cv_documents_updated_at;
+update public.cv_documents
+   set updated_at = now() - interval '16 minutes'
+ where id = 'b1b1b1b1-0020-4020-8020-000000000020';
+alter table public.cv_documents enable trigger cv_documents_updated_at;
+
+commit;
+
+\echo 'CVHASH-08: carrera transaccional entre recuperación de reserva y autorización previa a IA'
+do $$
+declare
+  v_e1 uuid := 'b1b1b1b1-0020-4020-8020-000000000020';
+  v_e2 uuid := 'b1b1b1b1-0021-4021-8021-000000000021';
+  v_e3 uuid := 'b1b1b1b1-0022-4022-8022-000000000022';
+  v_e4 uuid := 'b1b1b1b1-0023-4023-8023-000000000023';
+  v_ae1 uuid := 'a1a1a1a1-0020-4020-8020-000000000020';
+  v_ae2 uuid := 'a1a1a1a1-0021-4021-8021-000000000021';
+  v_ae3 uuid := 'a1a1a1a1-0022-4022-8022-000000000022';
+  v_ae4 uuid := 'a1a1a1a1-0023-4023-8023-000000000023';
+  v_hash1 text := repeat('c', 64);
+  v_hash2 text := repeat('d', 64);
+  v_res jsonb;
+  v_authorized boolean;
+  v_waiting int := 0;
+  v_owner uuid;
+  v_attempt uuid;
+  i int;
+begin
+  begin perform dblink_disconnect('cvhash_auth_c1'); exception when others then null; end;
+  begin perform dblink_disconnect('cvhash_auth_c2'); exception when others then null; end;
+
+  perform dblink_connect(
+    'cvhash_auth_c1',
+    format(
+      'host=127.0.0.1 port=%s dbname=%s user=%s',
+      current_setting('port'), current_database(), current_user
+    )
+  );
+  perform dblink_connect(
+    'cvhash_auth_c2',
+    format(
+      'host=127.0.0.1 port=%s dbname=%s user=%s',
+      current_setting('port'), current_database(), current_user
+    )
+  );
+
+  -- Escenario 1: B recupera la reserva (transacción abierta) y A solicita
+  -- autorización. La autorización debe esperar al bloqueo y devolver false.
+  perform dblink_exec('cvhash_auth_c1', 'begin');
+  perform dblink_send_query(
+    'cvhash_auth_c1',
+    format(
+      'select public.acquire_cv_hash_reservation(%L::uuid, %L::uuid, %L)',
+      v_e2::text, v_ae2::text, v_hash1
+    )
+  );
+  select payload::jsonb into v_res
+    from dblink_get_result('cvhash_auth_c1') as t(payload jsonb);
+  if v_res->>'status' is distinct from 'acquired' then
+    raise exception 'CVHASH-08: B no recuperó la reserva: %', v_res;
+  end if;
+
+  perform dblink_exec('cvhash_auth_c2', 'begin');
+  perform dblink_send_query(
+    'cvhash_auth_c2',
+    format(
+      'select public.authorize_cv_ai_processing(%L::uuid, %L::uuid, %L) as authorized',
+      v_e1::text, v_ae1::text, v_hash1
+    )
+  );
+
+  for i in 1..100 loop
+    select count(*) into v_waiting
+    from pg_stat_activity
+    where datname = current_database()
+      and pid <> pg_backend_pid()
+      and state = 'active'
+      and wait_event_type = 'Lock'
+      and query ilike '%authorize_cv_ai_processing%';
+    exit when v_waiting >= 1;
+    perform pg_sleep(0.05);
+  end loop;
+  if v_waiting < 1 then
+    raise exception 'CVHASH-08: la autorización de A no quedó bloqueada por la recuperación de B';
+  end if;
+
+  perform dblink_exec('cvhash_auth_c1', 'commit');
+  select authorized into v_authorized
+    from dblink_get_result('cvhash_auth_c2') as t(authorized boolean);
+  perform dblink_exec('cvhash_auth_c2', 'commit');
+
+  if v_authorized is not false then
+    raise exception 'CVHASH-08: A obtuvo autorización tras la recuperación de B: %', v_authorized;
+  end if;
+  select document_id, attempt_id
+    into v_owner, v_attempt
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash1;
+  if v_owner is distinct from v_e2 or v_attempt is distinct from v_ae2 then
+    raise exception 'CVHASH-08: la reserva no quedó en B tras la carrera';
+  end if;
+  if public.authorize_cv_ai_processing(v_e1, v_ae1, v_hash1) then
+    raise exception 'CVHASH-08: A fue autorizado tras confirmarse la recuperación de B';
+  end if;
+
+  -- Escenario 2 (inverso): A autoriza primero manteniendo la transacción
+  -- abierta; B queda bloqueado y tras el commit recibe duplicate.
+  perform dblink_exec('cvhash_auth_c1', 'begin');
+  perform dblink_send_query(
+    'cvhash_auth_c1',
+    format(
+      'select public.authorize_cv_ai_processing(%L::uuid, %L::uuid, %L) as authorized',
+      v_e3::text, v_ae3::text, v_hash2
+    )
+  );
+  select authorized into v_authorized
+    from dblink_get_result('cvhash_auth_c1') as t(authorized boolean);
+  if v_authorized is not true then
+    raise exception 'CVHASH-08: el propietario legítimo no fue autorizado en la carrera inversa';
+  end if;
+
+  perform dblink_exec('cvhash_auth_c2', 'begin');
+  perform dblink_send_query(
+    'cvhash_auth_c2',
+    format(
+      'select public.acquire_cv_hash_reservation(%L::uuid, %L::uuid, %L)',
+      v_e4::text, v_ae4::text, v_hash2
+    )
+  );
+
+  v_waiting := 0;
+  for i in 1..100 loop
+    select count(*) into v_waiting
+    from pg_stat_activity
+    where datname = current_database()
+      and pid <> pg_backend_pid()
+      and state = 'active'
+      and wait_event_type = 'Lock'
+      and query ilike '%acquire_cv_hash_reservation%';
+    exit when v_waiting >= 1;
+    perform pg_sleep(0.05);
+  end loop;
+  if v_waiting < 1 then
+    raise exception 'CVHASH-08: la recuperación de B no quedó bloqueada por la autorización de A';
+  end if;
+
+  perform dblink_exec('cvhash_auth_c1', 'commit');
+  select payload::jsonb into v_res
+    from dblink_get_result('cvhash_auth_c2') as t(payload jsonb);
+  perform dblink_exec('cvhash_auth_c2', 'commit');
+
+  if v_res->>'status' is distinct from 'duplicate' then
+    raise exception 'CVHASH-08: B recuperó la reserva tras autorizar A: %', v_res;
+  end if;
+  select document_id, attempt_id
+    into v_owner, v_attempt
+    from public.cv_hash_reservations
+   where file_sha256 = v_hash2;
+  if v_owner is distinct from v_e3 or v_attempt is distinct from v_ae3 then
+    raise exception 'CVHASH-08: la reserva de A cambió en la carrera inversa';
+  end if;
+
+  perform dblink_disconnect('cvhash_auth_c1');
+  perform dblink_disconnect('cvhash_auth_c2');
+  raise notice 'CVHASH-08 OK';
+exception when others then
+  begin perform dblink_disconnect('cvhash_auth_c1'); exception when others then null; end;
+  begin perform dblink_disconnect('cvhash_auth_c2'); exception when others then null; end;
+  raise;
+end $$;
+
+-- Limpieza de los fixtures comprometidos de las pruebas concurrentes.
+delete from public.cv_documents where id::text like 'b1b1b1b1-%';
+delete from public.hr_candidates where id::text like 'd1d1d1d1-%';
+
+\echo 'CVHASH-09: la migración es idempotente al reejecutarse'
 begin;
 \ir ../../supabase/migrations/20261214150000_add_cv_hash_reservations.sql
 rollback;
-
--- Limpieza de los fixtures comprometidos de la prueba concurrente.
-delete from public.cv_documents where id::text like 'b1b1b1b1-%';
-delete from public.hr_candidates where id::text like 'd1d1d1d1-%';
 
 \echo 'TESTS 79 OK'

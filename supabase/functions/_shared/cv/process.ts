@@ -60,7 +60,7 @@ export interface ProcessDeps {
     mimeType: string,
     storagePath: string
   ): Promise<ReconstructedDocument>;
-  authorizeAi(id: string, attemptId: string): Promise<boolean>;
+  authorizeAi(id: string, attemptId: string, sha256: string): Promise<boolean>;
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(document: ReconstructedDocument): Promise<CvPipelineResult>;
   sha256?(bytes: Uint8Array): Promise<string>;
@@ -236,11 +236,15 @@ export async function processCvDocument(
     }
 
     // Autorización atómica inmediatamente antes de la llamada externa:
-    // la tumba de eliminación o un intento posterior invalidan el token y
+    // PostgreSQL valida en una sola transacción que el documento sigue en
+    // processing, sin error y con el mismo attempt_id, y que la reserva del
+    // SHA-256 sigue en processing y pertenece a este documento e intento. La
+    // tumba de eliminación, un intento posterior o la recuperación de la
+    // reserva por un propietario realmente obsoleto rechazan la autorización y
     // evitan que este worker envíe el CV a la IA.
     let authorized = false;
     try {
-      authorized = await deps.authorizeAi(doc.id, attemptId);
+      authorized = await deps.authorizeAi(doc.id, attemptId, sha256);
     } catch {
       authorized = false;
     }
