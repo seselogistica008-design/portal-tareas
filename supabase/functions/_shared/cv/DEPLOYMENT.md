@@ -86,6 +86,11 @@ conservan `NULL`.
   `contradictions`, `warnings` y `summary`.
 - `assets/cloud.js` y `assets/cv-core.js` consumen los mismos campos.
 
+Política de repositorio: las migraciones del módulo CV se versionan en
+`supabase/migrations/`; las pruebas SQL correspondientes, en `tests/sql/`. No se
+aplican automáticamente, no se usa `schema.sql` como sustituto sobre una base
+existente y el orden de la sección siguiente es obligatorio.
+
 ### Riesgos
 
 1. **Orden de despliegue:** `cv-process` escribe/limpia las columnas nuevas en el
@@ -166,9 +171,9 @@ Comprobaciones pendientes en el entorno de pruebas:
 
 Notas:
 
-- `.env.example` incluye `CV_AI_ENABLED=false` y placeholders, pero **no incluye
-  `CV_PROCESSING_PAUSED`**; debe configurarse en Supabase. Esta ausencia es una
-  observación de documentación, no un cambio de valor.
+- `.env.example` incluye `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`, sin
+  valores secretos. Es una plantilla; la configuración real se confirma en el
+  entorno de pruebas.
 - `CV_PROCESSING_PAUSED` debe estar definida explícitamente como `true` durante
   la preparación y las pruebas. Dejarla ausente equivale a no tener la pausa
   activada. Retirar la pausa requiere autorización expresa, migración aplicada y
@@ -287,8 +292,8 @@ No usar producción como entorno de pruebas.
 4. Validar bucket, policy y URLs firmadas en un proyecto de pruebas.
 5. Validar la UI en navegador, responsive, modo oscuro y teclado.
 6. Confirmar `verify_jwt=true` en el despliegue (no hay `config.toml` en el repo).
-7. Decidir si se añade `CV_PROCESSING_PAUSED` a `.env.example` o se documenta
-   solo en la configuración de Supabase.
+7. Confirmar que `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` están
+   configuradas en el entorno de pruebas.
 
 ## 12. Decisión
 

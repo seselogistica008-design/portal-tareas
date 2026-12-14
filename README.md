@@ -25,11 +25,18 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - `assets/`: interfaz, estilos, iconos, fuentes, herramientas locales y librerías de terceros.
 - `assets/config.js`: URL y clave pública del proyecto de Supabase.
 - `supabase/schema.sql`: esquema de referencia de la base de datos (tablas, RLS y Storage).
+- `supabase/migrations/`: migraciones SQL versionadas del módulo CV; no se aplican automáticamente.
 - `supabase/functions/`: funciones de servidor desplegadas en Supabase.
+- `tests/sql/`: pruebas SQL locales; no son migraciones ni se ejecutan contra Supabase.
 
-El esquema de referencia se publica para mantenimiento. Las migraciones, hotfixes y la operación de la base de datos se mantienen fuera de este repositorio.
+El esquema de referencia se publica para mantenimiento. Las migraciones que afectan al módulo CV se versionan en `supabase/migrations/` y sus pruebas en `tests/sql/`; las migraciones operativas generales no relacionadas con CV, hotfixes y respaldos se mantienen fuera del repositorio. Ninguna migración se aplica automáticamente.
 
-`supabase/schema.sql` es la referencia canónica. No lo ejecutes sobre una base existente sin revisar las migraciones internas: `create table if not exists` no añade columnas a tablas ya creadas y las políticas se reemplazan. Cualquier cambio futuro de estructura debe reflejarse en este archivo.
+`supabase/schema.sql` es la referencia canónica. No lo ejecutes sobre una base existente como sustituto de las migraciones: `create table if not exists` no añade columnas a tablas ya creadas y las políticas se reemplazan. Cualquier cambio futuro de estructura debe reflejarse en este archivo. El orden documentado para CV es:
+
+1. Esquema base de `cv_documents` y `is_cv_hr()` ya existente en el proyecto.
+2. `20261212013000_fix_cv_documents_additional_object.sql`.
+3. `20261212020000_add_cv_attempt_id.sql`.
+4. `20261213100000_add_cv_analysis_persistence.sql`.
 
 ## Uso local
 

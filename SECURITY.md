@@ -15,9 +15,9 @@ El repositorio y GitHub Pages son públicos. Eso significa que cualquier persona
 
 Lo que **no** se publica en el repositorio son las tareas, los correos, los comentarios, los adjuntos ni los datos de las personas: esos viven en Supabase y están protegidos por autenticación y RLS.
 
-El esquema de referencia se publica para mantenimiento. Las migraciones, hotfixes y respaldos SQL son internos y no se suben al repositorio.
+El esquema de referencia se publica para mantenimiento. Las migraciones del módulo CV se versionan en `supabase/migrations/` y sus pruebas en `tests/sql/`; las migraciones operativas generales no relacionadas con CV, hotfixes y respaldos SQL se mantienen fuera del repositorio.
 
-`supabase/schema.sql` es la referencia canónica, no una herramienta de migración. No lo ejecutes indiscriminadamente sobre una base existente. Cualquier cambio futuro de estructura debe reflejarse en `schema.sql`; las migraciones operativas viven fuera del repositorio.
+`supabase/schema.sql` es la referencia canónica, no una herramienta de migración. No lo ejecutes indiscriminadamente sobre una base existente como sustituto de las migraciones. Cualquier cambio futuro de estructura debe reflejarse en `schema.sql`; las migraciones del módulo CV se aplican en orden y no de forma automática.
 
 La `publishable key` está diseñada para el navegador. **Nunca** se debe poner la `service_role` key, una contraseña de base de datos ni un secret de Edge Functions en el repositorio, en `assets/config.js` o en cualquier archivo que llegue al navegador.
 
@@ -65,7 +65,7 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 - [ ] Activar Secret scanning y Push protection.
 - [ ] Activar Dependabot para las dependencias.
 - [ ] Proteger la rama `main` y revisar quién tiene acceso de escritura.
-- [ ] No subir `.env`, migraciones internas, hotfixes, respaldos SQL ni archivos de configuración local.
+- [ ] No subir `.env`, migraciones operativas generales no relacionadas con CV, hotfixes, respaldos SQL ni archivos de configuración local. Las migraciones de CV y sus pruebas SQL sí se versionan en `supabase/migrations/` y `tests/sql/`.
 
 ### Publicación
 
