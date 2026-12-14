@@ -61,6 +61,8 @@
     delete_pending: 'Eliminación pendiente. Vuelve a intentarlo cuando termine el plazo de seguridad.',
     delete_pending_upload: 'Eliminación pendiente hasta que caduque la URL de subida.',
     analysis_too_large: 'El análisis generado es demasiado grande para guardarse. No se reintentará automáticamente.',
+    duplicate_file: 'Este archivo ya fue procesado. La reutilización automática se habilitará en una próxima entrega.',
+    processing_paused: 'El procesamiento de CVs está pausado temporalmente.',
     internal: 'Ocurrió un error interno. Intenta de nuevo.',
     unknown: 'Ocurrió un error inesperado.'
   };
@@ -292,6 +294,10 @@
 
   function resultTitle(doc) {
     if (!doc) return FALLBACK;
+    var profile = normalizeProfile(doc);
+    if (profile.available && profile.candidate.full_name) {
+      return displayText(profile.candidate.full_name);
+    }
     var name = doc.candidateName || doc.candidate_name || '';
     if (name && String(name).trim().toLowerCase() !== FALLBACK.toLowerCase()) {
       return displayText(name);
@@ -343,6 +349,17 @@
   }
 
   function cvResultRole(doc) {
+    var profile = normalizeProfile(doc);
+    if (profile.available) {
+      var firstProfile = profile.experience[0];
+      if (firstProfile) {
+        var profileParts = [];
+        if (firstProfile.position) profileParts.push(firstProfile.position);
+        if (firstProfile.company) profileParts.push(firstProfile.company);
+        return profileParts.join(' · ');
+      }
+      return '';
+    }
     var first = doc && Array.isArray(doc.experience) ? doc.experience[0] : null;
     if (!first) return '';
     var position = displayText(first.position);
@@ -534,6 +551,167 @@
       contradictions: [],
       summary: null
     };
+  }
+
+  var PROFILE_SCHEMA_VERSION = 'cv-profile-v2';
+  var PROFILE_EXPERIENCE_TYPE_LABELS = {
+    formal: 'Formal',
+    internship: 'Prácticas',
+    social_service: 'Servicio social',
+    freelance: 'Freelance'
+  };
+
+  function canManageCv(user) {
+    return canAccessCv(user) && user.role === 'admin' && user.isSuperAdmin !== true;
+  }
+
+  function profileString(value) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  function profileStringOrNull(value) {
+    var text = profileString(value);
+    return text || null;
+  }
+
+  function profileArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function profileList(value) {
+    return profileArray(value).map(profileString).filter(Boolean);
+  }
+
+  function profileNumberOrNull(value) {
+    return typeof value === 'number' && isFinite(value) ? value : null;
+  }
+
+  function profileEmpty() {
+    return {
+      available: false,
+      candidate: {
+        full_name: null,
+        age: null,
+        email: null,
+        phone: null,
+        location: null
+      },
+      summary: '',
+      experience: [],
+      education: [],
+      skills: { technical: [], professional: [], tools: [] },
+      languages: [],
+      certifications: [],
+      courses: [],
+      additional: {
+        availability: null,
+        mobility: null,
+        driver_license: null,
+        salary_expectation: null,
+        achievements: []
+      }
+    };
+  }
+
+  function normalizeProfile(doc) {
+    var raw = doc && doc.analysisProfile;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.schema_version !== PROFILE_SCHEMA_VERSION) {
+      return profileEmpty();
+    }
+
+    var candidateRaw = raw.candidate && typeof raw.candidate === 'object' && !Array.isArray(raw.candidate)
+      ? raw.candidate
+      : {};
+    var skillsRaw = raw.skills && typeof raw.skills === 'object' && !Array.isArray(raw.skills)
+      ? raw.skills
+      : {};
+    var additionalRaw = raw.additional && typeof raw.additional === 'object' && !Array.isArray(raw.additional)
+      ? raw.additional
+      : {};
+
+    var experience = profileArray(raw.experience).map(function (item) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      var type = profileString(item.type);
+      return {
+        company: profileStringOrNull(item.company),
+        position: profileStringOrNull(item.position),
+        type: type && PROFILE_EXPERIENCE_TYPE_LABELS[type] ? type : null,
+        typeLabel: type && PROFILE_EXPERIENCE_TYPE_LABELS[type] ? PROFILE_EXPERIENCE_TYPE_LABELS[type] : '',
+        period: profileStringOrNull(item.period),
+        responsibilities: profileList(item.responsibilities),
+        activities: profileList(item.activities),
+        tools: profileList(item.tools)
+      };
+    }).filter(function (item) {
+      return !!item && (item.company || item.position || item.period ||
+        item.responsibilities.length || item.activities.length || item.tools.length);
+    });
+
+    var education = profileArray(raw.education).map(function (item) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      return {
+        institution: profileStringOrNull(item.institution),
+        program: profileStringOrNull(item.program),
+        level: profileStringOrNull(item.level),
+        period: profileStringOrNull(item.period),
+        status: profileStringOrNull(item.status)
+      };
+    }).filter(function (item) {
+      return !!item && (item.institution || item.program || item.level || item.period);
+    });
+
+    var languages = profileArray(raw.languages).map(function (item) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      var name = profileString(item.name);
+      if (!name) return null;
+      return { name: name, level: profileStringOrNull(item.level) };
+    }).filter(Boolean);
+
+    function certificationList(value) {
+      return profileArray(value).map(function (item) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        var name = profileString(item.name);
+        if (!name) return null;
+        return {
+          name: name,
+          issuer: profileStringOrNull(item.issuer),
+          period: profileStringOrNull(item.period)
+        };
+      }).filter(Boolean);
+    }
+
+    return {
+      available: true,
+      candidate: {
+        full_name: profileStringOrNull(candidateRaw.full_name),
+        age: profileNumberOrNull(candidateRaw.age),
+        email: profileStringOrNull(candidateRaw.email),
+        phone: profileStringOrNull(candidateRaw.phone),
+        location: profileStringOrNull(candidateRaw.location)
+      },
+      summary: profileString(raw.summary),
+      experience: experience,
+      education: education,
+      skills: {
+        technical: profileList(skillsRaw.technical),
+        professional: profileList(skillsRaw.professional),
+        tools: profileList(skillsRaw.tools)
+      },
+      languages: languages,
+      certifications: certificationList(raw.certifications),
+      courses: certificationList(raw.courses),
+      additional: {
+        availability: profileStringOrNull(additionalRaw.availability),
+        mobility: profileStringOrNull(additionalRaw.mobility),
+        driver_license: profileStringOrNull(additionalRaw.driver_license),
+        salary_expectation: profileStringOrNull(additionalRaw.salary_expectation),
+        achievements: profileList(additionalRaw.achievements)
+      }
+    };
+  }
+
+  function profileExperienceTypeLabel(type) {
+    return PROFILE_EXPERIENCE_TYPE_LABELS[type] || '';
   }
 
   function normalizeAnalysis(doc) {
@@ -755,7 +933,11 @@
     MIME_DOCX: MIME_DOCX,
     FALLBACK: FALLBACK,
     ANALYSIS_SCHEMA_VERSION: ANALYSIS_SCHEMA_VERSION,
+    PROFILE_SCHEMA_VERSION: PROFILE_SCHEMA_VERSION,
     canAccessCv: canAccessCv,
+    canManageCv: canManageCv,
+    normalizeProfile: normalizeProfile,
+    profileExperienceTypeLabel: profileExperienceTypeLabel,
     validateCvFile: validateCvFile,
     validateCvSelection: validateCvSelection,
     buildCreatePayload: buildCreatePayload,

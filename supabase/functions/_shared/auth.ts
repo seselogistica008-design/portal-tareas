@@ -1,9 +1,9 @@
 /* Autorización de las funciones de Resumir CVs.
 
    Regla: el JWT del usuario se valida contra Supabase Auth y la autorización
-   se consulta con ese mismo JWT mediante public.is_cv_hr(). El service_role
-   no se usa aquí: no tiene EXECUTE sobre la función y no debe decidir quién
-   entra. */
+   se consulta con ese mismo JWT mediante public.is_cv_hr_viewer() o
+   public.is_cv_hr_admin(). El service_role no se usa aquí: no tiene EXECUTE
+   sobre las funciones y no debe decidir quién entra. */
 
 import { HttpError } from './errors.ts';
 import { bearerToken } from './http.ts';
@@ -39,10 +39,11 @@ function anonKey(env: FunctionEnv): string {
   return key;
 }
 
-export async function requireCvHr(
+async function requireCvRole(
   request: Request,
   env: FunctionEnv,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch,
+  rpcName: 'is_cv_hr' | 'is_cv_hr_viewer' | 'is_cv_hr_admin'
 ): Promise<AuthContext> {
   const token = bearerToken(request);
   if (!token) throw new HttpError(401, 'unauthorized');
@@ -73,7 +74,7 @@ export async function requireCvHr(
 
   let rpcResponse: Response;
   try {
-    rpcResponse = await fetchImpl(`${url}/rest/v1/rpc/is_cv_hr`, {
+    rpcResponse = await fetchImpl(`${url}/rest/v1/rpc/${rpcName}`, {
       method: 'POST',
       headers: {
         apikey,
@@ -99,4 +100,32 @@ export async function requireCvHr(
   if (allowed !== true) throw new HttpError(403, 'forbidden');
 
   return { userId: user.id, token };
+}
+
+/** Consulta y descarga: RH admin o miembro activo, nunca superadmin. */
+export async function requireCvHrViewer(
+  request: Request,
+  env: FunctionEnv,
+  fetchImpl: typeof fetch = fetch
+): Promise<AuthContext> {
+  return requireCvRole(request, env, fetchImpl, 'is_cv_hr_viewer');
+}
+
+/** Escritura y administración: solo RH admin activo, nunca superadmin. */
+export async function requireCvHrAdmin(
+  request: Request,
+  env: FunctionEnv,
+  fetchImpl: typeof fetch = fetch
+): Promise<AuthContext> {
+  return requireCvRole(request, env, fetchImpl, 'is_cv_hr_admin');
+}
+
+/** Compatibilidad con el contrato anterior. Usa is_cv_hr(), que equivale a
+ *  viewer. Las funciones nuevas deben usar requireCvHrViewer/Admin. */
+export async function requireCvHr(
+  request: Request,
+  env: FunctionEnv,
+  fetchImpl: typeof fetch = fetch
+): Promise<AuthContext> {
+  return requireCvRole(request, env, fetchImpl, 'is_cv_hr');
 }

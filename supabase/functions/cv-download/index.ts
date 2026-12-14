@@ -1,6 +1,6 @@
 /* cv-download: URL firmada de lectura de 60 segundos. No se registra. */
 
-import { requireCvHr } from '../_shared/auth.ts';
+import { requireCvHrViewer } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { HttpError } from '../_shared/errors.ts';
 import {
@@ -29,7 +29,7 @@ Deno.serve(async (request) => {
   let documentId = '';
 
   try {
-    const auth = await requireCvHr(request, env);
+    const auth = await requireCvHrViewer(request, env);
     checkRateLimit(`cv-download:${auth.userId}`, 30, 60_000);
 
     const body = await readJson(request);

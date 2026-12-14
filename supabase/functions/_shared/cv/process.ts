@@ -15,6 +15,9 @@ import type { AiResult } from './ai/types.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { CvPipelineResult } from './integration.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
+import { buildCvProfile } from './analysis/profile.ts';
+import type { CvProfileV2 } from './analysis/profile.ts';
+import { sha256Hex } from './hash.ts';
 
 export interface CvDocumentState {
   id: string;
@@ -40,14 +43,18 @@ export interface ProcessDeps {
   ): Promise<ReconstructedDocument>;
   authorizeAi(id: string, attemptId: string): Promise<boolean>;
   analyzeDocument(document: ReconstructedDocument): Promise<CvPipelineResult>;
+  sha256?(bytes: Uint8Array): Promise<string>;
+  findCompletedHash?(sha256: string, excludeId: string): Promise<string | null>;
   saveCompleted(
     id: string,
     result: AiResult,
     attemptId: string,
     promptVersion: string,
-    analysis: CvAnalysisPersistence
+    analysis: CvAnalysisPersistence,
+    profile: CvProfileV2,
+    sha256: string
   ): Promise<void>;
-  markError(id: string, code: CvErrorCode, attemptId: string): Promise<void>;
+  markError(id: string, code: CvErrorCode, attemptId: string, sha256?: string): Promise<void>;
   now(): number;
 }
 
@@ -119,6 +126,7 @@ export async function processCvDocument(
   if (!attemptId) return { status: 'conflict', reason: 'claimed' };
 
   const nextAttempts = attempts + 1;
+  let sha256 = '';
 
   try {
     let bytes: Uint8Array;
@@ -136,6 +144,25 @@ export async function processCvDocument(
     }
 
     assertKindForMime(bytes, doc.mimeType);
+
+    // SHA-256 sobre los bytes reales, calculado en el servidor. No se acepta
+    // ningún hash enviado por el cliente. El hash se persiste incluso si el
+    // documento termina en error.
+    try {
+      sha256 = await (deps.sha256 || sha256Hex)(bytes);
+    } catch {
+      throw new AiError('internal');
+    }
+    if (!/^[0-9a-f]{64}$/.test(sha256)) {
+      throw new AiError('internal');
+    }
+
+    // Un archivo idéntico ya procesado no vuelve a llamar a la IA. La
+    // reutilización/fusión de candidatos queda para la siguiente entrega.
+    const duplicate = deps.findCompletedHash
+      ? await deps.findCompletedHash(sha256, doc.id)
+      : null;
+    if (duplicate) throw new AiError('duplicate_file');
 
     let document: ReconstructedDocument;
     try {
@@ -184,6 +211,8 @@ export async function processCvDocument(
       throw new AiError('summary_length');
     }
 
+    const profile = pipeline.profile || buildCvProfile(pipeline.result);
+
     try {
       await deps.saveCompleted(
         doc.id,
@@ -193,7 +222,9 @@ export async function processCvDocument(
         {
           status: pipeline.status,
           result: pipeline.persistedAnalysis
-        }
+        },
+        profile,
+        sha256
       );
     } catch (error) {
       if (isAiError(error)) throw error;
@@ -219,7 +250,7 @@ export async function processCvDocument(
       : 'internal';
 
     try {
-      await deps.markError(doc.id, code, attemptId);
+      await deps.markError(doc.id, code, attemptId, sha256 || undefined);
     } catch {
       // Si tampoco se puede marcar el error, el documento queda en processing
       // y podrá reclamarse como obsoleto pasados 15 minutos.

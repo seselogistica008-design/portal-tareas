@@ -2,7 +2,7 @@
    La ruta de Storage la genera el servidor; el navegador solo recibe el token
    y la ruta ya generada, nunca una ruta propia. */
 
-import { requireCvHr } from '../_shared/auth.ts';
+import { requireCvHrAdmin } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { HttpError } from '../_shared/errors.ts';
 import {
@@ -33,7 +33,7 @@ Deno.serve(async (request) => {
   }
 
   try {
-    const auth = await requireCvHr(request, env);
+    const auth = await requireCvHrAdmin(request, env);
     checkRateLimit(`cv-create:${auth.userId}`, 5, 60_000);
 
     const body = await readJson(request);

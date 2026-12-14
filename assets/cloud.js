@@ -67,7 +67,7 @@
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const LIBRARY_BUCKET = 'library-documents';
   const CV_BUCKET = 'hr-cvs';
-  const CV_COLUMNS = 'id,uploaded_by,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,processed_at,created_at,updated_at';
+  const CV_COLUMNS = 'id,uploaded_by,candidate_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -2608,6 +2608,11 @@
       !Array.isArray(row.analysis_result)
       ? row.analysis_result
       : null;
+    const analysisProfile = row.analysis_profile &&
+      typeof row.analysis_profile === 'object' &&
+      !Array.isArray(row.analysis_profile)
+      ? row.analysis_profile
+      : null;
     const analysisStatus = row.analysis_status === 'ok' || row.analysis_status === 'partial'
       ? row.analysis_status
       : null;
@@ -2615,6 +2620,7 @@
     return {
       id: row.id,
       uploadedBy: row.uploaded_by || null,
+      candidateId: row.candidate_id || null,
       fileName: row.original_file_name || '',
       mimeType: row.mime_type || '',
       sizeBytes: Number(row.size_bytes) || 0,
@@ -2633,6 +2639,7 @@
       tokensOut: Number(row.tokens_out) || 0,
       analysisStatus: analysisStatus,
       analysisResult: analysisResult,
+      analysisProfile: analysisProfile,
       processedAt: row.processed_at || null,
       createdAt: row.created_at || null,
       updatedAt: row.updated_at || null

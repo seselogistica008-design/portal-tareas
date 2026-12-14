@@ -645,3 +645,89 @@ test('estático: identidad neutra en documentación e instrucciones', () => {
   assert.ok(!corporate.test(splanDoc));
   assert.ok(!corporate.test(splanCode));
 });
+
+test('permisos CV: solo admin RH administra; el miembro solo consulta', () => {
+  const admin = { active: true, department: 'hr', role: 'admin', isSuperAdmin: false };
+  const member = { active: true, department: 'hr', role: 'member', isSuperAdmin: false };
+  const superadmin = { active: true, department: 'hr', role: 'admin', isSuperAdmin: true };
+  assert.equal(CvCore.canManageCv(admin), true);
+  assert.equal(CvCore.canManageCv(member), false);
+  assert.equal(CvCore.canManageCv(superadmin), false);
+  assert.equal(CvCore.canAccessCv(member), true);
+  assert.equal(CvCore.canManageCv(null), false);
+});
+
+test('normaliza cv-profile-v2 sin exponer evidencia ni identificadores internos', () => {
+  const doc = {
+    analysisProfile: {
+      schema_version: 'cv-profile-v2',
+      candidate: {
+        full_name: 'Ana María Pérez',
+        age: 35,
+        email: 'ana@example.test',
+        phone: '+52 55 1234 5678',
+        location: 'Ciudad de México'
+      },
+      summary: 'Línea uno.\nLínea dos.\nLínea tres.',
+      experience: [{
+        company: 'Ficosa North America, S.A. de C.V.',
+        position: 'Analista de datos',
+        type: 'formal',
+        period: 'Enero 2020 - Diciembre 2024',
+        responsibilities: ['Informes'],
+        activities: ['Revisión'],
+        tools: ['Excel']
+      }],
+      education: [{
+        institution: 'Universidad Nacional Autónoma de México',
+        program: 'Administración',
+        level: 'Licenciatura',
+        period: '2015 - 2019',
+        status: null
+      }],
+      skills: {
+        technical: ['SQL'],
+        professional: ['Gestión documental'],
+        tools: ['Power BI']
+      },
+      languages: [{ name: 'Inglés', level: 'B2' }],
+      certifications: [{ name: 'Certificación ficticia', issuer: 'Instituto ficticio', period: '2022' }],
+      courses: [{ name: 'Curso ficticio', issuer: 'Academia ficticia', period: '2023' }],
+      additional: {
+        availability: 'Inmediata',
+        mobility: null,
+        driver_license: null,
+        salary_expectation: null,
+        achievements: []
+      }
+    }
+  };
+
+  const profile = CvCore.normalizeProfile(doc);
+  assert.equal(profile.available, true);
+  assert.equal(profile.candidate.full_name, 'Ana María Pérez');
+  assert.equal(profile.candidate.age, 35);
+  assert.equal(profile.experience[0].typeLabel, 'Formal');
+  assert.equal(profile.experience[0].period, 'Enero 2020 - Diciembre 2024');
+  assert.deepEqual(profile.experience[0].responsibilities, ['Informes']);
+  assert.deepEqual(profile.skills.tools, ['Power BI']);
+  assert.equal(profile.languages[0].level, 'B2');
+  assert.equal(profile.certifications[0].issuer, 'Instituto ficticio');
+  assert.equal(profile.courses[0].name, 'Curso ficticio');
+  assert.equal(profile.additional.availability, 'Inmediata');
+  assert.ok(!JSON.stringify(profile).includes('evidence'));
+  assert.ok(!JSON.stringify(profile).includes('factIds'));
+  assert.equal(CvCore.resultTitle(doc), 'Ana María Pérez');
+});
+
+test('perfil ausente o inválido devuelve una vista vacía compatible', () => {
+  const missing = CvCore.normalizeProfile({ status: 'completed', summary: 'Legacy', experience: [] });
+  assert.equal(missing.available, false);
+  assert.equal(missing.candidate.full_name, null);
+  assert.deepEqual(missing.experience, []);
+  assert.deepEqual(missing.skills, { technical: [], professional: [], tools: [] });
+
+  const invalid = CvCore.normalizeProfile({ analysisProfile: { schema_version: 'cv-profile-v1' } });
+  assert.equal(invalid.available, false);
+  assert.equal(CvCore.resultTitle({ analysisProfile: invalid, candidateName: 'Nombre legacy' }), 'Nombre legacy');
+});

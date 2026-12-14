@@ -3824,6 +3824,10 @@
 
   async function startCvBatch() {
     if (state.cv.busy) return;
+    if (!CvCore.canManageCv(state.user)) {
+      toast('Solo un administrador de RH puede cargar y procesar CVs.', 'error');
+      return;
+    }
 
     const pending = state.cv.queue.filter(function (item) {
       return item.status !== 'completed' && item.status !== 'processing' && item.status !== 'uploading';
@@ -3966,6 +3970,10 @@
   }
 
   async function retryCvDocument(id) {
+    if (!CvCore.canManageCv(state.user)) {
+      toast('Solo un administrador de RH puede reprocesar CVs.', 'error');
+      return;
+    }
     const doc = DB.getCvDocument(id);
     if (!doc || state.cv.processing[id]) return;
     if (!CvCore.canRetryCv(doc)) {
@@ -4039,6 +4047,10 @@
 
   function askDeleteCvDocument(doc) {
     if (!doc || !doc.id) return;
+    if (!CvCore.canManageCv(state.user)) {
+      toast('Solo un administrador de RH puede eliminar CVs.', 'error');
+      return;
+    }
     const title = CvCore.displayText(doc.candidateName || doc.fileName);
     const deleting = CvCore.isDeletePending(doc.errorCode);
     confirmDialog({
@@ -4083,6 +4095,7 @@
   }
 
   function cvTabsHTML(completedCount, totalCount) {
+    const canManage = CvCore.canManageCv(state.user);
     const tab = function (id, label, iconName, count) {
       const active = state.cv.tab === id;
       return '<button type="button" class="cv-tab' + (active ? ' active' : '') + '" id="cv-tab-' + id + '" role="tab" aria-selected="' + (active ? 'true' : 'false') + '" aria-controls="cv-panel-' + id + '" tabindex="' + (active ? '0' : '-1') + '" data-action="cv-tab" data-tab="' + id + '">' +
@@ -4092,7 +4105,7 @@
     };
 
     return '<div class="cv-tabs" role="tablist" aria-label="Secciones de Resumir CVs">' +
-      tab('upload', 'Cargar CVs', 'upload', null) +
+      (canManage ? tab('upload', 'Cargar CVs', 'upload', null) : '') +
       tab('results', 'Resultados', 'sparkles', completedCount) +
       tab('history', 'Historial', 'clock', totalCount) +
     '</div>';
@@ -4459,23 +4472,180 @@
     '</section>';
   }
 
+  function cvProfileText(value) {
+    return value === null || value === undefined ? '' : String(value).trim();
+  }
+
+  function cvProfileContactHTML(profile) {
+    const candidate = profile.candidate || {};
+    const rows = [];
+    if (cvProfileText(candidate.email)) rows.push('<div><dt>Correo</dt><dd>' + esc(candidate.email) + '</dd></div>');
+    if (cvProfileText(candidate.phone)) rows.push('<div><dt>Teléfono</dt><dd>' + esc(candidate.phone) + '</dd></div>');
+    if (cvProfileText(candidate.location)) rows.push('<div><dt>Ubicación</dt><dd>' + esc(candidate.location) + '</dd></div>');
+    if (candidate.age !== null && candidate.age !== undefined) {
+      rows.push('<div><dt>Edad</dt><dd>' + esc(String(candidate.age)) + '</dd></div>');
+    }
+    return rows.length ? '<dl class="cv-kv">' + rows.join('') + '</dl>' : '';
+  }
+
+  function cvProfileExperienceHTML(item) {
+    const company = cvProfileText(item && item.company);
+    const position = cvProfileText(item && item.position);
+    const type = cvProfileText(item && item.typeLabel);
+    const period = cvProfileText(item && item.period);
+    const head = (company || period)
+      ? '<div class="cv-exp-head">' +
+          (company ? '<strong>' + esc(company) + '</strong>' : '<span></span>') +
+          (period ? '<span>' + esc(period) + '</span>' : '') +
+        '</div>'
+      : '';
+    const roleParts = [];
+    if (position) roleParts.push(position);
+    if (type) roleParts.push(type);
+    const role = roleParts.length
+      ? '<p class="cv-exp-role">' + esc(roleParts.join(' · ')) + '</p>'
+      : '';
+    const details = [];
+    if (item.responsibilities && item.responsibilities.length) {
+      details.push('<p><strong>Responsabilidades:</strong> ' + esc(item.responsibilities.join('; ')) + '</p>');
+    }
+    if (item.activities && item.activities.length) {
+      details.push('<p><strong>Actividades:</strong> ' + esc(item.activities.join('; ')) + '</p>');
+    }
+    if (item.tools && item.tools.length) {
+      details.push('<p><strong>Herramientas:</strong> ' + esc(item.tools.join(', ')) + '</p>');
+    }
+    const content = head + role + details.join('');
+    return content ? '<article class="cv-exp">' + content + '</article>' : '';
+  }
+
+  function cvProfileEducationHTML(item) {
+    const institution = cvProfileText(item && item.institution);
+    const program = cvProfileText(item && item.program);
+    const level = cvProfileText(item && item.level);
+    const period = cvProfileText(item && item.period);
+    const status = cvProfileText(item && item.status);
+    const head = (institution || period)
+      ? '<div class="cv-exp-head">' +
+          (institution ? '<strong>' + esc(institution) + '</strong>' : '<span></span>') +
+          (period ? '<span>' + esc(period) + '</span>' : '') +
+        '</div>'
+      : '';
+    const role = program ? '<p class="cv-exp-role">' + esc(program) + '</p>' : '';
+    const details = [];
+    if (level) details.push('<p><strong>Nivel:</strong> ' + esc(level) + '</p>');
+    if (status) details.push('<p><strong>Estado:</strong> ' + esc(status) + '</p>');
+    const content = head + role + details.join('');
+    return content ? '<article class="cv-edu">' + content + '</article>' : '';
+  }
+
+  function cvProfileSkillsHTML(profile) {
+    const groups = [
+      ['Conocimientos técnicos', profile.skills.technical],
+      ['Habilidades profesionales', profile.skills.professional],
+      ['Herramientas y programas', profile.skills.tools]
+    ];
+    const html = groups.map(function (group) {
+      if (!group[1] || !group[1].length) return '';
+      return '<div class="cv-skill-group">' +
+        '<h4>' + esc(group[0]) + '</h4>' +
+        '<p>' + esc(group[1].join(', ')) + '</p>' +
+      '</div>';
+    }).join('');
+    return html
+      ? '<div class="cv-skill-groups">' + html + '</div>'
+      : '<p class="cv-empty-line">Sin habilidades identificadas.</p>';
+  }
+
+  function cvProfileLanguagesHTML(profile) {
+    if (!profile.languages.length) return '<p class="cv-empty-line">Sin idiomas identificados.</p>';
+    return '<dl class="cv-kv">' + profile.languages.map(function (item) {
+      return '<div><dt>' + esc(item.name) + '</dt><dd>' + esc(item.level || '—') + '</dd></div>';
+    }).join('') + '</dl>';
+  }
+
+  function cvProfileEntriesHTML(entries) {
+    return '<div class="cv-profile-entries">' + entries.map(function (item) {
+      const parts = [];
+      if (item.issuer) parts.push(item.issuer);
+      if (item.period) parts.push(item.period);
+      return '<p><strong>' + esc(item.name) + '</strong>' +
+        (parts.length ? ' · ' + esc(parts.join(' · ')) : '') +
+      '</p>';
+    }).join('') + '</div>';
+  }
+
+  function cvProfileCertificationsHTML(profile) {
+    const certs = profile.certifications.length
+      ? cvProfileEntriesHTML(profile.certifications)
+      : '<p class="cv-empty-line">Sin certificaciones identificadas.</p>';
+    const courses = profile.courses.length
+      ? cvProfileEntriesHTML(profile.courses)
+      : '<p class="cv-empty-line">Sin cursos identificados.</p>';
+    return '<h4>Certificaciones</h4>' + certs + '<h4>Cursos</h4>' + courses;
+  }
+
+  function cvProfileAdditionalHTML(profile) {
+    const additional = profile.additional;
+    const rows = [];
+    if (additional.availability) rows.push('<div><dt>Disponibilidad</dt><dd>' + esc(additional.availability) + '</dd></div>');
+    if (additional.mobility) rows.push('<div><dt>Movilidad</dt><dd>' + esc(additional.mobility) + '</dd></div>');
+    if (additional.driver_license) rows.push('<div><dt>Licencia de conducir</dt><dd>' + esc(additional.driver_license) + '</dd></div>');
+    if (additional.salary_expectation) rows.push('<div><dt>Expectativa salarial</dt><dd>' + esc(additional.salary_expectation) + '</dd></div>');
+    if (additional.achievements.length) rows.push('<div><dt>Logros</dt><dd>' + esc(additional.achievements.join('; ')) + '</dd></div>');
+    return rows.length
+      ? '<dl class="cv-kv">' + rows.join('') + '</dl>'
+      : '<p class="cv-empty-line">Sin información laboral adicional.</p>';
+  }
+
+  function cvProfileSectionsHTML(doc, profile) {
+    const contact = cvProfileContactHTML(profile);
+    const summary = profile.summary
+      ? CvCore.summaryParagraphs(profile.summary).map(function (paragraph) {
+          return '<p>' + esc(paragraph) + '</p>';
+        }).join('')
+      : '<p class="cv-empty-line">Sin resumen disponible.</p>';
+    const experience = profile.experience.map(cvProfileExperienceHTML).join('') ||
+      '<p class="cv-empty-line">Sin experiencia identificada.</p>';
+    const education = profile.education.map(cvProfileEducationHTML).join('') ||
+      '<p class="cv-empty-line">Sin formación identificada.</p>';
+
+    return (contact ? '<section class="cv-section"><h3>Datos de contacto</h3>' + contact + '</section>' : '') +
+      '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
+      '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
+      '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
+      '<section class="cv-section"><h3>Habilidades</h3>' + cvProfileSkillsHTML(profile) + '</section>' +
+      '<section class="cv-section"><h3>Idiomas</h3>' + cvProfileLanguagesHTML(profile) + '</section>' +
+      '<section class="cv-section"><h3>Certificaciones y cursos</h3>' + cvProfileCertificationsHTML(profile) + '</section>' +
+      '<section class="cv-section"><h3>Información laboral adicional</h3>' + cvProfileAdditionalHTML(profile) + '</section>';
+  }
+
+  function cvLegacySectionsHTML(doc) {
+    const summary = CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
+      return '<p>' + esc(paragraph) + '</p>';
+    }).join('');
+    const experience = (doc.experience || []).map(cvExperienceHTML).join('') ||
+      '<p class="cv-empty-line">Sin experiencia identificada.</p>';
+    const education = (doc.education || []).map(cvEducationHTML).join('') ||
+      '<p class="cv-empty-line">Sin formación identificada.</p>';
+    return '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
+      '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
+      '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
+      '<section class="cv-section"><h3>Habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
+      '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>';
+  }
+
   function cvResultCard(doc) {
     const title = CvCore.resultTitle(doc);
     const expanded = CvCore.isCvResultExpanded(state.cv.expanded, doc.id);
     const role = CvCore.cvResultRole(doc);
     const analysis = CvCore.normalizeAnalysis(doc);
+    const profile = CvCore.normalizeProfile(doc);
+    const canManage = CvCore.canManageCv(state.user);
     const bodyId = 'cv-result-body-' + doc.id;
-    const summary = CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
-      return '<p>' + esc(paragraph) + '</p>';
-    }).join('');
-
-    const experienceHTML = doc.experience.map(cvExperienceHTML).join('');
-    const experience = experienceHTML ||
-      '<p class="cv-empty-line">Sin experiencia identificada.</p>';
-
-    const educationHTML = doc.education.map(cvEducationHTML).join('');
-    const education = educationHTML ||
-      '<p class="cv-empty-line">Sin formación identificada.</p>';
+    const sections = profile.available
+      ? cvProfileSectionsHTML(doc, profile)
+      : cvLegacySectionsHTML(doc);
 
     return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
       '<div class="cv-result-head">' +
@@ -4488,32 +4658,30 @@
           cvStatusChip(doc.status) +
           cvAnalysisStatusBadge(analysis) +
           '<button type="button" class="btn btn-ghost btn-sm cv-result-toggle" data-action="cv-result-toggle" data-id="' + esc(doc.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="' + esc(bodyId) + '">' +
-            icon(expanded ? 'eyeOff' : 'eye', 15) + (expanded ? ' Ocultar resumen' : ' Ver resumen') +
+            icon(expanded ? 'eyeOff' : 'eye', 15) + (expanded ? ' Ocultar ficha' : ' Ver ficha') +
           '</button>' +
         '</div>' +
       '</div>' +
       '<div class="cv-result-body" id="' + esc(bodyId) + '"' + (expanded ? '' : ' hidden') + '>' +
-        '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
-        '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
-        '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
-        '<section class="cv-section"><h3>Conocimientos y habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
-        '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>' +
-        cvAnalysisHTML(doc, analysis) +
+        sections +
       '</div>' +
       '<div class="cv-result-foot">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 15) + ' Descargar original</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 15) + ' Eliminar</button>' +
+        (canManage
+          ? '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 15) + ' Eliminar</button>'
+          : '') +
       '</div>' +
     '</article>';
   }
 
   function cvResultsTab(completed) {
+    const canManage = CvCore.canManageCv(state.user);
     if (!completed.length) {
       return '<div class="card">' + emptyState({
         iconName: 'sparkles',
         title: 'Aún no hay resultados',
-        text: 'Cuando un CV termine de procesarse aparecerá aquí con su resumen y sus secciones.',
-        action: '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>'
+        text: 'Cuando un CV termine de procesarse aparecerá aquí con su ficha profesional.',
+        action: canManage ? '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>' : ''
       }) + '</div>';
     }
 
@@ -4521,12 +4689,13 @@
   }
 
   function cvHistoryTab(documents) {
+    const canManage = CvCore.canManageCv(state.user);
     if (!documents.length) {
       return '<div class="card">' + emptyState({
         iconName: 'clock',
         title: 'El historial está vacío',
         text: 'Los documentos que cargues se conservarán aquí hasta que decidas eliminarlos.',
-        action: '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>'
+        action: canManage ? '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>' : ''
       }) + '</div>';
     }
 
@@ -4537,7 +4706,7 @@
       return '<article class="card cv-history-row">' +
         '<div class="cv-history-main">' +
           '<strong title="' + esc(doc.fileName) + '">' + esc(doc.fileName || 'Archivo') + '</strong>' +
-          '<span>' + esc(CvCore.displayText(doc.candidateName || 'Sin identificar')) + ' · ' + esc(formatDateShort(doc.createdAt)) + '</span>' +
+          '<span>' + esc(CvCore.resultTitle(doc)) + ' · ' + esc(formatDateShort(doc.createdAt)) + '</span>' +
           (doc.errorCode ? '<span class="cv-error-text">' + esc(CvCore.errorMessage(doc.errorCode)) + '</span>' : '') +
           '<span class="hint">Intento ' + Math.min(doc.attempts, CvCore.MAX_ATTEMPTS) + ' de ' + CvCore.MAX_ATTEMPTS + '</span>' +
         '</div>' +
@@ -4545,15 +4714,17 @@
           cvStatusChip(doc.status) +
           '<div class="cv-history-actions">' +
             (doc.status === 'completed'
-              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-view" data-id="' + esc(doc.id) + '">' + icon('eye', 14) + ' Ver resultado</button>'
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-view" data-id="' + esc(doc.id) + '">' + icon('eye', 14) + ' Ver ficha</button>'
               : '') +
-            (CvCore.canRetryCv(doc)
+            (canManage && CvCore.canRetryCv(doc)
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-retry" data-id="' + esc(doc.id) + '"' + (processing ? ' disabled' : '') + '>' + icon('undo', 14) + (processing ? ' Procesando…' : ' Reintentar') + '</button>'
               : '') +
             (canDownload
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 14) + ' Original</button>'
               : '') +
-            '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 14) + (deleting ? ' Completar eliminación' : ' Eliminar') + '</button>' +
+            (canManage
+              ? '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 14) + (deleting ? ' Completar eliminación' : ' Eliminar') + '</button>'
+              : '') +
           '</div>' +
         '</div>' +
       '</article>';
@@ -4563,11 +4734,18 @@
   function viewCv() {
     const documents = DB.getCvDocuments();
     const completed = documents.filter(function (doc) { return doc.status === 'completed'; });
+    const canManage = CvCore.canManageCv(state.user);
+    if (!canManage && state.cv.tab === 'upload') state.cv.tab = 'results';
+    if (state.cv.tab !== 'upload' && state.cv.tab !== 'results' && state.cv.tab !== 'history') {
+      state.cv.tab = 'results';
+    }
 
     const head = viewHead({
       eyebrow: 'Recursos Humanos',
       title: 'Resumir CVs',
-      sub: 'Carga hasta 15 currículums, procesa cada uno por separado y consulta sus resúmenes profesionales.',
+      sub: canManage
+        ? 'Carga hasta 15 currículos, procesa cada uno por separado y consulta fichas profesionales.'
+        : 'Consulta las fichas profesionales y descarga los CV originales autorizados.',
       actions: '<button type="button" class="btn btn-ghost" data-action="cv-reload">' + icon('undo', 16) + ' Actualizar</button>'
     });
 
@@ -4588,8 +4766,10 @@
       body = cvResultsTab(completed);
     } else if (state.cv.tab === 'history') {
       body = cvHistoryTab(documents);
-    } else {
+    } else if (canManage) {
       body = cvUploadTab();
+    } else {
+      body = cvResultsTab(completed);
     }
 
     return head + tabs +
@@ -5572,6 +5752,9 @@
     switch (action) {
       case 'cv-tab': {
         state.cv.tab = target.dataset.tab || 'upload';
+        if (state.cv.tab === 'upload' && !CvCore.canManageCv(state.user)) {
+          state.cv.tab = 'results';
+        }
         state.cv.highlight = '';
         render();
         setTimeout(function () {
@@ -5583,6 +5766,10 @@
 
       case 'cv-pick': {
         if (state.cv.busy) break;
+        if (!CvCore.canManageCv(state.user)) {
+          toast('Solo un administrador de RH puede cargar CVs.', 'error');
+          break;
+        }
         const input = document.getElementById('cv-file-input');
         if (input) input.click();
         break;
@@ -5616,7 +5803,7 @@
           body.hidden = !expanded;
           button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
           button.innerHTML = icon(expanded ? 'eyeOff' : 'eye', 15) +
-            (expanded ? ' Ocultar resumen' : ' Ver resumen');
+            (expanded ? ' Ocultar ficha' : ' Ver ficha');
           button.focus();
         } else {
           render();
@@ -6535,6 +6722,10 @@
     if (el.matches('[data-cv-file-input]')) {
       const files = Array.prototype.slice.call(el.files || []);
       el.value = '';
+      if (!CvCore.canManageCv(state.user)) {
+        toast('Solo un administrador de RH puede cargar CVs.', 'error');
+        return;
+      }
       if (files.length) addCvFiles(files);
       return;
     }
@@ -6794,6 +6985,10 @@
     if (cvZone) {
       event.preventDefault();
       cvZone.classList.remove('is-drag');
+      if (!CvCore.canManageCv(state.user)) {
+        toast('Solo un administrador de RH puede cargar CVs.', 'error');
+        return;
+      }
       if (!state.cv.busy && event.dataTransfer && event.dataTransfer.files) {
         addCvFiles(event.dataTransfer.files);
       }
@@ -6834,7 +7029,9 @@
     const cvTab = event.target.closest('[data-action="cv-tab"]');
     if (cvTab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) !== -1) {
       event.preventDefault();
-      const order = ['upload', 'results', 'history'];
+      const order = CvCore.canManageCv(state.user)
+        ? ['upload', 'results', 'history']
+        : ['results', 'history'];
       let index = order.indexOf(state.cv.tab);
       if (event.key === 'ArrowLeft') index = (index - 1 + order.length) % order.length;
       else if (event.key === 'ArrowRight') index = (index + 1) % order.length;
@@ -6852,6 +7049,10 @@
 
     if ((event.key === 'Enter' || event.key === ' ') && event.target.closest('[data-cv-dropzone]')) {
       event.preventDefault();
+      if (!CvCore.canManageCv(state.user)) {
+        toast('Solo un administrador de RH puede cargar CVs.', 'error');
+        return;
+      }
       if (!state.cv.busy) {
         const input = document.getElementById('cv-file-input');
         if (input) input.click();

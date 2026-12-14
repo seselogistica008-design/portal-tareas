@@ -7,8 +7,8 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 
 | Función | Entrada | Responsabilidad |
 |---|---|---|
-| `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea filas `pending` y devuelve un token de subida por documento |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda la vista compatible |
+| `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda `cv-analysis-v1` + `cv-profile-v2` |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo y purga objeto y fila tras el plazo de seguridad |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -416,7 +416,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
   versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
   capa de datos y la interfaz.
-- La suite completa queda en **410 pruebas** (370 backend + 40 interfaz).
+- La suite local incluye pruebas backend e interfaz; las nuevas pruebas de la
+  fase 4A cubren `cv-profile-v2`, hash, permisos y persistencia conjunta.
 - Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
   disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
@@ -495,10 +496,46 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
   `CV_PROCESSING_PAUSED=true` siguen vigentes.
 
-## Seguridad
+## Fase 4A — MVP funcional de CV Analyzer
+
+- `cv-profile-v2` se construye de forma determinista desde los hechos validados
+  de `cv-analysis-v1` (`analysis/profile.ts`). No hay una segunda llamada a IA.
+- El perfil usa solo hechos `valid`, `explicit` y no bloqueados. Los campos que
+  el contrato de hechos todavía no extrae de forma segura quedan en `null` o
+  `[]`: edad, tipo de experiencia, estado de formación, movilidad, licencia de
+  conducir, expectativa salarial y logros. Si una unidad contiene varios idiomas
+  o certificaciones, sus campos se emparejan por orden; si el orden no es
+  fiable, el campo secundario queda en `null`.
+- `hr_candidates` guarda una ficha por candidato; `profile_overrides` queda
+  reservado exclusivamente para correcciones manuales de RH. En esta entrega
+  no se aplican correcciones ni se fusionan candidatos automáticamente.
+- `cv_documents.candidate_id` relaciona el documento con su ficha. La migración
+  crea una ficha por cada documento histórico sin candidate_id.
+- `cv_documents.file_sha256` se calcula en el servidor sobre los bytes reales.
+  Un hash ya completado evita una segunda llamada a IA y marca el nuevo
+  documento como `duplicate_file`; la reutilización/fusión queda para la
+  siguiente entrega.
+- `cv_documents.analysis_profile` se persiste en la misma actualización que
+  `analysis_result`. Un fallo de persistencia no marca el documento como
+  completado.
+- `cv-delete` elimina el documento y el objeto de Storage, pero conserva la
+  ficha `hr_candidates`; la eliminación integral y la fusión de candidatos se
+  implementarán en la siguiente entrega.
+- Permisos: `is_cv_hr_viewer()` permite consultar y descargar a RH admin o
+  miembro activo, nunca al superadmin. `is_cv_hr_admin()` exige RH admin activo.
+  `cv-create`, `cv-process` y `cv-delete` usan admin; `cv-download` usa viewer.
+  `hr_candidate_changes` es de solo lectura desde el navegador.
+- La ficha de la interfaz muestra datos de contacto, resumen, experiencia,
+  formación, habilidades, idiomas, certificaciones, cursos e información
+  adicional. No muestra JSON crudo, evidencias, IDs de hechos, prompts, tokens
+  ni detalles del proveedor. Si `analysis_profile` es nulo, usa la vista legacy.
+
+
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
-  `public.is_cv_hr()` **con el JWT del usuario**. Nunca con `service_role`.
+  `public.is_cv_hr_viewer()` o `public.is_cv_hr_admin()` **con el JWT del
+  usuario**. Las funciones de escritura exigen admin; la descarga exige viewer.
+  Nunca se usa `service_role` para autorizar.
 - `service_role` se usa solo después de autorizar: insertar filas, reclamar,
   descargar, firmar y borrar.
 - La ruta de Storage la genera el servidor (`<document_id>/<uuid>.<ext>`); el
@@ -526,6 +563,9 @@ capa adicional y no la única.
 | `additional` | `jsonb`, objeto | `AdditionalInfo` |
 | `analysis_status` | `text`, nullable | `ok`, `partial` o `NULL` |
 | `analysis_result` | `jsonb`, nullable | `cv-analysis-v1` o `NULL` |
+| `candidate_id` | `uuid`, nullable | Ficha de candidato; una por documento en esta fase |
+| `file_sha256` | `text`, nullable | SHA-256 hexadecimal de los bytes reales |
+| `analysis_profile` | `jsonb`, nullable | `cv-profile-v2` o `NULL` en filas antiguas |
 | `attempt_id` | `uuid`, nullable | Token interno de propiedad del intento; no se expone a la UI |
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
@@ -692,10 +732,10 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts
 ```
 
-Las **410 pruebas** (370 backend + 40 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las pruebas de backend e interfaz cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
@@ -732,8 +772,13 @@ idempotente.
 `tests/sql/76_cv_analysis_persistence.sql` prueba en una base desechable
 `portal_cv_analysis_test*` la migración de fase 6: columnas nullable, CHECK de
 `analysis_status`/objeto JSONB, fila antigua sin backfill y rechazo de valores
-inválidos. **Ninguna de las tres pruebas SQL se ejecutó en este entorno**
-porque no hay `psql` ni PostgreSQL local.
+inválidos.
+
+`tests/sql/77_cv_candidates_profile.sql` comprueba en `portal_test` la estructura
+de la fase 4A: `hr_candidates`, `hr_candidate_changes`, columnas de perfil/hash,
+funciones viewer/admin, RLS, privilegios de columnas y CHECK de `cv-profile-v2`.
+**Ninguna de las cuatro pruebas SQL se ejecutó en este entorno** porque no hay
+`psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
 runtime Deno: esas comprobaciones quedan para el despliegue controlado. Tampoco

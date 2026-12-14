@@ -117,6 +117,8 @@ test('buildRows genera id, ruta y estado en el servidor', () => {
   assert.equal(rows[0].status, 'pending');
   assert.equal(rows[0].uploaded_by, 'user-rh-1');
   assert.equal(rows[0].original_file_name, 'cv-ficticio.pdf');
+  assert.match(rows[0].candidate_id, /^00000000-0000-4000-8000-\d{12}$/);
+  assert.notEqual(rows[0].candidate_id, rows[0].id);
   assert.match(rows[0].storage_path, STORAGE_PATH_RE);
   assert.ok(rows[0].storage_path.endsWith('.pdf'));
   assert.match(rows[1].storage_path, STORAGE_PATH_RE);

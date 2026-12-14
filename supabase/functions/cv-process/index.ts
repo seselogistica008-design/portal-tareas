@@ -1,7 +1,7 @@
 /* cv-process: procesa un único documento. Un fallo no afecta al resto del
    lote; la fila guarda un código de error breve y sanitizado. */
 
-import { requireCvHr } from '../_shared/auth.ts';
+import { requireCvHrAdmin } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { AiError, HttpError, isAiError } from '../_shared/errors.ts';
 import type { CvErrorCode } from '../_shared/errors.ts';
@@ -24,11 +24,13 @@ import {
   authorizeAi,
   claimDocument,
   downloadDocument,
+  findCompletedHash,
   findVisibleDocument,
   markError,
   saveCompleted
 } from '../_shared/cv/data.ts';
 import { processCvDocument } from '../_shared/cv/process.ts';
+import { sha256Hex } from '../_shared/cv/hash.ts';
 
 function statusFor(code: CvErrorCode): number {
   switch (code) {
@@ -51,6 +53,8 @@ function statusFor(code: CvErrorCode): number {
     case 'schema_invalid':
     case 'summary_length':
       return 502;
+    case 'duplicate_file':
+      return 409;
     default:
       return 500;
   }
@@ -73,7 +77,7 @@ Deno.serve(async (request) => {
     // sesión o sin permiso recibe 401/403 y no puede inferir el estado de la
     // compuerta.
     const auth = await requireAuthorizedProcessing(
-      () => requireCvHr(request, env),
+      () => requireCvHrAdmin(request, env),
       env.CV_PROCESSING_PAUSED
     );
     checkRateLimit(`cv-process:${auth.userId}`, 30, 60_000);
@@ -109,9 +113,12 @@ Deno.serve(async (request) => {
       extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       authorizeAi: (id, attemptId) => authorizeAi(env, id, attemptId),
       analyzeDocument: (document) => runCvPipeline(document, provider),
-      saveCompleted: (id, result, attemptId, promptVersion, analysis) =>
-        saveCompleted(env, id, result, attemptId, promptVersion, analysis),
-      markError: (id, code, attemptId) => markError(env, id, code, attemptId),
+      sha256: (bytes) => sha256Hex(bytes),
+      findCompletedHash: (hash, excludeId) => findCompletedHash(env, hash, excludeId),
+      saveCompleted: (id, result, attemptId, promptVersion, analysis, profile, sha256) =>
+        saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256),
+      markError: (id, code, attemptId, sha256) =>
+        markError(env, id, code, attemptId, sha256),
       now: () => Date.now()
     });
 

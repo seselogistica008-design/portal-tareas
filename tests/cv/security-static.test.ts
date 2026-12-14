@@ -53,7 +53,7 @@ test('seguridad: la capa CV solo lee y selecciona los campos de análisis', () =
 test('seguridad: RLS de cv_documents sigue siendo exclusiva de RH y solo SELECT', () => {
   const schema = read('supabase/schema.sql');
   assert.match(schema, /create policy "cv_documents_select_hr"/);
-  assert.match(schema, /using \(public\.is_cv_hr\(\)\)/);
+  assert.match(schema, /using \(public\.is_cv_hr_viewer\(\)\)/);
   assert.match(schema, /revoke all on public\.cv_documents from authenticated/);
   assert.match(schema, /grant select on public\.cv_documents to authenticated/);
   assert.doesNotMatch(

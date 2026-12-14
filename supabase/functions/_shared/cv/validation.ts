@@ -19,6 +19,7 @@ export interface FileMeta {
 
 export interface CvDocumentInsert {
   id: string;
+  candidate_id: string;
   uploaded_by: string;
   original_file_name: string;
   storage_path: string;
@@ -86,6 +87,7 @@ export function buildRows(
 ): CvDocumentInsert[] {
   return files.map((file) => {
     const id = uuid();
+    const candidateId = uuid();
     const fileId = uuid();
     const path = `${id}/${fileId}.${file.ext}`;
     if (!STORAGE_PATH_RE.test(path)) {
@@ -93,6 +95,7 @@ export function buildRows(
     }
     return {
       id,
+      candidate_id: candidateId,
       uploaded_by: userId,
       original_file_name: file.name,
       storage_path: path,

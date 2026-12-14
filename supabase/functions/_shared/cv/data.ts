@@ -17,6 +17,7 @@ import type { CvDocumentState } from './process.ts';
 import type { AiResult } from './ai/types.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCompletedUpdatePayload } from './analysis/persistence.ts';
+import type { CvProfileV2 } from './analysis/profile.ts';
 import type { CvDocumentInsert } from './validation.ts';
 
 interface CvRow {
@@ -87,13 +88,51 @@ export async function findVisibleDocument(
   return mapCvRow(data as CvRow);
 }
 
+/** Detecta un archivo idéntico ya completado. No devuelve contenido ni datos
+ *  del candidato: solo evita una segunda llamada a la IA. */
+export async function findCompletedHash(
+  env: FunctionEnv,
+  sha256: string,
+  excludeId: string
+): Promise<string | null> {
+  const client = serviceClient(env);
+  const { data, error } = await client
+    .from('cv_documents')
+    .select('id')
+    .eq('file_sha256', sha256)
+    .eq('status', 'completed')
+    .neq('id', excludeId)
+    .limit(1);
+  if (error) throw new HttpError(500, 'internal');
+  return Array.isArray(data) && data.length === 1 ? String(data[0].id) : null;
+}
+
 export async function insertDocuments(
   env: FunctionEnv,
   rows: CvDocumentInsert[]
 ): Promise<void> {
+  if (!rows.length) return;
   const client = serviceClient(env);
+  const candidateIds = rows.map((row) => row.candidate_id);
+  const candidates = rows.map((row) => ({
+    id: row.candidate_id,
+    created_by: row.uploaded_by
+  }));
+
+  const candidatesResult = await client.from('hr_candidates').insert(candidates);
+  if (candidatesResult.error) throw new HttpError(500, 'internal');
+
   const { error } = await client.from('cv_documents').insert(rows);
-  if (error) throw new HttpError(500, 'internal');
+  if (error) {
+    // La limpieza es best effort: si falla, las fichas quedan sin documento
+    // y podrán limpiarse manualmente; no se oculta el error original.
+    try {
+      await client.from('hr_candidates').delete().in('id', candidateIds);
+    } catch {
+      /* sin efecto para la respuesta */
+    }
+    throw new HttpError(500, 'internal');
+  }
 }
 
 export async function deleteDocumentRows(
@@ -102,8 +141,26 @@ export async function deleteDocumentRows(
 ): Promise<{ ok: boolean }> {
   if (!ids.length) return { ok: true };
   const client = serviceClient(env);
-  const { error } = await client.from('cv_documents').delete().in('id', ids);
-  return { ok: !error };
+  const { data, error } = await client
+    .from('cv_documents')
+    .select('candidate_id')
+    .in('id', ids);
+  if (error) return { ok: false };
+  const candidateIds = (data || [])
+    .map((row) => row.candidate_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  const { error: deleteError } = await client.from('cv_documents').delete().in('id', ids);
+  if (deleteError) return { ok: false };
+
+  if (candidateIds.length) {
+    try {
+      await client.from('hr_candidates').delete().in('id', candidateIds);
+    } catch {
+      /* La ficha huérfana no impide completar la limpieza del lote. */
+    }
+  }
+  return { ok: true };
 }
 
 export async function createUploadUrl(
@@ -143,7 +200,9 @@ export async function claimDocument(
       error_code: null,
       // Un intento nuevo no hereda la traza de un intento fallido o incompleto.
       analysis_status: null,
-      analysis_result: null
+      analysis_result: null,
+      analysis_profile: null,
+      file_sha256: null
     })
     .eq('id', documentId)
     .eq('status', expectedStatus)
@@ -231,9 +290,20 @@ export async function saveCompleted(
   result: AiResult,
   attemptId: string,
   promptVersion: string,
-  analysis: CvAnalysisPersistence
+  analysis: CvAnalysisPersistence,
+  profile: CvProfileV2,
+  fileSha256: string
 ): Promise<void> {
-  const payload = buildCompletedUpdatePayload(result, promptVersion, analysis);
+  if (!profile || !/^[0-9a-f]{64}$/.test(fileSha256)) {
+    throw new HttpError(500, 'save_failed');
+  }
+  const payload = buildCompletedUpdatePayload(
+    result,
+    promptVersion,
+    analysis,
+    profile,
+    fileSha256
+  );
   const client = serviceClient(env);
   const { data, error } = await client
     .from('cv_documents')
@@ -253,9 +323,18 @@ export async function markError(
   env: FunctionEnv,
   documentId: string,
   code: string,
-  attemptId: string
+  attemptId: string,
+  fileSha256?: string
 ): Promise<void> {
   const client = serviceClient(env);
+  const update: Record<string, unknown> = {
+    status: 'error',
+    error_code: code,
+    processed_at: null
+  };
+  if (fileSha256 && /^[0-9a-f]{64}$/.test(fileSha256)) {
+    update.file_sha256 = fileSha256;
+  }
 
   await persistMarkError(
     documentId,
@@ -264,7 +343,7 @@ export async function markError(
     async (id, errorCode, token) => {
       const { data, error } = await client
         .from('cv_documents')
-        .update({ status: 'error', error_code: errorCode, processed_at: null })
+        .update({ ...update, error_code: errorCode })
         .eq('id', id)
         .eq('status', 'processing')
         .eq('attempt_id', token)

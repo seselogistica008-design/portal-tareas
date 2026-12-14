@@ -4259,6 +4259,10 @@ select {
 .cv-kv dt { color: var(--muted); font-weight: 650; }
 .cv-kv dd { margin: 0; color: var(--text); line-height: 1.55; }
 
+.cv-section h4 { margin: 10px 0 4px; color: var(--text-2); font-size: 11.5px; }
+.cv-profile-entries p { margin: 0 0 4px; color: var(--text-2); font-size: 12.5px; line-height: 1.55; }
+.cv-profile-entries p:last-child { margin-bottom: 0; }
+
 .cv-skill-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .cv-skill-group h4 { margin-bottom: 4px; color: var(--text-2); font-size: 11.5px; }
 .cv-skill-group p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }

@@ -27,6 +27,7 @@ export type CvErrorCode =
   | 'summary_length'
   | 'analysis_invalid'
   | 'analysis_too_large'
+  | 'duplicate_file'
   | 'processing_paused'
   | 'internal';
 
