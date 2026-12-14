@@ -4,6 +4,7 @@
    Zero Data Retention ni sustituye al acuerdo de tratamiento de datos. */
 
 import { AiError } from '../../errors.ts';
+import { logEvent } from '../../log.ts';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.ts';
 import { CV_ANALYSIS_SCHEMA, CV_ANALYSIS_SCHEMA_NAME } from './schema.ts';
 import { validateCvAnalysis } from './validate.ts';
@@ -33,14 +34,51 @@ interface OpenAiOutputItem {
   content?: OpenAiContentPart[];
 }
 
+interface OpenAiProviderError {
+  type?: unknown;
+  code?: unknown;
+}
+
 interface OpenAiResponseBody {
   status?: string;
   output?: OpenAiOutputItem[];
   model?: string;
+  error?: OpenAiProviderError;
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
   };
+}
+
+/** Solo admite identificadores cortos y no textuales del proveedor. Nunca
+ *  registra mensajes, prompts, respuestas, CV, claves ni cabeceras completas. */
+function safeProviderCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  return /^[a-zA-Z0-9_.-]{1,80}$/.test(value) ? value : undefined;
+}
+
+function logOpenAiFailure(
+  stage: string,
+  details: {
+    httpStatus?: number;
+    providerType?: unknown;
+    providerCode?: unknown;
+    requestId?: string | null;
+    networkErrorName?: string;
+  }
+): void {
+  const requestId = details.requestId && /^[a-zA-Z0-9_.-]{1,128}$/.test(details.requestId)
+    ? details.requestId
+    : undefined;
+  logEvent('cv-openai', {
+    outcome: 'provider_error',
+    stage,
+    httpStatus: details.httpStatus,
+    providerType: safeProviderCode(details.providerType),
+    providerCode: safeProviderCode(details.providerCode),
+    requestId,
+    networkErrorName: safeProviderCode(details.networkErrorName)
+  });
 }
 
 export class OpenAiProvider implements AiProvider, StructuredProvider {
@@ -54,9 +92,67 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
   constructor(options: OpenAiProviderOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
-    this.baseUrl = (options.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    this.baseUrl = (options.baseUrl || 'https://api.openai.com/v1').replace(/\\/+$/, '');
     this.timeoutMs = options.timeoutMs || 90_000;
     this.fetchImpl = options.fetchImpl || fetch;
+  }
+
+  private async request(
+    body: Record<string, unknown>,
+    stage: 'structured' | 'analysis'
+  ): Promise<OpenAiResponseBody> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}/responses`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs)
+      });
+    } catch (error) {
+      logOpenAiFailure(stage, {
+        networkErrorName: error instanceof Error ? error.name : 'UnknownError'
+      });
+      throw new AiError('ai_request_failed');
+    }
+
+    let data: OpenAiResponseBody;
+    try {
+      data = await response.json() as OpenAiResponseBody;
+    } catch {
+      if (!response.ok) {
+        logOpenAiFailure(stage, {
+          httpStatus: response.status,
+          requestId: response.headers.get('x-request-id')
+        });
+        throw new AiError('ai_request_failed');
+      }
+      throw new AiError('ai_invalid_json');
+    }
+
+    if (!response.ok) {
+      logOpenAiFailure(stage, {
+        httpStatus: response.status,
+        providerType: data.error?.type,
+        providerCode: data.error?.code,
+        requestId: response.headers.get('x-request-id')
+      });
+      throw new AiError('ai_request_failed');
+    }
+
+    if (data.status === 'failed') {
+      logOpenAiFailure(stage, {
+        httpStatus: response.status,
+        providerType: data.error?.type,
+        providerCode: data.error?.code,
+        requestId: response.headers.get('x-request-id')
+      });
+      throw new AiError('ai_request_failed');
+    }
+    return data;
   }
 
   async generate(request: StructuredRequest): Promise<StructuredResponse> {
@@ -78,31 +174,7 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
       max_output_tokens: request.maxOutputTokens
     };
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseUrl}/responses`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs)
-      });
-    } catch {
-      throw new AiError('ai_request_failed');
-    }
-
-    if (!response.ok) throw new AiError('ai_request_failed');
-
-    let data: OpenAiResponseBody;
-    try {
-      data = await response.json() as OpenAiResponseBody;
-    } catch {
-      throw new AiError('ai_invalid_json');
-    }
-
-    if (data.status === 'failed') throw new AiError('ai_request_failed');
+    const data = await this.request(body, 'structured');
     if (data.status === 'incomplete') throw new AiError('ai_incomplete');
 
     const output = Array.isArray(data.output) ? data.output : [];
@@ -158,31 +230,7 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
       max_output_tokens: 4096
     };
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseUrl}/responses`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs)
-      });
-    } catch {
-      throw new AiError('ai_request_failed');
-    }
-
-    if (!response.ok) throw new AiError('ai_request_failed');
-
-    let data: OpenAiResponseBody;
-    try {
-      data = await response.json() as OpenAiResponseBody;
-    } catch {
-      throw new AiError('ai_invalid_json');
-    }
-
-    if (data.status === 'failed') throw new AiError('ai_request_failed');
+    const data = await this.request(body, 'analysis');
     if (data.status === 'incomplete') throw new AiError('ai_incomplete');
 
     const output = Array.isArray(data.output) ? data.output : [];
