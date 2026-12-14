@@ -565,6 +565,7 @@ test('el esquema es estricto y expone los límites del contrato', () => {
   assert.equal(schema.properties.facts.items.additionalProperties, false);
   assert.equal(schema.properties.facts.items.properties.block_ids.minItems, 1);
   assert.equal(schema.properties.facts.items.properties.block_ids.maxItems, 3);
+  assert.equal(Object.hasOwn(schema.properties.facts.items.properties.block_ids, 'uniqueItems'), false);
   assert.equal(schema.properties.facts.items.properties.value.maxLength, MAX_FACT_VALUE_CHARS);
 });
 
