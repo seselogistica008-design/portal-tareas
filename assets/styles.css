@@ -4507,3 +4507,68 @@ select {
   .cv-audit-head { flex-direction: column; gap: 2px; }
   .cv-audit-head span { white-space: normal; }
 }
+
+/* Acciones de la vista previa PDF */
+.modal.modal-pdf .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.library-pdf-head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.modal.modal-pdf.modal-pdf-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+}
+.modal.modal-pdf.modal-pdf-fullscreen .library-pdf-frame { height: 100%; }
+.modal.modal-pdf.modal-pdf-fullscreen .modal-body { flex: 1 1 auto; }
+@media (max-width: 760px) {
+  .library-pdf-head-actions .btn { padding: 0 9px; font-size: 11px; }
+}
+
+/* Galería de imágenes adjuntas */
+.modal.modal-image-gallery { width: min(1120px, calc(100vw - 32px)); }
+.image-gallery-body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+  padding: 16px 64px;
+  background: #10141b;
+}
+.image-gallery-image {
+  display: block;
+  max-width: 100%;
+  max-height: min(72vh, 820px);
+  object-fit: contain;
+  border-radius: 8px;
+}
+.gallery-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 56px;
+  transform: translateY(-50%);
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: 12px;
+  background: rgba(17,24,39,.72);
+  color: #fff;
+  cursor: pointer;
+}
+.gallery-nav:hover { background: rgba(17,24,39,.94); }
+.gallery-nav-prev { left: 12px; }
+.gallery-nav-next { right: 12px; }
+@media (max-width: 760px) {
+  .modal.modal-image-gallery { width: calc(100vw - 16px); }
+  .image-gallery-body { min-height: 220px; padding: 12px 48px; }
+  .image-gallery-image { max-height: 65vh; }
+  .gallery-nav { width: 36px; height: 48px; }
+  .gallery-nav-prev { left: 6px; }
+  .gallery-nav-next { right: 6px; }
+}
