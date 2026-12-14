@@ -456,8 +456,10 @@ No usar producción como entorno de pruebas.
 **El merge no es inocuo:** `main` alimenta GitHub Pages y fusionar puede publicar
 automáticamente el frontend antes de que el backend y el esquema estén listos.
 No debe adelantarse la fusión a la preparación del backend ni tratarse como un
-paso de prueba. En el estado auditado no hay evidencia de que la migración esté
-aplicada ni de que exista un despliegue de pruebas exitoso.
+paso de prueba. En `pruebas` consta un historial remoto aplicado, pero el
+historial local/remoto sigue pendiente de reconciliación; no hay evidencia de que
+la migración esté aplicada en producción ni de un despliegue de pruebas exitoso
+de las Edge Functions.
 
 ### Etapa A · Preparación
 

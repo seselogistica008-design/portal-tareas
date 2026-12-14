@@ -347,15 +347,19 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Orden de despliegue obligatorio: **primero** aplicar y verificar la migración
   (columnas y constraints), **después** desplegar `cv-process`. El reclamo limpia
   `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
-  falla y el procesamiento existente se bloquea. La migración es solo un archivo
-  versionado y **no se ha aplicado**.
+  falla y el procesamiento existente se bloquea. La migración local
+  `20261213100000_add_cv_analysis_persistence.sql` está registrada como aplicada
+  en `pruebas` bajo la versión remota `20261214050227`; el historial local y
+  remoto sigue pendiente de reconciliación y **no hay evidencia de aplicación en
+  producción**.
 - Migración:
   `supabase/migrations/20261213100000_add_cv_analysis_persistence.sql` añade
   columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
   El `ADD CHECK` valida la tabla bajo lock; con el tamaño actual de
-  `cv_documents` es aceptable, y no se ejecutó.
-- Validación posterior: aplicar la migración en una ventana autorizada, verificar
-  las columnas/constraints, procesar un CV sintético con el proveedor simulado,
+  `cv_documents` es aceptable. En `pruebas` se aplicó externamente; esta rama no
+  la ejecutó.
+- Validación posterior en un entorno nuevo: aplicar la migración en una ventana
+  autorizada, verificar las columnas/constraints, procesar un CV sintético,
   comprobar `analysis_status`/`analysis_result` y consultar de nuevo la fila
   desde la capa de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la
   migración en una base desechable, no en producción.
@@ -465,7 +469,11 @@ documento. Un fallo en un documento no detiene el resto del lote.
   `127.0.0.1`, usando módulos nativos de Node.
 - `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
 - En el proyecto `pruebas` el esquema base y las migraciones CV ya están
-  aplicados; las funciones siguen sin desplegar y no existe usuario RH sintético.
+  aplicados, incluida `add_cv_analysis_persistence` bajo la versión remota
+  `20261214050227`; el archivo local conserva el prefijo `20261213100000` y la
+  reconciliación del historial sigue pendiente. Las funciones siguen sin
+  desplegar y no existe usuario RH sintético. No hay evidencia de aplicación en
+  producción.
 - El historial remoto usa versiones distintas de los prefijos locales; la
   reconciliación está documentada en `DEPLOYMENT.md` y no se ejecutó.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
