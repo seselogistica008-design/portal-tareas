@@ -1754,6 +1754,14 @@
       return;
     }
 
+    const extension = attachmentExtension(entry);
+    const mime = String(entry.mimeType || '');
+    const isImage = mime.indexOf('image/') === 0;
+    if (isImage && taskId) {
+      await openImageGallery('task', taskId, id);
+      return;
+    }
+
     let signedUrl = entry.signedUrl;
     try {
       signedUrl = await DB.getAttachmentUrl(id);
@@ -1764,13 +1772,6 @@
       }
     }
 
-    const extension = attachmentExtension(entry);
-    const mime = String(entry.mimeType || '');
-    const isImage = mime.indexOf('image/') === 0;
-    if (isImage && taskId) {
-      await openImageGallery('task', taskId, id);
-      return;
-    }
     const isPdf = mime === 'application/pdf';
     const isText = mime.indexOf('text/') === 0;
     let preview;
