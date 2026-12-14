@@ -1748,7 +1748,7 @@
     '</div>';
   }
 
-  async function openAttachmentPreview(id) {
+  async function openAttachmentPreview(id, taskId) {
     const entry = DB.getAttachment(id);
     if (!entry) {
       toast('Adjunto no encontrado.', 'error');
