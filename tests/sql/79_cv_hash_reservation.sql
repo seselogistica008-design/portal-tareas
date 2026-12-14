@@ -935,6 +935,9 @@ declare
   v_waiting int := 0;
   v_owner uuid;
   v_attempt uuid;
+  v_sent int;
+  v_extra int;
+  v_open int;
   i int;
 begin
   begin perform dblink_disconnect('cvhash_auth_c1'); exception when others then null; end;
@@ -958,27 +961,40 @@ begin
   -- Escenario 1: B recupera la reserva (transacción abierta) y A solicita
   -- autorización. La autorización debe esperar al bloqueo y devolver false.
   perform dblink_exec('cvhash_auth_c1', 'begin');
-  perform dblink_send_query(
+  v_sent := dblink_send_query(
     'cvhash_auth_c1',
     format(
       'select public.acquire_cv_hash_reservation(%L::uuid, %L::uuid, %L)',
       v_e2::text, v_ae2::text, v_hash1
     )
   );
+  if v_sent <> 1 then
+    raise exception 'CVHASH-08: no se pudo enviar la recuperación de B por cvhash_auth_c1 (resultado %)', v_sent;
+  end if;
   select payload::jsonb into v_res
     from dblink_get_result('cvhash_auth_c1') as t(payload jsonb);
+  -- Consumir el resultado vacío adicional que PostgreSQL exige antes de
+  -- reutilizar la conexión asíncrona.
+  select count(*) into v_extra
+    from dblink_get_result('cvhash_auth_c1') as t(payload jsonb);
+  if v_extra <> 0 then
+    raise exception 'CVHASH-08: cvhash_auth_c1 devolvió filas adicionales inesperadas';
+  end if;
   if v_res->>'status' is distinct from 'acquired' then
     raise exception 'CVHASH-08: B no recuperó la reserva: %', v_res;
   end if;
 
   perform dblink_exec('cvhash_auth_c2', 'begin');
-  perform dblink_send_query(
+  v_sent := dblink_send_query(
     'cvhash_auth_c2',
     format(
       'select public.authorize_cv_ai_processing(%L::uuid, %L::uuid, %L) as authorized',
       v_e1::text, v_ae1::text, v_hash1
     )
   );
+  if v_sent <> 1 then
+    raise exception 'CVHASH-08: no se pudo enviar la autorización de A por cvhash_auth_c2 (resultado %)', v_sent;
+  end if;
 
   for i in 1..100 loop
     select count(*) into v_waiting
@@ -998,6 +1014,11 @@ begin
   perform dblink_exec('cvhash_auth_c1', 'commit');
   select authorized into v_authorized
     from dblink_get_result('cvhash_auth_c2') as t(authorized boolean);
+  select count(*) into v_extra
+    from dblink_get_result('cvhash_auth_c2') as t(authorized boolean);
+  if v_extra <> 0 then
+    raise exception 'CVHASH-08: cvhash_auth_c2 devolvió filas adicionales inesperadas';
+  end if;
   perform dblink_exec('cvhash_auth_c2', 'commit');
 
   if v_authorized is not false then
@@ -1017,27 +1038,38 @@ begin
   -- Escenario 2 (inverso): A autoriza primero manteniendo la transacción
   -- abierta; B queda bloqueado y tras el commit recibe duplicate.
   perform dblink_exec('cvhash_auth_c1', 'begin');
-  perform dblink_send_query(
+  v_sent := dblink_send_query(
     'cvhash_auth_c1',
     format(
       'select public.authorize_cv_ai_processing(%L::uuid, %L::uuid, %L) as authorized',
       v_e3::text, v_ae3::text, v_hash2
     )
   );
+  if v_sent <> 1 then
+    raise exception 'CVHASH-08: no se pudo enviar la autorización de A por cvhash_auth_c1 (resultado %)', v_sent;
+  end if;
   select authorized into v_authorized
     from dblink_get_result('cvhash_auth_c1') as t(authorized boolean);
+  select count(*) into v_extra
+    from dblink_get_result('cvhash_auth_c1') as t(authorized boolean);
+  if v_extra <> 0 then
+    raise exception 'CVHASH-08: cvhash_auth_c1 devolvió filas adicionales inesperadas en el escenario inverso';
+  end if;
   if v_authorized is not true then
     raise exception 'CVHASH-08: el propietario legítimo no fue autorizado en la carrera inversa';
   end if;
 
   perform dblink_exec('cvhash_auth_c2', 'begin');
-  perform dblink_send_query(
+  v_sent := dblink_send_query(
     'cvhash_auth_c2',
     format(
       'select public.acquire_cv_hash_reservation(%L::uuid, %L::uuid, %L)',
       v_e4::text, v_ae4::text, v_hash2
     )
   );
+  if v_sent <> 1 then
+    raise exception 'CVHASH-08: no se pudo enviar la recuperación de B por cvhash_auth_c2 (resultado %)', v_sent;
+  end if;
 
   v_waiting := 0;
   for i in 1..100 loop
@@ -1058,6 +1090,11 @@ begin
   perform dblink_exec('cvhash_auth_c1', 'commit');
   select payload::jsonb into v_res
     from dblink_get_result('cvhash_auth_c2') as t(payload jsonb);
+  select count(*) into v_extra
+    from dblink_get_result('cvhash_auth_c2') as t(payload jsonb);
+  if v_extra <> 0 then
+    raise exception 'CVHASH-08: cvhash_auth_c2 devolvió filas adicionales inesperadas en el escenario inverso';
+  end if;
   perform dblink_exec('cvhash_auth_c2', 'commit');
 
   if v_res->>'status' is distinct from 'duplicate' then
@@ -1073,6 +1110,14 @@ begin
 
   perform dblink_disconnect('cvhash_auth_c1');
   perform dblink_disconnect('cvhash_auth_c2');
+
+  select count(*) into v_open
+    from unnest(coalesce(dblink_get_connections(), array[]::text[])) as c(name)
+   where c.name in ('cvhash_auth_c1', 'cvhash_auth_c2');
+  if v_open <> 0 then
+    raise exception 'CVHASH-08: quedaron conexiones dblink abiertas';
+  end if;
+
   raise notice 'CVHASH-08 OK';
 exception when others then
   begin perform dblink_disconnect('cvhash_auth_c1'); exception when others then null; end;
@@ -1083,6 +1128,26 @@ end $$;
 -- Limpieza de los fixtures comprometidos de las pruebas concurrentes.
 delete from public.cv_documents where id::text like 'b1b1b1b1-%';
 delete from public.hr_candidates where id::text like 'd1d1d1d1-%';
+
+do $$
+begin
+  if exists (
+    select 1 from public.cv_documents where id::text like 'b1b1b1b1-%'
+  ) then
+    raise exception 'CVHASH-08: quedaron documentos fixture sin limpiar';
+  end if;
+  if exists (
+    select 1 from public.cv_hash_reservations where document_id::text like 'b1b1b1b1-%'
+  ) then
+    raise exception 'CVHASH-08: quedaron reservas fixture sin limpiar';
+  end if;
+  if exists (
+    select 1 from public.hr_candidates where id::text like 'd1d1d1d1-%'
+  ) then
+    raise exception 'CVHASH-08: quedaron candidatos fixture sin limpiar';
+  end if;
+  raise notice 'CVHASH-08 limpieza OK';
+end $$;
 
 \echo 'CVHASH-09: la migración es idempotente al reejecutarse'
 begin;
