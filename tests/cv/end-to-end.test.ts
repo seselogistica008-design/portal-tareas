@@ -11,6 +11,7 @@ import type {
   StructuredResponse
 } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import { AiError } from '../../supabase/functions/_shared/errors.ts';
+import { MockStructuredProvider } from '../../supabase/functions/_shared/cv/ai/mock.ts';
 import { runCvPipeline } from '../../supabase/functions/_shared/cv/integration.ts';
 import { processCvDocument } from '../../supabase/functions/_shared/cv/process.ts';
 import { buildCompletedUpdatePayload } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
@@ -202,6 +203,49 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
   assert.equal(recovered.categories.length >= 5, true);
   assert.ok(recovered.summary.factRefs.length > 0);
   assert.ok(recovered.units.length > 0);
+});
+
+test('MockStructuredProvider recorre el pipeline sin red ni tokens', async () => {
+  const document = makeDocument();
+  // Valores simulados: no representan consumo real de ningún proveedor.
+  const simulatedUsage = { inputTokens: 11, outputTokens: 7 };
+  const provider = new MockStructuredProvider([{
+    json: { facts: successFacts(document) },
+    usage: simulatedUsage,
+    model: 'mock-structured-model'
+  }]);
+  const originalFetch = globalThis.fetch;
+  let networkCalls = 0;
+  globalThis.fetch = (async () => {
+    networkCalls += 1;
+    throw new Error('network_not_allowed_in_mock_test');
+  }) as typeof fetch;
+
+  const pipeline = await (async () => {
+    try {
+      return await runCvPipeline(document, provider);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  })();
+
+  assert.equal(networkCalls, 0);
+  assert.equal(provider.calls.length, 1);
+  assert.equal(provider.calls[0].operation, 'facts');
+  assert.equal(pipeline.status, 'ok');
+  assert.equal(pipeline.persistedAnalysis.summary.status, 'ok');
+  assert.equal(pipeline.analysis.model, 'mock-structured-model');
+  assert.deepEqual(pipeline.extraction.usage, simulatedUsage);
+  assert.equal(pipeline.persistedAnalysis.summary.factIds.length > 0, true);
+  assert.equal(pipeline.analysis.analysis.summary.length > 0, true);
+
+  const payload = buildCompletedUpdatePayload(
+    pipeline.analysis,
+    pipeline.extraction.promptVersion,
+    { status: pipeline.status === 'insufficient' ? 'partial' : pipeline.status, result: pipeline.persistedAnalysis }
+  );
+  assert.equal(payload.analysis_status, 'ok');
+  assert.equal(payload.analysis_result.schema_version, 'cv-analysis-v1');
 });
 
 test('flujo integral parcial: no se convierte en ok y conserva la vista segura', async () => {

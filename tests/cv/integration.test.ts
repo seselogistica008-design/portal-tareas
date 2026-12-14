@@ -258,6 +258,7 @@ test('un resumen recortado se marca como parcial, no como ok', async () => {
 
   assert.equal(pipeline.persistenceTruncated, true);
   assert.equal(pipeline.status, 'partial');
+  assert.equal(pipeline.persistedAnalysis.summary.status, 'partial');
   assert.ok(pipeline.analysis.analysis.summary.length <= 12000);
 });
 

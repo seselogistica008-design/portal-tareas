@@ -294,6 +294,11 @@ export async function runCvPipeline(
     throw new AiError('internal');
   }
   const persistedAnalysis = buildPersistedAnalysis(document, result);
+  if (legacy.truncated) {
+    // El resumen persistido se acorta por la columna legacy. El estado general
+    // ya es partial; el resumen persistido debe reflejar la misma limitación.
+    persistedAnalysis.summary.status = 'partial';
+  }
   const serialized = serializeAnalysisResult(persistedAnalysis);
   const status = result.summary.status === 'ok' && legacy.truncated
     ? 'partial'

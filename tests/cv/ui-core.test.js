@@ -95,6 +95,8 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 10 }), false);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending' }), false);
   assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'delete_pending_upload' }), false);
+  assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 1, errorCode: 'analysis_too_large' }), false);
+  assert.match(CvCore.errorMessage('analysis_too_large'), /demasiado grande/i);
   assert.equal(CvCore.canRetryCv({ status: 'completed', attempts: 1 }), false);
   assert.equal(CvCore.isDeletePending('delete_pending'), true);
   assert.equal(CvCore.isDeletePending('delete_pending_upload'), true);
@@ -309,7 +311,10 @@ test('análisis CV: ok, todas las categorías y conteos', () => {
 
 test('análisis CV: parcial, sin hechos y sin análisis', () => {
   const partial = analysisFixture({ analysisStatus: 'partial' });
-  assert.equal(CvCore.normalizeAnalysis(partial).statusLabel, 'Análisis parcial');
+  partial.analysisResult.summary.status = 'partial';
+  const partialAnalysis = CvCore.normalizeAnalysis(partial);
+  assert.equal(partialAnalysis.statusLabel, 'Análisis parcial');
+  assert.equal(partialAnalysis.summary.statusLabel, 'Resumen parcial');
 
   const empty = analysisFixture();
   empty.analysisResult.summary = {

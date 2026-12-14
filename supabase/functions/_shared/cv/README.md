@@ -407,7 +407,7 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
   versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
   capa de datos y la interfaz.
-- La suite completa queda en **394 pruebas** (366 backend + 28 interfaz).
+- La suite completa queda en **398 pruebas** (370 backend + 28 interfaz).
 - Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
   disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
@@ -422,6 +422,19 @@ documento. Un fallo en un documento no detiene el resto del lote.
   producción. La migración de fase 6 sigue pendiente y debe aplicarse antes de
   desplegar `cv-process`.
 - No se ejecutaron SQL, migraciones, despliegues ni cambios en Supabase.
+
+## Correcciones posteriores a la auditoría
+
+- La pausa es fail-closed: solo `CV_PROCESSING_PAUSED=false` la desactiva;
+  ausente, vacía o inválida mantiene el procesamiento pausado.
+- `analysis_too_large` es un error terminal: no se reclama de nuevo ni se llama
+  al proveedor; la interfaz no ofrece reintento para ese código.
+- Si el resumen legacy se recorta, `analysis_status` y el estado del resumen
+  persistido quedan ambos en `partial`; no se truncan hechos ni evidencias.
+- `MockStructuredProvider` se usa en pruebas Node para recorrer el pipeline sin
+  red ni tokens. No se añadió una ruta de proveedor mock al runtime.
+- `DEPLOYMENT.md` incluye la auditoría de `additional` y el aprovisionamiento
+  completo de un Supabase de pruebas.
 
 ## Seguridad
 
@@ -518,7 +531,7 @@ cambios requieren autorización expresa y validación previa.
 | Variable | Uso |
 |---|---|
 | `CV_AI_ENABLED` | `false` en producción. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere autorización expresa y separada |
-| `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Retirarla requiere autorización expresa, migración aplicada y validación previa |
+| `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Es fail-closed: ausente, vacía o inválida también pausa. Retirarla requiere autorización expresa, migración aplicada y validación previa |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
@@ -620,7 +633,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **394 pruebas** (366 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **398 pruebas** (370 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de

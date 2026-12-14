@@ -130,6 +130,33 @@ where conrelid = 'public.cv_documents'::regclass
 Comprobar además que una fila antigua conserva ambos campos en `NULL` y que se
 rechazan `analysis_status='insufficient'` y un `analysis_result` array/escalar.
 
+### Auditoría de `additional` antes de aplicar 20261212013000
+
+La migración normaliza `NULL`, arrays y escalares a `{}` y conserva solo objetos.
+Eso puede descartar contenido histórico. Antes de aplicarla, ejecutar solo
+lectura sobre una copia/snapshot:
+
+```sql
+select
+  count(*) filter (where additional is null) as nulos,
+  count(*) filter (where jsonb_typeof(additional) = 'array') as arrays,
+  count(*) filter (where jsonb_typeof(additional) = 'string') as textos,
+  count(*) filter (where jsonb_typeof(additional) = 'number') as numeros,
+  count(*) filter (where jsonb_typeof(additional) = 'boolean') as booleanos,
+  count(*) filter (where jsonb_typeof(additional) = 'object') as objetos
+from public.cv_documents;
+
+select id, jsonb_typeof(additional) as tipo, octet_length(additional::text) as bytes
+from public.cv_documents
+where additional is null or jsonb_typeof(additional) <> 'object'
+order by id;
+```
+
+No incluir el contenido en logs ni en documentación. Si la migración ya se
+aplicó, estas consultas no recuperan el histórico; haría falta un respaldo,
+snapshot o WAL anterior. No revertir ni reaplicar sin aprobación y sin un plan de
+recuperación de datos.
+
 ## 5. Auditoría de Storage
 
 - Bucket: `hr-cvs`, privado (`public = false`).
@@ -175,8 +202,9 @@ Notas:
   valores secretos. Es una plantilla; la configuración real se confirma en el
   entorno de pruebas.
 - `CV_PROCESSING_PAUSED` debe estar definida explícitamente como `true` durante
-  la preparación y las pruebas. Dejarla ausente equivale a no tener la pausa
-  activada. Retirar la pausa requiere autorización expresa, migración aplicada y
+  la preparación y las pruebas. Por diseño fail-closed, dejarla ausente equivale
+  a tener la pausa activada; solo el valor explícito `false` la desactiva.
+  Retirar la pausa requiere autorización expresa, migración aplicada y
   validación previa.
 - `SUPABASE_*` las inyecta Supabase; no copiarlas al repositorio.
 - No se identificaron otras variables para el módulo CV.
@@ -204,13 +232,100 @@ Comprobaciones al identificar el proyecto:
 Orden mínimo:
 
 1. Crear/verificar proyecto de pruebas.
-2. Aplicar migraciones en orden.
-3. Verificar columnas/constraints.
-4. Crear/verificar bucket y policies.
-5. Configurar variables no secretas y secretos del entorno de pruebas.
-6. Desplegar las cuatro funciones con JWT verificado.
-7. Ejecutar pruebas de autenticación, Storage, procesamiento simulado y UI.
-8. Limpiar filas, objetos y usuarios sintéticos.
+2. Aprovisionar el esquema base y `is_cv_hr()`.
+3. Aplicar migraciones CV en orden.
+4. Verificar columnas/constraints.
+5. Crear/verificar bucket y policies.
+6. Configurar variables no secretas y secretos del entorno de pruebas.
+7. Desplegar las cuatro funciones con JWT verificado.
+8. Crear usuario RH sintético y probar Auth/RLS/PostgREST/Storage.
+9. Ejecutar pruebas de procesamiento simulado y UI.
+10. Limpiar filas, objetos y usuarios sintéticos.
+
+### 7.1 Crear el proyecto
+
+- Crear un proyecto Supabase separado, nunca reutilizar producción.
+- Anotar `project-ref`, URL y claves de prueba sin copiarlas al repositorio.
+- Confirmar que la URL y el `project-ref` no coinciden con producción.
+- Definir responsable, ventana y respaldo inicial.
+
+### 7.2 Esquema base
+
+- Partir de un snapshot/base aprobado que contenga las tablas y funciones
+  existentes, incluida `public.is_cv_hr()`.
+- Si el proyecto está realmente vacío, inicializarlo con el esquema base
+  aprobado; `supabase/schema.sql` es la referencia final, no un historial de
+  migraciones. No usarlo como sustituto automático de las migraciones CV.
+- Verificar que existen `public.profiles`, `public.cv_documents`, `is_cv_hr()`,
+  `auth.users` y el esquema `storage` gestionado por Supabase.
+- No ejecutar `tests/sql/00_bootstrap.sql` en Supabase: es solo para PostgreSQL
+  local.
+
+### 7.3 Funciones y permisos
+
+- Confirmar las firmas y permisos de `is_cv_hr()`: `SECURITY DEFINER`,
+  `search_path=''`, ejecución solo para `authenticated`.
+- Confirmar que `anon` y `service_role` no ejecutan `is_cv_hr()`.
+- Mantener `authenticated` con `SELECT` en `cv_documents`; las escrituras son de
+  `service_role` desde las Edge Functions.
+- No crear funciones `SECURITY DEFINER` adicionales.
+
+### 7.4 Bucket `hr-cvs`
+
+- Confirmar bucket privado, límite de 10 MiB y MIME PDF/DOCX.
+- Confirmar policy `hr_cvs_storage_read` con `is_cv_hr()`.
+- Verificar que no existe listado público ni policy de escritura para
+  `authenticated`.
+- Probar ruta `<document_id>/<uuid>.<ext>` y URL firmada de 60 s.
+
+### 7.5 Migraciones CV
+
+1. `20261212013000_fix_cv_documents_additional_object.sql`.
+2. `20261212020000_add_cv_attempt_id.sql`.
+3. `20261213100000_add_cv_analysis_persistence.sql`.
+
+Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
+sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
+CHECK, nulabilidad y filas antiguas.
+
+### 7.6 Variables
+
+- Configurar `PORTAL_URL` del entorno de pruebas.
+- `CV_AI_ENABLED=false`.
+- `CV_PROCESSING_PAUSED=true`; por fail-closed, ausente también pausa.
+- No configurar claves de proveedores mientras la IA esté desactivada.
+- Las claves `SUPABASE_*` las inyecta el proyecto de pruebas; no versionarlas.
+
+### 7.7 Usuario RH sintético
+
+- Crear un usuario de Auth ficticio, sin datos personales reales.
+- Crear su fila en `profiles` con `active=true`, `department='hr'` y
+  `role='admin'` o `'member'`.
+- Mantener `is_super_admin=false`, porque el módulo excluye superadmins.
+- Crear un segundo usuario no HR para probar 403/RLS.
+
+### 7.8 Verificaciones de Auth, RLS, PostgREST y Storage
+
+- Sin sesión: 401.
+- Usuario no HR: 403.
+- Usuario HR: `cv-create` y `cv-download` autorizados según permisos.
+- `SELECT` directo a `cv_documents`: solo RH.
+- Insert/update/delete directos desde `authenticated`: rechazados.
+- Subida/descarga/borrado de Storage: solo a través de las funciones y RLS.
+- `CV_PROCESSING_PAUSED=true`: `cv-process` responde 503 después de autenticar.
+- `CV_AI_ENABLED=false`: `cv-process` responde 503 de IA desactivada si la pausa
+  no estuviera activa.
+- No hay llamadas a proveedores en ninguna de estas pruebas.
+
+### 7.9 Limpieza del entorno de pruebas
+
+- Eliminar objetos del bucket con las funciones/ servicio autorizado.
+- Eliminar filas `cv_documents` sintéticas.
+- Eliminar usuarios Auth y perfiles sintéticos.
+- Borrar datos temporales de Storage y comprobar que no queda ningún objeto
+  huérfano.
+- Conservar solo logs sanitizados de la ejecución.
+- No reutilizar datos sintéticos en producción.
 
 No usar producción como entorno de pruebas.
 
@@ -220,7 +335,7 @@ No usar producción como entorno de pruebas.
 
 - [ ] Rama y commit aprobados; árbol limpio.
 - [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados.
-- [ ] 394 pruebas locales y pruebas SQL locales aprobadas.
+- [ ] 398 pruebas locales y pruebas SQL locales aprobadas.
 - [ ] Respaldo/point-in-time recovery del entorno de pruebas.
 - [ ] Migración revisada y orden confirmado.
 - [ ] Variables y secretos del entorno de pruebas verificados.
@@ -278,7 +393,7 @@ No usar producción como entorno de pruebas.
 
 ## 10. Validaciones locales realizadas
 
-- `node --test` del módulo: **394/394** en fase 8.
+- `node --test` del módulo: **398/398**.
 - `node --check` de archivos JS modificados en fases anteriores.
 - `git diff --check`.
 - Auditoría estática de RLS, grants, migración, Storage, variables y logs.

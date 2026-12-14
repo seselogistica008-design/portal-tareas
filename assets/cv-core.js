@@ -60,6 +60,7 @@
     storage_delete_failed: 'No se pudo eliminar el archivo del almacenamiento.',
     delete_pending: 'Eliminación pendiente. Vuelve a intentarlo cuando termine el plazo de seguridad.',
     delete_pending_upload: 'Eliminación pendiente hasta que caduque la URL de subida.',
+    analysis_too_large: 'El análisis generado es demasiado grande para guardarse. No se reintentará automáticamente.',
     internal: 'Ocurrió un error interno. Intenta de nuevo.',
     unknown: 'Ocurrió un error inesperado.'
   };
@@ -190,6 +191,7 @@
   function canRetryCv(doc) {
     if (!doc) return false;
     if (isDeletePending(doc.errorCode)) return false;
+    if (doc.errorCode === 'analysis_too_large') return false;
     var attempts = Number(doc.attempts) || 0;
     return (doc.status === 'pending' || doc.status === 'error') && attempts < MAX_ATTEMPTS;
   }

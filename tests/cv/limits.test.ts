@@ -29,12 +29,16 @@ test('usuarios distintos tienen cubos distintos', () => {
   assert.doesNotThrow(() => checkRateLimit('user-b', 1, 60_000, 1000));
 });
 
-test('la compuerta de procesamiento solo se activa con true', () => {
+test('la compuerta de procesamiento es fail-closed', () => {
   assert.equal(isProcessingPaused('true'), true);
   assert.equal(isProcessingPaused(' TRUE '), true);
   assert.equal(isProcessingPaused('false'), false);
-  assert.equal(isProcessingPaused('1'), false);
-  assert.equal(isProcessingPaused(undefined), false);
+  assert.equal(isProcessingPaused('FALSE'), false);
+  assert.equal(isProcessingPaused('1'), true);
+  assert.equal(isProcessingPaused('0'), true);
+  assert.equal(isProcessingPaused(''), true);
+  assert.equal(isProcessingPaused(undefined), true);
+  assert.equal(isProcessingPaused('valor-invalido'), true);
 });
 
 test('un usuario no autenticado no puede inferir la pausa', async () => {
@@ -71,6 +75,15 @@ test('un usuario autorizado recibe 503 cuando la compuerta está activa', async 
       error.code === 'processing_paused'
   );
   assert.equal(calls, 1);
+});
+
+test('la compuerta ausente también bloquea el procesamiento', async () => {
+  await assert.rejects(
+    () => requireAuthorizedProcessing(async () => ({ userId: 'hr-1', token: 'token' }), undefined),
+    (error: unknown) => error instanceof HttpError &&
+      error.status === 503 &&
+      error.code === 'processing_paused'
+  );
 });
 
 test('un usuario autorizado continúa cuando la compuerta está inactiva', async () => {

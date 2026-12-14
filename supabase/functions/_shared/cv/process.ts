@@ -96,6 +96,12 @@ export async function processCvDocument(
 
   const attempts = Number.isFinite(doc.attempts) ? doc.attempts : 0;
 
+  // Error determinista de tamaño: no volver a reclamar ni llamar al
+  // proveedor. El documento queda visible como error terminal.
+  if (doc.status === 'error' && doc.errorCode === 'analysis_too_large') {
+    return { status: 'error', code: 'analysis_too_large', attempts };
+  }
+
   if (doc.status === 'completed') {
     return { status: 'conflict', reason: 'completed' };
   }

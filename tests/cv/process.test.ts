@@ -297,6 +297,17 @@ test('un resultado parcial se guarda y se informa como parcial, no como ok', asy
   assert.equal(savedAnalysis?.result.schema_version, 'cv-analysis-v1');
 });
 
+test('analysis_too_large es terminal y no vuelve a llamar al proveedor', async () => {
+  const { deps, calls } = makeDeps({
+    findVisible: async () => makeDoc({ status: 'error', attempts: 1, errorCode: 'analysis_too_large' })
+  });
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'analysis_too_large');
+  assert.equal(calls.claims.length, 0);
+  assert.equal(calls.saves.length, 0);
+});
+
 test('un fallo de la etapa de hechos conserva el código de IA', async () => {
   const { deps, calls } = makeDeps({
     analyzeDocument: async () => { throw new AiError('schema_invalid'); }
