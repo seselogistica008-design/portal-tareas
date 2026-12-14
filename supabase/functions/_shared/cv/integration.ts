@@ -6,6 +6,11 @@
 
 import { AiError } from '../errors.ts';
 import { runCvAnalysis } from './analysis/pipeline.ts';
+import {
+  buildPersistedAnalysis,
+  serializeAnalysisResult
+} from './analysis/persistence.ts';
+import type { PersistedCvAnalysis } from './analysis/persistence.ts';
 import type {
   CvAnalysisResult,
   CvContradiction,
@@ -44,6 +49,8 @@ export interface CvPipelineResult {
   contradictions: CvContradiction[];
   /** El resumen persistido se recortó por el límite de la columna. */
   persistenceTruncated: boolean;
+  persistedAnalysis: PersistedCvAnalysis;
+  persistedBytes: number;
 }
 
 function clean(value: string): string {
@@ -286,6 +293,8 @@ export async function runCvPipeline(
     // Un fallo del adaptador no es un fallo del proveedor: no se disfraza.
     throw new AiError('internal');
   }
+  const persistedAnalysis = buildPersistedAnalysis(document, result);
+  const serialized = serializeAnalysisResult(persistedAnalysis);
   const status = result.summary.status === 'ok' && legacy.truncated
     ? 'partial'
     : result.summary.status;
@@ -302,6 +311,8 @@ export async function runCvPipeline(
     counts: countFacts(result),
     warnings: result.warnings,
     contradictions: result.contradictions,
-    persistenceTruncated: legacy.truncated
+    persistenceTruncated: legacy.truncated,
+    persistedAnalysis,
+    persistedBytes: serialized.bytes
   };
 }

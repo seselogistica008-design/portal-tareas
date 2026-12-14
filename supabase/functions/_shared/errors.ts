@@ -25,6 +25,8 @@ export type CvErrorCode =
   | 'ai_invalid_json'
   | 'schema_invalid'
   | 'summary_length'
+  | 'analysis_invalid'
+  | 'analysis_too_large'
   | 'processing_paused'
   | 'internal';
 

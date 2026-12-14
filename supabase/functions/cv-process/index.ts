@@ -109,8 +109,8 @@ Deno.serve(async (request) => {
       extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       authorizeAi: (id, attemptId) => authorizeAi(env, id, attemptId),
       analyzeDocument: (document) => runCvPipeline(document, provider),
-      saveCompleted: (id, result, attemptId, promptVersion) =>
-        saveCompleted(env, id, result, attemptId, promptVersion),
+      saveCompleted: (id, result, attemptId, promptVersion, analysis) =>
+        saveCompleted(env, id, result, attemptId, promptVersion, analysis),
       markError: (id, code, attemptId) => markError(env, id, code, attemptId),
       now: () => Date.now()
     });

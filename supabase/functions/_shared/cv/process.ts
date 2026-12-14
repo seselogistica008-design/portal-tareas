@@ -14,6 +14,7 @@ import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { CvPipelineResult } from './integration.ts';
+import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 
 export interface CvDocumentState {
   id: string;
@@ -43,7 +44,8 @@ export interface ProcessDeps {
     id: string,
     result: AiResult,
     attemptId: string,
-    promptVersion?: string
+    promptVersion: string,
+    analysis: CvAnalysisPersistence
   ): Promise<void>;
   markError(id: string, code: CvErrorCode, attemptId: string): Promise<void>;
   now(): number;
@@ -168,9 +170,11 @@ export async function processCvDocument(
       !pipeline.analysis.analysis ||
       !pipeline.result ||
       !pipeline.extraction ||
-      pipeline.status === 'insufficient' ||
-      !pipeline.analysis.analysis.summary
+      !pipeline.persistedAnalysis
     ) {
+      throw new AiError('analysis_invalid');
+    }
+    if (pipeline.status === 'insufficient' || !pipeline.analysis.analysis.summary) {
       throw new AiError('summary_length');
     }
 
@@ -179,9 +183,14 @@ export async function processCvDocument(
         doc.id,
         pipeline.analysis,
         attemptId,
-        pipeline.extraction.promptVersion
+        pipeline.extraction.promptVersion,
+        {
+          status: pipeline.status,
+          result: pipeline.persistedAnalysis
+        }
       );
-    } catch {
+    } catch (error) {
+      if (isAiError(error)) throw error;
       throw new AiError('save_failed');
     }
 
