@@ -416,6 +416,33 @@ test('análisis CV: IDs especiales no contaminan prototipos ni duplican conteos'
   assert.equal(analysis.categories.some((category) => category.id === 'identity'), false);
 });
 
+test('análisis CV: referencias del resumen incluidas, ausentes e inexistentes', () => {
+  const doc = analysisFixture();
+  doc.analysisResult.facts = [
+    analysisFact('f1', 'experience', 'company', 'Empresa Ficticia', 'valid'),
+    analysisFact('f2', 'skill', 'technical', 'SQL', 'valid')
+  ];
+  doc.analysisResult.summary = {
+    status: 'ok',
+    sections: [],
+    factIds: ['f1', 'f-alt'],
+    excludedFactIds: ['f2']
+  };
+
+  const analysis = CvCore.normalizeAnalysis(doc);
+  assert.deepEqual(analysis.summary.factRefs.map((ref) => ref.id), ['f1', 'f-alt']);
+  assert.equal(analysis.summary.factRefs[0].label, 'Empresa Ficticia');
+  assert.equal(analysis.summary.factRefs[1].label, 'Hecho no disponible');
+  assert.deepEqual(analysis.summary.excludedRefs.map((ref) => ref.id), ['f2']);
+  assert.equal(analysis.summary.excludedRefs[0].label, 'SQL');
+
+  doc.analysisResult.summary.factIds = [];
+  doc.analysisResult.summary.excludedFactIds = [];
+  const empty = CvCore.normalizeAnalysis(doc);
+  assert.deepEqual(empty.summary.factRefs, []);
+  assert.deepEqual(empty.summary.excludedRefs, []);
+});
+
 test('estático: el detalle integra el análisis sin sustituir el resumen anterior', () => {
   const app = read('assets/app.js');
   const styles = read('assets/styles.css');
@@ -432,6 +459,9 @@ test('estático: el detalle integra el análisis sin sustituir el resumen anteri
   assert.match(app, /Sin advertencias registradas\./);
   assert.match(app, /Sin contradicciones registradas\./);
   assert.match(app, /Sin resumen seguro disponible\./);
+  assert.match(app, /Hechos incluidos en el resumen:/);
+  assert.match(app, /summary\.factRefs\.length/);
+  assert.match(app, /Hechos excluidos:/);
   assert.match(app, /esc\(fact\.value\)/);
   assert.match(app, /esc\(item\.text\)/);
   assert.match(app, /esc\(warning\.message\)/);

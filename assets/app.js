@@ -4413,6 +4413,9 @@
       '<div class="cv-analysis-body">' +
         '<p class="cv-analysis-meta">Estado: ' + esc(summary.statusLabel) + '</p>' +
         statements +
+        (summary.factRefs.length
+          ? '<p class="cv-analysis-meta">Hechos incluidos en el resumen: ' + cvAnalysisRefs(summary.factRefs) + '</p>'
+          : '') +
         (summary.excludedRefs.length
           ? '<p class="cv-analysis-meta">Hechos excluidos: ' + cvAnalysisRefs(summary.excludedRefs) + '</p>'
           : '') +

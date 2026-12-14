@@ -375,7 +375,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
   - Advertencias y contradicciones con etiquetas comprensibles, severidad,
     bloqueo, hechos/unidades relacionados y explicación estática del código.
   - Resumen seguro con estado, secciones, afirmaciones y referencias a
-    `factIds`/`excludedFactIds`.
+    `factIds`/`excludedFactIds`, mostrando por separado los hechos incluidos y
+    los excluidos.
 - Los valores técnicos se traducen a etiquetas en español; los identificadores
   internos solo aparecen como referencias secundarias.
 - Contrato compatible: solo se interpreta `schema_version === "cv-analysis-v1"`.
@@ -583,7 +584,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **376 pruebas** (349 backend + 27 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **377 pruebas** (349 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
