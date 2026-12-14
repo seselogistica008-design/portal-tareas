@@ -280,23 +280,80 @@ documento. Un fallo en un documento no detiene el resto del lote.
   resumen, se guarda la vista segura y el resultado de `cv-process` expone
   `analysisStatus: 'partial'` y `warningCount`. La columna `status` sigue siendo
   `completed` porque el procesamiento terminó; no significa que todos los hechos
-  se aceptaran. `cv-process` registra los códigos únicos de advertencia y
-  contradicción en el log (sin texto del CV), pero no se persisten en la fila.
-  La API devuelve `analysisStatus` y `warningCount`; una recarga posterior no
-  conserva esa marca.
+  se aceptaran. Desde la fase 6 el estado del análisis también se persiste en
+  `analysis_status`. `cv-process` registra los códigos únicos de advertencia y
+  contradicción en el log (sin texto del CV).
 - Persistencia y compatibilidad: no hay cambios de esquema, migraciones, SQL ni
   RLS. Solo se guardan `candidate_name`, `summary`, `experience`, `education`,
   `skills`, `additional`, `model`, `prompt_version`, tokens y fechas. Se persiste
-  `FACTS_PROMPT_VERSION` como `prompt_version`. No caben en el esquema actual los
-  hechos completos, unidades, evidencia, contradicciones ni advertencias; se
-  documenta como incompatibilidad y no se improvisan columnas. Un contrato futuro
-  necesitaría una tabla o columnas JSONB específicas para trazabilidad. La vista
-  legacy admite un puesto por unidad: puestos adicionales quedan en el resumen,
-  no en `experience`. `additional.languages` contiene solo nombres de idioma
-  únicos; el nivel permanece en el resumen.
+  `FACTS_PROMPT_VERSION` como `prompt_version`. Hasta la fase 5C no cabían en el
+  esquema los hechos completos, unidades, evidencia, contradicciones ni
+  advertencias; la fase 6 los persiste en `analysis_result` (JSONB versionado) y
+  el estado en `analysis_status`. La vista legacy admite un puesto por unidad:
+  puestos adicionales quedan en el resumen, no en `experience`.
+  `additional.languages` contiene solo nombres de idioma únicos; el nivel
+  permanece en el resumen.
 - Duplicación: una sola llamada estructurada de hechos, un solo pipeline y un
   solo `saveCompleted`; no se llama al análisis legacy en paralelo. El reclamo y
   el estado `completed` existentes siguen impidiendo reprocesar.
+
+## Fase 6 · persistencia y trazabilidad
+
+- Columnas nuevas en `public.cv_documents`, ambas nullable y sin backfill:
+  - `analysis_status`: `ok`, `partial` o `NULL` (documento antiguo o sin traza).
+  - `analysis_result`: objeto JSONB con contrato `cv-analysis-v1` o `NULL`.
+- `analysis_status` no sustituye a `status`: `status` sigue siendo el estado
+  operativo (`pending`, `processing`, `completed`, `error`).
+- Contrato `cv-analysis-v1` (`analysis/persistence.ts`):
+  - `schema_version`: `"cv-analysis-v1"`.
+  - `units`: `DocumentUnit[]` con IDs, tipo, páginas, `blockIds` y
+    `reliability`; nunca texto del CV.
+  - `facts`: `ValidatedFact[]` con el hecho, su validez y sus códigos; la
+    evidencia conserva el texto exacto del bloque ya citado por el hecho (no se
+    recorta ni se reconstruye), nunca el documento completo.
+  - `contradictions`, `warnings`: estructuras ya producidas por la fase 5A.
+  - `summary`: `SafeSummary` completo con secciones, afirmaciones, `factIds` y
+    `excludedFactIds`.
+- El objeto se construye desde `document.units` y `result` del mismo pipeline;
+  no se vuelve a llamar a la IA, no se reconstruye evidencia desde la vista
+  legacy y no se guardan respuestas crudas ni prompts.
+- Límite: **1 MiB** serializado en UTF-8. Se mide el JSON real; si lo supera se
+  lanza `analysis_too_large` y no se marca el documento como completado. No se
+  truncan unidades, hechos, evidencias ni advertencias. El tamaño medido no
+  incluye la normalización interna de `jsonb` en PostgreSQL; es una cota de
+  aplicación, no un CHECK de base.
+- Guardado atómico: `saveCompleted` valida forma y tamaño y envía en una sola
+  actualización `status`, `analysis_status`, `analysis_result`, campos legacy,
+  modelo, prompt, tokens y fechas. Un fallo no deja un `completed` parcial.
+- El reclamo (`claimDocument`) limpia `analysis_status` y `analysis_result` de
+  forma condicional a `status`/`attempts`, y el guardado sigue exigiendo
+  `attempt_id`, por lo que un worker antiguo no puede sobrescribir la traza.
+- Documentos antiguos: `NULL` en ambas columnas; la capa de datos los expone
+  como `analysisStatus: null` y `analysisResult: null`. No se asume `ok`.
+- Acceso: las evidencias incluyen fragmentos literales del CV y quedan
+  protegidas por la misma policy `cv_documents_select_hr` que el documento
+  original: solo `is_cv_hr()` puede leer la fila. No se añaden INSERT/UPDATE/
+  DELETE para `authenticated` ni se cambia RLS, Storage o `is_cv_hr()`.
+- La base no impone la invariante “`completed` siempre con traza”: las filas
+  antiguas y las restauraciones pueden tener `NULL`. La aplicación exige
+  `analysis` en `saveCompleted`; no se añade un CHECK que rompería filas previas
+  o rollbacks. `analysis_status` no admite `insufficient` a propósito: ese
+  estado no se persiste como completado.
+- Orden de despliegue obligatorio: **primero** aplicar y verificar la migración
+  (columnas y constraints), **después** desplegar `cv-process`. El reclamo limpia
+  `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
+  falla y el procesamiento existente se bloquea. La migración es solo un archivo
+  versionado y **no se ha aplicado**.
+- Migración:
+  `supabase/migrations/20261213100000_add_cv_analysis_persistence.sql` añade
+  columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
+  El `ADD CHECK` valida la tabla bajo lock; con el tamaño actual de
+  `cv_documents` es aceptable, y no se ejecutó.
+- Validación posterior: aplicar la migración en una ventana autorizada, verificar
+  las columnas/constraints, procesar un CV sintético con el proveedor simulado,
+  comprobar `analysis_status`/`analysis_result` y consultar de nuevo la fila
+  desde la capa de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la
+  migración en una base desechable, no en producción.
 
 ## Seguridad
 
@@ -327,6 +384,8 @@ capa adicional y no la única.
 | `education` | `jsonb`, array | `EducationItem[]` |
 | `skills` | `jsonb`, objeto | `Skills` |
 | `additional` | `jsonb`, objeto | `AdditionalInfo` |
+| `analysis_status` | `text`, nullable | `ok`, `partial` o `NULL` |
+| `analysis_result` | `jsonb`, nullable | `cv-analysis-v1` o `NULL` |
 | `attempt_id` | `uuid`, nullable | Token interno de propiedad del intento; no se expone a la UI |
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
@@ -484,15 +543,15 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **359 pruebas** (338 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **370 pruebas** (349 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
 hechos, contradicciones y resumen seguro, integración del pipeline con
-`cv-process`, concurrencia
+`cv-process`, persistencia versionada y trazabilidad, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
@@ -516,7 +575,12 @@ local `portal_test`.
 sobre una base desechable cuyo nombre empiece por `portal_cv_migration_test`.
 Cubre objeto conservado, array/escalar/JSON null/SQL NULL normalizados, default,
 `NOT NULL`, CHECK de objeto, restricción ajena intacta y segunda ejecución
-idempotente. **Ninguna de las dos pruebas SQL se ejecutó en este entorno**
+idempotente.
+
+`tests/sql/76_cv_analysis_persistence.sql` prueba en una base desechable
+`portal_cv_analysis_test*` la migración de fase 6: columnas nullable, CHECK de
+`analysis_status`/objeto JSONB, fila antigua sin backfill y rechazo de valores
+inválidos. **Ninguna de las tres pruebas SQL se ejecutó en este entorno**
 porque no hay `psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
