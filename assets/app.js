@@ -4253,10 +4253,214 @@
       : '<p class="cv-empty-line">Sin información adicional.</p>';
   }
 
+  function cvAnalysisStatusBadge(analysis) {
+    const status = analysis && analysis.available ? analysis.status : null;
+    const label = analysis && analysis.available ? analysis.statusLabel : 'Sin análisis';
+    return '<span class="cv-analysis-status ' + esc(CvCore.analysisStatusClass(status)) + '">' +
+      esc(label) +
+    '</span>';
+  }
+
+  function cvAnalysisRefs(refs, emptyText) {
+    if (!refs || !refs.length) return emptyText ? '<span class="cv-analysis-muted">' + esc(emptyText) + '</span>' : '';
+    return refs.map(function (ref) {
+      const label = String(ref.label || ref.id || '');
+      const short = label.length > 60 ? label.slice(0, 57).trim() + '…' : label;
+      return '<span class="cv-analysis-ref" title="' + esc((ref.id ? ref.id + ' · ' : '') + label) + '" aria-label="' + esc(label + (ref.id ? ' (' + ref.id + ')' : '')) + '">' + esc(short || ref.id || '—') + '</span>';
+    }).join(' ');
+  }
+
+  function cvAnalysisEvidenceHTML(evidence) {
+    if (!evidence.length) return '<p class="cv-analysis-muted">Sin evidencia disponible.</p>';
+    return '<div class="cv-analysis-evidence">' +
+      '<h5>Evidencias</h5>' +
+      evidence.map(function (item) {
+        const meta = [];
+        if (item.page > 0) meta.push('Página ' + item.page);
+        if (item.section) meta.push(item.section);
+        return '<figure class="cv-analysis-quote">' +
+          '<blockquote>' + esc(item.text) + '</blockquote>' +
+          '<figcaption>' + esc(meta.join(' · ') || 'Origen no indicado') + '</figcaption>' +
+        '</figure>';
+      }).join('') +
+    '</div>';
+  }
+
+  function cvAnalysisFactHTML(fact) {
+    const unit = fact.unitLabel
+      ? '<p><strong>Unidad:</strong> ' + esc(fact.unitLabel) +
+        (fact.unitReliabilityLabel ? ' · ' + esc(fact.unitReliabilityLabel) : '') + '</p>'
+      : '';
+    const issues = fact.issues.length
+      ? '<p><strong>Incidencias:</strong> ' + esc(fact.issues.map(function (issue) { return issue.label; }).join(', ')) + '</p>'
+      : '';
+    return '<details class="cv-analysis-fact">' +
+      '<summary>' +
+        '<span class="cv-analysis-fact-title"><strong>' + esc(fact.fieldLabel) + ':</strong> ' + esc(fact.value) + '</span>' +
+        '<span class="cv-analysis-badges">' +
+          '<span class="cv-analysis-tag ' + esc(fact.validityClass) + '">' + esc(fact.validityLabel) + '</span>' +
+          '<span class="cv-analysis-tag">' + esc(fact.statusLabel) + '</span>' +
+        '</span>' +
+      '</summary>' +
+      '<div class="cv-analysis-fact-body">' +
+        unit + issues +
+        cvAnalysisEvidenceHTML(fact.evidence) +
+      '</div>' +
+    '</details>';
+  }
+
+  function cvAnalysisFactsHTML(analysis) {
+    const count = analysis.categories.reduce(function (total, category) {
+      return total + category.facts.length;
+    }, 0);
+    const body = count
+      ? analysis.categories.map(function (category) {
+          return '<div class="cv-analysis-category">' +
+            '<h4>' + esc(category.label) + ' <span class="count-pill">' + category.facts.length + '</span></h4>' +
+            category.facts.map(cvAnalysisFactHTML).join('') +
+          '</div>';
+        }).join('')
+      : '<p class="cv-analysis-muted">No se extrajeron hechos en este análisis.</p>';
+    return '<details class="cv-analysis-block">' +
+      '<summary><span>Hechos extraídos</span><span class="count-pill">' + count + '</span></summary>' +
+      '<div class="cv-analysis-body">' + body + '</div>' +
+    '</details>';
+  }
+
+  function cvAnalysisUnitsHTML(analysis) {
+    const body = analysis.units.length
+      ? '<ul class="cv-analysis-units">' + analysis.units.map(function (unit) {
+          const pages = unit.pageStart && unit.pageEnd
+            ? (unit.pageStart === unit.pageEnd ? 'Página ' + unit.pageStart : 'Páginas ' + unit.pageStart + '–' + unit.pageEnd)
+            : 'Páginas no indicadas';
+          return '<li>' +
+            '<div class="cv-analysis-unit-head"><strong>' + esc(unit.kindLabel) + '</strong>' +
+              '<span class="cv-analysis-tag is-reliability-' + esc(unit.reliability) + '">' + esc(unit.reliabilityLabel) + '</span>' +
+            '</div>' +
+            '<p>' + esc(pages) + ' · ' + unit.blockCount + ' bloques · ' + unit.factCount + ' hechos</p>' +
+            '<p class="cv-analysis-meta">Sección: ' + esc(unit.kindLabel) +
+              (unit.sectionId ? ' (' + esc(unit.sectionId) + ')' : '') + '</p>' +
+          '</li>';
+        }).join('') + '</ul>'
+      : '<p class="cv-analysis-muted">No hay unidades documentales disponibles.</p>';
+    return '<details class="cv-analysis-block">' +
+      '<summary><span>Unidades documentales</span><span class="count-pill">' + analysis.units.length + '</span></summary>' +
+      '<div class="cv-analysis-body">' + body + '</div>' +
+    '</details>';
+  }
+
+  function cvAnalysisWarningsHTML(analysis) {
+    const body = analysis.warnings.length
+      ? analysis.warnings.map(function (warning) {
+          return '<article class="cv-analysis-item">' +
+            '<div class="cv-analysis-item-head"><strong>' + esc(warning.label) + '</strong>' +
+              '<span class="cv-analysis-tag is-severity-' + esc(warning.severity) + '">' + esc(warning.severityLabel) + '</span>' +
+            '</div>' +
+            '<p>' + esc(warning.message) + '</p>' +
+            (warning.factRefs.length ? '<p class="cv-analysis-meta">Hechos: ' + cvAnalysisRefs(warning.factRefs) + '</p>' : '') +
+            (warning.unitRefs.length ? '<p class="cv-analysis-meta">Unidades: ' + cvAnalysisRefs(warning.unitRefs) + '</p>' : '') +
+          '</article>';
+        }).join('')
+      : '<p class="cv-analysis-muted">Sin advertencias registradas.</p>';
+    return '<details class="cv-analysis-block">' +
+      '<summary><span>Advertencias</span><span class="count-pill">' + analysis.warnings.length + '</span></summary>' +
+      '<div class="cv-analysis-body">' + body + '</div>' +
+    '</details>';
+  }
+
+  function cvAnalysisContradictionsHTML(analysis) {
+    const body = analysis.contradictions.length
+      ? analysis.contradictions.map(function (contradiction) {
+          return '<article class="cv-analysis-item">' +
+            '<div class="cv-analysis-item-head"><strong>' + esc(contradiction.label) + '</strong>' +
+              '<span class="cv-analysis-tag ' + (contradiction.blocking ? 'is-blocking' : '') + '">' + esc(contradiction.blockingLabel) + '</span>' +
+            '</div>' +
+            '<p>' + esc(contradiction.explanation) + '</p>' +
+            (contradiction.fields.length ? '<p class="cv-analysis-meta">Campos: ' + esc(contradiction.fields.join(', ')) + '</p>' : '') +
+            (contradiction.factRefs.length ? '<p class="cv-analysis-meta">Hechos: ' + cvAnalysisRefs(contradiction.factRefs) + '</p>' : '') +
+            (contradiction.unitRefs.length ? '<p class="cv-analysis-meta">Unidades: ' + cvAnalysisRefs(contradiction.unitRefs) + '</p>' : '') +
+          '</article>';
+        }).join('')
+      : '<p class="cv-analysis-muted">Sin contradicciones registradas.</p>';
+    return '<details class="cv-analysis-block">' +
+      '<summary><span>Contradicciones</span><span class="count-pill">' + analysis.contradictions.length + '</span></summary>' +
+      '<div class="cv-analysis-body">' + body + '</div>' +
+    '</details>';
+  }
+
+  function cvAnalysisSummaryHTML(analysis) {
+    const summary = analysis.summary;
+    if (!summary) {
+      return '<details class="cv-analysis-block">' +
+        '<summary><span>Resumen seguro</span><span class="count-pill">0</span></summary>' +
+        '<div class="cv-analysis-body"><p class="cv-analysis-muted">Sin resumen seguro disponible.</p></div>' +
+      '</details>';
+    }
+    const statements = summary.sections.length
+      ? summary.sections.map(function (section) {
+          return '<div class="cv-analysis-summary-section">' +
+            '<h4>' + esc(section.heading || section.label) + '</h4>' +
+            section.statements.map(function (statement) {
+              return '<p>' + esc(statement.text) +
+                (statement.factRefs.length ? ' ' + cvAnalysisRefs(statement.factRefs) : '') +
+              '</p>';
+            }).join('') +
+          '</div>';
+        }).join('')
+      : '<p class="cv-analysis-muted">Sin afirmaciones en el resumen seguro.</p>';
+    return '<details class="cv-analysis-block" open>' +
+      '<summary><span>Resumen seguro</span><span class="count-pill">' + summary.sections.length + '</span></summary>' +
+      '<div class="cv-analysis-body">' +
+        '<p class="cv-analysis-meta">Estado: ' + esc(summary.statusLabel) + '</p>' +
+        statements +
+        (summary.excludedRefs.length
+          ? '<p class="cv-analysis-meta">Hechos excluidos: ' + cvAnalysisRefs(summary.excludedRefs) + '</p>'
+          : '') +
+      '</div>' +
+    '</details>';
+  }
+
+  function cvAnalysisHTML(doc, analysis) {
+    analysis = analysis || CvCore.normalizeAnalysis(doc);
+    if (!analysis.available) {
+      const messages = {
+        missing: 'Este documento no tiene trazabilidad de análisis guardada.',
+        unsupported: 'La versión del análisis no es compatible con esta interfaz.',
+        invalid: 'El análisis guardado no tiene un formato válido.'
+      };
+      return '<section class="cv-section cv-analysis">' +
+        '<div class="cv-analysis-head"><div><h3>Análisis del CV</h3>' +
+          '<p class="cv-analysis-muted">Estado del análisis separado del estado operativo del documento.</p>' +
+        '</div>' + cvAnalysisStatusBadge(analysis) + '</div>' +
+        '<p class="cv-analysis-empty">' + esc(messages[analysis.reason] || messages.missing) + '</p>' +
+      '</section>';
+    }
+
+    return '<section class="cv-section cv-analysis">' +
+      '<div class="cv-analysis-head"><div><h3>Análisis del CV</h3>' +
+        '<p class="cv-analysis-muted">Resultado persistido. No es una evaluación definitiva de la persona candidata.</p>' +
+      '</div>' + cvAnalysisStatusBadge(analysis) + '</div>' +
+      '<div class="cv-analysis-counts">' +
+        '<div><span>Hechos</span><strong>' + analysis.counts.facts + '</strong></div>' +
+        '<div><span>Válidos</span><strong>' + analysis.counts.valid + '</strong></div>' +
+        '<div><span>Ambiguos</span><strong>' + analysis.counts.ambiguous + '</strong></div>' +
+        '<div><span>Rechazados o excluidos</span><strong>' + analysis.counts.rejected + '</strong></div>' +
+        '<div><span>Advertencias</span><strong>' + analysis.counts.warnings + '</strong></div>' +
+        '<div><span>Contradicciones</span><strong>' + analysis.counts.contradictions + '</strong></div>' +
+      '</div>' +
+      cvAnalysisFactsHTML(analysis) +
+      cvAnalysisUnitsHTML(analysis) +
+      cvAnalysisWarningsHTML(analysis) +
+      cvAnalysisContradictionsHTML(analysis) +
+      cvAnalysisSummaryHTML(analysis) +
+    '</section>';
+  }
+
   function cvResultCard(doc) {
     const title = CvCore.resultTitle(doc);
     const expanded = CvCore.isCvResultExpanded(state.cv.expanded, doc.id);
     const role = CvCore.cvResultRole(doc);
+    const analysis = CvCore.normalizeAnalysis(doc);
     const bodyId = 'cv-result-body-' + doc.id;
     const summary = CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
       return '<p>' + esc(paragraph) + '</p>';
@@ -4279,6 +4483,7 @@
         '</div>' +
         '<div class="cv-result-head-actions">' +
           cvStatusChip(doc.status) +
+          cvAnalysisStatusBadge(analysis) +
           '<button type="button" class="btn btn-ghost btn-sm cv-result-toggle" data-action="cv-result-toggle" data-id="' + esc(doc.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="' + esc(bodyId) + '">' +
             icon(expanded ? 'eyeOff' : 'eye', 15) + (expanded ? ' Ocultar resumen' : ' Ver resumen') +
           '</button>' +
@@ -4290,6 +4495,7 @@
         '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
         '<section class="cv-section"><h3>Conocimientos y habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
         '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>' +
+        cvAnalysisHTML(doc, analysis) +
       '</div>' +
       '<div class="cv-result-foot">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 15) + ' Descargar original</button>' +

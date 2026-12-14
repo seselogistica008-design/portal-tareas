@@ -351,6 +351,400 @@
     return parts.join(' · ');
   }
 
+  var ANALYSIS_SCHEMA_VERSION = 'cv-analysis-v1';
+  var ANALYSIS_STATUS_LABELS = {
+    ok: 'Análisis correcto',
+    partial: 'Análisis parcial'
+  };
+  var ANALYSIS_SUMMARY_STATUS_LABELS = {
+    ok: 'Resumen completo',
+    partial: 'Resumen parcial',
+    insufficient: 'Resumen insuficiente'
+  };
+  var SUMMARY_SECTION_LABELS = {
+    experience: 'Experiencia',
+    education: 'Formación',
+    skills: 'Habilidades',
+    certifications: 'Certificaciones y cursos',
+    languages: 'Idiomas',
+    additional: 'Información adicional'
+  };
+  var FACT_CATEGORY_LABELS = {
+    identity: 'Identidad',
+    experience: 'Experiencia laboral',
+    education: 'Educación',
+    skill: 'Habilidades',
+    certification: 'Certificaciones',
+    course: 'Cursos',
+    language: 'Idiomas',
+    additional: 'Información adicional'
+  };
+  var FACT_CATEGORY_ORDER = ['identity', 'experience', 'education', 'skill', 'certification', 'course', 'language', 'additional'];
+  var FACT_FIELD_LABELS = {
+    full_name: 'Nombre completo',
+    email: 'Correo',
+    phone: 'Teléfono',
+    location: 'Ubicación',
+    company: 'Empresa',
+    position: 'Puesto',
+    period: 'Periodo',
+    responsibility: 'Responsabilidad',
+    activity: 'Actividad',
+    tool: 'Herramienta',
+    institution: 'Institución',
+    program: 'Programa',
+    level: 'Nivel',
+    name: 'Nombre',
+    issuer: 'Emisor',
+    technical: 'Conocimiento técnico',
+    administrative: 'Habilidad administrativa',
+    operational: 'Conocimiento operativo',
+    other: 'Otro',
+    availability: 'Disponibilidad',
+    note: 'Nota'
+  };
+  var FACT_STATUS_LABELS = { explicit: 'Explícito', ambiguous: 'Ambiguo' };
+  var FACT_VALIDITY_LABELS = {
+    valid: 'Válido',
+    ambiguous: 'Ambiguo',
+    invalid: 'Rechazado',
+    not_summarizable: 'Excluido del resumen'
+  };
+  var UNIT_KIND_LABELS = {
+    profile: 'Perfil',
+    experience: 'Experiencia',
+    education: 'Formación',
+    skills: 'Habilidades',
+    certifications: 'Certificaciones y cursos',
+    languages: 'Idiomas',
+    additional: 'Información adicional',
+    unknown: 'Sin clasificar'
+  };
+  var UNIT_RELIABILITY_LABELS = {
+    reliable: 'Confiable',
+    heuristic: 'Heurística',
+    unreliable: 'No confiable'
+  };
+  var SEVERITY_LABELS = { info: 'Informativa', warning: 'Advertencia', error: 'Error' };
+  var CONTRADICTION_LABELS = {
+    period_invalid: 'Periodo imposible',
+    period_conflict: 'Periodos incompatibles',
+    period_overlap: 'Periodos superpuestos',
+    incomplete_period: 'Periodo incompleto',
+    field_conflict: 'Conflicto de campo',
+    position_variation: 'Variación de puesto',
+    identity_conflict: 'Posible identidad incompatible',
+    duplicate_value: 'Valor duplicado'
+  };
+  var CONTRADICTION_EXPLANATIONS = {
+    period_invalid: 'El periodo tiene un rango imposible o incoherente.',
+    period_conflict: 'Hay periodos distintos para una misma unidad documental.',
+    period_overlap: 'Dos periodos se superponen entre unidades distintas; puede ser simultaneidad legítima.',
+    incomplete_period: 'El periodo no tiene inicio o cierre suficiente; no se completó automáticamente.',
+    field_conflict: 'Hay valores distintos para el mismo campo dentro de una unidad.',
+    position_variation: 'Hay varios puestos en una misma unidad; puede ser un cambio legítimo.',
+    identity_conflict: 'Hay nombres de candidato potencialmente incompatibles.',
+    duplicate_value: 'Hay valores iguales repetidos entre hechos distintos.'
+  };
+  var ISSUE_LABELS = {
+    invalid_fact: 'Entrada descartada',
+    empty_fact_id: 'Sin identificador',
+    duplicate_fact_id: 'Identificador duplicado',
+    invalid_category: 'Categoría no permitida',
+    invalid_field: 'Campo no permitido',
+    invalid_status: 'Estado no permitido',
+    empty_value: 'Valor vacío',
+    value_too_long: 'Valor demasiado largo',
+    too_many_refs: 'Demasiados bloques',
+    missing_evidence: 'Sin evidencia',
+    missing_unit: 'Sin unidad obligatoria',
+    unknown_block: 'Bloque inexistente',
+    unknown_unit: 'Unidad inexistente',
+    block_outside_unit: 'Bloque fuera de la unidad',
+    incompatible_unit: 'Unidad incompatible',
+    evidence_mismatch: 'Evidencia inconsistente',
+    unsupported_value: 'Valor no respaldado',
+    unit_not_reliable: 'Unidad no fiable',
+    not_summarizable: 'No resumible',
+    summary_unavailable: 'Resumen no disponible',
+    summary_insufficient: 'Resumen insuficiente',
+    validation_failed: 'Validación fallida'
+  };
+
+  function analysisString(value) {
+    return typeof value === 'string' ? value : '';
+  }
+
+  function analysisArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function hasOwn(object, key) {
+    return !!object && Object.prototype.hasOwnProperty.call(object, key);
+  }
+
+  function mapValue(map, key, fallback) {
+    return hasOwn(map, key) ? map[key] : fallback;
+  }
+
+  function analysisStatusLabel(status) {
+    return mapValue(ANALYSIS_STATUS_LABELS, status, 'Sin análisis disponible');
+  }
+
+  function analysisStatusClass(status) {
+    return status === 'ok' ? 'is-ok' : status === 'partial' ? 'is-partial' : 'is-unavailable';
+  }
+
+  function factFieldLabel(field) {
+    return mapValue(FACT_FIELD_LABELS, field, field || 'Campo');
+  }
+
+  function factCategoryLabel(category) {
+    return mapValue(FACT_CATEGORY_LABELS, category, 'Otras categorías');
+  }
+
+  function issueLabel(code) {
+    return mapValue(ISSUE_LABELS, code, code || 'Incidencia');
+  }
+
+  function unitKindLabel(kind) {
+    return mapValue(UNIT_KIND_LABELS, kind, 'Sin clasificar');
+  }
+
+  function unitReliabilityLabel(reliability) {
+    return mapValue(UNIT_RELIABILITY_LABELS, reliability, 'Sin determinar');
+  }
+
+  function severityLabel(severity) {
+    return mapValue(SEVERITY_LABELS, severity, severity || 'Informativa');
+  }
+
+  function analysisUnavailable(reason) {
+    return {
+      available: false,
+      reason: reason,
+      status: null,
+      statusLabel: 'Sin análisis disponible',
+      counts: { facts: 0, valid: 0, ambiguous: 0, rejected: 0, warnings: 0, contradictions: 0 },
+      categories: [],
+      units: [],
+      warnings: [],
+      contradictions: [],
+      summary: null
+    };
+  }
+
+  function normalizeAnalysis(doc) {
+    var status = doc && doc.analysisStatus;
+    var raw = doc && doc.analysisResult;
+    if (status !== 'ok' && status !== 'partial') {
+      return analysisUnavailable(raw ? 'invalid' : 'missing');
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return analysisUnavailable('invalid');
+    }
+    if (raw.schema_version !== ANALYSIS_SCHEMA_VERSION) {
+      return analysisUnavailable('unsupported');
+    }
+
+    var rawUnits = analysisArray(raw.units);
+    var rawFacts = analysisArray(raw.facts);
+    var rawWarnings = analysisArray(raw.warnings);
+    var rawContradictions = analysisArray(raw.contradictions);
+    var rawSummary = raw.summary &&
+      typeof raw.summary === 'object' &&
+      !Array.isArray(raw.summary)
+      ? raw.summary
+      : null;
+
+    var units = [];
+    var unitById = Object.create(null);
+    var seenUnits = Object.create(null);
+    rawUnits.forEach(function (unit) {
+      if (!unit || typeof unit !== 'object' || typeof unit.id !== 'string' || !unit.id) return;
+      if (seenUnits[unit.id]) return;
+      seenUnits[unit.id] = true;
+      var normalized = {
+        id: unit.id,
+        sectionId: analysisString(unit.sectionId),
+        kind: analysisString(unit.kind),
+        kindLabel: unitKindLabel(unit.kind),
+        pageStart: Number(unit.pageStart) || 0,
+        pageEnd: Number(unit.pageEnd) || 0,
+        blockCount: analysisArray(unit.blockIds).length,
+        reliability: analysisString(unit.reliability),
+        reliabilityLabel: unitReliabilityLabel(unit.reliability),
+        factCount: 0
+      };
+      units.push(normalized);
+      unitById[normalized.id] = normalized;
+    });
+
+    var facts = [];
+    var factById = Object.create(null);
+    var seenFacts = Object.create(null);
+    rawFacts.forEach(function (entry) {
+      if (!entry || typeof entry !== 'object' || !entry.fact || typeof entry.fact !== 'object') return;
+      var fact = entry.fact;
+      if (typeof fact.value !== 'string' || !fact.value.trim()) return;
+      var factId = analysisString(fact.id);
+      if (factId && seenFacts[factId]) return;
+      if (factId) seenFacts[factId] = true;
+      var unit = fact.unitId && hasOwn(unitById, fact.unitId) ? unitById[fact.unitId] : null;
+      var validity = analysisString(entry.validity);
+      var status = analysisString(fact.status);
+      var normalized = {
+        id: factId,
+        category: analysisString(fact.category),
+        categoryLabel: factCategoryLabel(fact.category),
+        field: analysisString(fact.field),
+        fieldLabel: factFieldLabel(fact.field),
+        value: fact.value,
+        status: status,
+        statusLabel: mapValue(FACT_STATUS_LABELS, status, 'Estado desconocido'),
+        validity: validity,
+        validityLabel: mapValue(FACT_VALIDITY_LABELS, validity, 'Sin clasificar'),
+        validityClass: 'is-' + (validity || 'unknown'),
+        unitId: unit ? unit.id : '',
+        unitLabel: unit ? unit.kindLabel : '',
+        unitReliabilityLabel: unit ? unit.reliabilityLabel : '',
+        issues: analysisArray(entry.issueCodes).map(function (code) {
+          return { code: code, label: issueLabel(code) };
+        }),
+        evidence: analysisArray(fact.evidence).filter(function (evidence) {
+          return evidence && typeof evidence === 'object' && typeof evidence.text === 'string';
+        }).map(function (evidence) {
+          return {
+            text: evidence.text,
+            page: Number(evidence.page) || 0,
+            section: analysisString(evidence.section)
+          };
+        })
+      };
+      if (normalized.id) factById[normalized.id] = normalized;
+      if (unit) unit.factCount += 1;
+      facts.push(normalized);
+    });
+
+    var categories = FACT_CATEGORY_ORDER.map(function (category) {
+      return {
+        id: category,
+        label: mapValue(FACT_CATEGORY_LABELS, category, category),
+        facts: facts.filter(function (fact) { return fact.category === category; })
+      };
+    });
+    var knownCategories = Object.create(null);
+    FACT_CATEGORY_ORDER.forEach(function (category) { knownCategories[category] = true; });
+    var others = facts.filter(function (fact) { return !hasOwn(knownCategories, fact.category); });
+    if (others.length) {
+      categories.push({ id: 'other', label: 'Otras categorías', facts: others });
+    }
+
+    function factRefs(ids) {
+      return analysisArray(ids).map(function (id) {
+        var fact = hasOwn(factById, id) ? factById[id] : null;
+        return { id: id, label: fact ? fact.value : 'Hecho no disponible' };
+      });
+    }
+
+    function unitRefs(ids) {
+      return analysisArray(ids).map(function (id) {
+        var unit = hasOwn(unitById, id) ? unitById[id] : null;
+        return { id: id, label: unit ? unit.kindLabel + ' · ' + unit.reliabilityLabel : 'Unidad no disponible' };
+      });
+    }
+
+    var warnings = rawWarnings.filter(function (warning) {
+      return warning && typeof warning === 'object' && typeof warning.code === 'string';
+    }).map(function (warning) {
+      return {
+        code: warning.code,
+        label: issueLabel(warning.code),
+        message: analysisString(warning.message) || issueLabel(warning.code),
+        severity: analysisString(warning.severity),
+        severityLabel: severityLabel(warning.severity),
+        factRefs: factRefs(warning.factIds),
+        unitRefs: unitRefs(warning.unitIds)
+      };
+    });
+
+    var contradictions = rawContradictions.filter(function (contradiction) {
+      return contradiction && typeof contradiction === 'object' && typeof contradiction.code === 'string';
+    }).map(function (contradiction) {
+      var refs = factRefs(contradiction.factIds);
+      var fields = [];
+      analysisArray(contradiction.factIds).forEach(function (id) {
+        var fact = hasOwn(factById, id) ? factById[id] : null;
+        if (fact && fields.indexOf(fact.fieldLabel) === -1) fields.push(fact.fieldLabel);
+      });
+      return {
+        code: contradiction.code,
+        label: mapValue(CONTRADICTION_LABELS, contradiction.code, contradiction.code),
+        explanation: mapValue(
+          CONTRADICTION_EXPLANATIONS,
+          contradiction.code,
+          'El sistema detectó una posible incoherencia.'
+        ),
+        blocking: contradiction.blocking === true,
+        blockingLabel: contradiction.blocking === true ? 'Bloqueante' : 'Informativa',
+        severity: analysisString(contradiction.severity),
+        severityLabel: severityLabel(contradiction.severity),
+        fields: fields,
+        factRefs: refs,
+        unitRefs: unitRefs(contradiction.unitIds)
+      };
+    });
+
+    var summary = rawSummary ? {
+      status: analysisString(rawSummary.status),
+      statusLabel: mapValue(ANALYSIS_SUMMARY_STATUS_LABELS, rawSummary.status, 'Resumen no disponible'),
+      sections: analysisArray(rawSummary.sections).filter(function (section) {
+        return section && typeof section === 'object' && Array.isArray(section.statements);
+      }).map(function (section) {
+        return {
+          kind: analysisString(section.kind),
+          label: mapValue(SUMMARY_SECTION_LABELS, section.kind, section.kind || 'Resumen'),
+          heading: analysisString(section.heading),
+          statements: section.statements.filter(function (statement) {
+            return statement && typeof statement.text === 'string';
+          }).map(function (statement) {
+            return {
+              text: statement.text,
+              factRefs: factRefs(statement.factIds)
+            };
+          })
+        };
+      }).filter(function (section) { return section.statements.length > 0; }),
+      factRefs: factRefs(rawSummary.factIds),
+      excludedRefs: factRefs(rawSummary.excludedFactIds)
+    } : null;
+
+    var counts = {
+      facts: facts.length,
+      valid: facts.filter(function (fact) { return fact.validity === 'valid'; }).length,
+      ambiguous: facts.filter(function (fact) { return fact.validity === 'ambiguous'; }).length,
+      rejected: facts.filter(function (fact) {
+        return fact.validity !== 'valid' && fact.validity !== 'ambiguous';
+      }).length,
+      warnings: warnings.length,
+      contradictions: contradictions.length
+    };
+
+    return {
+      available: true,
+      reason: null,
+      status: status,
+      statusLabel: analysisStatusLabel(status),
+      statusClass: analysisStatusClass(status),
+      counts: counts,
+      categories: categories.filter(function (category) { return category.facts.length > 0; }),
+      units: units,
+      warnings: warnings,
+      contradictions: contradictions,
+      summary: summary
+    };
+  }
+
   return {
     MAX_BATCH: MAX_BATCH,
     MAX_BYTES: MAX_BYTES,
@@ -358,6 +752,7 @@
     MIME_PDF: MIME_PDF,
     MIME_DOCX: MIME_DOCX,
     FALLBACK: FALLBACK,
+    ANALYSIS_SCHEMA_VERSION: ANALYSIS_SCHEMA_VERSION,
     canAccessCv: canAccessCv,
     validateCvFile: validateCvFile,
     validateCvSelection: validateCvSelection,
@@ -381,6 +776,14 @@
     isCvResultExpanded: isCvResultExpanded,
     setCvResultExpanded: setCvResultExpanded,
     toggleCvResultExpanded: toggleCvResultExpanded,
-    cvResultRole: cvResultRole
+    cvResultRole: cvResultRole,
+    normalizeAnalysis: normalizeAnalysis,
+    analysisStatusLabel: analysisStatusLabel,
+    analysisStatusClass: analysisStatusClass,
+    factFieldLabel: factFieldLabel,
+    factCategoryLabel: factCategoryLabel,
+    unitKindLabel: unitKindLabel,
+    unitReliabilityLabel: unitReliabilityLabel,
+    issueLabel: issueLabel
   };
 });
