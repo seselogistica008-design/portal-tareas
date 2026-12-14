@@ -13,7 +13,8 @@ import {
 } from '../../supabase/functions/_shared/cv/constants.ts';
 import { AiError, ExtractError } from '../../supabase/functions/_shared/errors.ts';
 import type { AiResult } from '../../supabase/functions/_shared/cv/ai/types.ts';
-import { makeDoc, pdfBytes, validAnalysis } from './helpers.ts';
+import type { CvPipelineResult } from '../../supabase/functions/_shared/cv/integration.ts';
+import { makeDoc, makePipelineDocument, pdfBytes, pipelineResult } from './helpers.ts';
 
 interface Calls {
   claims: Array<{ id: string; status: string; attempts: number }>;
@@ -36,16 +37,12 @@ function makeDeps(overrides: Partial<ProcessDeps> = {}): { deps: ProcessDeps; ca
       calls.downloads.push(path);
       return pdfBytes();
     },
-    extract: async () => 'Texto ficticio del currículum con la longitud suficiente para continuar.',
+    extractDocument: async () => makePipelineDocument(),
     authorizeAi: async (id, attemptId) => {
       calls.authorizations.push({ id, attemptId });
       return true;
     },
-    analyze: async () => ({
-      analysis: validAnalysis(),
-      usage: { inputTokens: 1000, outputTokens: 500 },
-      model: 'modelo-ficticio-2026'
-    }),
+    analyzeDocument: async () => pipelineResult(),
     saveCompleted: async (id, result, attemptId) => {
       calls.saves.push({ id, model: result.model, attemptId });
     },
@@ -168,7 +165,7 @@ test('PDF falsificado se rechaza antes de extraer', async () => {
 
 test('error de extracción conserva su código', async () => {
   const { deps, calls } = makeDeps({
-    extract: async () => { throw new ExtractError('extract_failed'); }
+    extractDocument: async () => { throw new ExtractError('extract_failed'); }
   });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
@@ -176,14 +173,16 @@ test('error de extracción conserva su código', async () => {
 });
 
 test('texto extraído demasiado corto se rechaza', async () => {
-  const { deps, calls } = makeDeps({ extract: async () => 'corto' });
+  const { deps, calls } = makeDeps({ extractDocument: async () => makePipelineDocument('corto') });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
   assert.equal(calls.errors[0].code, 'extract_failed');
 });
 
 test('texto extraído demasiado largo se rechaza', async () => {
-  const { deps, calls } = makeDeps({ extract: async () => 'a'.repeat(120001) });
+  const { deps, calls } = makeDeps({
+    extractDocument: async () => makePipelineDocument('a'.repeat(120001))
+  });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
   assert.equal(calls.errors[0].code, 'text_too_large');
@@ -191,7 +190,7 @@ test('texto extraído demasiado largo se rechaza', async () => {
 
 test('error del proveedor conserva su código', async () => {
   const { deps, calls } = makeDeps({
-    analyze: async () => { throw new AiError('ai_request_failed'); }
+    analyzeDocument: async () => { throw new AiError('ai_request_failed'); }
   });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
@@ -200,7 +199,7 @@ test('error del proveedor conserva su código', async () => {
 
 test('error desconocido del proveedor se sanea como ai_request_failed', async () => {
   const { deps, calls } = makeDeps({
-    analyze: async () => { throw new Error('mensaje con datos que no debe guardarse'); }
+    analyzeDocument: async () => { throw new Error('mensaje con datos que no debe guardarse'); }
   });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
@@ -215,6 +214,100 @@ test('fallo al guardar se marca como save_failed', async () => {
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'error');
   assert.equal(calls.errors[0].code, 'save_failed');
+});
+
+test('un resumen insuficiente no se guarda como completado', async () => {
+  let saved = 0;
+  const base = pipelineResult();
+  const insufficient = pipelineResult('Candidata Ficticia', {
+    status: 'insufficient',
+    analysis: {
+      ...base.analysis,
+      analysis: { ...base.analysis.analysis, summary: '' }
+    },
+    result: {
+      ...base.result,
+      summary: {
+        status: 'insufficient',
+        sections: [],
+        factIds: [],
+        excludedFactIds: []
+      }
+    }
+  });
+  const { deps, calls } = makeDeps({
+    analyzeDocument: async () => insufficient,
+    saveCompleted: async () => { saved += 1; }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'summary_length');
+  assert.equal(saved, 0);
+  assert.equal(calls.errors.length, 1);
+});
+
+test('un resultado parcial se guarda y se informa como parcial, no como ok', async () => {
+  const base = pipelineResult();
+  const partial = pipelineResult('Candidata Ficticia', {
+    status: 'partial',
+    result: {
+      ...base.result,
+      warnings: [{
+        code: 'unit_not_reliable',
+        severity: 'warning',
+        message: 'La unidad de evidencia es heurística o no fiable.',
+        factIds: ['f2'],
+        blockIds: ['b2'],
+        unitIds: ['u2']
+      }],
+      summary: {
+        ...base.result.summary,
+        status: 'partial'
+      }
+    },
+    warnings: [{
+      code: 'unit_not_reliable',
+      severity: 'warning',
+      message: 'La unidad de evidencia es heurística o no fiable.',
+      factIds: ['f2'],
+      blockIds: ['b2'],
+      unitIds: ['u2']
+    }],
+    counts: { valid: 1, ambiguous: 1, rejected: 0, notSummarizable: 0 }
+  });
+  const { deps, calls } = makeDeps({ analyzeDocument: async () => partial });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'completed');
+  if (outcome.status !== 'completed') return;
+  assert.equal(outcome.analysisStatus, 'partial');
+  assert.equal(outcome.warningCount, 1);
+  assert.deepEqual(outcome.warningCodes, ['unit_not_reliable']);
+  assert.deepEqual(outcome.contradictionCodes, []);
+  assert.deepEqual(outcome.counts, { valid: 1, ambiguous: 1, rejected: 0, notSummarizable: 0 });
+  assert.equal(calls.saves.length, 1);
+});
+
+test('un fallo de la etapa de hechos conserva el código de IA', async () => {
+  const { deps, calls } = makeDeps({
+    analyzeDocument: async () => { throw new AiError('schema_invalid'); }
+  });
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(calls.errors[0].code, 'schema_invalid');
+});
+
+test('el prompt de hechos se pasa al guardado', async () => {
+  let savedPrompt = '';
+  const { deps } = makeDeps({
+    saveCompleted: async (_id, _result, _attemptId, promptVersion) => {
+      savedPrompt = promptVersion || '';
+    }
+  });
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'completed');
+  assert.equal(savedPrompt, 'cv-facts-v1');
 });
 
 test('si falla markError no se rompe el flujo', async () => {
@@ -246,13 +339,9 @@ test('si la autorización atómica falla no se llama a la IA ni se marca error',
   const { deps } = makeDeps({
     findVisible: async () => makeDoc({ status: 'pending', attempts: 0 }),
     authorizeAi: async () => false,
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzed += 1;
-      return {
-        analysis: validAnalysis(),
-        usage: { inputTokens: 1, outputTokens: 1 },
-        model: 'modelo-ficticio-2026'
-      };
+      return pipelineResult();
     },
     saveCompleted: async () => { saved += 1; },
     markError: async () => { errors += 1; }
@@ -271,13 +360,9 @@ test('si la autorización atómica lanza un error se falla cerrado', async () =>
   const { deps } = makeDeps({
     findVisible: async () => makeDoc({ status: 'pending', attempts: 0 }),
     authorizeAi: async () => { throw new Error('db'); },
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzed += 1;
-      return {
-        analysis: validAnalysis(),
-        usage: { inputTokens: 1, outputTokens: 1 },
-        model: 'modelo-ficticio-2026'
-      };
+      return pipelineResult();
     }
   });
 
@@ -359,11 +444,8 @@ class FakeCvStore {
     return true;
   };
 
-  analyze = async (candidateName: string): Promise<AiResult> => ({
-    analysis: validAnalysis({ candidateName }),
-    usage: { inputTokens: 1, outputTokens: 1 },
-    model: 'modelo-ficticio-2026'
-  });
+  analyze = async (candidateName: string): Promise<CvPipelineResult> =>
+    pipelineResult(candidateName);
 
   saveCompleted = async (id: string, result: AiResult, attemptId: string) => {
     if (
@@ -436,9 +518,9 @@ function storeProcessDeps(
     findVisible: store.findVisible,
     claim: store.claim,
     download: async () => pdfBytes(),
-    extract: async () => 'Texto ficticio del currículum con la longitud suficiente para continuar.',
+    extractDocument: async () => makePipelineDocument(),
     authorizeAi: store.authorizeAi,
-    analyze: () => store.analyze('Candidata Ficticia'),
+    analyzeDocument: () => store.analyze('Candidata Ficticia'),
     saveCompleted: store.saveCompleted,
     markError: store.markError,
     now: store.now,
@@ -473,7 +555,7 @@ test('una eliminación durante la extracción impide que el worker llame a la IA
       await releaseAuthorization.promise;
       return store.authorizeAi(id, attempts);
     },
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzed += 1;
       return store.analyze('No debe llamarse');
     }
@@ -529,7 +611,7 @@ test('un proceso que leyó un error antes de la tumba no puede reclamarlo despu�
       claimed = true;
       return store.claim(id, status, attempts);
     },
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzed += 1;
       return store.analyze('No debe llamarse');
     }
@@ -581,7 +663,7 @@ test('una vez purgada la tumba, el worker pendiente tampoco llama a la IA', asyn
       await releaseAuthorization.promise;
       return store.authorizeAi(id, attempts);
     },
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzed += 1;
       return store.analyze('No debe llamarse');
     }
@@ -622,7 +704,7 @@ test('un worker antiguo no puede guardar después de que otro intento toma el co
   let providerCalls = 0;
 
   const oldWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
-    analyze: async () => {
+    analyzeDocument: async () => {
       providerCalls += 1;
       analyzeStarted.resolve();
       await releaseAnalyze.promise;
@@ -637,7 +719,7 @@ test('un worker antiguo no puede guardar después de que otro intento toma el co
   store.advance(20 * 60 * 1000);
 
   const newWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
-    analyze: async () => {
+    analyzeDocument: async () => {
       providerCalls += 1;
       return store.analyze('Intento nuevo');
     }
@@ -676,7 +758,7 @@ test('un token distinto bloquea el guardado aunque attempts coincida', async () 
   const releaseAnalyze = deferred();
 
   const oldWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzeStarted.resolve();
       await releaseAnalyze.promise;
       return store.analyze('Intento con token antiguo');
@@ -723,7 +805,7 @@ test('un worker antiguo no puede marcar error sobre un intento posterior', async
   const releaseAnalyze = deferred();
 
   const oldWorker = processCvDocument(store.doc.id, storeProcessDeps(store, {
-    analyze: async () => {
+    analyzeDocument: async () => {
       analyzeStarted.resolve();
       await releaseAnalyze.promise;
       throw new AiError('ai_request_failed');
@@ -734,7 +816,7 @@ test('un worker antiguo no puede marcar error sobre un intento posterior', async
   store.advance(20 * 60 * 1000);
 
   const newOutcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
-    analyze: async () => store.analyze('Intento nuevo')
+    analyzeDocument: async () => store.analyze('Intento nuevo')
   }));
   assert.equal(newOutcome.status, 'completed');
 
