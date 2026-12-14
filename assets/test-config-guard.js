@@ -12,9 +12,11 @@
 
   var TEST_PROJECT_ID = 'qaipllwgoocfesloivgj';
   var TEST_URL = 'https://qaipllwgoocfesloivgj.supabase.co';
+  var CONNECTION_PATH = '/rest/v1/';
   var MISSING_MESSAGE = 'Falta la configuración local de pruebas. Copia assets/config.test.example.js como assets/config.test.local.js y completa la URL y la publishable key del proyecto de pruebas.';
   var URL_MESSAGE = 'La configuración de pruebas no apunta exactamente al proyecto qaipllwgoocfesloivgj. No se cargará el portal.';
   var KEY_MESSAGE = 'Falta la publishable key de pruebas o no corresponde al proyecto de pruebas.';
+  var CONNECTION_MESSAGE = 'No se pudo confirmar que la clave pertenezca al proyecto de pruebas qaipllwgoocfesloivgj. Revisa la conexión y la publishable key; el portal no se cargará.';
 
   function normalizeUrl(value) {
     return String(value || '').replace(/\/+$/, '');
@@ -124,9 +126,88 @@
     };
   }
 
+  function connectionFailure() {
+    return {
+      ok: false,
+      projectRefMatches: false,
+      requiresConnectionCheck: true,
+      verified: false,
+      keyKind: 'unknown',
+      message: CONNECTION_MESSAGE
+    };
+  }
+
+  function verifyTestProject(config, options) {
+    var validation = validateTestConfig(config);
+    if (!validation.ok) return Promise.resolve(validation);
+
+    var settings = options || {};
+    var fetchImpl = settings.fetchImpl;
+    if (typeof fetchImpl !== 'function') {
+      if (typeof fetch === 'function') fetchImpl = fetch;
+      else return Promise.resolve(connectionFailure());
+    }
+
+    // La clave solo se envía al proyecto de pruebas. No se usa config.supabaseUrl
+    // ni se cae a assets/config.js. Una respuesta 200 del gateway confirma que
+    // la clave es aceptada por este proyecto; el ref del JWT por sí solo no basta.
+    var key = String(config.supabaseKey || '').trim();
+    var headers = {
+      apikey: key,
+      Accept: 'application/openapi+json, application/json'
+    };
+    // El cliente oficial no envía la clave nueva como Bearer; solo el JWT
+    // clásico viaja también en Authorization.
+    if (!/^sb_publishable_/.test(key)) {
+      headers.Authorization = 'Bearer ' + key;
+    }
+
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = null;
+    var requestInit = {
+      method: 'GET',
+      headers: headers,
+      cache: 'no-store',
+      credentials: 'omit'
+    };
+    if (controller) {
+      requestInit.signal = controller.signal;
+      timer = setTimeout(function () { controller.abort(); }, 10000);
+    }
+
+    return Promise.resolve()
+      .then(function () {
+        return fetchImpl(TEST_URL + CONNECTION_PATH, requestInit);
+      })
+      .then(function (response) {
+        if (!response || response.status !== 200 || !response.ok) return connectionFailure();
+        var contentType = '';
+        if (response.headers && typeof response.headers.get === 'function') {
+          contentType = String(response.headers.get('content-type') || '').toLowerCase();
+        }
+        if (!contentType || contentType.indexOf('json') === -1) return connectionFailure();
+        return {
+          ok: true,
+          projectRefMatches: validation.projectRefMatches,
+          requiresConnectionCheck: true,
+          verified: true,
+          keyKind: validation.keyKind,
+          message: ''
+        };
+      })
+      .catch(function () {
+        return connectionFailure();
+      })
+      .then(function (result) {
+        if (timer !== null) clearTimeout(timer);
+        return result;
+      });
+  }
+
   return {
     TEST_PROJECT_ID: TEST_PROJECT_ID,
     TEST_URL: TEST_URL,
-    validateTestConfig: validateTestConfig
+    validateTestConfig: validateTestConfig,
+    verifyTestProject: verifyTestProject
   };
 });

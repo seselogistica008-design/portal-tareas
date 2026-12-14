@@ -13,6 +13,18 @@ function fakeJwt(payload) {
   return encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode(payload) + '.firma-ficticia';
 }
 
+function fakeResponse(ok, status, contentType) {
+  return {
+    ok: ok,
+    status: status,
+    headers: {
+      get: (name) => String(name).toLowerCase() === 'content-type'
+        ? (contentType || null)
+        : null
+    }
+  };
+}
+
 test('configuración de pruebas: exige el proyecto aislado exacto', () => {
   assert.equal(Guard.validateTestConfig(null).ok, false);
   assert.equal(Guard.validateTestConfig({}).ok, false);
@@ -63,6 +75,130 @@ test('configuración de pruebas: acepta JWT anon del proyecto y rechaza claves a
     supabaseUrl: Guard.TEST_URL,
     supabaseKey: 'eyJ.clave.invalida'
   }).ok, false);
+});
+
+test('verificación de conexión: rechaza una clave no aceptada por el proyecto QA', async () => {
+  let calls = 0;
+  let request = null;
+  const result = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: VALID_PUBLISHABLE_KEY
+  }, {
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      request = { url, init };
+      return fakeResponse(false, 401, 'application/json');
+    }
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(request.url, Guard.TEST_URL + '/rest/v1/');
+  assert.equal(request.init.headers.apikey, VALID_PUBLISHABLE_KEY);
+  assert.equal(request.init.headers.Authorization, undefined);
+  assert.equal(request.init.headers.Accept, 'application/openapi+json, application/json');
+  assert.equal(request.init.credentials, 'omit');
+  assert.equal(result.ok, false);
+  assert.equal(result.verified, false);
+  assert.match(result.message, /No se pudo confirmar que la clave pertenezca/);
+});
+
+test('verificación de conexión: acepta una publishable key aceptada por el proyecto QA', async () => {
+  const result = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: VALID_PUBLISHABLE_KEY
+  }, {
+    fetchImpl: async () => fakeResponse(true, 200, 'application/openapi+json; charset=utf-8')
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.verified, true);
+  assert.equal(result.projectRefMatches, false);
+  assert.equal(result.keyKind, 'sb_publishable');
+});
+
+test('verificación de conexión: exige red y respuesta JSON del proyecto QA', async () => {
+  const rejected = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: VALID_PUBLISHABLE_KEY
+  }, {
+    fetchImpl: async () => { throw new Error('sin red'); }
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.verified, false);
+
+  const html = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: VALID_PUBLISHABLE_KEY
+  }, {
+    fetchImpl: async () => fakeResponse(true, 200, 'text/html')
+  });
+  assert.equal(html.ok, false);
+  assert.equal(html.verified, false);
+});
+
+test('verificación de conexión: no consulta la red si la URL o la clave no son válidas', async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return fakeResponse(true, 200, 'application/json');
+  };
+
+  const wrongUrl = await Guard.verifyTestProject({
+    supabaseUrl: 'https://njuezoxdsiwweqcaurzy.supabase.co',
+    supabaseKey: VALID_PUBLISHABLE_KEY
+  }, { fetchImpl });
+  assert.equal(wrongUrl.ok, false);
+  assert.equal(calls, 0);
+
+  const invalidKey = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: 'clave-ficticia'
+  }, { fetchImpl });
+  assert.equal(invalidKey.ok, false);
+  assert.equal(calls, 0);
+});
+
+test('verificación de conexión: el JWT anon solo vale con el ref QA y clave aceptada', async () => {
+  let calls = 0;
+  let authorization = '';
+  const jwt = fakeJwt({ role: 'anon', ref: Guard.TEST_PROJECT_ID });
+  const accepted = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: jwt
+  }, {
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      authorization = init.headers.Authorization;
+      return fakeResponse(true, 200, 'application/json');
+    }
+  });
+  assert.equal(calls, 1);
+  assert.equal(authorization, 'Bearer ' + jwt);
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.verified, true);
+  assert.equal(accepted.projectRefMatches, true);
+
+  const otherRef = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: fakeJwt({ role: 'anon', ref: 'otro-proyecto' })
+  }, {
+    fetchImpl: async () => {
+      calls += 1;
+      return fakeResponse(true, 200, 'application/json');
+    }
+  });
+  assert.equal(otherRef.ok, false);
+  assert.equal(calls, 1, 'no debe llamar a la red si el ref no coincide');
+});
+
+test('verificación de conexión: no arranca sin verificar y no cae a config.js', () => {
+  const bootstrap = read('assets/test-bootstrap.js');
+  const verifyIndex = bootstrap.indexOf('verifyTestProject(window.APP_CONFIG)');
+  const loadIndex = bootstrap.indexOf('loadScripts(0)');
+  assert.ok(verifyIndex >= 0, 'debe verificar el proyecto');
+  assert.ok(loadIndex > verifyIndex, 'no debe cargar el portal antes de verificar');
+  assert.match(bootstrap, /if \(!verified \|\| !verified\.ok\)/);
+  assert.doesNotMatch(bootstrap, /assets\/config\.js/);
 });
 
 test('punto de entrada de pruebas: sin config.js, PWA ni Service Worker', () => {

@@ -7,7 +7,7 @@ Supabase, producción ni despliegues.
 ## 1. Estado y decisión
 
 - Base de código: rama de correcciones de auditoría; commit de referencia
-  `cfb1efe065e931183535375025e881c27c80851f` (fase 10).
+  `e1ea207f626a62a927a10ebf08e9054e034a1fcd` (fase 10).
 - Proyecto de pruebas: `pruebas` (`qaipllwgoocfesloivgj`), PostgreSQL 17,
   ACTIVE_HEALTHY.
 - En `pruebas`: esquema base y las cuatro migraciones CV registradas como
@@ -16,6 +16,8 @@ Supabase, producción ni despliegues.
 - En producción: la migración `add_cv_analysis_persistence` ya fue aplicada y las
   cuatro Edge Functions (`cv-create`, `cv-download`, `cv-delete`, `cv-process`)
   están desplegadas y ACTIVE con `verify_jwt=true`.
+- En producción sigue pendiente de comprobar el estado efectivo de `attempt_id`,
+  el contrato de `additional` y los CHECK/índices de `analysis_*` (sección 4).
 - Producción mantiene `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
 - El frontend productivo sigue pendiente de integración/publicación. No se han
   completado pruebas HTTP integrales contra producción.
@@ -125,6 +127,96 @@ existente y el orden de la sección siguiente es obligatorio.
 4. `20261213100000_add_cv_analysis_persistence.sql`.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
+
+### Dependencias de esquema del código desplegado
+
+Auditoría estática, sin ejecutar SQL. El código de las Edge Functions y del
+frontend usa estas columnas de `public.cv_documents`:
+
+| Columna | Contrato esperado | Uso en el código | Si falta o no coincide |
+|---|---|---|---|
+| `attempt_id` | `uuid` nullable | `findVisibleDocument` la selecciona; `claimDocument` la escribe; `authorizeAi`, `saveCompleted`, `markError` y `markDeleting` filtran por ella. `cv-download` la recibe por el selector compartido aunque no la use directamente | PostgREST falla por columna inexistente: `cv-delete`, `cv-download` y `cv-process` devuelven 500. `cv-create` y el listado del frontend no la usan |
+| `analysis_status` | `text` nullable; `NULL`, `ok` o `partial` | `claimDocument` la limpia; `buildCompletedUpdatePayload` la escribe; `assets/cloud.js` la selecciona | El listado de CV falla al seleccionar una columna inexistente; el claim y el guardado del análisis fallan |
+| `analysis_result` | `jsonb` nullable; objeto JSONB o `NULL` | Igual que `analysis_status` | Igual que `analysis_status` |
+| `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el contrato antiguo de array, la subida puede funcionar pero el guardado final falla; las filas antiguas con array se muestran como `{}` |
+
+Columnas base como `id`, `storage_path`, `status`, `attempts`, `error_code`,
+`created_at` y `updated_at` forman parte del esquema inicial y se asumen
+existentes; el código no puede funcionar sin ellas. También se asumen
+`uploaded_by`, `original_file_name`, `mime_type`, `size_bytes`,
+`candidate_name`, `summary`, `experience`, `education`, `skills`, `model`,
+`prompt_version`, `tokens_in`, `tokens_out` y `processed_at`, definidas en
+`supabase/schema.sql`.
+
+Índices:
+
+- `cv_documents_created_idx` y `cv_documents_status_idx` cubren el orden y los
+  filtros del listado.
+- Ninguna migración del módulo añade índices.
+- `attempt_id` se filtra solo después de `id` (clave primaria), por lo que no
+  necesita un índice propio.
+- `analysis_status`/`analysis_result` no se usan en filtros ni ordenaciones.
+
+El código desplegado no requiere ningún índice nuevo. Los dos índices base son
+suficientes para el patrón actual.
+
+El límite de 1 MiB de `analysis_result` y la coherencia entre `status='completed'`
+y la traza se validan en la aplicación; no hay un CHECK de tamaño ni una
+restricción cruzada en la base. `attempt_id` tampoco es único: identifica el
+intento y se compara junto con `id` y `status`. `cv-download` solo necesita
+`id`, `storage_path` y `error_code`; hoy usa el selector compartido y por eso
+también depende de `attempt_id`. Separar ese selector reduciría el acoplamiento,
+pero no se cambió en esta fase.
+
+Estado de estas dependencias:
+
+- **Producción, confirmado por el operador:** `add_cv_analysis_persistence` está
+  aplicada. No se verificó desde este equipo.
+- **Producción, pendiente de verificar:** `attempt_id`, el contrato de
+  `additional`, los CHECK de `analysis_*` y los índices efectivos.
+- **`pruebas`:** las tres migraciones figuran registradas como aplicadas; las
+  columnas y el contrato de `additional` se verificaron según el registro de la
+  fase 10.
+
+Comprobación de solo lectura propuesta (no ejecutada en esta fase):
+
+```sql
+-- Columnas y nulabilidad
+select column_name, data_type, is_nullable, column_default
+from information_schema.columns
+where table_schema = 'public' and table_name = 'cv_documents'
+  and column_name in ('attempt_id', 'analysis_status', 'analysis_result', 'additional')
+order by column_name;
+
+-- CHECK de la tabla
+select conname, pg_get_constraintdef(oid) as definition
+from pg_constraint
+where conrelid = 'public.cv_documents'::regclass and contype = 'c'
+order by conname;
+
+-- Índices
+select indexname, indexdef
+from pg_indexes
+where schemaname = 'public' and tablename = 'cv_documents'
+order by indexname;
+
+-- Historial de migraciones (si el rol puede leerlo)
+select version, name
+from supabase_migrations.schema_migrations
+order by version;
+```
+
+Qué podría fallar si se habilita el procesamiento sin confirmar el esquema:
+
+- Sin `attempt_id`, `cv-delete` y `cv-download` fallan al seleccionar la columna;
+  `cv-process` fallaría al reclamar en cuanto se habilite el procesamiento.
+  Todos fallan antes de tocar Storage.
+- Sin `analysis_status`/`analysis_result`, el listado del frontend falla y el
+  guardado del análisis no puede persistirse.
+- Con el contrato antiguo de `additional`, la IA podría ejecutarse y consumir
+  tokens, pero el guardado final falla por el CHECK; el documento quedaría en
+  error.
+- La falta de índices no bloquea el flujo; solo afecta al rendimiento.
 
 ### Historial aplicado en `pruebas` y reconciliación pendiente
 
@@ -449,18 +541,18 @@ node tools/serve-test.mjs
 
 - `assets/config.test.local.js` está en `.gitignore`; nunca se versiona.
 - La guarda `assets/test-config-guard.js` exige exactamente
-  `https://qaipllwgoocfesloivgj.supabase.co` y una publishable key reconocida.
-  Para JWT antiguo valida `role='anon'` y el `ref` declarado en el payload; el
-  resultado `projectRefMatches` indica únicamente esa coincidencia declarada,
-  **no verifica la firma ni la autenticidad de la clave**. Para
-  `sb_publishable_...` solo valida el formato: **no demuestra por sí mismo la
-  pertenencia al proyecto**. Esa correspondencia debe confirmarse con una
-  comprobación de conexión autorizada contra el proyecto esperado. Rechaza
-  claves arbitrarias, `service_role` y JWT de otro proyecto. La guarda no
-  verifica la firma criptográfica del JWT; esa validación corresponde al
-  servidor.
-- Si falta la configuración o no coincide, el portal no carga y muestra un
-  mensaje; no cae a producción.
+  `https://qaipllwgoocfesloivgj.supabase.co`. `validateTestConfig` comprueba el
+  formato y, para JWT antiguo, `role='anon'` y el `ref` declarado; ese
+  `projectRefMatches` no verifica la firma. Después, `verifyTestProject` hace una
+  petición de solo lectura al endpoint REST fijo del proyecto QA y exige 200 con
+  contenido JSON. Para `sb_publishable_` la clave solo viaja en `apikey`; para el
+  JWT clásico también en `Authorization`. Una clave de otro proyecto, una
+  respuesta no JSON, un fallo de red o superar 10 s detienen el arranque.
+  Rechaza claves
+  arbitrarias, `service_role` y JWT de otro proyecto. La firma criptográfica del
+  JWT la valida el servidor.
+- Si falta la configuración, la conexión no se puede confirmar o el proyecto no
+  coincide, el portal no carga y muestra un mensaje; no cae a producción.
 - El servidor `tools/serve-test.mjs` escucha solo en `127.0.0.1`, sirve
   `index.test.html` y `assets/`, bloquea `assets/config.js`/`assets/pwa.js` y usa
   únicamente módulos nativos de Node.
@@ -512,7 +604,7 @@ y las Edge Functions no se han desplegado allí.
 
 - [ ] Rama y commit aprobados; árbol limpio.
 - [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados.
-- [ ] 404 pruebas locales y pruebas SQL locales aprobadas.
+- [ ] 410 pruebas locales y pruebas SQL locales aprobadas.
 - [ ] Respaldo/point-in-time recovery del entorno de pruebas.
 - [ ] Migración revisada y orden confirmado; no ejecutar `db push` ni
       `migration repair` en `pruebas`.
@@ -572,15 +664,21 @@ y las Edge Functions no se han desplegado allí.
 
 ## 10. Validaciones locales realizadas
 
-- `node --test "tests/cv/*.test.ts" "tests/cv/*.test.js"`: **404/404** (376
+- `node --test "tests/cv/*.test.ts" "tests/cv/*.test.js"`: **410/410** (382
   backend + 28 interfaz).
-- `node --check` de los JavaScript modificados: correcto.
+- `node --check` de los JavaScript modificados, incluidos
+  `assets/test-config-guard.js` y `assets/test-bootstrap.js`: correcto.
+- Verificación de la guarda de pruebas con `fetch` simulado: clave no aceptada,
+  red caída, respuesta no JSON, JWT anónimo con y sin `ref`, y clave publishable
+  aceptada. No se hizo ninguna petición real.
 - `git diff --check`: sin errores.
 - Verificación estática de imports relativos de las cuatro Edge Functions:
   28/36/29/29 archivos, sin imports faltantes ni rutas fuera de
   `supabase/functions`. Dependencias externas: `@supabase/supabase-js`,
   `unpdf` y `fflate`.
 - Auditoría estática de RLS, grants, migración, Storage, variables y logs.
+- Auditoría estática de columnas, constraints e índices que usa el código
+  (sección 4). No se ejecutó SQL ni se consultó producción.
 - No se ejecutaron Deno, PostgreSQL ni navegador: no disponibles en este equipo.
 
 ## 11. Observaciones pendientes
@@ -595,13 +693,17 @@ y las Edge Functions no se han desplegado allí.
    están disponibles. No se ejecutan contra Supabase.
 5. La UI no se ha validado en navegador (responsive, modo oscuro, teclado).
 6. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` deben permanecer así.
-   Activar IA o retirar la pausa exige autorización expresa, migración verificada
-   y pruebas con documentos sintéticos.
+   Activar IA o retirar la pausa exige autorización expresa, esquema verificado
+   (sección 4) y pruebas con documentos sintéticos.
 7. La reconciliación del historial de migraciones de `pruebas` sigue pendiente;
    no ejecutar `db push` ni `migration repair`.
 8. La verificación del bucket `hr-cvs`, sus policies y las URLs firmadas contra un
    proyecto real sigue pendiente en `pruebas`; en producción no se ha probado el
    flujo completo de extremo a extremo.
+9. Confirmar en producción, con la comprobación de solo lectura de la sección 4,
+   que existen `attempt_id`, `analysis_status`, `analysis_result`, el contrato
+   objeto de `additional` y los CHECK/índices esperados. Sin esa confirmación no
+   se debe habilitar el procesamiento.
 
 ## 12. Decisión
 

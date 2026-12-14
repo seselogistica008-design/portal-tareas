@@ -38,7 +38,8 @@
   }
 
   var guard = window.TestConfigGuard;
-  if (!guard || typeof guard.validateTestConfig !== 'function') {
+  if (!guard || typeof guard.validateTestConfig !== 'function' ||
+      typeof guard.verifyTestProject !== 'function') {
     fail('No se cargó la guarda de configuración de pruebas. Revisa index.test.html.');
     return;
   }
@@ -49,6 +50,15 @@
     return;
   }
 
-  bootText('Configuración de pruebas validada. Cargando el portal…');
-  loadScripts(0);
+  bootText('Verificando la conexión con el proyecto de pruebas…');
+  guard.verifyTestProject(window.APP_CONFIG).then(function (verified) {
+    if (!verified || !verified.ok) {
+      fail(verified && verified.message ? verified.message : 'No se pudo verificar el proyecto de pruebas.');
+      return;
+    }
+    bootText('Proyecto de pruebas verificado. Cargando el portal…');
+    loadScripts(0);
+  }, function () {
+    fail('No se pudo verificar el proyecto de pruebas. El portal no se cargará.');
+  });
 })();

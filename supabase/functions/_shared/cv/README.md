@@ -416,7 +416,7 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
   versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
   capa de datos y la interfaz.
-- La suite completa queda en **404 pruebas** (376 backend + 28 interfaz).
+- La suite completa queda en **410 pruebas** (382 backend + 28 interfaz).
 - Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
   disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
@@ -432,6 +432,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   `add_cv_analysis_persistence` y desplegadas las cuatro funciones, con
   `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`; el frontend sigue
   pendiente de publicación y las pruebas HTTP integrales no se han ejecutado.
+- El estado efectivo de `attempt_id`, `additional` y los CHECK/índices de
+  `analysis_*` en producción no está confirmado; la auditoría de dependencias,
+  el impacto y la comprobación de solo lectura están en `DEPLOYMENT.md` §4.
 - En esta rama no se ejecutaron SQL, migraciones, despliegues ni cambios en
   Supabase; las migraciones de `pruebas` fueron aplicadas externamente y su
   historial se documenta en `DEPLOYMENT.md`.
@@ -459,13 +462,19 @@ documento. Un fallo en un documento no detiene el resto del lote.
   la URL y la publishable key del proyecto `pruebas`
   (`qaipllwgoocfesloivgj`).
 - `assets/test-config-guard.js` rechaza configuración ausente, otro proyecto,
-  claves arbitrarias, `service_role` o JWT de otro `ref`. Acepta el JWT `anon`
-  con `ref` del proyecto de pruebas (`projectRefMatches: true`, solo coincidencia
-  declarada del payload, sin verificar la firma) y el formato
-  `sb_publishable_...` (`projectRefMatches: false`,
-  `requiresConnectionCheck: true`). Este último **solo se valida por formato y no
-  demuestra pertenencia al proyecto**; la pertenencia real debe confirmarse con
-  una comprobación de conexión autorizada. Nunca cae a producción.
+  claves arbitrarias, `service_role` o JWT de otro `ref`. `validateTestConfig`
+  acepta el JWT `anon` con `ref` del proyecto de pruebas y el formato
+  `sb_publishable_...`; en ambos casos es solo una validación previa.
+- `verifyTestProject` confirma la pertenencia real con una petición de solo
+  lectura al endpoint REST fijo del proyecto `qaipllwgoocfesloivgj`: exige
+  respuesta HTTP 200 y contenido JSON, y nunca usa la URL de `assets/config.js`.
+  Para `sb_publishable_` envía la clave solo en `apikey`; el JWT clásico viaja
+  también en `Authorization`. Si no hay red, la clave no es aceptada, la
+  respuesta no es JSON o se supera el límite de 10 s, devuelve error.
+- `assets/test-bootstrap.js` no carga el portal hasta que `verifyTestProject`
+  devuelve `ok: true`; si falla, muestra el mensaje y detiene el arranque.
+  Cuando no se puede comprobar el proyecto, no hay arranque ni alternativa con
+  configuración productiva.
 - `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
   `127.0.0.1`, usando módulos nativos de Node.
 - `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
@@ -475,7 +484,11 @@ documento. Un fallo en un documento no detiene el resto del lote.
   reconciliación del historial sigue pendiente. Hay dos perfiles sintéticos
   activos (RH y general) y las funciones siguen sin desplegar en `pruebas`. En
   producción, la migración `add_cv_analysis_persistence` ya está aplicada y las
-  cuatro funciones están desplegadas y ACTIVE con `verify_jwt=true`.
+  cuatro funciones están desplegadas y ACTIVE con `verify_jwt=true`. El estado
+  efectivo de `attempt_id`, `additional` y los CHECK/índices de `analysis_*` en
+  producción sigue pendiente de una comprobación de solo lectura; las
+  dependencias y el riesgo de habilitar el procesamiento están en
+  [`DEPLOYMENT.md`](./DEPLOYMENT.md), sección 4.
 - El historial remoto usa versiones distintas de los prefijos locales; la
   reconciliación está documentada en `DEPLOYMENT.md` y no se ejecutó.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
@@ -681,7 +694,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **404 pruebas** (376 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **410 pruebas** (382 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
@@ -689,7 +702,9 @@ hechos, contradicciones y resumen seguro, integración del pipeline con
 `cv-process`, persistencia versionada y trazabilidad, pruebas integrales,
 seguridad estática, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
-carreras entre workers, descarga, persistencia del estado de error y la lógica
+carreras entre workers, descarga, persistencia del estado de error, la guarda del
+entorno de pruebas (clave rechazada, red caída, respuesta no JSON, JWT con y sin
+`ref`, publishable aceptada) y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
 CVs, avisos temporales, expansión independiente de resultados y ausencia de
 escrituras directas.
