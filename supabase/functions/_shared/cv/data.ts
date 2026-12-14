@@ -89,7 +89,11 @@ export async function findVisibleDocument(
 }
 
 /** Detecta un archivo idéntico ya completado. No devuelve contenido ni datos
- *  del candidato: solo evita una segunda llamada a la IA. */
+ *  del candidato: solo evita una segunda llamada a la IA.
+ *  Limitación conocida: es una consulta best-effort fuera de una reserva
+ *  atómica. Dos documentos con el mismo hash reclamados en paralelo pueden
+ *  superar esta comprobación antes de que el primero complete y ambos llamar
+ *  a la IA. La reserva atómica queda pendiente de diseño. */
 export async function findCompletedHash(
   env: FunctionEnv,
   sha256: string,
@@ -105,6 +109,114 @@ export async function findCompletedHash(
     .limit(1);
   if (error) throw new HttpError(500, 'internal');
   return Array.isArray(data) && data.length === 1 ? String(data[0].id) : null;
+}
+
+interface CandidateCleanupResult {
+  ok: boolean;
+  stage?: 'reference_check' | 'candidate_delete';
+  code?: string;
+  attempted?: number;
+  remaining?: number;
+}
+
+function safeErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(code)) return code;
+  }
+  return error ? 'exception' : 'unknown';
+}
+
+function logCandidateCleanupFailure(result: CandidateCleanupResult): void {
+  logEvent('cv-create', {
+    outcome: 'candidate_cleanup_failed',
+    stage: result.stage || 'unknown',
+    count: result.attempted || 0,
+    remaining: result.remaining || 0,
+    code: result.code || 'unknown'
+  });
+}
+
+function logDocumentCleanupFailure(stage: string, count: number, error: unknown): void {
+  logEvent('cv-create', {
+    outcome: 'document_cleanup_failed',
+    stage,
+    count,
+    code: safeErrorCode(error)
+  });
+}
+
+/** Elimina solo fichas sin ningún documento asociado. Consulta las referencias
+ *  restantes después de borrar el lote y verifica qué fichas se borraron
+ *  realmente; nunca elimina una ficha asociada a otro documento válido. */
+async function deleteOrphanCandidates(
+  client: ReturnType<typeof serviceClient>,
+  candidateIds: string[]
+): Promise<CandidateCleanupResult> {
+  const uniqueIds = Array.from(new Set(candidateIds));
+  if (!uniqueIds.length) return { ok: true };
+
+  let references: unknown[] | null = null;
+  let referenceError: unknown = null;
+  try {
+    const result = await client
+      .from('cv_documents')
+      .select('candidate_id')
+      .in('candidate_id', uniqueIds);
+    referenceError = result.error;
+    references = Array.isArray(result.data) ? result.data : null;
+  } catch (caught) {
+    referenceError = caught;
+  }
+  if (referenceError || references === null) {
+    return {
+      ok: false,
+      stage: 'reference_check',
+      code: referenceError ? safeErrorCode(referenceError) : 'no_data',
+      attempted: uniqueIds.length,
+      remaining: uniqueIds.length
+    };
+  }
+
+  const stillReferenced = new Set<string>();
+  for (const row of references) {
+    const id = row && typeof row === 'object'
+      ? (row as { candidate_id?: unknown }).candidate_id
+      : null;
+    if (typeof id === 'string' && id.length > 0) stillReferenced.add(id);
+  }
+  const orphanIds = uniqueIds.filter((id) => !stillReferenced.has(id));
+  if (!orphanIds.length) return { ok: true };
+
+  let deleteError: unknown = null;
+  let deletedRows: unknown[] | null = null;
+  try {
+    const result = await client
+      .from('hr_candidates')
+      .delete()
+      .in('id', orphanIds)
+      .select('id');
+    deleteError = result.error;
+    deletedRows = Array.isArray(result.data) ? result.data : null;
+  } catch (caught) {
+    deleteError = caught;
+  }
+  const deletedIds = new Set<string>();
+  for (const row of Array.isArray(deletedRows) ? deletedRows : []) {
+    const id = row && typeof row === 'object' ? (row as { id?: unknown }).id : null;
+    if (typeof id === 'string' && orphanIds.includes(id)) deletedIds.add(id);
+  }
+  const deletedCount = deletedIds.size;
+  if (deleteError || deletedCount !== orphanIds.length) {
+    return {
+      ok: false,
+      stage: 'candidate_delete',
+      code: deleteError ? safeErrorCode(deleteError) : 'incomplete_delete',
+      attempted: orphanIds.length,
+      remaining: Math.max(0, orphanIds.length - deletedCount)
+    };
+  }
+  return { ok: true };
 }
 
 export async function insertDocuments(
@@ -124,13 +236,11 @@ export async function insertDocuments(
 
   const { error } = await client.from('cv_documents').insert(rows);
   if (error) {
-    // La limpieza es best effort: si falla, las fichas quedan sin documento
-    // y podrán limpiarse manualmente; no se oculta el error original.
-    try {
-      await client.from('hr_candidates').delete().in('id', candidateIds);
-    } catch {
-      /* sin efecto para la respuesta */
-    }
+    // Rollback de fichas recién creadas: solo se borran las que no tengan
+    // ningún documento asociado. Si la limpieza falla se registra y se
+    // conserva el error original; nunca se informa éxito.
+    const cleanup = await deleteOrphanCandidates(client, candidateIds);
+    if (!cleanup.ok) logCandidateCleanupFailure(cleanup);
     throw new HttpError(500, 'internal');
   }
 }
@@ -145,19 +255,27 @@ export async function deleteDocumentRows(
     .from('cv_documents')
     .select('candidate_id')
     .in('id', ids);
-  if (error) return { ok: false };
+  if (error) {
+    logDocumentCleanupFailure('select_candidates', ids.length, error);
+    return { ok: false };
+  }
   const candidateIds = (data || [])
     .map((row) => row.candidate_id)
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
   const { error: deleteError } = await client.from('cv_documents').delete().in('id', ids);
-  if (deleteError) return { ok: false };
+  if (deleteError) {
+    logDocumentCleanupFailure('delete_documents', ids.length, deleteError);
+    return { ok: false };
+  }
 
   if (candidateIds.length) {
-    try {
-      await client.from('hr_candidates').delete().in('id', candidateIds);
-    } catch {
-      /* La ficha huérfana no impide completar la limpieza del lote. */
+    const cleanup = await deleteOrphanCandidates(client, candidateIds);
+    if (!cleanup.ok) {
+      logCandidateCleanupFailure(cleanup);
+      // Los documentos ya se eliminaron, pero la limpieza del lote no puede
+      // informarse como exitosa si quedó alguna ficha huérfana o sin verificar.
+      return { ok: false };
     }
   }
   return { ok: true };

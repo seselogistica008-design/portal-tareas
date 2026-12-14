@@ -185,7 +185,7 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
   assert.ok(payload);
   assert.equal(payload.status, 'completed');
   assert.equal(payload.analysis_status, 'ok');
-  assert.equal(payload.prompt_version, 'cv-facts-v1');
+  assert.equal(payload.prompt_version, 'cv-facts-v2');
   assert.equal(payload.error_code, null);
   assert.equal((payload.analysis_profile as { schema_version?: string }).schema_version, 'cv-profile-v2');
   assert.match(String(payload.file_sha256 || ''), /^[0-9a-f]{64}$/);

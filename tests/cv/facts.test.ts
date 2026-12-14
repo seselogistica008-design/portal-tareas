@@ -16,6 +16,8 @@ import {
 } from '../../supabase/functions/_shared/cv/facts/prompt.ts';
 import { validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
 import { extractCvFacts } from '../../supabase/functions/_shared/cv/facts/pipeline.ts';
+import { runCvAnalysis } from '../../supabase/functions/_shared/cv/analysis/pipeline.ts';
+import { buildPersistedAnalysis } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
 import {
   FACTS_MAX_OUTPUT_TOKENS,
   FACT_COMPATIBLE_UNIT_KINDS,
@@ -44,6 +46,17 @@ function makeFactsDocument(): ReconstructedDocument {
   }]);
 }
 
+function makeEnglishFactsDocument(): ReconstructedDocument {
+  return buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+      { kind: 'paragraph', text: 'Data Analyst', page: 1 }
+    ]
+  }]);
+}
+
 function blockId(document: ReconstructedDocument, text: string): string {
   const block = document.blocks.find((candidate) => candidate.text === text);
   if (!block?.id) throw new Error(`Bloque ficticio no encontrado: ${text}`);
@@ -58,6 +71,17 @@ function validFact(document: ReconstructedDocument): Record<string, unknown> {
     status: 'explicit',
     unit_id: 'u1',
     block_ids: [blockId(document, 'Ficosa North America')]
+  };
+}
+
+function genericFact(document: ReconstructedDocument): Record<string, unknown> {
+  return {
+    category: 'experience',
+    field: 'position',
+    value: 'Data Analyst',
+    status: 'explicit',
+    unit_id: 'u1',
+    block_ids: [blockId(document, 'Data Analyst')]
   };
 }
 
@@ -94,6 +118,65 @@ test('extrae hechos válidos y reconstruye la evidencia desde el documento', () 
   assert.equal(facts[0].evidence[0].section, 'Experiencia profesional');
   assert.equal(facts[2].evidence[0].text, 'SQL');
   assert.equal(facts[2].unitId, 'u2');
+});
+
+test('acepta profile_value en español en campos genéricos sin exigir que aparezca en la evidencia', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...genericFact(document),
+      profile_value: 'Analista de datos'
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].value, 'Data Analyst');
+  assert.equal(facts[0].profileValue, 'Analista de datos');
+  assert.equal(facts[0].evidence[0].text, 'Data Analyst');
+});
+
+test('descarta profile_value en campos protegidos y conserva el valor literal', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...validFact(document),
+      profile_value: 'Ficosa Norteamérica'
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].value, 'Ficosa North America');
+  assert.equal(facts[0].profileValue, undefined);
+  assert.equal(facts[0].evidence[0].text, 'Ficosa North America');
+});
+
+test('un profile_value inválido invalida el hecho', () => {
+  const document = makeEnglishFactsDocument();
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        ...genericFact(document),
+        profile_value: ''
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('profile_value sobrevive al análisis y a la persistencia', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...genericFact(document),
+      profile_value: 'Analista de datos'
+    }]
+  }, document);
+  const analysis = runCvAnalysis(facts, document);
+  assert.equal(analysis.facts[0].fact.value, 'Data Analyst');
+  assert.equal(analysis.facts[0].fact.profileValue, 'Analista de datos');
+  const persisted = buildPersistedAnalysis(document, analysis);
+  assert.equal(persisted.facts[0].fact.value, 'Data Analyst');
+  assert.equal(persisted.facts[0].fact.profileValue, 'Analista de datos');
 });
 
 test('acepta información ambigua sin convertirla en confirmada', () => {
@@ -533,6 +616,8 @@ test('el prompt marca el CV como no confiable y usa IDs reales', () => {
   assert.match(FACTS_SYSTEM_PROMPT, /No inventes identificadores/i);
   assert.match(FACTS_SYSTEM_PROMPT, /status: "ambiguous"/);
   assert.match(FACTS_SYSTEM_PROMPT, /No incluyas puntuaciones/i);
+  assert.match(FACTS_SYSTEM_PROMPT, /`profile_value` debe ser idéntico a `value`/);
+  assert.match(FACTS_SYSTEM_PROMPT, /El servidor ignora `profile_value`/);
 });
 
 test('una instrucción maliciosa del CV se conserva como dato, no como orden', () => {
@@ -564,6 +649,7 @@ test('el esquema es estricto y expone los límites del contrato', () => {
           properties: {
             block_ids: { minItems: number; maxItems: number };
             value: { maxLength: number };
+            profile_value: { maxLength: number };
           };
         };
       };
@@ -579,6 +665,8 @@ test('el esquema es estricto y expone los límites del contrato', () => {
   assert.equal(schema.properties.facts.items.properties.block_ids.maxItems, 3);
   assert.equal(Object.hasOwn(schema.properties.facts.items.properties.block_ids, 'uniqueItems'), false);
   assert.equal(schema.properties.facts.items.properties.value.maxLength, MAX_FACT_VALUE_CHARS);
+  assert.equal(schema.properties.facts.items.properties.profile_value.maxLength, MAX_FACT_VALUE_CHARS);
+  assert.ok(schema.properties.facts.items.required.includes('profile_value'));
 });
 
 test('el pipeline usa StructuredProvider, valida y no hace red', async () => {

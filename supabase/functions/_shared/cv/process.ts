@@ -159,6 +159,9 @@ export async function processCvDocument(
 
     // Un archivo idéntico ya procesado no vuelve a llamar a la IA. La
     // reutilización/fusión de candidatos queda para la siguiente entrega.
+    // Limitación: esta comprobación no es una reserva atómica; dos documentos
+    // con el mismo hash reclamados en paralelo pueden superarla antes de que
+    // el primero complete. La reserva atómica queda pendiente de diseño.
     const duplicate = deps.findCompletedHash
       ? await deps.findCompletedHash(sha256, doc.id)
       : null;

@@ -12,12 +12,14 @@ import {
   MAX_FACT_BLOCK_ID_CHARS,
   MAX_FACT_BLOCK_REFS,
   MAX_FACT_UNIT_ID_CHARS,
-  MAX_FACT_VALUE_CHARS
+  MAX_FACT_VALUE_CHARS,
+  usesProfileValue
 } from './types.ts';
 import type { CvFact, CvFactEvidence, FactCategory, FactStatus } from './types.ts';
 
 const TOP_LEVEL_KEYS = ['facts'];
-const FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
+const REQUIRED_FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
+const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value'];
 
 function fail(): never {
   throw new AiError('schema_invalid');
@@ -30,6 +32,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function hasExactKeys(record: Record<string, unknown>, allowed: string[]): boolean {
   const keys = Object.keys(record);
   return keys.length === allowed.length && keys.every((key) => allowed.includes(key));
+}
+
+function hasFactKeys(record: Record<string, unknown>): boolean {
+  const keys = Object.keys(record);
+  return REQUIRED_FACT_KEYS.every((key) => keys.includes(key)) &&
+    keys.every((key) => FACT_KEYS.includes(key));
 }
 
 function readString(value: unknown, maxLength: number, allowEmpty = false): string {
@@ -119,7 +127,7 @@ export function validateFactsResponse(
   const facts: CvFact[] = [];
 
   for (const raw of value.facts) {
-    if (!isRecord(raw) || !hasExactKeys(raw, FACT_KEYS)) fail();
+    if (!isRecord(raw) || !hasFactKeys(raw)) fail();
 
     const category = raw.category;
     if (typeof category !== 'string' || !FACT_CATEGORIES.includes(category as FactCategory)) {
@@ -131,6 +139,9 @@ export function validateFactsResponse(
     if (!FACT_CATEGORY_FIELDS[factCategory].includes(field)) fail();
 
     const factValue = readString(raw.value, MAX_FACT_VALUE_CHARS);
+    const profileValue = Object.prototype.hasOwnProperty.call(raw, 'profile_value')
+      ? readString(raw.profile_value, MAX_FACT_VALUE_CHARS)
+      : null;
     let status = readStatus(raw.status);
     const unitId = readUnitId(raw.unit_id);
     const blockIds = readBlockIds(raw.block_ids);
@@ -205,7 +216,7 @@ export function validateFactsResponse(
     if (seen.has(duplicateKey)) continue;
     seen.add(duplicateKey);
 
-    facts.push({
+    const fact: CvFact = {
       id: `f${facts.length + 1}`,
       category: factCategory,
       field,
@@ -214,7 +225,15 @@ export function validateFactsResponse(
       unitId,
       blockIds,
       evidence
-    });
+    };
+    // Solo los campos genéricos consumen `profile_value`. En los protegidos
+    // (nombres propios, empresas, instituciones, contacto, fechas,
+    // certificaciones, productos/tecnologías) se descarta para no persistir
+    // una traducción que la ficha y el resumen van a ignorar.
+    if (profileValue !== null && usesProfileValue(factCategory, field)) {
+      fact.profileValue = profileValue;
+    }
+    facts.push(fact);
   }
 
   return facts;

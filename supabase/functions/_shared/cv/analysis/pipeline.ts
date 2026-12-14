@@ -65,7 +65,8 @@ export function runCvAnalysis(
         factId,
         typeof fact.field === 'string' ? fact.field.trim() : '',
         typeof fact.value === 'string' ? fact.value.trim() : '',
-        blockIds
+        blockIds,
+        typeof fact.profileValue === 'string' ? fact.profileValue.trim() : undefined
       ));
     }
 

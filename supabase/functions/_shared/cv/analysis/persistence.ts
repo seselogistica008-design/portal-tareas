@@ -9,6 +9,7 @@ import type { AiResult } from '../ai/types.ts';
 import type { CvAnalysisResult, ValidatedFact } from './types.ts';
 import type { CvContradiction, CvWarning, SafeSummary } from './types.ts';
 import type { DocumentUnit, ReconstructedDocument } from '../document.ts';
+import { MAX_FACT_VALUE_CHARS, usesProfileValue } from '../facts/types.ts';
 import { assertCvProfile } from './profile.ts';
 import type { CvProfileV2 } from './profile.ts';
 
@@ -64,6 +65,11 @@ function assertFact(value: unknown): asserts value is ValidatedFact {
     typeof fact.category !== 'string' ||
     typeof fact.field !== 'string' ||
     typeof fact.value !== 'string' ||
+    (fact.profileValue !== undefined && (
+      typeof fact.profileValue !== 'string' ||
+      fact.profileValue.length > MAX_FACT_VALUE_CHARS ||
+      !fact.profileValue.trim()
+    )) ||
     (fact.status !== 'explicit' && fact.status !== 'ambiguous') ||
     !(typeof fact.unitId === 'string' || fact.unitId === null) ||
     !['valid', 'ambiguous', 'invalid', 'not_summarizable'].includes(String(value.validity))
@@ -183,6 +189,10 @@ export function buildPersistedAnalysis(
         category: entry.fact.category,
         field: entry.fact.field,
         value: entry.fact.value,
+        ...(entry.fact.profileValue !== undefined &&
+          usesProfileValue(entry.fact.category, entry.fact.field)
+          ? { profileValue: entry.fact.profileValue }
+          : {}),
         status: entry.fact.status,
         unitId: entry.fact.unitId,
         blockIds: entry.fact.blockIds.slice(),

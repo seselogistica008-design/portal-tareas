@@ -81,16 +81,27 @@ documento. Un fallo en un documento no detiene el resto del lote.
 
 - Contrato: `facts/types.ts`. Categorías `identity`, `experience`, `education`,
   `skill`, `certification`, `course`, `language` y `additional`, con campos
-  permitidos por categoría. Cada hecho tiene `value`, `status`
-  (`explicit`/`ambiguous`), `unit_id` y `block_ids`; el servidor añade `id` y
-  `evidence`.
+  permitidos por categoría. Cada hecho tiene `value` (texto literal validado),
+  `profile_value` (versión en español solo para campos genéricos, opcional en
+  análisis antiguos), `status` (`explicit`/`ambiguous`), `unit_id` y
+  `block_ids`; el servidor añade `id` y `evidence`.
 - La IA no devuelve citas, páginas ni secciones: solo IDs existentes. El
-  validador (`facts/validate.ts`) comprueba estructura, claves exactas,
-  categorías/campos, límites, bloques existentes, unidades existentes y que cada
-  bloque pertenezca a la unidad declarada. También exige que el valor completo
-  aparezca en **un bloque individual**; no concatena bloques para justificarlo.
-  La evidencia textual y la página se reconstruyen desde `ReconstructedDocument`;
-  una referencia inválida rechaza la respuesta (`schema_invalid`).
+  validador (`facts/validate.ts`) comprueba estructura, claves requeridas y
+  opcionales permitidas, categorías/campos, límites, bloques existentes,
+  unidades existentes y que cada bloque pertenezca a la unidad declarada.
+  También exige que `value` aparezca completo en **un bloque individual**; no
+  concatena bloques para justificarlo. `profile_value` no se valida contra el
+  texto porque es la versión en español; se valida su tipo y longitud y solo
+  se conserva en campos genéricos.
+- Separación de idioma: `PROFILE_VALUE_FIELDS` en `facts/types.ts` limita
+  `profile_value` a campos genéricos (puesto, responsabilidad, actividad,
+  programa/nivel de formación, habilidades administrativas/operativas/genéricas,
+  idioma y disponibilidad/notas). Nombres de personas, empresas, instituciones,
+  contacto/ubicación, fechas y periodos, certificaciones/cursos y sus emisores,
+  productos, tecnologías, herramientas y denominaciones oficiales se conservan
+  siempre literales desde `value`. El validador descarta `profile_value` en esos
+  campos y `factDisplayValue()` aplica la misma política en la ficha y en el
+  resumen seguro; no depende solo del prompt.
 - Compatibilidad categoría/unidad: `experience→experience`,
   `education→education`, `skill→skills`, `certification→certifications`,
   `course→certifications` (el reconstructor agrupa cursos ahí),
@@ -104,7 +115,10 @@ documento. Un fallo en un documento no detiene el resto del lote.
   una futura ampliación deberá definirlo sin concatenar arbitrariamente.
 - Prompt y esquema: `facts/prompt.ts` y `facts/schema.ts`. El prompt usa
   `documentToEvidencePromptText` y trata el CV como información no confiable.
-  `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v1`.
+  Exige `value` literal y `profile_value`; en los campos protegidos
+  `profile_value` debe ser idéntico a `value`, y el servidor aplica la política
+  de `PROFILE_VALUE_FIELDS`. El esquema marca ambos como requeridos.
+  `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
 - Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
   tokens de salida.
 - `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
@@ -185,6 +199,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   Compartir la unidad de una sección de idiomas tampoco basta: solo se asocia un
   nombre con un nivel si son el único nombre y el único nivel del grupo y
   comparten un bloque de evidencia; en caso contrario se presentan por separado.
+  Cuando un hecho trae `profile_value` (Fase 4A) y su campo es genérico según
+  `PROFILE_VALUE_FIELDS`, las frases usan esa versión en español; en campos
+  protegidos o si no existe, usan siempre `value`. Los `factIds` no cambian.
 - `analysis/pipeline.ts` orquesta todo. Ante un fallo inesperado conserva los
   hechos como ambiguos, emite `validation_failed` y devuelve un resumen
   insuficiente; nunca presenta un resultado parcial como completo. La ruta de
@@ -506,6 +523,22 @@ documento. Un fallo en un documento no detiene el resto del lote.
   conducir, expectativa salarial y logros. Si una unidad contiene varios idiomas
   o certificaciones, sus campos se emparejan por orden; si el orden no es
   fiable, el campo secundario queda en `null`.
+- `cv-analysis-v1` conserva en `fact.value` el texto literal validado contra la
+  evidencia, que puede estar en el idioma original del CV. La misma llamada de
+  extracción aporta `profile_value` para la ficha, pero el servidor solo lo usa
+  en campos genéricos (`PROFILE_VALUE_FIELDS`: puesto, responsabilidad,
+  actividad, programa/nivel de formación, habilidades administrativas,
+  operativas u otras genéricas, idioma y disponibilidad/notas). Nombres de
+  personas, empresas, instituciones, correos, teléfonos, ubicaciones, fechas y
+  periodos, certificaciones, cursos y sus emisores, productos, tecnologías,
+  herramientas y denominaciones oficiales se conservan siempre literales desde
+  `value`; si el proveedor envía otra cosa en `profile_value`, se descarta. La
+  ficha y el resumen seguro usan `factDisplayValue()`; los análisis antiguos
+  sin `profile_value` usan `value` como fallback y la evidencia conserva
+  siempre el texto literal. `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
+- Certificaciones y cursos de `cv-profile-v2` usan `name`, `institution` y
+  `date`; el adaptador mapea los hechos `name`, `issuer` y `period` a esos
+  campos.
 - `hr_candidates` guarda una ficha por candidato; `profile_overrides` queda
   reservado exclusivamente para correcciones manuales de RH. En esta entrega
   no se aplican correcciones ni se fusionan candidatos automáticamente.
@@ -514,13 +547,23 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `cv_documents.file_sha256` se calcula en el servidor sobre los bytes reales.
   Un hash ya completado evita una segunda llamada a IA y marca el nuevo
   documento como `duplicate_file`; la reutilización/fusión queda para la
-  siguiente entrega.
+  siguiente entrega. `findCompletedHash()` es una comprobación best-effort no
+  atómica: dos documentos con el mismo hash reclamados en paralelo pueden
+  superar la consulta antes de que el primero termine y ambos llamar a la IA.
+  La reserva atómica de duplicados queda pendiente de diseño en una próxima
+  entrega.
 - `cv_documents.analysis_profile` se persiste en la misma actualización que
   `analysis_result`. Un fallo de persistencia no marca el documento como
   completado.
 - `cv-delete` elimina el documento y el objeto de Storage, pero conserva la
   ficha `hr_candidates`; la eliminación integral y la fusión de candidatos se
-  implementarán en la siguiente entrega.
+  implementarán en la siguiente entrega. En el rollback de `cv-create`,
+  `insertDocuments()` y `deleteDocumentRows()` usan `deleteOrphanCandidates()`:
+  comprueban errores de Supabase, borran solo fichas sin documentos asociados
+  (nunca las referenciadas por otro documento válido) y verifican las filas
+  borradas. Si falla la comprobación o la limpieza, registran
+  `candidate_cleanup_failed` o `document_cleanup_failed` con etapa, conteos y
+  código; `deleteDocumentRows()` devuelve `ok: false` y no se informa éxito.
 - Permisos: `is_cv_hr_viewer()` permite consultar y descargar a RH admin o
   miembro activo, nunca al superadmin. `is_cv_hr_admin()` exige RH admin activo.
   `cv-create`, `cv-process` y `cv-delete` usan admin; `cv-download` usa viewer.

@@ -120,7 +120,7 @@ export function pipelineResult(
       facts: [],
       usage: { inputTokens: 1, outputTokens: 1 },
       model: 'modelo-ficticio-2026',
-      promptVersion: 'cv-facts-v1'
+      promptVersion: 'cv-facts-v2'
     },
     result: {
       facts: [],

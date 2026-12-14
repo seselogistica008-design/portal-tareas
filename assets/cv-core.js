@@ -674,8 +674,8 @@
         if (!name) return null;
         return {
           name: name,
-          issuer: profileStringOrNull(item.issuer),
-          period: profileStringOrNull(item.period)
+          institution: profileStringOrNull(hasOwn(item, 'institution') ? item.institution : item.issuer),
+          date: profileStringOrNull(hasOwn(item, 'date') ? item.date : item.period)
         };
       }).filter(Boolean);
     }

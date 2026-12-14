@@ -16,6 +16,14 @@ const createFn = readFileSync('supabase/functions/cv-create/index.ts', 'utf8');
 const processFn = readFileSync('supabase/functions/cv-process/index.ts', 'utf8');
 const deleteFn = readFileSync('supabase/functions/cv-delete/index.ts', 'utf8');
 const downloadFn = readFileSync('supabase/functions/cv-download/index.ts', 'utf8');
+const profileSource = readFileSync('supabase/functions/_shared/cv/analysis/profile.ts', 'utf8');
+const summarySource = readFileSync('supabase/functions/_shared/cv/analysis/summary.ts', 'utf8');
+const factsTypes = readFileSync('supabase/functions/_shared/cv/facts/types.ts', 'utf8');
+const factsSchema = readFileSync('supabase/functions/_shared/cv/facts/schema.ts', 'utf8');
+const factsPrompt = readFileSync('supabase/functions/_shared/cv/facts/prompt.ts', 'utf8');
+const factsValidate = readFileSync('supabase/functions/_shared/cv/facts/validate.ts', 'utf8');
+const analysisValidate = readFileSync('supabase/functions/_shared/cv/analysis/validate.ts', 'utf8');
+const persistenceSource = readFileSync('supabase/functions/_shared/cv/analysis/persistence.ts', 'utf8');
 
 test('migración 4A: candidatos, perfil, hash y auditoría aditiva', () => {
   assert.match(migration, /create table if not exists public\.hr_candidates/);
@@ -107,4 +115,46 @@ test('la ficha RH muestra el perfil y no el diagnóstico técnico', () => {
   assert.match(app, /cvLegacySectionsHTML/);
   assert.doesNotMatch(app, /\+\s*cvAnalysisHTML\(doc, analysis\)/);
   assert.match(app, /canManage[\s\S]*cv-delete/);
+});
+
+test('el perfil usa profile_value en español y el contrato name/institution/date', () => {
+  assert.match(factsTypes, /profileValue\?: string/);
+  assert.match(factsTypes, /PROFILE_VALUE_FIELDS/);
+  assert.match(factsTypes, /usesProfileValue/);
+  assert.match(factsTypes, /factDisplayValue/);
+  assert.match(factsTypes, /experience: \['position', 'responsibility', 'activity'\]/);
+  assert.match(factsTypes, /education: \['program', 'level'\]/);
+  assert.match(factsTypes, /skill: \['administrative', 'operational', 'other'\]/);
+  assert.match(factsSchema, /profile_value/);
+  assert.match(factsPrompt, /profile_value/);
+  assert.match(factsPrompt, /idéntico a `value`/);
+  assert.match(factsValidate, /usesProfileValue\(factCategory, field\)/);
+  assert.match(analysisValidate, /usesProfileValue\(projected\.category, field\)/);
+  assert.match(analysisValidate, /usesProfileValue\(category, field\)/);
+  assert.match(persistenceSource, /usesProfileValue\(entry\.fact\.category, entry\.fact\.field\)/);
+  assert.match(profileSource, /factDisplayValue/);
+  assert.doesNotMatch(profileSource, /function factProfileValue/);
+  assert.match(summarySource, /factDisplayValue/);
+  assert.doesNotMatch(summarySource, /factText/);
+  assert.match(profileSource, /interface CvProfileCertification[\s\S]*institution: string \| null;[\s\S]*date: string \| null;/);
+  assert.match(profileSource, /interface CvProfileCourse[\s\S]*institution: string \| null;[\s\S]*date: string \| null;/);
+  assert.match(core, /institution: profileStringOrNull\(/);
+  assert.match(core, /date: profileStringOrNull\(/);
+  assert.match(app, /item\.institution/);
+  assert.match(app, /item\.date/);
+});
+
+test('la limpieza de candidatos reporta fallos y no oculta errores de Supabase', () => {
+  assert.match(data, /deleteOrphanCandidates/);
+  assert.match(data, /referenceError = result\.error/);
+  assert.match(data, /deleteError = result\.error/);
+  assert.match(data, /\.select\('candidate_id'\)[\s\S]*\.in\('candidate_id'/);
+  assert.match(data, /\.delete\(\)[\s\S]*\.in\('id', orphanIds\)[\s\S]*\.select\('id'\)/);
+  assert.match(data, /deletedCount !== orphanIds\.length/);
+  assert.match(data, /incomplete_delete/);
+  assert.match(data, /candidate_cleanup_failed/);
+  assert.match(data, /document_cleanup_failed/);
+  assert.match(data, /remaining:/);
+  assert.match(data, /return \{ ok: false \};/);
+  assert.doesNotMatch(data, /La ficha huérfana no impide completar la limpieza del lote/);
 });

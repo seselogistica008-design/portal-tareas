@@ -1,8 +1,11 @@
 /* Resumen seguro y determinista (fase 5A). Solo usa hechos válidos y
    explícitos, no afectados por contradicciones bloqueantes. Cada afirmación
-   conserva los IDs de los hechos que la respaldan. No hay IA ni relleno. */
+   conserva los IDs de los hechos que la respaldan. No hay IA ni relleno.
+   El texto visible sale de `factDisplayValue`: solo los campos genéricos usan
+   `profileValue`; los protegidos conservan siempre `value`. */
 
 import type { CvFact } from '../facts/types.ts';
+import { factDisplayValue } from '../facts/types.ts';
 import type {
   CvContradiction,
   SafeSummary,
@@ -107,7 +110,8 @@ export function buildSafeSummary(
       (entry.validity !== 'valid' && entry.validity !== 'ambiguous') ||
       fact.status !== 'explicit' ||
       blocked.has(fact.id) ||
-      !isUsableValue(fact.value)
+      !isUsableValue(fact.value) ||
+      !isUsableValue(factDisplayValue(fact))
     ) {
       excluded.add(fact.id);
       continue;
@@ -130,27 +134,27 @@ export function buildSafeSummary(
       for (const position of positions) {
         addStatement(
           experienceSection,
-          `${position.value} en ${company.value}.`,
+          `${factDisplayValue(position)} en ${factDisplayValue(company)}.`,
           [position.id, company.id]
         );
       }
     } else if (positions.length) {
       for (const position of positions) {
-        addStatement(experienceSection, `Puesto: ${position.value}.`, [position.id]);
+        addStatement(experienceSection, `Puesto: ${factDisplayValue(position)}.`, [position.id]);
       }
     } else if (company) {
-      addStatement(experienceSection, `Experiencia en ${company.value}.`, [company.id]);
+      addStatement(experienceSection, `Experiencia en ${factDisplayValue(company)}.`, [company.id]);
     }
 
-    if (period) addStatement(experienceSection, `Periodo: ${period.value}.`, [period.id]);
+    if (period) addStatement(experienceSection, `Periodo: ${factDisplayValue(period)}.`, [period.id]);
     for (const fact of all(group, 'responsibility')) {
-      addStatement(experienceSection, `Responsabilidades: ${fact.value}.`, [fact.id]);
+      addStatement(experienceSection, `Responsabilidades: ${factDisplayValue(fact)}.`, [fact.id]);
     }
     for (const fact of all(group, 'activity')) {
-      addStatement(experienceSection, `Actividades: ${fact.value}.`, [fact.id]);
+      addStatement(experienceSection, `Actividades: ${factDisplayValue(fact)}.`, [fact.id]);
     }
     for (const fact of all(group, 'tool')) {
-      addStatement(experienceSection, `Herramientas: ${fact.value}.`, [fact.id]);
+      addStatement(experienceSection, `Herramientas: ${factDisplayValue(fact)}.`, [fact.id]);
     }
   }
   pushSection(sections, experienceSection);
@@ -168,17 +172,17 @@ export function buildSafeSummary(
     if (program && institution) {
       addStatement(
         educationSection,
-        `${program.value} en ${institution.value}.`,
+        `${factDisplayValue(program)} en ${factDisplayValue(institution)}.`,
         [program.id, institution.id]
       );
     } else if (institution) {
-      addStatement(educationSection, `Formación en ${institution.value}.`, [institution.id]);
+      addStatement(educationSection, `Formación en ${factDisplayValue(institution)}.`, [institution.id]);
     } else if (program) {
-      addStatement(educationSection, `Formación: ${program.value}.`, [program.id]);
+      addStatement(educationSection, `Formación: ${factDisplayValue(program)}.`, [program.id]);
     }
 
-    if (level) addStatement(educationSection, `Nivel: ${level.value}.`, [level.id]);
-    if (period) addStatement(educationSection, `Periodo: ${period.value}.`, [period.id]);
+    if (level) addStatement(educationSection, `Nivel: ${factDisplayValue(level)}.`, [level.id]);
+    if (period) addStatement(educationSection, `Periodo: ${factDisplayValue(period)}.`, [period.id]);
   }
   pushSection(sections, educationSection);
 
@@ -190,7 +194,7 @@ export function buildSafeSummary(
     const label = SKILL_LABELS[field] || 'Conocimientos';
     addStatement(
       skillsSection,
-      `${label}: ${group.map((fact) => fact.value).join(', ')}.`,
+      `${label}: ${group.map(factDisplayValue).join(', ')}.`,
       group.map((fact) => fact.id)
     );
   }
@@ -223,25 +227,25 @@ export function buildSafeSummary(
       const issuer = issuers[0];
       const period = periods[0];
       const detail = [
-        issuer ? issuer.value : '',
-        period ? period.value : ''
+        issuer ? factDisplayValue(issuer) : '',
+        period ? factDisplayValue(period) : ''
       ].filter(Boolean).join(' · ');
       addStatement(
         certificationsSection,
-        `${label}: ${onlyName.value}${detail ? ' · ' + detail : ''}.`,
+        `${label}: ${factDisplayValue(onlyName)}${detail ? ' · ' + detail : ''}.`,
         [onlyName.id, issuer?.id, period?.id].filter((id): id is string => Boolean(id))
       );
       continue;
     }
 
     for (const name of names) {
-      addStatement(certificationsSection, `${label}: ${name.value}.`, [name.id]);
+      addStatement(certificationsSection, `${label}: ${factDisplayValue(name)}.`, [name.id]);
     }
     for (const issuer of issuers) {
-      addStatement(certificationsSection, `Emisor: ${issuer.value}.`, [issuer.id]);
+      addStatement(certificationsSection, `Emisor: ${factDisplayValue(issuer)}.`, [issuer.id]);
     }
     for (const period of periods) {
-      addStatement(certificationsSection, `Periodo: ${period.value}.`, [period.id]);
+      addStatement(certificationsSection, `Periodo: ${factDisplayValue(period)}.`, [period.id]);
     }
   }
   pushSection(sections, certificationsSection);
@@ -270,17 +274,17 @@ export function buildSafeSummary(
     if (onlyName && onlyLevel && sharedBlock) {
       addStatement(
         languagesSection,
-        `${onlyName.value} (nivel: ${onlyLevel.value}).`,
+        `${factDisplayValue(onlyName)} (nivel: ${factDisplayValue(onlyLevel)}).`,
         [onlyName.id, onlyLevel.id]
       );
       continue;
     }
 
     for (const name of names) {
-      addStatement(languagesSection, `${name.value}.`, [name.id]);
+      addStatement(languagesSection, `${factDisplayValue(name)}.`, [name.id]);
     }
     for (const level of levels) {
-      addStatement(languagesSection, `Nivel de idioma: ${level.value}.`, [level.id]);
+      addStatement(languagesSection, `Nivel de idioma: ${factDisplayValue(level)}.`, [level.id]);
     }
   }
   pushSection(sections, languagesSection);
@@ -289,9 +293,9 @@ export function buildSafeSummary(
   const additionalSection = makeSection('additional', 'Información adicional');
   for (const fact of additionalFacts) {
     if (fact.field === 'availability') {
-      addStatement(additionalSection, `Disponibilidad: ${fact.value}.`, [fact.id]);
+      addStatement(additionalSection, `Disponibilidad: ${factDisplayValue(fact)}.`, [fact.id]);
     } else {
-      addStatement(additionalSection, `Nota: ${fact.value}.`, [fact.id]);
+      addStatement(additionalSection, `Nota: ${factDisplayValue(fact)}.`, [fact.id]);
     }
   }
   pushSection(sections, additionalSection);

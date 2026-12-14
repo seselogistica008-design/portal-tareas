@@ -6,6 +6,7 @@
 import { AiError } from '../../errors.ts';
 import type { CvAnalysisResult, ValidatedFact } from './types.ts';
 import type { CvFact } from '../facts/types.ts';
+import { factDisplayValue } from '../facts/types.ts';
 
 export const CV_PROFILE_SCHEMA_VERSION = 'cv-profile-v2';
 
@@ -50,14 +51,14 @@ export interface CvProfileLanguage {
 
 export interface CvProfileCertification {
   name: string;
-  issuer: string | null;
-  period: string | null;
+  institution: string | null;
+  date: string | null;
 }
 
 export interface CvProfileCourse {
   name: string;
-  issuer: string | null;
-  period: string | null;
+  institution: string | null;
+  date: string | null;
 }
 
 export interface CvProfileAdditional {
@@ -149,25 +150,25 @@ function groupByUnit(facts: CvFact[]): Map<string, CvFact[]> {
 
 function firstValue(facts: CvFact[], field: string): string | null {
   const fact = facts.find((entry) => entry.field === field);
-  const value = fact ? clean(fact.value) : '';
+  const value = fact ? clean(factDisplayValue(fact)) : '';
   return value || null;
 }
 
 function firstLiteral(facts: CvFact[], field: string): string | null {
   const fact = facts.find((entry) => entry.field === field);
-  const value = fact ? literal(fact.value) : '';
+  const value = fact ? literal(factDisplayValue(fact)) : '';
   return value || null;
 }
 
 function allValues(facts: CvFact[], field: string): string[] {
-  return unique(facts.filter((entry) => entry.field === field).map((entry) => entry.value));
+  return unique(facts.filter((entry) => entry.field === field).map(factDisplayValue));
 }
 
 /** Devuelve un valor solo si todos los hechos válidos del campo coinciden.
  *  Si hay dos correos, dos teléfonos o dos nombres distintos, no se elige
  *  arbitrariamente uno. */
 function singleValue(facts: CvFact[], field: string): string | null {
-  const values = unique(facts.filter((entry) => entry.field === field).map((entry) => entry.value));
+  const values = unique(facts.filter((entry) => entry.field === field).map(factDisplayValue));
   return values.length === 1 ? values[0] : null;
 }
 
@@ -246,7 +247,7 @@ function skills(facts: CvFact[]): CvProfileSkills {
   const byField = new Map<string, string[]>();
   for (const fact of facts.filter((entry) => entry.category === 'skill')) {
     const current = byField.get(fact.field) || [];
-    current.push(fact.value);
+    current.push(factDisplayValue(fact));
     byField.set(fact.field, current);
   }
   return {
@@ -268,9 +269,11 @@ function languages(facts: CvFact[]): CvProfileLanguage[] {
     const levels = group.filter((entry) => entry.field === 'level');
     const count = Math.max(names.length, levels.length);
     for (let index = 0; index < count; index += 1) {
-      const name = clean(names[index]?.value);
+      const nameFact = names[index];
+      const levelFact = levels[index];
+      const name = clean(nameFact ? factDisplayValue(nameFact) : undefined);
       if (!name) continue;
-      const level = clean(levels[index]?.value) || null;
+      const level = clean(levelFact ? factDisplayValue(levelFact) : undefined) || null;
       const key = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es') +
         '|' + (level || '').toLocaleLowerCase('es');
       if (seen.has(key)) continue;
@@ -289,17 +292,20 @@ function certificationLike(
   const seen = new Set<string>();
   for (const group of groupByUnit(facts.filter((entry) => entry.category === category)).values()) {
     const names = group.filter((entry) => entry.field === 'name');
-    const issuers = group.filter((entry) => entry.field === 'issuer');
-    const periods = group.filter((entry) => entry.field === 'period');
+    const institutions = group.filter((entry) => entry.field === 'issuer');
+    const dates = group.filter((entry) => entry.field === 'period');
     for (let index = 0; index < names.length; index += 1) {
-      const name = clean(names[index].value);
+      const nameFact = names[index];
+      const institutionFact = institutions[index];
+      const dateFact = dates[index];
+      const name = clean(factDisplayValue(nameFact));
       if (!name) continue;
-      const issuer = clean(issuers[index]?.value) || null;
-      const period = literal(periods[index]?.value) || null;
-      const key = [name, issuer || '', period || ''].join('|').toLocaleLowerCase('es');
+      const institution = clean(institutionFact ? factDisplayValue(institutionFact) : undefined) || null;
+      const date = literal(dateFact ? factDisplayValue(dateFact) : undefined) || null;
+      const key = [name, institution || '', date || ''].join('|').toLocaleLowerCase('es');
       if (seen.has(key)) continue;
       seen.add(key);
-      result.push({ name, issuer, period });
+      result.push({ name, institution, date });
     }
   }
   return result;
@@ -413,8 +419,8 @@ export function assertCvProfile(value: unknown): asserts value is CvProfileV2 {
       if (typeof item.name !== 'string' || !item.name.trim()) {
         throw new AiError('analysis_invalid', `profile_${key}_name`);
       }
-      assertStringOrNull(item.issuer, `${key}_issuer`);
-      assertStringOrNull(item.period, `${key}_period`);
+      assertStringOrNull(item.institution, `${key}_institution`);
+      assertStringOrNull(item.date, `${key}_date`);
     }
   }
 

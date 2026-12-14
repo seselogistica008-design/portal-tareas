@@ -354,7 +354,7 @@ test('el prompt de hechos se pasa al guardado', async () => {
   });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'completed');
-  assert.equal(savedPrompt, 'cv-facts-v1');
+  assert.equal(savedPrompt, 'cv-facts-v2');
 });
 
 test('si falla markError no se rompe el flujo', async () => {

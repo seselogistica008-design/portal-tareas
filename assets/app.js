@@ -4567,8 +4567,8 @@
   function cvProfileEntriesHTML(entries) {
     return '<div class="cv-profile-entries">' + entries.map(function (item) {
       const parts = [];
-      if (item.issuer) parts.push(item.issuer);
-      if (item.period) parts.push(item.period);
+      if (item.institution) parts.push(item.institution);
+      if (item.date) parts.push(item.date);
       return '<p><strong>' + esc(item.name) + '</strong>' +
         (parts.length ? ' · ' + esc(parts.join(' · ')) : '') +
       '</p>';

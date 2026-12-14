@@ -8,7 +8,7 @@ import {
   buildCvProfile
 } from '../../supabase/functions/_shared/cv/analysis/profile.ts';
 import type { CvAnalysisResult, ValidatedFact } from '../../supabase/functions/_shared/cv/analysis/types.ts';
-import type { FactCategory } from '../../supabase/functions/_shared/cv/facts/types.ts';
+import type { CvFact, FactCategory } from '../../supabase/functions/_shared/cv/facts/types.ts';
 import { FACT_CATEGORY_FIELDS } from '../../supabase/functions/_shared/cv/facts/types.ts';
 import { buildCompletedUpdatePayload } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
 import { sha256Hex } from '../../supabase/functions/_shared/cv/hash.ts';
@@ -26,21 +26,24 @@ function fact(
     status?: 'explicit' | 'ambiguous';
     validity?: 'valid' | 'ambiguous' | 'invalid' | 'not_summarizable';
     id?: string;
+    profileValue?: string;
   } = {}
 ): ValidatedFact {
   factCounter += 1;
   const id = options.id || `f${factCounter}`;
+  const fact: CvFact = {
+    id,
+    category,
+    field,
+    value,
+    status: options.status || 'explicit',
+    unitId: options.unitId === undefined ? null : options.unitId,
+    blockIds: ['b1'],
+    evidence: [{ blockId: 'b1', page: 1, section: null, text: value }]
+  };
+  if (options.profileValue !== undefined) fact.profileValue = options.profileValue;
   return {
-    fact: {
-      id,
-      category,
-      field,
-      value,
-      status: options.status || 'explicit',
-      unitId: options.unitId === undefined ? null : options.unitId,
-      blockIds: ['b1'],
-      evidence: [{ blockId: 'b1', page: 1, section: null, text: value }]
-    },
+    fact,
     validity: options.validity || 'valid',
     issueCodes: []
   };
@@ -147,13 +150,13 @@ test('convierte hechos válidos a cv-profile-v2 sin inventar campos', () => {
   ]);
   assert.deepEqual(profile.certifications, [{
     name: 'Certificación ficticia',
-    issuer: 'Instituto ficticio',
-    period: '2022'
+    institution: 'Instituto ficticio',
+    date: '2022'
   }]);
   assert.deepEqual(profile.courses, [{
     name: 'Curso ficticio',
-    issuer: 'Academia ficticia',
-    period: '2023'
+    institution: 'Academia ficticia',
+    date: '2023'
   }]);
   assert.equal(profile.additional.availability, 'Inmediata');
   assert.equal(profile.additional.mobility, null);
@@ -204,6 +207,129 @@ test('la edad no se calcula ni se toma de una nota libre', () => {
   assert.equal(FACT_CATEGORY_FIELDS.identity.includes('age'), false);
 });
 
+test('usa profile_value solo en campos genéricos y conserva literales los datos protegidos', () => {
+  const profile = buildCvProfile(result([
+    fact('identity', 'full_name', 'Ana Pérez', { profileValue: 'Ana Traducida' }),
+    fact('identity', 'email', 'ana@example.test', { profileValue: 'correo@falso.test' }),
+    fact('identity', 'phone', '+52 55 1234 5678', { profileValue: '+00 0000 0000' }),
+    fact('identity', 'location', 'Ciudad de México', { profileValue: 'Mexico City' }),
+    fact('experience', 'company', 'Acme Corp', {
+      unitId: 'u-1',
+      profileValue: 'Corporación Acme'
+    }),
+    fact('experience', 'position', 'Data Analyst', {
+      unitId: 'u-1',
+      profileValue: 'Analista de datos'
+    }),
+    fact('experience', 'period', 'Enero 2020 - Diciembre 2024', {
+      unitId: 'u-1',
+      profileValue: '2020-2024'
+    }),
+    fact('experience', 'responsibility', 'Build reports', {
+      unitId: 'u-1',
+      profileValue: 'Elaborar informes'
+    }),
+    fact('experience', 'activity', 'Review metrics', {
+      unitId: 'u-1',
+      profileValue: 'Revisar indicadores'
+    }),
+    fact('experience', 'tool', 'Power BI', {
+      unitId: 'u-1',
+      profileValue: 'Herramienta de BI'
+    }),
+    fact('education', 'institution', 'Universidad Ficticia', {
+      unitId: 'u-edu-1',
+      profileValue: 'Fictional University'
+    }),
+    fact('education', 'program', 'Business Administration', {
+      unitId: 'u-edu-1',
+      profileValue: 'Administración de Empresas'
+    }),
+    fact('education', 'level', 'Bachelor Degree', {
+      unitId: 'u-edu-1',
+      profileValue: 'Licenciatura'
+    }),
+    fact('education', 'period', '2015 - 2019', {
+      unitId: 'u-edu-1',
+      profileValue: '2015-2019'
+    }),
+    fact('skill', 'technical', 'SQL', { profileValue: 'Lenguaje SQL' }),
+    fact('skill', 'tool', 'Excel', { profileValue: 'Hoja de cálculo' }),
+    fact('skill', 'administrative', 'Document Management', {
+      profileValue: 'Gestión documental'
+    }),
+    fact('skill', 'operational', 'Planning', { profileValue: 'Planificación' }),
+    fact('language', 'name', 'English', {
+      unitId: 'u-lang-1',
+      profileValue: 'Inglés'
+    }),
+    fact('language', 'level', 'Advanced', {
+      unitId: 'u-lang-1',
+      profileValue: 'Avanzado'
+    }),
+    fact('certification', 'name', 'Cloud Fundamentals', {
+      unitId: 'u-cert-1',
+      profileValue: 'Fundamentos de nube'
+    }),
+    fact('certification', 'issuer', 'Acme Institute', {
+      unitId: 'u-cert-1',
+      profileValue: 'Instituto Acme'
+    }),
+    fact('certification', 'period', '2024', {
+      unitId: 'u-cert-1',
+      profileValue: 'Año 2024'
+    }),
+    fact('course', 'name', 'Safety Training', {
+      unitId: 'u-course-1',
+      profileValue: 'Capacitación de seguridad'
+    }),
+    fact('course', 'issuer', 'Acme Academy', {
+      unitId: 'u-course-1',
+      profileValue: 'Academia Acme'
+    }),
+    fact('course', 'period', '2023', {
+      unitId: 'u-course-1',
+      profileValue: 'Año 2023'
+    }),
+    fact('additional', 'availability', 'Immediate', { profileValue: 'Inmediata' })
+  ]));
+
+  assert.deepEqual(profile.candidate, {
+    full_name: 'Ana Pérez',
+    age: null,
+    email: 'ana@example.test',
+    phone: '+52 55 1234 5678',
+    location: 'Ciudad de México'
+  });
+  assert.equal(profile.experience[0].company, 'Acme Corp');
+  assert.equal(profile.experience[0].position, 'Analista de datos');
+  assert.equal(profile.experience[0].period, 'Enero 2020 - Diciembre 2024');
+  assert.deepEqual(profile.experience[0].responsibilities, ['Elaborar informes']);
+  assert.deepEqual(profile.experience[0].activities, ['Revisar indicadores']);
+  assert.deepEqual(profile.experience[0].tools, ['Power BI']);
+  assert.equal(profile.education[0].institution, 'Universidad Ficticia');
+  assert.equal(profile.education[0].program, 'Administración de Empresas');
+  assert.equal(profile.education[0].level, 'Licenciatura');
+  assert.equal(profile.education[0].period, '2015 - 2019');
+  assert.deepEqual(profile.skills, {
+    technical: ['SQL'],
+    professional: ['Gestión documental', 'Planificación'],
+    tools: ['Excel']
+  });
+  assert.deepEqual(profile.languages, [{ name: 'Inglés', level: 'Avanzado' }]);
+  assert.deepEqual(profile.certifications, [{
+    name: 'Cloud Fundamentals',
+    institution: 'Acme Institute',
+    date: '2024'
+  }]);
+  assert.deepEqual(profile.courses, [{
+    name: 'Safety Training',
+    institution: 'Acme Academy',
+    date: '2023'
+  }]);
+  assert.equal(profile.additional.availability, 'Inmediata');
+});
+
 test('fechas literales, nombres oficiales y personas con acentos se conservan', () => {
   const profile = buildCvProfile(fullResult());
   assert.equal(profile.experience[0].period, 'Enero 2020 - Diciembre 2024');
@@ -240,8 +366,8 @@ test('varios idiomas y certificaciones en una misma unidad se emparejan por orde
     { name: 'Francés', level: 'A2' }
   ]);
   assert.deepEqual(profile.certifications, [
-    { name: 'Certificación A', issuer: 'Emisor A', period: '2022' },
-    { name: 'Certificación B', issuer: 'Emisor B', period: '2023' }
+    { name: 'Certificación A', institution: 'Emisor A', date: '2022' },
+    { name: 'Certificación B', institution: 'Emisor B', date: '2023' }
   ]);
 });
 
@@ -319,7 +445,7 @@ test('el payload de finalización persiste perfil y hash junto al análisis', ()
       usage: { inputTokens: 10, outputTokens: 5 },
       model: 'modelo-ficticio'
     },
-    'cv-facts-v1',
+    'cv-facts-v2',
     { status: 'ok', result: persisted },
     profile,
     hash
@@ -348,13 +474,13 @@ test('el payload rechaza un hash o perfil inválidos', () => {
     summary: { status: 'ok' as const, sections: [], factIds: [], excludedFactIds: [] }
   };
   assert.throws(
-    () => buildCompletedUpdatePayload(validResult, 'cv-facts-v1', { status: 'ok', result: persisted }, profile, 'no-es-sha'),
+    () => buildCompletedUpdatePayload(validResult, 'cv-facts-v2', { status: 'ok', result: persisted }, profile, 'no-es-sha'),
     (error: unknown) => error instanceof AiError && error.code === 'analysis_invalid'
   );
   assert.throws(
     () => buildCompletedUpdatePayload(
       validResult,
-      'cv-facts-v1',
+      'cv-facts-v2',
       { status: 'ok', result: persisted },
       { ...profile, schema_version: 'otra' as typeof CV_PROFILE_SCHEMA_VERSION },
       'a'.repeat(64)

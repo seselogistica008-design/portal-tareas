@@ -691,8 +691,8 @@ test('normaliza cv-profile-v2 sin exponer evidencia ni identificadores internos'
         tools: ['Power BI']
       },
       languages: [{ name: 'Inglés', level: 'B2' }],
-      certifications: [{ name: 'Certificación ficticia', issuer: 'Instituto ficticio', period: '2022' }],
-      courses: [{ name: 'Curso ficticio', issuer: 'Academia ficticia', period: '2023' }],
+      certifications: [{ name: 'Certificación ficticia', institution: 'Instituto ficticio', date: '2022' }],
+      courses: [{ name: 'Curso ficticio', institution: 'Academia ficticia', date: '2023' }],
       additional: {
         availability: 'Inmediata',
         mobility: null,
@@ -712,7 +712,7 @@ test('normaliza cv-profile-v2 sin exponer evidencia ni identificadores internos'
   assert.deepEqual(profile.experience[0].responsibilities, ['Informes']);
   assert.deepEqual(profile.skills.tools, ['Power BI']);
   assert.equal(profile.languages[0].level, 'B2');
-  assert.equal(profile.certifications[0].issuer, 'Instituto ficticio');
+  assert.equal(profile.certifications[0].institution, 'Instituto ficticio');
   assert.equal(profile.courses[0].name, 'Curso ficticio');
   assert.equal(profile.additional.availability, 'Inmediata');
   assert.ok(!JSON.stringify(profile).includes('evidence'));
