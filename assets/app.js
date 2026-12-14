@@ -109,6 +109,8 @@
   let avatarPreviewUrl = null;
   let pendingAvatarFile = null;
   let libraryPdfPreviewUrl = null;
+  let imageGallery = null;
+  let imageGalleryRequest = 0;
   let pendingPrivateSpacePhotos = [];
   let privateSpacePhotosToRemove = [];
   let emojiTargetId = '';
@@ -1714,22 +1716,22 @@
     return parts.length > 1 ? parts.pop().toUpperCase().slice(0, 5) : 'FILE';
   }
 
-  function attachmentRowHTML(entry, me) {
+  function attachmentRowHTML(entry, me, taskId) {
     const uploader = userById(entry.uploadedBy);
     const canDelete = me.role === 'admin' || entry.uploadedBy === me.id;
     const isImage = entry.signedUrl && String(entry.mimeType || '').indexOf('image/') === 0;
     const thumb = isImage
-      ? '<button type="button" class="attachment-thumb" data-action="preview-attachment" data-id="' + entry.id + '" title="Vista previa"><img src="' + esc(entry.signedUrl) + '" alt=""></button>'
+      ? '<button type="button" class="attachment-thumb" data-action="preview-attachment" data-id="' + entry.id + '" data-task-id="' + esc(taskId) + '" title="Vista previa"><img src="' + esc(entry.signedUrl) + '" alt=""></button>'
       : '<span class="attachment-icon">' + icon('fileText', 17) + '</span>';
 
     return '<div class="attachment-row">' +
       thumb +
       '<div class="attachment-main">' +
-        '<button type="button" class="attachment-name" data-action="preview-attachment" data-id="' + entry.id + '" title="Ver ' + esc(entry.fileName) + '">' + attachmentCode(entry) + '</button>' +
+        '<button type="button" class="attachment-name" data-action="preview-attachment" data-id="' + entry.id + '" data-task-id="' + esc(taskId) + '" title="Ver ' + esc(entry.fileName) + '">' + attachmentCode(entry) + '</button>' +
         '<span class="attachment-meta">' + attachmentExtension(entry) + ' · ' + formatBytes(entry.sizeBytes) + ' · ' + esc(uploader ? uploader.name : 'Alguien') + ' · ' + timeAgo(entry.createdAt) + '</span>' +
       '</div>' +
       '<div class="attachment-actions">' +
-        '<button type="button" class="icon-btn" data-action="preview-attachment" data-id="' + entry.id + '" title="Vista previa" aria-label="Vista previa">' + icon('eye', 15) + '</button>' +
+        '<button type="button" class="icon-btn" data-action="preview-attachment" data-id="' + entry.id + '" data-task-id="' + esc(taskId) + '" title="Vista previa" aria-label="Vista previa">' + icon('eye', 15) + '</button>' +
         '<button type="button" class="icon-btn" data-action="download-attachment" data-id="' + entry.id + '" title="Descargar" aria-label="Descargar adjunto">' + icon('download', 15) + '</button>' +
         (canDelete ? '<button type="button" class="icon-btn attachment-delete" data-action="delete-attachment" data-id="' + entry.id + '" data-name="' + esc(entry.fileName) + '" title="Eliminar adjunto" aria-label="Eliminar adjunto">' + icon('trash', 15) + '</button>' : '') +
       '</div>' +
@@ -1746,10 +1748,18 @@
     '</div>';
   }
 
-  async function openAttachmentPreview(id) {
+  async function openAttachmentPreview(id, taskId) {
     const entry = DB.getAttachment(id);
     if (!entry) {
       toast('Adjunto no encontrado.', 'error');
+      return;
+    }
+
+    const extension = attachmentExtension(entry);
+    const mime = String(entry.mimeType || '');
+    const isImage = mime.indexOf('image/') === 0;
+    if (isImage && taskId) {
+      await openImageGallery('task', taskId, id);
       return;
     }
 
@@ -1763,9 +1773,6 @@
       }
     }
 
-    const extension = attachmentExtension(entry);
-    const mime = String(entry.mimeType || '');
-    const isImage = mime.indexOf('image/') === 0;
     const isPdf = mime === 'application/pdf';
     const isText = mime.indexOf('text/') === 0;
     let preview;
@@ -1839,7 +1846,7 @@
         ? '<span class="role-chip">IT</span>'
         : '';
     const attachmentsHTML = files.length
-      ? files.map(function (entry) { return attachmentRowHTML(entry, me); }).join('')
+      ? files.map(function (entry) { return attachmentRowHTML(entry, me, task.id); }).join('')
       : '<p class="comments-empty">Sin adjuntos.</p>';
 
     return '<a class="back-link" href="#/tareas">' + icon('arrowLeft', 16) + ' Volver a tareas</a>' +
@@ -2458,8 +2465,8 @@
     });
   }
 
-  function privateSpacePhotoTileHTML(image) {
-    return '<button type="button" class="private-photo" data-action="preview-space-photo" data-id="' + esc(image.id) + '" aria-label="Ver foto">' +
+  function privateSpacePhotoTileHTML(image, entryId) {
+    return '<button type="button" class="private-photo" data-action="preview-space-photo" data-id="' + esc(image.id) + '" data-entry-id="' + esc(entryId || '') + '" aria-label="Ver foto">' +
       (image.signedUrl
         ? '<img src="' + esc(image.signedUrl) + '" alt="" loading="lazy">'
         : '<span class="private-photo-placeholder">' + icon('image', 20) + '</span>') +
@@ -2583,7 +2590,51 @@
     renderPrivateSpacePhotoGrid();
   }
 
-  async function openPrivateSpacePhoto(id) {
+  async function openImageGallery(kind, ownerId, selectedId) {
+    const images = kind === 'task'
+      ? DB.getAttachments(ownerId).filter(function (item) { return String(item.mimeType || '').indexOf('image/') === 0; })
+      : DB.getPrivateSpaceImages(ownerId);
+    if (!images.length) { toast('No hay imágenes disponibles para mostrar.', 'info'); return; }
+    const index = Math.max(0, images.findIndex(function (item) { return item.id === selectedId; }));
+    imageGallery = { kind: kind, ownerId: ownerId, images: images, index: index };
+    await renderImageGalleryItem();
+  }
+
+  async function renderImageGalleryItem() {
+    if (!imageGallery) return;
+    const gallery = imageGallery, request = ++imageGalleryRequest, item = gallery.images[gallery.index];
+    if (!item) return;
+    let url = item.signedUrl || '';
+    try {
+      if (gallery.kind === 'task') url = await DB.getAttachmentUrl(item.id);
+      else if (!url || !item.signedUrlExpiresAt || item.signedUrlExpiresAt < Date.now() + 60000) url = await DB.getPrivateSpaceImageUrl(item.id);
+    } catch (err) { toast(err.message || 'No se pudo cargar la imagen.', 'error'); return; }
+    if (request !== imageGalleryRequest || imageGallery !== gallery) return;
+    const title = gallery.kind === 'task' ? (item.fileName || 'Imagen adjunta') : 'Foto de Mi espacio';
+    const counter = (gallery.index + 1) + ' de ' + gallery.images.length;
+    const previous = gallery.images.length > 1 ? '<button type="button" class="gallery-nav gallery-nav-prev" data-action="gallery-prev" aria-label="Imagen anterior">' + icon('arrowLeft', 24) + '</button>' : '';
+    const next = gallery.images.length > 1 ? '<button type="button" class="gallery-nav gallery-nav-next" data-action="gallery-next" aria-label="Imagen siguiente">' + icon('arrowRight', 24) + '</button>' : '';
+    const download = gallery.kind === 'task' ? '<a class="btn btn-primary" href="' + esc(url) + '" download="' + esc(item.fileName || 'imagen') + '" target="_blank" rel="noopener">' + icon('download', 15) + ' Descargar</a>' : '';
+    openModal(
+      '<div class="modal-head"><div><h2>' + esc(title) + '</h2><p class="modal-sub">' + esc(counter) + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button></div>' +
+      '<div class="modal-body image-gallery-body">' + previous + '<img class="image-gallery-image" src="' + esc(url) + '" alt="' + esc(title) + '">' + next + '</div>' +
+      '<div class="modal-foot">' + download + '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button></div>',
+      { wide: true, className: 'modal-image-gallery' }
+    );
+  }
+
+  async function moveImageGallery(direction) {
+    if (!imageGallery || imageGallery.images.length < 2) return;
+    imageGallery.index = (imageGallery.index + direction + imageGallery.images.length) % imageGallery.images.length;
+    await renderImageGalleryItem();
+  }
+
+  async function openPrivateSpacePhoto(id, entryId) {
+    if (entryId) {
+      await openImageGallery('private-space', entryId, id);
+      return;
+    }
     const image = DB.getPrivateSpaceImage(id);
     if (!image) {
       toast('Foto no encontrada.', 'error');
@@ -3309,7 +3360,10 @@
       openModal(
         '<div class="modal-head">' +
           '<div><h2>Vista previa de PDF</h2><p class="modal-sub">' + esc(version.fileName) + ' · v' + version.versionNumber + '</p></div>' +
-          '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+          '<div class="library-pdf-head-actions">' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="toggle-library-pdf-fullscreen" aria-pressed="false">Pantalla completa</button>' +
+            '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+          '</div>' +
         '</div>' +
         '<div class="modal-body library-pdf-preview-body">' +
           '<iframe class="library-pdf-frame" data-pdf-frame data-pdf-blob="' + (blobUrl ? '1' : '0') + '" src="' + esc(viewerUrl) + '" title="Vista previa de PDF"></iframe>' +
@@ -3485,7 +3539,7 @@
     const typeLabel = entryType === 'mensaje' ? 'Mensaje' : 'Nota';
     const photos = DB.getPrivateSpaceImages(entry.id);
     const photosHTML = photos.length
-      ? '<div class="private-entry-photos">' + photos.map(privateSpacePhotoTileHTML).join('') + '</div>'
+      ? '<div class="private-entry-photos">' + photos.map(function (image) { return privateSpacePhotoTileHTML(image, entry.id); }).join('') + '</div>'
       : '';
     const edited = entry.updatedAt && entry.createdAt &&
       (new Date(entry.updatedAt).getTime() - new Date(entry.createdAt).getTime() > 60000);
@@ -6026,6 +6080,8 @@
 
   function closeModal() {
     modalRoot.innerHTML = '';
+    imageGallery = null;
+    imageGalleryRequest++;
     document.body.classList.remove('modal-open');
     if (emojiPickerEl) closeEmojiPicker();
     if (avatarPreviewUrl) {
@@ -6656,6 +6712,26 @@
         printLibraryPdf();
         break;
 
+      case 'toggle-library-pdf-fullscreen': {
+        const modal = modalRoot.querySelector('.modal-pdf');
+        if (!modal) break;
+        const expanded = modal.classList.toggle('modal-pdf-fullscreen');
+        const button = modal.querySelector('[data-action="toggle-library-pdf-fullscreen"]');
+        if (button) {
+          button.textContent = expanded ? 'Salir de pantalla completa' : 'Pantalla completa';
+          button.setAttribute('aria-pressed', expanded ? 'true' : 'false');
+        }
+        break;
+      }
+
+      case 'gallery-prev':
+        await moveImageGallery(-1);
+        break;
+
+      case 'gallery-next':
+        await moveImageGallery(1);
+        break;
+
       case 'download-library-version':
         await downloadLibraryVersion(target.dataset.id);
         break;
@@ -6709,7 +6785,7 @@
         break;
 
       case 'preview-space-photo':
-        await openPrivateSpacePhoto(target.dataset.id);
+        await openPrivateSpacePhoto(target.dataset.id, target.dataset.entryId);
         break;
 
       case 'open-task':
@@ -6795,7 +6871,7 @@
       }
 
       case 'preview-attachment':
-        await openAttachmentPreview(target.dataset.id);
+        await openAttachmentPreview(target.dataset.id, target.dataset.taskId);
         break;
 
       case 'download-attachment':
@@ -7757,6 +7833,11 @@
   // Eventos: teclado
 
   function onKeyDown(event) {
+    if (imageGallery && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      moveImageGallery(event.key === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
     const cvTab = event.target.closest('[data-action="cv-tab"]');
     if (cvTab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) !== -1) {
       event.preventDefault();

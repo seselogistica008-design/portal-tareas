@@ -76,5 +76,5 @@ test('reserva hash: cv-process adquiere antes de extraer y nunca llama a IA en d
   assert.match(data, /acquireCvHashReservation/);
   assert.doesNotMatch(data, /findCompletedHash/);
   assert.match(core, /Este archivo ya fue procesado o se está procesando/);
-  assert.match(sw, /CACHE_VERSION = 'portal-tareas-v81'/);
+  assert.match(sw, /CACHE_VERSION = 'portal-tareas-v82'/);
 });
