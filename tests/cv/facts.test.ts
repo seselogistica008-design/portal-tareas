@@ -428,6 +428,18 @@ test('rechaza un hecho sin evidencia', () => {
   );
 });
 
+test('rechaza IDs de bloque duplicados aunque el proveedor no aplique uniqueItems', () => {
+  const document = makeFactsDocument();
+  const id = blockId(document, 'Ficosa North America');
+
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{ ...validFact(document), block_ids: [id, id] }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
 test('rechaza experiencia sin unidad', () => {
   const document = makeFactsDocument();
   assert.throws(
