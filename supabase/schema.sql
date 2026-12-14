@@ -3142,6 +3142,12 @@ create table if not exists public.cv_documents (
     check (attempts >= 0 and attempts <= 10),
   -- Token de propiedad del intento. NULL en filas anteriores a la fase 0.1.
   attempt_id uuid,
+  -- Estado del analisis persistido (fase 6). NULL en filas antiguas o sin traza.
+  analysis_status text
+    check (analysis_status is null or analysis_status in ('ok', 'partial')),
+  -- Contrato versionado cv-analysis-v1. Nunca contiene el documento completo.
+  analysis_result jsonb
+    check (analysis_result is null or jsonb_typeof(analysis_result) = 'object'),
   -- Solo codigos cortos, nunca contenido del CV ni datos personales.
   error_code text
     check (error_code is null or char_length(error_code) <= 60),
