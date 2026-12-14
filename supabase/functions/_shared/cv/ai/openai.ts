@@ -121,7 +121,8 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
 
     let data: OpenAiResponseBody;
     try {
-      data = await response.json() as OpenAiResponseBody;
+      const parsed: unknown = await response.json();
+      data = parsed && typeof parsed === 'object' ? parsed as OpenAiResponseBody : {};
     } catch {
       if (!response.ok) {
         logOpenAiFailure(stage, {
