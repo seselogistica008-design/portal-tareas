@@ -484,8 +484,10 @@ corregidas.
 - `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones **después** de
   autenticar y autorizar, antes de reclamar o modificar un documento:
   `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
-  permiso recibe 401/403 y no puede inferir el estado de la compuerta. Se usa
-  para ventanas de migración o rollback; está desactivada por defecto.
+  permiso recibe 401/403 y no puede inferir el estado de la compuerta. Durante la
+  preparación actual debe permanecer en `true`; retirar la pausa exige
+  autorización expresa, migración aplicada y validación previa. El merge no
+  cambia este valor.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
   `DELETE_GRACE_MS` (10 minutos), superior al máximo de ejecución de una Edge
@@ -509,10 +511,14 @@ corregidas.
 
 ## Variables de entorno
 
+Configuración segura actual del módulo: `CV_AI_ENABLED=false` y
+`CV_PROCESSING_PAUSED=true`. El merge no activa la IA ni retira la pausa; ambos
+cambios requieren autorización expresa y validación previa.
+
 | Variable | Uso |
 |---|---|
 | `CV_AI_ENABLED` | `false` en producción. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere autorización expresa y separada |
-| `CV_PROCESSING_PAUSED` | Compuerta operativa; `true` bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Ausente o `false` en operación normal |
+| `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Retirarla requiere autorización expresa, migración aplicada y validación previa |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
 | `OPENAI_MODEL` | Obligatorio cuando se usa OpenAI; no hay modelo por defecto. Se valida el formato |
