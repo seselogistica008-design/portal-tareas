@@ -156,7 +156,7 @@ Comprobaciones pendientes en el entorno de pruebas:
 | `SUPABASE_SERVICE_ROLE_KEY` | escrituras/Storage tras autorizar | Sí | **Secreto crítico** | Inyectada por Supabase; nunca frontend |
 | `PORTAL_URL` | CORS y enlaces | Sí | No secreta | Secrets/entorno de Functions |
 | `CV_AI_ENABLED` | habilitar proveedor | No; debe ser `false` | No | Secrets/entorno |
-| `CV_PROCESSING_PAUSED` | compuerta de reclamaciones | No; debe ser `true` | No | Secrets/entorno |
+| `CV_PROCESSING_PAUSED` | compuerta de reclamaciones | Sí, durante preparación y pruebas; valor seguro `true` | No | Secrets/entorno |
 | `CV_AI_PROVIDER` | `openai`/`deepseek` | Solo al activar IA | No | Secrets/entorno |
 | `OPENAI_API_KEY` | proveedor OpenAI | Solo con OpenAI activo | **Secreto** | Secrets |
 | `OPENAI_MODEL` | modelo OpenAI | Solo con OpenAI activo | No | Secrets/entorno |
@@ -169,6 +169,10 @@ Notas:
 - `.env.example` incluye `CV_AI_ENABLED=false` y placeholders, pero **no incluye
   `CV_PROCESSING_PAUSED`**; debe configurarse en Supabase. Esta ausencia es una
   observación de documentación, no un cambio de valor.
+- `CV_PROCESSING_PAUSED` debe estar definida explícitamente como `true` durante
+  la preparación y las pruebas. Dejarla ausente equivale a no tener la pausa
+  activada. Retirar la pausa requiere autorización expresa, migración aplicada y
+  validación previa.
 - `SUPABASE_*` las inyecta Supabase; no copiarlas al repositorio.
 - No se identificaron otras variables para el módulo CV.
 
