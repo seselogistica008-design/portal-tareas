@@ -355,6 +355,43 @@ documento. Un fallo en un documento no detiene el resto del lote.
   desde la capa de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la
   migración en una base desechable, no en producción.
 
+## Fase 7 · interfaz de análisis y trazabilidad
+
+- El detalle de cada resultado de CV incluye una sección **“Análisis del CV”**
+  dentro de la tarjeta existente, sin sustituir el resumen profesional ni las
+  secciones legacy.
+- La lectura se realiza con `CvCore.normalizeAnalysis(doc)` (`assets/cv-core.js`);
+  consume `analysisStatus` y `analysisResult` ya expuestos por la capa de datos.
+  No hay escrituras nuevas ni consultas directas a Supabase desde `app.js`.
+- La interfaz muestra:
+  - Estado del análisis: `ok`, `partial` o sin análisis disponible, separado del
+    estado operativo `status`.
+  - Conteos de hechos totales, válidos, ambiguos, rechazados/excluidos,
+    advertencias y contradicciones.
+  - Hechos agrupados por categoría, con campo, valor, estado, validez, unidad,
+    incidencias y evidencias desplegables (texto literal, página y sección).
+  - Unidades documentales con tipo, rango de páginas, confiabilidad, sección,
+    número de bloques y hechos asociados.
+  - Advertencias y contradicciones con etiquetas comprensibles, severidad,
+    bloqueo, hechos/unidades relacionados y explicación estática del código.
+  - Resumen seguro con estado, secciones, afirmaciones y referencias a
+    `factIds`/`excludedFactIds`.
+- Los valores técnicos se traducen a etiquetas en español; los identificadores
+  internos solo aparecen como referencias secundarias.
+- Contrato compatible: solo se interpreta `schema_version === "cv-analysis-v1"`.
+  Un resultado ausente, inválido o con versión desconocida muestra “Sin análisis
+  disponible” y no bloquea el resto del detalle. Las filas antiguas con `NULL`
+  siguen funcionando.
+- Todo el contenido se escapa como texto; no se guarda en `localStorage` ni
+  `sessionStorage`, no se registra en consola y no se añaden descargas o
+  ediciones de evidencias.
+- Limitaciones: no hay pruebas de navegador automatizado ni capturas; la
+  verificación es de lógica pura y estática. La vista no modifica el análisis ni
+  presenta el resumen como evaluación definitiva. Las unidades persistidas no
+  conservan el título de sección: se muestra el tipo y el `sectionId` como
+  referencia. Si un análisis parcial no incluye `summary`, la interfaz muestra
+  “Sin resumen seguro disponible” sin ocultar los hechos disponibles.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -546,7 +583,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **370 pruebas** (349 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **376 pruebas** (349 backend + 27 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
