@@ -13,7 +13,7 @@ No autoriza por sí mismo cambios en Supabase, producción ni despliegues.
 - `cv_documents`: 0 registros; RLS activa; `authenticated` solo `SELECT`;
   bucket `hr-cvs` privado (10 MiB, PDF/DOCX).
 - Edge Functions: **no desplegadas** en `pruebas`.
-- Usuario RH sintético: **no creado**.
+- Usuarios sintéticos: **existen dos perfiles activos en `pruebas`**, uno RH (`department='hr'`, `role='member'`) y otro general (`department='general'`, `role='member'`).
 - Secretos de Edge Functions: **no verificados**.
 - Frontend: `assets/config.js` sigue apuntando a producción; el frontend de
   pruebas es independiente y no se ha conectado todavía.
@@ -268,7 +268,16 @@ Notas:
 
 ## 7. Entorno Supabase de pruebas
 
-Requisitos que deben decidirse antes de crearlo:
+### Estado actual de `pruebas` (`qaipllwgoocfesloivgj`)
+
+- Las cuatro migraciones figuran registradas como aplicadas.
+- **No ejecutar SQL de migraciones, `supabase db push` ni
+  `supabase migration repair`** en este proyecto.
+- Existen dos perfiles sintéticos activos: uno RH (`hr`/`member`) y otro general
+  (`general`/`member`).
+- Las Edge Functions siguen sin desplegar y los secretos no están verificados.
+
+Para un entorno nuevo, decidir primero:
 
 1. Proyecto separado y su `project-ref` de pruebas.
 2. URL y claves de prueba (no las de producción).
@@ -286,18 +295,23 @@ Comprobaciones al identificar el proyecto:
 - `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
 - No se reutilizan secretos de producción.
 
-Orden mínimo:
+Orden mínimo para un entorno nuevo:
 
 1. Crear/verificar proyecto de pruebas.
 2. Aprovisionar el esquema base y `is_cv_hr()`.
-3. Aplicar migraciones CV en orden.
-4. Verificar columnas/constraints.
-5. Crear/verificar bucket y policies.
-6. Configurar variables no secretas y secretos del entorno de pruebas.
-7. Desplegar las cuatro funciones con JWT verificado.
-8. Crear usuario RH sintético y probar Auth/RLS/PostgREST/Storage.
-9. Ejecutar pruebas de procesamiento simulado y UI.
-10. Limpiar filas, objetos y usuarios sintéticos.
+3. Reconciliar el historial y contar con respaldo y autorización.
+4. Aplicar migraciones CV en orden.
+5. Verificar columnas/constraints.
+6. Crear/verificar bucket y policies.
+7. Configurar variables no secretas y secretos del entorno de pruebas.
+8. Desplegar las cuatro funciones con JWT verificado.
+9. Verificar los dos usuarios sintéticos y Auth/RLS/PostgREST/Storage.
+10. Ejecutar pruebas de procesamiento simulado y UI.
+11. Limpiar filas, objetos y usuarios sintéticos cuando se autorice.
+
+En el `pruebas` actual, el esquema base y las migraciones ya están aplicados: no
+repetir el paso 4. La reconciliación del historial (paso 3) sigue pendiente y no
+se ejecuta en esta fase.
 
 ### 7.1 Crear el proyecto
 
@@ -337,13 +351,26 @@ Orden mínimo:
 
 ### 7.5 Migraciones CV
 
+**En `pruebas`:** las cuatro migraciones ya están registradas como aplicadas. No
+ejecutar SQL de migraciones, `supabase db push` ni `supabase migration repair`.
+La reconciliación del historial local/remoto sigue pendiente.
+
+**En un entorno nuevo:** aplicar solo después de:
+
+1. Verificar el esquema base y `is_cv_hr()`.
+2. Reconciliar el historial con las versiones reales.
+3. Contar con respaldo/point-in-time recovery.
+4. Tener autorización explícita para la ventana.
+
+Secuencia local, en orden:
+
 1. `20261212013000_fix_cv_documents_additional_object.sql`.
 2. `20261212020000_add_cv_attempt_id.sql`.
 3. `20261213100000_add_cv_analysis_persistence.sql`.
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
 sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
-CHECK, nulabilidad y filas antiguas.
+CHECK, nulabilidad y filas antiguas. No reejecutar sobre `pruebas` ni producción.
 
 ### 7.6 Variables
 
@@ -353,17 +380,27 @@ CHECK, nulabilidad y filas antiguas.
 - No configurar claves de proveedores mientras la IA esté desactivada.
 - Las claves `SUPABASE_*` las inyecta el proyecto de pruebas; no versionarlas.
 
-### 7.7 Usuario RH sintético
+### 7.7 Usuarios sintéticos
 
-- Crear un usuario de Auth ficticio desde **Authentication → Users** del proyecto
-  de pruebas, con correo y contraseña de prueba no personales.
+**En `pruebas` actual:** ya existen dos perfiles activos:
+
+- RH: `department='hr'`, `role='member'`, `is_super_admin=false`.
+- General: `department='general'`, `role='member'`.
+
+No recrearlos ni modificarlos en esta fase. Verificar que siguen activos y sin
+datos personales reales.
+
+**En un entorno nuevo:**
+
+- Crear un usuario de Auth ficticio desde **Authentication → Users**, con correo
+  y contraseña de prueba no personales.
 - `handle_new_user()` crea automáticamente un perfil `active=false`,
   `department='general'`, `role='member'`, `is_super_admin=false`. Actualizar esa
   fila existente, no insertar un duplicado.
-- Actualizar el perfil a `active=true`, `department='hr'` y `role='admin'` o
-  `'member'`.
+- Actualizar el perfil a `active=true`, `department='hr'`, `role='member'`.
 - Mantener `is_super_admin=false`, porque el módulo excluye superadmins.
-- Crear un segundo usuario no HR para probar 403/RLS.
+- Crear un segundo usuario general (`department='general'`, `role='member'`)
+  para probar 403/RLS.
 - No usar cuentas, correos ni nombres de personas reales. No crear estos
   usuarios en producción.
 
@@ -382,7 +419,11 @@ CHECK, nulabilidad y filas antiguas.
 
 ### 7.9 Limpieza del entorno de pruebas
 
-- Eliminar objetos del bucket con las funciones/ servicio autorizado.
+En el `pruebas` actual, los dos perfiles sintéticos están activos y no deben
+eliminarse mientras se usen para las pruebas funcionales. La limpieza solo se
+hará con autorización expresa, al terminar la campaña:
+
+- Eliminar objetos del bucket con las funciones/servicio autorizado.
 - Eliminar filas `cv_documents` sintéticas.
 - Eliminar usuarios Auth y perfiles sintéticos.
 - Borrar datos temporales de Storage y comprobar que no queda ningún objeto
@@ -443,8 +484,10 @@ No usar producción como entorno de pruebas.
 
 1. Preparar y verificar un entorno Supabase aislado de pruebas.
 2. Respaldar y verificar la base de datos de pruebas.
-3. Aplicar las migraciones del módulo CV en orden, incluida
-   `20261213100000_add_cv_analysis_persistence.sql`.
+3. En un entorno nuevo, aplicar las migraciones del módulo CV en orden, incluida
+   `20261213100000_add_cv_analysis_persistence.sql`, solo tras reconciliar el
+   historial y con respaldo/autorización. En `pruebas` ya están registradas: no
+   reaplicarlas.
 4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
 5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
 6. Verificar sus variables y secretos sin revelar valores.
@@ -467,14 +510,16 @@ de las Edge Functions.
 - [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados.
 - [ ] 404 pruebas locales y pruebas SQL locales aprobadas.
 - [ ] Respaldo/point-in-time recovery del entorno de pruebas.
-- [ ] Migración revisada y orden confirmado.
+- [ ] Migración revisada y orden confirmado; no ejecutar `db push` ni
+      `migration repair` en `pruebas`.
 - [ ] Variables y secretos del entorno de pruebas verificados.
 - [ ] `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
 - [ ] `verify_jwt=true` confirmado para las cuatro funciones.
 
 ### Etapa B · Base de datos
 
-- [ ] Aplicar migraciones en orden en el entorno de pruebas.
+- [ ] En un entorno nuevo: aplicar migraciones en orden solo tras reconciliar el
+      historial, con respaldo y autorización. En `pruebas` no reaplicar.
 - [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK.
 - [ ] Verificar que las filas antiguas siguen con `NULL`.
 - [ ] Verificar grants: `authenticated` solo `SELECT`.
@@ -531,7 +576,9 @@ de las Edge Functions.
 
 ## 11. Observaciones bloqueantes para producción
 
-1. Aplicar y verificar la migración **antes** de desplegar `cv-process`.
+1. Aplicar y verificar la migración **antes** de desplegar `cv-process` en el
+   entorno donde aún no esté registrada; en `pruebas` ya consta aplicada y no se
+   debe reaplicar. No hay evidencia de aplicación en producción.
 2. Ejecutar `deno check`/lint con Deno real.
 3. Ejecutar `tests/sql/76` y las pruebas SQL base en PostgreSQL local.
 4. Validar bucket, policy y URLs firmadas en un proyecto de pruebas.
