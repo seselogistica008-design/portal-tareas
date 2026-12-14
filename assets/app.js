@@ -3351,7 +3351,7 @@
         '<div class="modal-head">' +
           '<div><h2>Vista previa de PDF</h2><p class="modal-sub">' + esc(version.fileName) + ' · v' + version.versionNumber + '</p></div>' +
           '<div class="library-pdf-head-actions">' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-action="toggle-library-pdf-fullscreen" aria-pressed="false">' + icon('maximize', 15) + ' Pantalla completa</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="toggle-library-pdf-fullscreen" aria-pressed="false">' + 'Pantalla completa</button>' +
             '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
           '</div>' +
         '</div>' +
