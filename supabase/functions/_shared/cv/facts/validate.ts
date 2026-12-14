@@ -139,7 +139,8 @@ export function validateFactsResponse(
     if (!FACT_CATEGORY_FIELDS[factCategory].includes(field)) fail();
 
     const factValue = readString(raw.value, MAX_FACT_VALUE_CHARS);
-    const profileValue = Object.prototype.hasOwnProperty.call(raw, 'profile_value')
+    const profileValue = Object.prototype.hasOwnProperty.call(raw, 'profile_value') &&
+      raw.profile_value !== null
       ? readString(raw.profile_value, MAX_FACT_VALUE_CHARS)
       : null;
     let status = readStatus(raw.status);
@@ -226,10 +227,10 @@ export function validateFactsResponse(
       blockIds,
       evidence
     };
-    // Solo los campos genéricos consumen `profile_value`. En los protegidos
-    // (nombres propios, empresas, instituciones, contacto, fechas,
-    // certificaciones, productos/tecnologías) se descarta para no persistir
-    // una traducción que la ficha y el resumen van a ignorar.
+    // Solo los campos genéricos consumen `profile_value`. `null` y la ausencia
+    // significan que no hay traducción; en los protegidos (nombres propios,
+    // empresas, instituciones, contacto, fechas, certificaciones,
+    // productos/tecnologías) se descarta para conservar siempre `value`.
     if (profileValue !== null && usesProfileValue(factCategory, field)) {
       fact.profileValue = profileValue;
     }

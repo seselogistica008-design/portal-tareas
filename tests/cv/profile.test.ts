@@ -26,7 +26,7 @@ function fact(
     status?: 'explicit' | 'ambiguous';
     validity?: 'valid' | 'ambiguous' | 'invalid' | 'not_summarizable';
     id?: string;
-    profileValue?: string;
+    profileValue?: string | null;
   } = {}
 ): ValidatedFact {
   factCounter += 1;
@@ -330,10 +330,10 @@ test('usa profile_value solo en campos genéricos y conserva literales los datos
   assert.equal(profile.additional.availability, 'Inmediata');
 });
 
-test('sin profile_value en campos genéricos usa value como respaldo', () => {
+test('con profile_value null o ausente en campos genéricos usa value como respaldo', () => {
   const profile = buildCvProfile(result([
-    fact('experience', 'company', 'Acme Corp', { unitId: 'u-1' }),
-    fact('experience', 'position', 'Data Analyst', { unitId: 'u-1' }),
+    fact('experience', 'company', 'Acme Corp', { unitId: 'u-1', profileValue: null }),
+    fact('experience', 'position', 'Data Analyst', { unitId: 'u-1', profileValue: null }),
     fact('experience', 'responsibility', 'Build reports', { unitId: 'u-1' })
   ]));
 

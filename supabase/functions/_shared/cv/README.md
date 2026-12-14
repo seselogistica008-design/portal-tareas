@@ -82,9 +82,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Contrato: `facts/types.ts`. Categorías `identity`, `experience`, `education`,
   `skill`, `certification`, `course`, `language` y `additional`, con campos
   permitidos por categoría. Cada hecho tiene `value` (texto literal validado),
-  `profile_value` opcional (solo para campos genéricos que necesiten traducción
-  al español), `status` (`explicit`/`ambiguous`), `unit_id` y `block_ids`; el
-  servidor añade `id` y `evidence`.
+  `profile_value` (`string` o `null`; traducción solo para campos genéricos que
+  la necesiten, `null` si no hay traducción), `status` (`explicit`/`ambiguous`),
+  `unit_id` y `block_ids`; el servidor añade `id` y `evidence`.
 - La IA no devuelve citas, páginas ni secciones: solo IDs existentes. El
   validador (`facts/validate.ts`) comprueba estructura, claves requeridas y
   opcionales permitidas, categorías/campos, límites, bloques existentes,
@@ -115,12 +115,13 @@ documento. Un fallo en un documento no detiene el resto del lote.
   una futura ampliación deberá definirlo sin concatenar arbitrariamente.
 - Prompt y esquema: `facts/prompt.ts` y `facts/schema.ts`. El prompt usa
   `documentToEvidencePromptText` y trata el CV como información no confiable.
-  Exige `value` literal; `profile_value` es opcional y el prompt lo solicita
-  únicamente cuando un campo genérico necesita traducción al español. En campos
-  protegidos se omite y el servidor aplica la política de
-  `PROFILE_VALUE_FIELDS`; si `profile_value` falta se usa `value` como
-  respaldo. `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es
-  `cv-facts-v2`.
+  Exige `value` literal y `profile_value` en `required` por compatibilidad con
+  OpenAI Structured Outputs `strict: true`; `profile_value` acepta `string` o
+  `null` y el prompt lo solicita únicamente cuando un campo genérico necesita
+  traducción al español, usando `null` en campos protegidos o sin traducción.
+  El servidor aplica la política de `PROFILE_VALUE_FIELDS` y usa `value` como
+  respaldo si `profile_value` es `null` o falta. `CV_FACTS_SCHEMA` es
+  `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
 - Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
   tokens de salida.
 - `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
@@ -527,7 +528,7 @@ documento. Un fallo en un documento no detiene el resto del lote.
   fiable, el campo secundario queda en `null`.
 - `cv-analysis-v1` conserva en `fact.value` el texto literal validado contra la
   evidencia, que puede estar en el idioma original del CV. La misma llamada de
-  extracción puede aportar `profile_value` (opcional) solo cuando un campo
+  extracción aporta `profile_value` (`string` o `null`) solo cuando un campo
   genérico necesita traducción al español, pero el servidor solo lo usa en
   campos genéricos (`PROFILE_VALUE_FIELDS`: puesto, responsabilidad,
   actividad, programa/nivel de formación, habilidades administrativas,
@@ -537,9 +538,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   herramientas y denominaciones oficiales se conservan siempre literales desde
   `value`; si el proveedor envía `profile_value` en un campo protegido o fuera
   de la política, se descarta. La ficha y el resumen seguro usan
-  `factDisplayValue()`; si `profile_value` falta (incluidos los análisis
-  antiguos) se usa `value` como fallback y la evidencia conserva siempre el
-  texto literal. `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
+  `factDisplayValue()`; si `profile_value` es `null` o falta (incluidos los
+  análisis antiguos) se usa `value` como fallback y la evidencia conserva
+  siempre el texto literal. `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
 - Certificaciones y cursos de `cv-profile-v2` usan `name`, `institution` y
   `date`; el adaptador mapea los hechos `name`, `issuer` y `period` a esos
   campos.

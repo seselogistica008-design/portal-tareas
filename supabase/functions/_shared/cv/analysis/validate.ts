@@ -90,7 +90,7 @@ export function projectFact(
   field: string,
   value: string,
   blockIds: string[],
-  profileValue?: string
+  profileValue?: string | null
 ): CvFact {
   const category = fact.category as FactCategory;
   const projected: CvFact = {
@@ -200,12 +200,17 @@ export function validateFacts(
 
     // `profile_value` solo se considera en campos genéricos traducibles; en
     // los protegidos (nombres, empresas, instituciones, fechas, certificaciones,
-    // productos/tecnologías) se ignora y se conserva `value`.
+    // productos/tecnologías) se ignora y se conserva `value`. `null` es ausencia
+    // válida de traducción.
     const allowsProfileValue = categoryValid && usesProfileValue(category, field);
     const profileValue = allowsProfileValue && typeof fact?.profileValue === 'string'
       ? fact.profileValue.trim()
       : '';
-    if (allowsProfileValue && fact?.profileValue !== undefined) {
+    if (
+      allowsProfileValue &&
+      fact?.profileValue !== undefined &&
+      fact?.profileValue !== null
+    ) {
       if (!profileValue) add('empty_value');
       else if (profileValue.length > MAX_FACT_VALUE_CHARS) add('value_too_long');
     }

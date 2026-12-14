@@ -29,9 +29,9 @@ export interface CvFact {
   field: string;
   value: string;
   /** Valor en español para campos genéricos de la ficha; `value` sigue siendo
-   *  el texto literal validado contra la evidencia. Opcional: si falta o el
-   *  campo es protegido, se usa `value`. */
-  profileValue?: string;
+   *  el texto literal validado contra la evidencia. `null` o ausencia indican
+   *  que no hay traducción; en ese caso o en campos protegidos se usa `value`. */
+  profileValue?: string | null;
   status: FactStatus;
   unitId: string | null;
   blockIds: string[];
@@ -88,8 +88,8 @@ export function usesProfileValue(category: FactCategory, field: string): boolean
 }
 
 /** Texto visible de un hecho para la ficha y el resumen. Solo los campos
- *  genéricos pueden usar `profileValue`; los datos protegidos usan `value`
- *  aunque el proveedor haya enviado otra cosa en `profile_value`. */
+ *  genéricos pueden usar `profileValue`; los datos protegidos, `null` o una
+ *  ausencia usan `value` aunque el proveedor haya enviado otra cosa. */
 export function factDisplayValue(fact: CvFact): string {
   if (!usesProfileValue(fact.category, fact.field)) return fact.value;
   const profileValue = typeof fact.profileValue === 'string' ? fact.profileValue.trim() : '';

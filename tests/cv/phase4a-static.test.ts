@@ -118,7 +118,7 @@ test('la ficha RH muestra el perfil y no el diagnóstico técnico', () => {
 });
 
 test('el perfil usa profile_value en español y el contrato name/institution/date', () => {
-  assert.match(factsTypes, /profileValue\?: string/);
+  assert.match(factsTypes, /profileValue\?: string \| null/);
   assert.match(factsTypes, /PROFILE_VALUE_FIELDS/);
   assert.match(factsTypes, /usesProfileValue/);
   assert.match(factsTypes, /factDisplayValue/);
@@ -126,11 +126,12 @@ test('el perfil usa profile_value en español y el contrato name/institution/dat
   assert.match(factsTypes, /education: \['program', 'level'\]/);
   assert.match(factsTypes, /skill: \['administrative', 'operational', 'other'\]/);
   assert.match(factsSchema, /profile_value/);
-  assert.match(factsSchema, /required: \['category', 'field', 'value', 'status', 'unit_id', 'block_ids'\]/);
-  assert.doesNotMatch(factsSchema, /required: \[[^\]]*'profile_value'/);
+  assert.match(factsSchema, /required: \['category', 'field', 'value', 'profile_value', 'status', 'unit_id', 'block_ids'\]/);
+  assert.match(factsSchema, /profile_value: \{[\s\S]*type: \['string', 'null'\]/);
   assert.match(factsPrompt, /profile_value/);
-  assert.match(factsPrompt, /Añade `profile_value` únicamente cuando el campo sea genérico y necesite traducción al español/);
-  assert.match(factsPrompt, /omite siempre `profile_value`/);
+  assert.match(factsPrompt, /Usa `profile_value` con la traducción al español únicamente cuando el campo sea genérico y realmente necesite traducción/);
+  assert.match(factsPrompt, /Usa `profile_value: null` cuando el campo esté protegido/);
+  assert.match(factsValidate, /raw\.profile_value !== null/);
   assert.match(factsValidate, /usesProfileValue\(factCategory, field\)/);
   assert.match(analysisValidate, /usesProfileValue\(projected\.category, field\)/);
   assert.match(analysisValidate, /usesProfileValue\(category, field\)/);

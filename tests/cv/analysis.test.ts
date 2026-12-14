@@ -893,6 +893,27 @@ test('el resumen usa profile_value en campos genéricos y conserva literales los
   assert.equal(result.facts[1].fact.profileValue, 'Analista de datos');
 });
 
+test('profile_value null se acepta como ausencia y el resumen usa value', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Data Analyst', page: 1 }
+    ]
+  }]);
+  const fact = makeFact(document, {
+    anchor: 'Data Analyst',
+    id: 'f1',
+    field: 'position',
+    profileValue: null
+  });
+  const result = runCvAnalysis([fact], document);
+
+  assert.deepEqual(summaryTexts(result.summary), ['Puesto: Data Analyst.']);
+  assert.equal(result.facts[0].fact.value, 'Data Analyst');
+  assert.equal(result.facts[0].fact.profileValue, undefined);
+});
+
 test('un fallo inesperado devuelve un resultado seguro', () => {
   const result = runCvAnalysis(
     [makeFact(makeDoc(), { anchor: 'Ficosa North America' })],

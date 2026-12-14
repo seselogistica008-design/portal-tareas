@@ -25,12 +25,16 @@ export const CV_FACTS_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'],
+        required: ['category', 'field', 'value', 'profile_value', 'status', 'unit_id', 'block_ids'],
         properties: {
           category: { type: 'string', enum: FACT_CATEGORIES },
           field: { type: 'string', enum: FACT_FIELDS },
           value: { type: 'string', minLength: 1, maxLength: MAX_FACT_VALUE_CHARS },
-          profile_value: { type: 'string', minLength: 1, maxLength: MAX_FACT_VALUE_CHARS },
+          profile_value: {
+            type: ['string', 'null'],
+            minLength: 1,
+            maxLength: MAX_FACT_VALUE_CHARS
+          },
           status: { type: 'string', enum: ['explicit', 'ambiguous'] },
           unit_id: {
             type: ['string', 'null'],
