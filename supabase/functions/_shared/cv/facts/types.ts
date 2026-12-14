@@ -28,8 +28,9 @@ export interface CvFact {
   category: FactCategory;
   field: string;
   value: string;
-  /** Valor en español para la ficha; `value` sigue siendo el texto literal
-   *  validado contra la evidencia. Opcional en análisis antiguos. */
+  /** Valor en español para campos genéricos de la ficha; `value` sigue siendo
+   *  el texto literal validado contra la evidencia. Opcional: si falta o el
+   *  campo es protegido, se usa `value`. */
   profileValue?: string;
   status: FactStatus;
   unitId: string | null;

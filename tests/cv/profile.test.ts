@@ -330,6 +330,18 @@ test('usa profile_value solo en campos genéricos y conserva literales los datos
   assert.equal(profile.additional.availability, 'Inmediata');
 });
 
+test('sin profile_value en campos genéricos usa value como respaldo', () => {
+  const profile = buildCvProfile(result([
+    fact('experience', 'company', 'Acme Corp', { unitId: 'u-1' }),
+    fact('experience', 'position', 'Data Analyst', { unitId: 'u-1' }),
+    fact('experience', 'responsibility', 'Build reports', { unitId: 'u-1' })
+  ]));
+
+  assert.equal(profile.experience[0].company, 'Acme Corp');
+  assert.equal(profile.experience[0].position, 'Data Analyst');
+  assert.deepEqual(profile.experience[0].responsibilities, ['Build reports']);
+});
+
 test('fechas literales, nombres oficiales y personas con acentos se conservan', () => {
   const profile = buildCvProfile(fullResult());
   assert.equal(profile.experience[0].period, 'Enero 2020 - Diciembre 2024');

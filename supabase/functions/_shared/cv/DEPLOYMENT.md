@@ -732,10 +732,12 @@ y las Edge Functions no se han desplegado allí.
     integral de `hr_candidates`; quedan para la siguiente entrega. Los campos
     que el contrato de hechos no expone de forma segura (edad, tipo de
     experiencia, estado de formación, movilidad, licencia, expectativa salarial)
-    permanecen en `null`. La ficha y el resumen seguro usan `profile_value` solo
-    en campos genéricos; nombres propios, empresas, instituciones, fechas,
-    certificaciones, productos/tecnologías y denominaciones oficiales se
-    conservan literales desde `value`. `findCompletedHash()` no es una reserva
+    permanecen en `null`. La ficha y el resumen seguro usan `profile_value`
+    (opcional) solo en campos genéricos que necesiten traducción; si falta o el
+    campo es protegido, usan `value` literal. Nombres propios, empresas,
+    instituciones, fechas, certificaciones, productos/tecnologías y
+    denominaciones oficiales se conservan siempre literales desde `value`.
+    `findCompletedHash()` no es una reserva
     atómica: dos documentos con el mismo hash reclamados en paralelo pueden
     llamar a la IA antes de que el primero complete; la reserva atómica queda
     pendiente. La limpieza de fichas en `deleteDocumentRows()` y en el rollback

@@ -25,7 +25,7 @@ export const CV_FACTS_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['category', 'field', 'value', 'profile_value', 'status', 'unit_id', 'block_ids'],
+        required: ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'],
         properties: {
           category: { type: 'string', enum: FACT_CATEGORIES },
           field: { type: 'string', enum: FACT_FIELDS },

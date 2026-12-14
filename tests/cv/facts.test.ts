@@ -135,6 +135,29 @@ test('acepta profile_value en español en campos genéricos sin exigir que apare
   assert.equal(facts[0].evidence[0].text, 'Data Analyst');
 });
 
+test('acepta hechos sin profile_value y conserva value como respaldo', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [
+      genericFact(document),
+      validFact(document)
+    ]
+  }, document);
+
+  assert.equal(facts.length, 2);
+  assert.equal(facts[0].value, 'Data Analyst');
+  assert.equal(facts[0].profileValue, undefined);
+  assert.equal(facts[1].value, 'Ficosa North America');
+  assert.equal(facts[1].profileValue, undefined);
+
+  const analysis = runCvAnalysis(facts, document);
+  const persisted = buildPersistedAnalysis(document, analysis);
+  assert.equal(persisted.facts[0].fact.value, 'Data Analyst');
+  assert.equal(persisted.facts[0].fact.profileValue, undefined);
+  assert.equal(persisted.facts[1].fact.value, 'Ficosa North America');
+  assert.equal(persisted.facts[1].fact.profileValue, undefined);
+});
+
 test('descarta profile_value en campos protegidos y conserva el valor literal', () => {
   const document = makeEnglishFactsDocument();
   const facts = validateFactsResponse({
@@ -616,8 +639,9 @@ test('el prompt marca el CV como no confiable y usa IDs reales', () => {
   assert.match(FACTS_SYSTEM_PROMPT, /No inventes identificadores/i);
   assert.match(FACTS_SYSTEM_PROMPT, /status: "ambiguous"/);
   assert.match(FACTS_SYSTEM_PROMPT, /No incluyas puntuaciones/i);
-  assert.match(FACTS_SYSTEM_PROMPT, /`profile_value` debe ser idéntico a `value`/);
-  assert.match(FACTS_SYSTEM_PROMPT, /El servidor ignora `profile_value`/);
+  assert.match(FACTS_SYSTEM_PROMPT, /Añade `profile_value` únicamente cuando el campo sea genérico y necesite traducción al español/);
+  assert.match(FACTS_SYSTEM_PROMPT, /omite siempre `profile_value`/);
+  assert.match(FACTS_SYSTEM_PROMPT, /usa `value` como respaldo si `profile_value` no existe/);
 });
 
 test('una instrucción maliciosa del CV se conserva como dato, no como orden', () => {
@@ -666,7 +690,8 @@ test('el esquema es estricto y expone los límites del contrato', () => {
   assert.equal(Object.hasOwn(schema.properties.facts.items.properties.block_ids, 'uniqueItems'), false);
   assert.equal(schema.properties.facts.items.properties.value.maxLength, MAX_FACT_VALUE_CHARS);
   assert.equal(schema.properties.facts.items.properties.profile_value.maxLength, MAX_FACT_VALUE_CHARS);
-  assert.ok(schema.properties.facts.items.required.includes('profile_value'));
+  assert.equal(schema.properties.facts.items.required.includes('profile_value'), false);
+  assert.ok(schema.properties.facts.items.required.includes('value'));
 });
 
 test('el pipeline usa StructuredProvider, valida y no hace red', async () => {

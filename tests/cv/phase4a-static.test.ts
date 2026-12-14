@@ -126,8 +126,11 @@ test('el perfil usa profile_value en español y el contrato name/institution/dat
   assert.match(factsTypes, /education: \['program', 'level'\]/);
   assert.match(factsTypes, /skill: \['administrative', 'operational', 'other'\]/);
   assert.match(factsSchema, /profile_value/);
+  assert.match(factsSchema, /required: \['category', 'field', 'value', 'status', 'unit_id', 'block_ids'\]/);
+  assert.doesNotMatch(factsSchema, /required: \[[^\]]*'profile_value'/);
   assert.match(factsPrompt, /profile_value/);
-  assert.match(factsPrompt, /idéntico a `value`/);
+  assert.match(factsPrompt, /Añade `profile_value` únicamente cuando el campo sea genérico y necesite traducción al español/);
+  assert.match(factsPrompt, /omite siempre `profile_value`/);
   assert.match(factsValidate, /usesProfileValue\(factCategory, field\)/);
   assert.match(analysisValidate, /usesProfileValue\(projected\.category, field\)/);
   assert.match(analysisValidate, /usesProfileValue\(category, field\)/);
