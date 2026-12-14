@@ -38,6 +38,15 @@
     return null;
   }
 
+  function isPublishableKey(key) {
+    // Formato nuevo de Supabase: prefijo público, no es un JWT.
+    if (/^sb_publishable_[A-Za-z0-9_-]{8,}$/.test(key)) return true;
+
+    // Formato antiguo: JWT anon con el ref exacto del proyecto de pruebas.
+    var payload = jwtPayload(key);
+    return Boolean(payload && payload.role === 'anon' && payload.ref === TEST_PROJECT_ID);
+  }
+
   function validateTestConfig(config) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
       return { ok: false, message: MISSING_MESSAGE };
@@ -49,13 +58,11 @@
     if (!key) return { ok: false, message: KEY_MESSAGE };
 
     var payload = jwtPayload(key);
-    if (payload) {
-      if (payload.role === 'service_role') {
-        return { ok: false, message: 'La clave configurada no es una publishable key de pruebas.' };
-      }
-      if (payload.ref && payload.ref !== TEST_PROJECT_ID) {
-        return { ok: false, message: KEY_MESSAGE };
-      }
+    if (payload && payload.role === 'service_role') {
+      return { ok: false, message: 'La clave configurada no es una publishable key de pruebas.' };
+    }
+    if (!isPublishableKey(key)) {
+      return { ok: false, message: KEY_MESSAGE };
     }
 
     return { ok: true, message: '' };

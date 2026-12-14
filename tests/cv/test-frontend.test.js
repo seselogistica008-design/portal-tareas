@@ -6,6 +6,7 @@ const path = require('node:path');
 const Guard = require('../../assets/test-config-guard.js');
 const root = process.cwd();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const VALID_PUBLISHABLE_KEY = 'sb_publishable_abcdefgh12345678';
 
 function fakeJwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -26,10 +27,18 @@ test('configuración de pruebas: exige el proyecto aislado exacto', () => {
   assert.equal(Guard.validateTestConfig({
     supabaseUrl: Guard.TEST_URL,
     supabaseKey: 'clave-ficticia'
+  }).ok, false);
+  assert.equal(Guard.validateTestConfig({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: VALID_PUBLISHABLE_KEY
   }).ok, true);
 });
 
-test('configuración de pruebas: rechaza service_role y claves de otro proyecto', () => {
+test('configuración de pruebas: acepta JWT anon del proyecto y rechaza claves ajenas', () => {
+  assert.equal(Guard.validateTestConfig({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: fakeJwt({ role: 'anon', ref: Guard.TEST_PROJECT_ID })
+  }).ok, true);
   assert.equal(Guard.validateTestConfig({
     supabaseUrl: Guard.TEST_URL,
     supabaseKey: fakeJwt({ role: 'service_role', ref: Guard.TEST_PROJECT_ID })
@@ -37,6 +46,10 @@ test('configuración de pruebas: rechaza service_role y claves de otro proyecto'
   assert.equal(Guard.validateTestConfig({
     supabaseUrl: Guard.TEST_URL,
     supabaseKey: fakeJwt({ role: 'anon', ref: 'otro-proyecto' })
+  }).ok, false);
+  assert.equal(Guard.validateTestConfig({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: 'eyJ.clave.invalida'
   }).ok, false);
 });
 

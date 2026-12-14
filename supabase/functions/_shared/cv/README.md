@@ -424,9 +424,12 @@ documento. Un fallo en un documento no detiene el resto del lote.
   etapas, criterios de aceptación y reversión están en
   [`DEPLOYMENT.md`](./DEPLOYMENT.md).
 - Decisión: **listo con observaciones para entorno de pruebas**, no para
-  producción. La migración de fase 6 sigue pendiente y debe aplicarse antes de
-  desplegar `cv-process`.
-- No se ejecutaron SQL, migraciones, despliegues ni cambios en Supabase.
+  producción. La migración de fase 6 está aplicada en `pruebas`, no en
+  producción; debe aplicarse y verificarse en producción antes de desplegar
+  `cv-process` allí.
+- En esta rama no se ejecutaron SQL, migraciones, despliegues ni cambios en
+  Supabase; las migraciones de `pruebas` fueron aplicadas externamente y su
+  historial se documenta en `DEPLOYMENT.md`.
 
 ## Correcciones posteriores a la auditoría
 
@@ -451,7 +454,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   la URL y la publishable key del proyecto `pruebas`
   (`qaipllwgoocfesloivgj`).
 - `assets/test-config-guard.js` rechaza configuración ausente, otro proyecto,
-  claves `service_role` o claves de otro `ref`; nunca cae a producción.
+  claves arbitrarias, `service_role` o claves de otro `ref`; acepta el formato
+  `sb_publishable_...` y el JWT `anon` con `ref` del proyecto de pruebas. Nunca
+  cae a producción.
 - `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
   `127.0.0.1`, usando módulos nativos de Node.
 - `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
@@ -497,21 +502,25 @@ capa adicional y no la única.
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
 filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
-borrables. La migración aditiva
-`20261212020000_add_cv_attempt_id.sql` **ya está aplicada y verificada** en el
-proyecto Supabase de producción: `public.cv_documents.attempt_id` es `uuid`,
-nullable y sin valor por defecto; no se realizó backfill. `supabase/schema.sql`
-refleja el estado final.
+borrables. En el proyecto de pruebas `qaipllwgoocfesloivgj` la migración
+`20261212020000_add_cv_attempt_id.sql` (versión remota
+`20261214050222`) **ya está aplicada y verificada**: `public.cv_documents.attempt_id`
+es `uuid`, nullable y sin valor por defecto; no se realizó backfill.
+`supabase/schema.sql` refleja el estado final. **No hay evidencia de que esté
+aplicada en producción**; su estado debe verificarse antes de cualquier
+despliegue productivo.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
-`jsonb_typeof(additional) = 'object'`. La migración correctiva
-`20261212013000_fix_cv_documents_additional_object.sql` **ya está aplicada** en
-el proyecto Supabase de producción (estado confirmado); convierte arrays,
-escalares y NULL a `{}` y conserva los objetos existentes. `supabase/schema.sql`
-refleja el estado final. En un entorno nuevo, la migración debe ejecutarse sin
-procesamientos activos porque el trigger `updated_at` puede refrescar las filas
-corregidas.
+`jsonb_typeof(additional) = 'object'`. En el proyecto de pruebas
+`qaipllwgoocfesloivgj` la migración
+`20261212013000_fix_cv_documents_additional_object.sql` (versión remota
+`20261214050219`) **ya está aplicada y verificada**; convierte arrays, escalares
+y SQL `NULL` a `{}` y conserva los objetos existentes. `supabase/schema.sql`
+refleja el estado final. **No hay evidencia de que esté aplicada en producción**;
+su estado debe verificarse antes de cualquier despliegue productivo. En un
+entorno nuevo, la migración debe ejecutarse sin procesamientos activos porque el
+trigger `updated_at` puede refrescar las filas corregidas.
 
 ## Eliminación y concurrencia
 

@@ -404,8 +404,9 @@ node tools/serve-test.mjs
 
 - `assets/config.test.local.js` está en `.gitignore`; nunca se versiona.
 - La guarda `assets/test-config-guard.js` exige exactamente
-  `https://qaipllwgoocfesloivgj.supabase.co`, una publishable key no vacía y
-  rechaza `service_role` o claves de otro proyecto.
+  `https://qaipllwgoocfesloivgj.supabase.co`, una publishable key reconocida
+  (`sb_publishable_...` o JWT `anon` con `ref` del proyecto) y rechaza claves
+  arbitrarias, `service_role` o claves de otro proyecto.
 - Si falta la configuración o no coincide, el portal no carga y muestra un
   mensaje; no cae a producción.
 - El servidor `tools/serve-test.mjs` escucha solo en `127.0.0.1`, sirve
