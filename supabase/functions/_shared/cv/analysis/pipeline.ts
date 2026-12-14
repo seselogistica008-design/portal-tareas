@@ -44,34 +44,54 @@ export function runCvAnalysis(
       summary
     };
   } catch {
-    const safeFacts = (Array.isArray(facts) ? facts : [])
-      .filter((fact): fact is CvFact =>
-        Boolean(fact) && typeof fact === 'object' && !Array.isArray(fact)
-      )
-      .map((fact) => {
-        const blockIds = Array.isArray(fact.blockIds)
-          ? fact.blockIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-          : [];
-        return {
-          fact: projectFact(
-            fact,
-            typeof fact.id === 'string' ? fact.id.trim() : '',
-            typeof fact.field === 'string' ? fact.field.trim() : '',
-            typeof fact.value === 'string' ? fact.value.trim() : '',
-            blockIds
-          ),
-          validity: 'ambiguous' as const,
-          issueCodes: ['validation_failed' as const]
-        };
-      });
-    const excludedFactIds = Array.from(new Set(
-      safeFacts.map((entry) => entry.fact.id).filter(Boolean)
-    ));
+    const warnings: CvWarning[] = [makeWarning('validation_failed')];
+    const projected: CvFact[] = [];
+
+    for (const fact of Array.isArray(facts) ? facts : []) {
+      if (!fact || typeof fact !== 'object' || Array.isArray(fact)) {
+        warnings.push(makeWarning('invalid_fact'));
+        continue;
+      }
+      const factId = typeof fact.id === 'string' ? fact.id.trim() : '';
+      if (!factId) {
+        warnings.push(makeWarning('empty_fact_id'));
+        continue;
+      }
+      const blockIds = Array.isArray(fact.blockIds)
+        ? fact.blockIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+      projected.push(projectFact(
+        fact,
+        factId,
+        typeof fact.field === 'string' ? fact.field.trim() : '',
+        typeof fact.value === 'string' ? fact.value.trim() : '',
+        blockIds
+      ));
+    }
+
+    const idCounts = new Map<string, number>();
+    for (const fact of projected) {
+      idCounts.set(fact.id, (idCounts.get(fact.id) || 0) + 1);
+    }
+    for (const [id, count] of idCounts) {
+      if (count > 1) {
+        warnings.push(makeWarning('duplicate_fact_id', { factIds: [id] }));
+      }
+    }
+
+    const safeFacts = projected
+      .filter((fact) => idCounts.get(fact.id) === 1)
+      .map((fact) => ({
+        fact,
+        validity: 'ambiguous' as const,
+        issueCodes: ['validation_failed' as const]
+      }));
+    const excludedFactIds = safeFacts.map((entry) => entry.fact.id);
 
     return {
       facts: safeFacts,
       contradictions: [],
-      warnings: [makeWarning('validation_failed')],
+      warnings: dedupeWarnings(warnings),
       summary: { ...emptySummary('insufficient'), excludedFactIds }
     };
   }

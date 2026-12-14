@@ -168,7 +168,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   periodos superpuestos entre unidades. Los conflictos de campo solo se comparan
   dentro de una unidad real; los hechos sin unidad no se agrupan artificialmente.
   Los meses inicial y final se interpretan por separado. Un periodo superpuesto
-  es solo un aviso; dos empleos distintos no son contradicción.
+  es solo un aviso; dos empleos distintos no son contradicción. Un periodo
+  abierto sin año de inicio (`presente`, `actual`, `vigente`) se marca
+  incompleto; `2018 - presente` no.
 - `analysis/warnings.ts` define códigos estables, severidades `info`/`warning`/
   `error` y mensajes estáticos sin texto del CV.
 - `analysis/summary.ts` genera un resumen determinista solo con hechos válidos,
@@ -182,7 +184,10 @@ documento. Un fallo en un documento no detiene el resto del lote.
   comparten un bloque de evidencia; en caso contrario se presentan por separado.
 - `analysis/pipeline.ts` orquesta todo. Ante un fallo inesperado conserva los
   hechos como ambiguos, emite `validation_failed` y devuelve un resumen
-  insuficiente; nunca presenta un resultado parcial como completo.
+  insuficiente; nunca presenta un resultado parcial como completo. La ruta de
+  excepción solo conserva hechos con ID no vacío y único, descarta todos los que
+  comparten un ID duplicado, advierte `empty_fact_id`/`duplicate_fact_id` y
+  refleja los conservados en `excludedFactIds`.
 - Fallback: sin hechos válidos, todos ambiguos, contradicciones relevantes,
   error de validación o resumen vacío → estado explícito `insufficient` con
   advertencias, conservando los hechos válidos disponibles.
@@ -210,6 +215,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
   - `period_overlap` solo se emite entre unidades reales distintas; sin unidad
     o en la misma unidad no se compara.
   - Los meses inicial y final se interpretan por separado.
+  - Un periodo abierto sin año de inicio es `incomplete_period`; `2020` sin
+    cierre también, pero `2018 - presente` o `2018 - actual` no.
   - Certificaciones y cursos solo combinan nombre, emisor y periodo cuando hay
     un único nombre y como máximo un emisor y un periodo en la unidad; en caso
     contrario se presentan por separado.
@@ -424,7 +431,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **335 pruebas** (314 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **337 pruebas** (316 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de

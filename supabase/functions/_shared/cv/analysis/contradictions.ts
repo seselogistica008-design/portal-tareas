@@ -139,7 +139,12 @@ export function detectContradictions(facts: ValidatedFact[]): CvContradiction[] 
 
     if (impossible) {
       add('period_invalid', [entry.fact.id], entry.fact.unitId ? [entry.fact.unitId] : [], true);
-    } else if (!parsed.openEnd && (parsed.start === null || parsed.end === null)) {
+    } else if (
+      parsed.start === null ||
+      (!parsed.openEnd && parsed.end === null)
+    ) {
+      // Un periodo abierto sin año de inicio sigue siendo incompleto; en
+      // cambio `2018 - presente` no lo es. No se inventan fechas.
       add('incomplete_period', [entry.fact.id], entry.fact.unitId ? [entry.fact.unitId] : []);
     }
   }

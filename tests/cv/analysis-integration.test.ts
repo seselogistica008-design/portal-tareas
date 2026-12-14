@@ -744,7 +744,9 @@ test('un fallo inesperado devuelve un resultado seguro e insuficiente', () => {
     [
       null as unknown as CvFact,
       manipulated,
-      { unexpected: 'no debe salir' } as unknown as CvFact
+      { unexpected: 'no debe salir' } as unknown as CvFact,
+      makeFact(document, { anchor: 'Ficosa North America', id: 'dup' }),
+      makeFact(document, { anchor: 'Asistente de producción', id: 'dup', field: 'position' })
     ],
     null as unknown as ReconstructedDocument
   );
@@ -753,13 +755,36 @@ test('un fallo inesperado devuelve un resultado seguro e insuficiente', () => {
   assert.deepEqual(result.summary.sections, []);
   assert.deepEqual(result.summary.excludedFactIds, ['f1']);
   assert.ok(result.warnings.some((warning) => warning.code === 'validation_failed'));
-  assert.equal(result.facts.length, 2);
+  assert.ok(result.warnings.some((warning) => warning.code === 'invalid_fact'));
+  assert.ok(result.warnings.some((warning) => warning.code === 'empty_fact_id'));
+  assert.ok(result.warnings.some((warning) => warning.code === 'duplicate_fact_id'));
+  assert.equal(result.facts.length, 1);
+  assert.equal(result.facts[0].fact.id, 'f1');
+  assert.equal(result.facts[0].validity, 'ambiguous');
+  assert.equal(result.facts.some((entry) => !entry.fact.id || entry.fact.id === 'dup'), false);
+  assert.equal(new Set(result.facts.map((entry) => entry.fact.id)).size, result.facts.length);
   for (const entry of result.facts) {
     assert.deepEqual(Object.keys(entry.fact).sort(), [
       'blockIds', 'category', 'evidence', 'field', 'id', 'status', 'unitId', 'value'
     ]);
   }
   assert.doesNotMatch(JSON.stringify(result), /Resumen inyectado|"score"|no debe salir/);
+});
+
+test('la ruta de excepción descarta todos los hechos con ID duplicado', () => {
+  const document = makeDoc();
+  const result = runCvAnalysis(
+    [
+      makeFact(document, { anchor: 'Ficosa North America', id: 'dup' }),
+      makeFact(document, { anchor: 'Asistente de producción', id: 'dup', field: 'position' })
+    ],
+    null as unknown as ReconstructedDocument
+  );
+
+  assert.deepEqual(result.facts, []);
+  assert.deepEqual(result.summary.excludedFactIds, []);
+  assert.ok(result.warnings.some((warning) => warning.code === 'duplicate_fact_id'));
+  assert.equal(result.summary.status, 'insufficient');
 });
 
 test('validación y contradicciones pueden probarse por separado sin red', () => {
@@ -777,6 +802,34 @@ test('validación y contradicciones pueden probarse por separado sin red', () =>
 
   const summary = buildSafeSummary(validated.facts, contradictions);
   assert.equal(summary.factIds.includes('f1'), true);
+});
+
+test('los periodos abiertos sin año de inicio se marcan incompletos', () => {
+  const document = makeDoc();
+  for (const value of ['presente', 'actual', 'vigente', '2020']) {
+    const contradictions = detectContradictions([
+      asValidated(document, { anchor: '2018-2024', id: 'f1', field: 'period', value })
+    ]);
+    assert.ok(
+      contradictions.some((entry) => entry.code === 'incomplete_period'),
+      `Se esperaba incomplete_period para: ${value}`
+    );
+    assert.equal(
+      contradictions.some((entry) => entry.code === 'period_invalid'),
+      false
+    );
+  }
+
+  for (const value of ['2018 - presente', '2018 - actual']) {
+    const contradictions = detectContradictions([
+      asValidated(document, { anchor: '2018-2024', id: 'f1', field: 'period', value })
+    ]);
+    assert.equal(
+      contradictions.some((entry) => entry.code === 'incomplete_period'),
+      false,
+      `No se esperaba incomplete_period para: ${value}`
+    );
+  }
 });
 
 test('la superposición de periodos solo se evalúa entre unidades reales distintas', () => {
