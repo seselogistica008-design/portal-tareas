@@ -104,6 +104,61 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.match(CvCore.errorMessage('delete_pending_upload'), /URL de subida/i);
 });
 
+test('processing obsoleto: solo se recupera tras el umbral del backend y sin alterar otros estados', () => {
+  const now = Date.parse('2026-01-01T12:00:00.000Z');
+  const staleMs = CvCore.STALE_PROCESSING_MS;
+  assert.equal(staleMs, 15 * 60 * 1000);
+
+  const recent = {
+    status: 'processing',
+    attempts: 1,
+    updatedAt: new Date(now - 5 * 60 * 1000).toISOString()
+  };
+  const boundary = {
+    status: 'processing',
+    attempts: 1,
+    updatedAt: new Date(now - staleMs).toISOString()
+  };
+  const stale = {
+    status: 'processing',
+    attempts: 1,
+    updatedAt: new Date(now - staleMs - 1).toISOString()
+  };
+
+  assert.equal(CvCore.isCvProcessingStale(recent, now), false);
+  assert.equal(CvCore.isCvProcessingStale(boundary, now), false);
+  assert.equal(CvCore.isCvProcessingStale(stale, now), true);
+  assert.equal(CvCore.canRetryCv(recent, now), false);
+  assert.equal(CvCore.canRetryCv(boundary, now), false);
+  assert.equal(CvCore.canRetryCv(stale, now), true);
+  assert.equal(CvCore.canRetryCv({ ...stale, attempts: 10 }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, errorCode: 'delete_pending' }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, errorCode: 'delete_pending_upload' }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, updatedAt: '' }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, updatedAt: 'fecha-invalida' }, now), false);
+  assert.equal(CvCore.canRetryCv({ status: 'pending', attempts: 0 }, now), true);
+  assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 0, updatedAt: '' }, now), true);
+  assert.equal(CvCore.canRetryCv({ status: 'completed', attempts: 1 }, now), false);
+  assert.equal(CvCore.isCvProcessingStale({ status: 'pending', updatedAt: stale.updatedAt }, now), false);
+});
+
+test('estático: recuperación de processing obsoleto alinea backend y UI', () => {
+  const core = read('assets/cv-core.js');
+  const app = read('assets/app.js');
+  const backendConstants = read('supabase/functions/_shared/cv/constants.ts');
+  const processSource = read('supabase/functions/_shared/cv/process.ts');
+
+  assert.match(backendConstants, /STALE_PROCESSING_MS = 15 \* 60 \* 1000/);
+  assert.match(core, /STALE_PROCESSING_MS = 15 \* 60 \* 1000/);
+  assert.match(core, /function isCvProcessingStale/);
+  assert.match(core, /current - updated > STALE_PROCESSING_MS/);
+  assert.match(processSource, /if \(doc\.status === 'processing' && !isStale\(doc, deps\.now\(\)\)\)/);
+  assert.match(processSource, /const attemptId = await deps\.claim\(doc\.id, doc\.status, attempts\)/);
+  assert.match(app, /CvCore\.isCvProcessingStale\(doc\)/);
+  assert.match(app, /staleProcessing \? ' Recuperar' : ' Reintentar'/);
+  assert.match(app, /El procesamiento superó el tiempo de espera; se recuperará con un intento nuevo\./);
+});
+
 test('avisos CV: mensaje según procesados e incidencias', () => {
   assert.deepEqual(CvCore.cvBatchNotice(1, false), {
     message: 'CV procesado. Revisa Resultados.',

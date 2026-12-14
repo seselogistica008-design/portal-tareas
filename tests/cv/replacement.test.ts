@@ -5,7 +5,11 @@ import {
   buildReplacementDraft,
   validateReplacementRequest
 } from '../../supabase/functions/_shared/cv/validation.ts';
-import { MAX_FILE_BYTES, STORAGE_PATH_RE } from '../../supabase/functions/_shared/cv/constants.ts';
+import {
+  MAX_FILE_BYTES,
+  STALE_PROCESSING_MS,
+  STORAGE_PATH_RE
+} from '../../supabase/functions/_shared/cv/constants.ts';
 import { AiError, ExtractError, HttpError } from '../../supabase/functions/_shared/errors.ts';
 import { processCvDocument } from '../../supabase/functions/_shared/cv/process.ts';
 import type { ActivateReplacementResult, ProcessDeps } from '../../supabase/functions/_shared/cv/process.ts';
@@ -196,4 +200,85 @@ test('reemplazo: si falla el análisis tras activar conserva el nuevo en error y
     cleanup: 'pending'
   });
   assert.equal(calls.errors[0].code, 'ai_request_failed');
+});
+
+test('reemplazo: un processing reciente no se reclama ni se procesa dos veces', async () => {
+  const now = Date.parse('2026-01-01T12:00:00.000Z');
+  let claims = 0;
+  const { deps } = makeDeps({
+    findVisible: async () => makeDoc({
+      id: NEW_ID,
+      status: 'processing',
+      attempts: 1,
+      updatedAt: new Date(now - 60 * 1000).toISOString(),
+      replacesDocumentId: OLD_ID
+    }),
+    claim: async () => {
+      claims += 1;
+      return 'attempt-no-debe-usarse';
+    },
+    now: () => now
+  });
+
+  const outcome = await processCvDocument(NEW_ID, deps);
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'processing');
+  assert.equal(claims, 0);
+});
+
+test('reemplazo: un processing justo en el umbral tampoco se reclama', async () => {
+  const now = Date.parse('2026-01-01T12:00:00.000Z');
+  let claims = 0;
+  const { deps } = makeDeps({
+    findVisible: async () => makeDoc({
+      id: NEW_ID,
+      status: 'processing',
+      attempts: 1,
+      updatedAt: new Date(now - STALE_PROCESSING_MS).toISOString(),
+      replacesDocumentId: OLD_ID
+    }),
+    claim: async () => {
+      claims += 1;
+      return 'attempt-no-debe-usarse';
+    },
+    now: () => now
+  });
+
+  const outcome = await processCvDocument(NEW_ID, deps);
+  assert.equal(outcome.status, 'conflict');
+  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'processing');
+  assert.equal(claims, 0);
+});
+
+test('reemplazo: recupera un processing obsoleto tras activación interrumpida', async () => {
+  const now = Date.parse('2026-01-01T12:00:00.000Z');
+  const claimed: Array<{ status: string; attempts: number }> = [];
+  let activations = 0;
+  const { deps } = makeDeps({
+    findVisible: async () => makeDoc({
+      id: NEW_ID,
+      status: 'processing',
+      attempts: 1,
+      updatedAt: new Date(now - STALE_PROCESSING_MS - 1).toISOString(),
+      replacesDocumentId: OLD_ID
+    }),
+    claim: async (_id, status, attempts) => {
+      claimed.push({ status, attempts });
+      return 'attempt-recovery-1';
+    },
+    activateReplacement: async () => {
+      activations += 1;
+      return { status: 'ok', replacedDocumentId: OLD_ID, cleanup: 'deleted' };
+    },
+    now: () => now
+  });
+
+  const outcome = await processCvDocument(NEW_ID, deps);
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(claimed, [{ status: 'processing', attempts: 1 }]);
+  assert.equal(activations, 1);
+  assert.deepEqual(outcome.replacement, {
+    replacedDocumentId: OLD_ID,
+    cleanup: 'deleted'
+  });
 });

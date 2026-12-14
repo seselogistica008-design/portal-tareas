@@ -732,6 +732,18 @@ migración debe ejecutarse sin procesamientos activos porque el trigger
   autorización, el guardado y el marcado de error exigen ese token, no solo el
   número de intento. Un worker antiguo no puede guardar aunque `attempts` se
   reutilice.
+- `processing` obsoleto: un documento `processing` solo se puede reclamar si
+  superó `STALE_PROCESSING_MS` (15 min) desde `updated_at`; un `processing`
+  reciente devuelve conflicto y no se reclama. Si un `cv-process` se interrumpe
+  después de activar un reemplazo y antes de guardar o marcar error, el
+  documento queda en `processing`; pasado el umbral, RH admin ve «Recuperar» en
+  Historial (`CvCore.isCvProcessingStale()` usa el mismo umbral que el backend).
+  El backend vuelve a validar `isStale()` y el claim condicional por
+  `status`/`attempts` garantiza que solo una recuperación gane; un segundo
+  intento simultáneo recibe conflicto y el token de intento impide que un worker
+  anterior guarde. En un reemplazo, la recuperación vuelve a pasar por la
+  activación idempotente y la limpieza pendiente antes de continuar; no hay
+  reintentos automáticos.
 - `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones **después** de
   autenticar y autorizar, antes de reclamar o modificar un documento:
   `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin

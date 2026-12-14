@@ -4018,9 +4018,14 @@
     render();
 
     try {
-      await DB.processCvDocument(id);
-      const notice = CvCore.cvBatchNotice(1, false);
-      setCvNotice(notice.message, notice.type);
+      const result = await DB.processCvDocument(id);
+      if (result && result.replacement && result.replacement.cleanup === 'pending') {
+        setCvNotice('CV procesado, pero el archivo anterior sigue pendiente de eliminación. Puedes completar la limpieza desde Historial.', 'error');
+        toast('Limpieza pendiente del archivo anterior', 'info');
+      } else {
+        const notice = CvCore.cvBatchNotice(1, false);
+        setCvNotice(notice.message, notice.type);
+      }
     } catch (error) {
       await DB.loadCvDocuments(true).catch(function () { return []; });
       const info = CvCore.normalizeCvError(error);
@@ -5365,6 +5370,8 @@
       const deleting = CvCore.isDeletePending(doc.errorCode);
       const activeReplacement = CvCore.hasActiveCvReplacement(documents, doc.candidateId, doc.id);
       const replacingCurrent = doc.isCurrent === true && activeReplacement;
+      const canRetry = canManage && CvCore.canRetryCv(doc) && !replacingCurrent;
+      const staleProcessing = canRetry && CvCore.isCvProcessingStale(doc);
       const canReplace = canManage && !state.cv.replacing && !state.cv.busy &&
         CvCore.canReplaceCv(doc, documents);
       const canDownload = doc.isCurrent === true &&
@@ -5389,8 +5396,13 @@
             (doc.status === 'completed' && doc.isCurrent === true
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-view" data-id="' + esc(doc.id) + '">' + icon('eye', 14) + ' Ver ficha</button>'
               : '') +
-            (canManage && CvCore.canRetryCv(doc) && !replacingCurrent
-              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-retry" data-id="' + esc(doc.id) + '"' + (processing ? ' disabled' : '') + '>' + icon('undo', 14) + (processing ? ' Procesando…' : ' Reintentar') + '</button>'
+            (canRetry
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-retry" data-id="' + esc(doc.id) + '"' +
+                  (processing ? ' disabled' : '') +
+                  (staleProcessing && !processing ? ' title="El procesamiento superó el tiempo de espera; se recuperará con un intento nuevo."' : '') +
+                '>' + icon('undo', 14) +
+                (processing ? ' Procesando…' : (staleProcessing ? ' Recuperar' : ' Reintentar')) +
+                '</button>'
               : '') +
             (canReplace
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-replace" data-id="' + esc(doc.id) + '">' + icon('upload', 14) + ' Reemplazar CV</button>'

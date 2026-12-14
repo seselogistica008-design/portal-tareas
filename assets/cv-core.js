@@ -13,6 +13,8 @@
   var MAX_BATCH = 15;
   var MAX_BYTES = 10 * 1024 * 1024;
   var MAX_ATTEMPTS = 10;
+  // Debe coincidir con STALE_PROCESSING_MS de supabase/functions/_shared/cv/constants.ts.
+  var STALE_PROCESSING_MS = 15 * 60 * 1000;
   var MIME_PDF = 'application/pdf';
   var MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   var MIME_BY_EXT = { pdf: MIME_PDF, docx: MIME_DOCX };
@@ -198,12 +200,23 @@
     return code === 'delete_pending' || code === 'delete_pending_upload';
   }
 
-  function canRetryCv(doc) {
+  function isCvProcessingStale(doc, now) {
+    if (!doc || doc.status !== 'processing') return false;
+    var updated = Date.parse(String(doc.updatedAt || ''));
+    if (!isFinite(updated)) return false;
+    var current = typeof now === 'number' && isFinite(now) ? now : Date.now();
+    return current - updated > STALE_PROCESSING_MS;
+  }
+
+  function canRetryCv(doc, now) {
     if (!doc) return false;
     if (isDeletePending(doc.errorCode)) return false;
     if (doc.errorCode === 'analysis_too_large') return false;
     var attempts = Number(doc.attempts) || 0;
-    return (doc.status === 'pending' || doc.status === 'error') && attempts < MAX_ATTEMPTS;
+    if (attempts >= MAX_ATTEMPTS) return false;
+    if (doc.status === 'pending' || doc.status === 'error') return true;
+    if (doc.status === 'processing') return isCvProcessingStale(doc, now);
+    return false;
   }
 
   function hasActiveCvReplacement(documents, candidateId, excludeId) {
@@ -1358,6 +1371,7 @@
     MAX_BATCH: MAX_BATCH,
     MAX_BYTES: MAX_BYTES,
     MAX_ATTEMPTS: MAX_ATTEMPTS,
+    STALE_PROCESSING_MS: STALE_PROCESSING_MS,
     MIME_PDF: MIME_PDF,
     MIME_DOCX: MIME_DOCX,
     FALLBACK: FALLBACK,
@@ -1384,6 +1398,7 @@
     statusLabel: statusLabel,
     statusClass: statusClass,
     isDeletePending: isDeletePending,
+    isCvProcessingStale: isCvProcessingStale,
     canRetryCv: canRetryCv,
     hasActiveCvReplacement: hasActiveCvReplacement,
     canReplaceCv: canReplaceCv,
