@@ -133,12 +133,15 @@ rechazan `analysis_status='insufficient'` y un `analysis_result` array/escalar.
 ### Auditoría de `additional` antes de aplicar 20261212013000
 
 La migración normaliza `NULL`, arrays y escalares a `{}` y conserva solo objetos.
-Eso puede descartar contenido histórico. Antes de aplicarla, ejecutar solo
-lectura sobre una copia/snapshot:
+Eso puede descartar contenido histórico. SQL `NULL` (`additional is null`) y el
+valor JSON `null` (`jsonb_typeof(additional) = 'null'`) son casos distintos y se
+cuentan por separado. Antes de aplicarla, ejecutar solo lectura sobre una
+copia/snapshot:
 
 ```sql
 select
   count(*) filter (where additional is null) as nulos,
+  count(*) filter (where jsonb_typeof(additional) = 'null') as json_nulls,
   count(*) filter (where jsonb_typeof(additional) = 'array') as arrays,
   count(*) filter (where jsonb_typeof(additional) = 'string') as textos,
   count(*) filter (where jsonb_typeof(additional) = 'number') as numeros,
