@@ -10,6 +10,10 @@ const profileRpcMigration = readFileSync(
   'supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql',
   'utf8'
 );
+const profileAuditMigration = readFileSync(
+  'supabase/migrations/20261214130000_fix_cv_profile_audit_effective_values.sql',
+  'utf8'
+);
 const schema = readFileSync('supabase/schema.sql', 'utf8');
 const cloud = readFileSync('assets/cloud.js', 'utf8');
 const core = readFileSync('assets/cv-core.js', 'utf8');
@@ -80,6 +84,15 @@ test('schema.sql refleja el contrato 4A', () => {
   assert.match(profileRpcMigration, /grant execute on function public\.update_cv_candidate_profile\(uuid, jsonb\) to authenticated/);
   assert.doesNotMatch(profileRpcMigration, /update\s+public\.cv_documents/i);
   assert.doesNotMatch(profileRpcMigration, /set\s+analysis_profile/i);
+  assert.match(profileAuditMigration, /create or replace function public\.update_cv_candidate_profile/);
+  assert.match(profileAuditMigration, /select d\.analysis_profile[\s\S]*from public\.cv_documents d/);
+  assert.match(profileAuditMigration, /v_old_effective/);
+  assert.match(profileAuditMigration, /v_new_effective/);
+  assert.match(profileAuditMigration, /old_value,[\s\S]*new_value[\s\S]*v_old_effective,[\s\S]*v_new_effective/);
+  assert.doesNotMatch(profileAuditMigration, /update\s+public\.cv_documents/i);
+  assert.doesNotMatch(profileAuditMigration, /set\s+analysis_profile/i);
+  assert.match(schema, /v_old_effective/);
+  assert.match(schema, /v_new_effective/);
 });
 
 test('edición de perfiles: UI solo admin, ajustes separados y auditoría', () => {

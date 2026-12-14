@@ -1096,7 +1096,7 @@
   }
 
   function formatProfileAuditValue(value) {
-    if (value === null || value === undefined) return 'Sin valor';
+    if (value === null || value === undefined) return 'Vacío';
     if (Array.isArray(value)) {
       var items = value.map(function (item) {
         return String(item === null || item === undefined ? '' : item).trim();
@@ -1104,7 +1104,7 @@
       return items.length ? items.join(', ') : 'Sin elementos';
     }
     var text = String(value).trim();
-    if (!text) return 'Sin valor';
+    if (!text) return 'Vacío';
     return text.length > 140 ? text.slice(0, 137).trim() + '…' : text;
   }
 

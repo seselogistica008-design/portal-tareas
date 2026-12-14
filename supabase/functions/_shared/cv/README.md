@@ -557,7 +557,11 @@ documento. Un fallo en un documento no detiene el resto del lote.
   (`supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql`):
   valida rutas, tipos y límites; actualiza solo `hr_candidates.profile_overrides`
   y registra cada campo cambiado en `hr_candidate_changes` con
-  `changed_by = auth.uid()` y `created_at`. La RPC es `security definer` con
+  `changed_by = auth.uid()`, `created_at` y los valores efectivos anteriores y
+  nuevos del perfil (combinando `analysis_profile` con `profile_overrides`:
+  restaurar el original muestra el valor original y limpiar muestra vacío).
+  `20261214130000_fix_cv_profile_audit_effective_values.sql` reemplaza la RPC
+  para aplicar esa semántica de auditoría. La RPC es `security definer` con
   `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
   `profile_overrides` para que no exista una vía sin auditoría. Un miembro RH
   viewer solo consulta el perfil y su historial, y descarga el original.

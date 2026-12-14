@@ -3298,6 +3298,7 @@ set search_path = ''
 as $$
 declare
   v_old jsonb;
+  v_profile jsonb;
   v_key text;
   v_value jsonb;
   v_item jsonb;
@@ -3307,6 +3308,9 @@ declare
   v_new_present boolean;
   v_old_value jsonb;
   v_new_value jsonb;
+  v_old_effective jsonb;
+  v_new_effective jsonb;
+  v_parts text[];
   v_changed int := 0;
   v_updated_at timestamptz;
 begin
@@ -3337,6 +3341,15 @@ begin
   end if;
 
   v_old := coalesce(v_old, '{}'::jsonb);
+
+  -- Perfil original inmutable para resolver valores efectivos del historial.
+  select d.analysis_profile
+    into v_profile
+    from public.cv_documents d
+   where d.candidate_id = p_candidate_id
+     and d.analysis_profile is not null
+   order by d.processed_at desc nulls last, d.created_at desc
+   limit 1;
 
   for v_key, v_value in
     select key, value from jsonb_each(p_profile_overrides)
@@ -3418,6 +3431,43 @@ begin
     if v_old_present = v_new_present and v_old_value = v_new_value then
       continue;
     end if;
+
+    -- Valor efectivo anterior: ajuste previo o valor original del análisis.
+    if v_old_present then
+      v_old_effective := v_old_value;
+    elsif v_profile is null then
+      v_old_effective := null;
+    elsif v_key = 'summary' then
+      v_old_effective := v_profile -> 'summary';
+    elsif v_key ~ '^candidate\.' then
+      v_old_effective := v_profile -> 'candidate' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^skills\.' then
+      v_old_effective := v_profile -> 'skills' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^additional\.' then
+      v_old_effective := v_profile -> 'additional' -> split_part(v_key, '.', 2);
+    else
+      v_parts := string_to_array(v_key, '.');
+      v_old_effective := v_profile -> v_parts[1] -> (v_parts[2]::int) -> v_parts[3];
+    end if;
+
+    -- Valor efectivo nuevo: ajuste nuevo o valor original del análisis.
+    if v_new_present then
+      v_new_effective := v_new_value;
+    elsif v_profile is null then
+      v_new_effective := null;
+    elsif v_key = 'summary' then
+      v_new_effective := v_profile -> 'summary';
+    elsif v_key ~ '^candidate\.' then
+      v_new_effective := v_profile -> 'candidate' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^skills\.' then
+      v_new_effective := v_profile -> 'skills' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^additional\.' then
+      v_new_effective := v_profile -> 'additional' -> split_part(v_key, '.', 2);
+    else
+      v_parts := string_to_array(v_key, '.');
+      v_new_effective := v_profile -> v_parts[1] -> (v_parts[2]::int) -> v_parts[3];
+    end if;
+
     insert into public.hr_candidate_changes (
       candidate_id,
       changed_by,
@@ -3429,8 +3479,8 @@ begin
       p_candidate_id,
       auth.uid(),
       v_key,
-      v_old_value,
-      v_new_value
+      v_old_effective,
+      v_new_effective
     );
     v_changed := v_changed + 1;
   end loop;
@@ -3590,7 +3640,7 @@ comment on column public.cv_documents.analysis_profile is
 comment on table public.hr_candidate_changes is
   'Auditoria inmutable de correcciones manuales. Sin escrituras directas desde el navegador.';
 comment on function public.update_cv_candidate_profile(uuid, jsonb) is
-  'Actualiza solo profile_overrides de un candidato y registra cada cambio en hr_candidate_changes. No modifica analysis_profile.';
+  'Actualiza solo profile_overrides de un candidato y registra en hr_candidate_changes los valores efectivos anteriores y nuevos del perfil. No modifica analysis_profile.';
 
 
 

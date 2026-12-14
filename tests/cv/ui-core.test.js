@@ -883,8 +883,8 @@ test('perfil: etiquetas de auditoría legibles y valores formateados', () => {
   assert.equal(CvCore.profileOverrideLabel('experience.0.position'), 'Experiencia 1: Puesto');
   assert.equal(CvCore.profileOverrideLabel('certifications.0.institution'), 'Certificación 1: Institución');
   assert.equal(CvCore.profileOverrideLabel('campo.desconocido'), 'Campo del perfil');
-  assert.equal(CvCore.formatProfileAuditValue(null), 'Sin valor');
-  assert.equal(CvCore.formatProfileAuditValue(''), 'Sin valor');
+  assert.equal(CvCore.formatProfileAuditValue(null), 'Vacío');
+  assert.equal(CvCore.formatProfileAuditValue(''), 'Vacío');
   assert.equal(CvCore.formatProfileAuditValue([]), 'Sin elementos');
   assert.equal(CvCore.formatProfileAuditValue(['A', 'B']), 'A, B');
   assert.equal(CvCore.formatProfileAuditValue('Texto'), 'Texto');

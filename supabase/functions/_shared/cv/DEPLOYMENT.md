@@ -132,6 +132,9 @@ existente y el orden de la sección siguiente es obligatorio.
    RH y auditoría mediante RPC). Añade `update_cv_candidate_profile(uuid, jsonb)`,
    revoca el UPDATE directo de `profile_overrides` y retira la policy de UPDATE
    directo. Queda pendiente de aplicar en remoto.
+7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (reemplaza la RPC
+   para registrar los valores efectivos anteriores y nuevos en el historial de
+   auditoría). Queda pendiente de aplicar en remoto.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
 
@@ -484,6 +487,7 @@ Secuencia local, en orden:
 3. `20261213100000_add_cv_analysis_persistence.sql`.
 4. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
 5. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles y auditoría).
+6. `20261214130000_fix_cv_profile_audit_effective_values.sql` (valores efectivos en auditoría).
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
 sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
@@ -603,10 +607,12 @@ No usar producción como entorno de pruebas.
 2. Respaldar y verificar la base de datos de pruebas.
 3. En un entorno nuevo, aplicar las migraciones del módulo CV en orden, incluidas
    `20261213100000_add_cv_analysis_persistence.sql`,
-   `20261214100000_add_cv_candidates_profiles.sql` y
-   `20261214120000_add_cv_profile_overrides_rpc.sql`, solo tras reconciliar el
-   historial y con respaldo/autorización. En `pruebas` ya están registradas las
-   dos primeras: no reaplicarlas; la de edición de perfiles queda pendiente.
+   `20261214100000_add_cv_candidates_profiles.sql`,
+   `20261214120000_add_cv_profile_overrides_rpc.sql` y
+   `20261214130000_fix_cv_profile_audit_effective_values.sql`, solo tras
+   reconciliar el historial y con respaldo/autorización. En `pruebas` ya están
+   registradas las dos primeras: no reaplicarlas; las de edición de perfiles y
+   auditoría efectiva quedan pendientes.
 4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
 5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
 6. Verificar sus variables y secretos sin revelar valores.
@@ -737,8 +743,9 @@ y las Edge Functions no se han desplegado allí.
     integral de `hr_candidates`; quedan pendientes. La edición de perfiles por
     RH y su auditoría sí están implementadas en la UI y en la RPC
     `public.update_cv_candidate_profile(uuid, jsonb)`; falta aplicar en remoto
-    `supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql` antes
-    de habilitar la edición. Los campos
+    `supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql` y
+    `supabase/migrations/20261214130000_fix_cv_profile_audit_effective_values.sql`
+    antes de habilitar la edición. Los campos
     que el contrato de hechos no expone de forma segura (edad, tipo de
     experiencia, estado de formación, movilidad, licencia, expectativa salarial)
     permanecen en `null`. La ficha y el resumen seguro usan `profile_value`

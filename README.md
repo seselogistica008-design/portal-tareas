@@ -39,6 +39,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 4. `20261213100000_add_cv_analysis_persistence.sql`.
 5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
 6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría; pendiente de aplicar).
+7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil; pendiente de aplicar).
 
 ## Uso local
 
