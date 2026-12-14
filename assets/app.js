@@ -2608,8 +2608,8 @@
     if (request !== imageGalleryRequest || imageGallery !== gallery) return;
     const title = gallery.kind === 'task' ? (item.fileName || 'Imagen adjunta') : 'Foto de Mi espacio';
     const counter = (gallery.index + 1) + ' de ' + gallery.images.length;
-    const previous = gallery.images.length > 1 ? '<button type="button" class="gallery-nav gallery-nav-prev" data-action="gallery-prev" aria-label="Imagen anterior">' + icon('chevronLeft', 24) + '</button>' : '';
-    const next = gallery.images.length > 1 ? '<button type="button" class="gallery-nav gallery-nav-next" data-action="gallery-next" aria-label="Imagen siguiente">' + icon('chevronRight', 24) + '</button>' : '';
+    const previous = gallery.images.length > 1 ? '<button type="button" class="gallery-nav gallery-nav-prev" data-action="gallery-prev" aria-label="Imagen anterior">' + icon('arrowLeft', 24) + '</button>' : '';
+    const next = gallery.images.length > 1 ? '<button type="button" class="gallery-nav gallery-nav-next" data-action="gallery-next" aria-label="Imagen siguiente">' + icon('arrowRight', 24) + '</button>' : '';
     const download = gallery.kind === 'task' ? '<a class="btn btn-primary" href="' + esc(url) + '" download="' + esc(item.fileName || 'imagen') + '" target="_blank" rel="noopener">' + icon('download', 15) + ' Descargar</a>' : '';
     openModal('<div class="modal-head"><div><h2>' + esc(title) + '</h2><p class="modal-sub">' + esc(counter) + '</p></div>' + '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button></div>' + '<div class="modal-body image-gallery-body">' + previous + '<img class="image-gallery-image" src="' + esc(url) + '" alt="' + esc(title) + '">' + next + '</div>' + '<div class="modal-foot">' + download + '<button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button></div>', { wide: true, className: 'modal-image-gallery' });
   }
@@ -5839,7 +5839,7 @@
         const expanded = modal.classList.toggle('modal-pdf-fullscreen');
         const button = modal.querySelector('[data-action="toggle-library-pdf-fullscreen"]');
         if (button) {
-          button.innerHTML = icon(expanded ? 'minimize' : 'maximize', 15) + (expanded ? ' Salir de pantalla completa' : ' Pantalla completa');
+          button.innerHTML = (expanded ? 'Salir de pantalla completa' : 'Pantalla completa');
           button.setAttribute('aria-pressed', expanded ? 'true' : 'false');
         }
         break;
