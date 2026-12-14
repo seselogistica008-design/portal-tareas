@@ -416,7 +416,7 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
   versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
   capa de datos y la interfaz.
-- La suite completa queda en **410 pruebas** (382 backend + 28 interfaz).
+- La suite completa queda en **410 pruebas** (370 backend + 40 interfaz).
 - Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
   disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
@@ -467,7 +467,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
   `sb_publishable_...`; en ambos casos es solo una validación previa.
 - `verifyTestProject` confirma la pertenencia real con una petición de solo
   lectura al endpoint REST fijo del proyecto `qaipllwgoocfesloivgj`: exige
-  respuesta HTTP 200 y contenido JSON, y nunca usa la URL de `assets/config.js`.
+  respuesta HTTP 200 y contenido JSON, no sigue redirecciones y nunca usa la URL
+  de `assets/config.js`.
   Para `sb_publishable_` envía la clave solo en `apikey`; el JWT clásico viaja
   también en `Authorization`. Si no hay red, la clave no es aceptada, la
   respuesta no es JSON o se supera el límite de 10 s, devuelve error.
@@ -694,7 +695,7 @@ Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **410 pruebas** (382 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **410 pruebas** (370 backend + 40 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de

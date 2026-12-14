@@ -134,6 +134,15 @@ test('verificación de conexión: exige red y respuesta JSON del proyecto QA', a
   });
   assert.equal(html.ok, false);
   assert.equal(html.verified, false);
+
+  const noContentType = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: VALID_PUBLISHABLE_KEY
+  }, {
+    fetchImpl: async () => fakeResponse(true, 200, null)
+  });
+  assert.equal(noContentType.ok, false);
+  assert.equal(noContentType.verified, false);
 });
 
 test('verificación de conexión: no consulta la red si la URL o la clave no son válidas', async () => {
@@ -155,6 +164,13 @@ test('verificación de conexión: no consulta la red si la URL o la clave no son
     supabaseKey: 'clave-ficticia'
   }, { fetchImpl });
   assert.equal(invalidKey.ok, false);
+  assert.equal(calls, 0);
+
+  const serviceRole = await Guard.verifyTestProject({
+    supabaseUrl: Guard.TEST_URL,
+    supabaseKey: fakeJwt({ role: 'service_role', ref: Guard.TEST_PROJECT_ID })
+  }, { fetchImpl });
+  assert.equal(serviceRole.ok, false);
   assert.equal(calls, 0);
 });
 
@@ -193,11 +209,13 @@ test('verificación de conexión: el JWT anon solo vale con el ref QA y clave ac
 
 test('verificación de conexión: no arranca sin verificar y no cae a config.js', () => {
   const bootstrap = read('assets/test-bootstrap.js');
-  const verifyIndex = bootstrap.indexOf('verifyTestProject(window.APP_CONFIG)');
-  const loadIndex = bootstrap.indexOf('loadScripts(0)');
+  const verifyIndex = bootstrap.indexOf('guard.verifyTestProject(window.APP_CONFIG)');
+  const branchEnd = bootstrap.indexOf('}, function () {', verifyIndex);
   assert.ok(verifyIndex >= 0, 'debe verificar el proyecto');
-  assert.ok(loadIndex > verifyIndex, 'no debe cargar el portal antes de verificar');
-  assert.match(bootstrap, /if \(!verified \|\| !verified\.ok\)/);
+  assert.ok(branchEnd > verifyIndex, 'debe existir la rama de error');
+  const successBranch = bootstrap.slice(verifyIndex, branchEnd);
+  assert.match(successBranch, /if \(!verified \|\| !verified\.ok\)/);
+  assert.match(successBranch, /loadScripts\(0\)/);
   assert.doesNotMatch(bootstrap, /assets\/config\.js/);
 });
 

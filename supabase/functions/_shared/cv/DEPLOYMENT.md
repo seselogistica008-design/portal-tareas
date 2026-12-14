@@ -138,7 +138,7 @@ frontend usa estas columnas de `public.cv_documents`:
 | `attempt_id` | `uuid` nullable | `findVisibleDocument` la selecciona; `claimDocument` la escribe; `authorizeAi`, `saveCompleted`, `markError` y `markDeleting` filtran por ella. `cv-download` la recibe por el selector compartido aunque no la use directamente | PostgREST falla por columna inexistente: `cv-delete`, `cv-download` y `cv-process` devuelven 500. `cv-create` y el listado del frontend no la usan |
 | `analysis_status` | `text` nullable; `NULL`, `ok` o `partial` | `claimDocument` la limpia; `buildCompletedUpdatePayload` la escribe; `assets/cloud.js` la selecciona | El listado de CV falla al seleccionar una columna inexistente; el claim y el guardado del análisis fallan |
 | `analysis_result` | `jsonb` nullable; objeto JSONB o `NULL` | Igual que `analysis_status` | Igual que `analysis_status` |
-| `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el contrato antiguo de array, la subida puede funcionar pero el guardado final falla; las filas antiguas con array se muestran como `{}` |
+| `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el CHECK de array, la subida puede funcionar pero el guardado final falla; si el default o el tipo no admiten objeto, puede fallar la subida. Las filas antiguas con array se muestran como `{}` |
 
 Columnas base como `id`, `storage_path`, `status`, `attempts`, `error_code`,
 `created_at` y `updated_at` forman parte del esquema inicial y se asumen
@@ -174,9 +174,9 @@ Estado de estas dependencias:
   aplicada. No se verificó desde este equipo.
 - **Producción, pendiente de verificar:** `attempt_id`, el contrato de
   `additional`, los CHECK de `analysis_*` y los índices efectivos.
-- **`pruebas`:** las tres migraciones figuran registradas como aplicadas; las
-  columnas y el contrato de `additional` se verificaron según el registro de la
-  fase 10.
+- **`pruebas`:** las tres migraciones figuran registradas como aplicadas. La
+  verificación de columnas y del contrato de `additional` consta en la
+  documentación de la fase 10; no se reejecutó en esta revisión.
 
 Comprobación de solo lectura propuesta (no ejecutada en esta fase):
 
@@ -213,9 +213,10 @@ Qué podría fallar si se habilita el procesamiento sin confirmar el esquema:
   Todos fallan antes de tocar Storage.
 - Sin `analysis_status`/`analysis_result`, el listado del frontend falla y el
   guardado del análisis no puede persistirse.
-- Con el contrato antiguo de `additional`, la IA podría ejecutarse y consumir
-  tokens, pero el guardado final falla por el CHECK; el documento quedaría en
-  error.
+- Con el CHECK antiguo de array, la IA podría ejecutarse y consumir tokens, pero
+  el guardado final falla por el CHECK. Si no existe CHECK pero el tipo o el
+  default no admiten el objeto, el fallo puede ocurrir en la subida o en el
+  guardado; en ambos casos el documento no queda completado.
 - La falta de índices no bloquea el flujo; solo afecta al rendimiento.
 
 ### Historial aplicado en `pruebas` y reconciliación pendiente
@@ -616,7 +617,8 @@ y las Edge Functions no se han desplegado allí.
 
 - [ ] En un entorno nuevo: aplicar migraciones en orden solo tras reconciliar el
       historial, con respaldo y autorización. En `pruebas` no reaplicar.
-- [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK.
+- [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK en el entorno que
+      se esté preparando; si ya consta verificado, no repetirlo.
 - [ ] Verificar que las filas antiguas siguen con `NULL`.
 - [ ] Verificar grants: `authenticated` solo `SELECT`.
 - [ ] Verificar policy `cv_documents_select_hr` y RLS activa.
@@ -664,8 +666,8 @@ y las Edge Functions no se han desplegado allí.
 
 ## 10. Validaciones locales realizadas
 
-- `node --test "tests/cv/*.test.ts" "tests/cv/*.test.js"`: **410/410** (382
-  backend + 28 interfaz).
+- `node --test "tests/cv/*.test.ts" "tests/cv/*.test.js"`: **410/410** (370
+  backend + 40 interfaz).
 - `node --check` de los JavaScript modificados, incluidos
   `assets/test-config-guard.js` y `assets/test-bootstrap.js`: correcto.
 - Verificación de la guarda de pruebas con `fetch` simulado: clave no aceptada,
@@ -704,6 +706,9 @@ y las Edge Functions no se han desplegado allí.
    que existen `attempt_id`, `analysis_status`, `analysis_result`, el contrato
    objeto de `additional` y los CHECK/índices esperados. Sin esa confirmación no
    se debe habilitar el procesamiento.
+10. Probar en un navegador real que el cliente Supabase vendorizado acepta la
+    publishable key del proyecto QA y completa el login; la guarda solo confirma
+    que la clave es aceptada por el gateway.
 
 ## 12. Decisión
 

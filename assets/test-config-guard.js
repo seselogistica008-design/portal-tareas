@@ -168,7 +168,8 @@
       method: 'GET',
       headers: headers,
       cache: 'no-store',
-      credentials: 'omit'
+      credentials: 'omit',
+      redirect: 'error'
     };
     if (controller) {
       requestInit.signal = controller.signal;
