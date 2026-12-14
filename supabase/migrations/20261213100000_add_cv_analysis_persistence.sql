@@ -7,7 +7,8 @@
 -- analysis_status: ok | partial | NULL (desconocido/no disponible).
 -- analysis_result: objeto JSON versionado (cv-analysis-v1) o NULL.
 --
--- La migración es solo un archivo versionado: NO se ha ejecutado en Supabase.
+-- La migración se aplicó externamente en `pruebas` y en producción; este archivo
+-- se conserva como referencia versionada y no debe reejecutarse a ciegas.
 -- Orden obligatorio: aplicar esta migración antes de desplegar cv-process;
 -- el claim limpia analysis_status/analysis_result y falla si no existen.
 -- ============================================================

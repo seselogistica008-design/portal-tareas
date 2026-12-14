@@ -1,8 +1,9 @@
 /* Fase 5C: integración del pipeline de hechos y análisis con cv-process.
    Este adaptador no reimplementa reglas: compone los módulos de las fases 3,
    4, 5A y 5B y construye una vista legacy compatible con cv_documents.
-   La persistencia de hechos, unidades, contradicciones y advertencias no cabe
-   en el esquema actual; solo se guarda la vista derivada de hechos seguros. */
+   La persistencia completa del análisis se realiza en `analysis/persistence.ts`
+   y se guarda en `analysis_status`/`analysis_result`; la vista legacy se mantiene
+   por compatibilidad con la interfaz existente. */
 
 import { AiError } from '../errors.ts';
 import { runCvAnalysis } from './analysis/pipeline.ts';

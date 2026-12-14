@@ -349,9 +349,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
   falla y el procesamiento existente se bloquea. La migración local
   `20261213100000_add_cv_analysis_persistence.sql` está registrada como aplicada
-  en `pruebas` bajo la versión remota `20261214050227`; el historial local y
-  remoto sigue pendiente de reconciliación y **no hay evidencia de aplicación en
-  producción**.
+  en `pruebas` bajo la versión remota `20261214050227` y también fue aplicada en
+  producción; el historial local y remoto de `pruebas` sigue pendiente de
+  reconciliación.
 - Migración:
   `supabase/migrations/20261213100000_add_cv_analysis_persistence.sql` añade
   columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
@@ -427,10 +427,11 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - La auditoría, requisitos de variables, Storage, migración, procedimiento por
   etapas, criterios de aceptación y reversión están en
   [`DEPLOYMENT.md`](./DEPLOYMENT.md).
-- Decisión: **listo con observaciones para entorno de pruebas**, no para
-  producción. La migración de fase 6 está aplicada en `pruebas`, no en
-  producción; debe aplicarse y verificarse en producción antes de desplegar
-  `cv-process` allí.
+- Decisión: **listo para revisión y Pull Request**, no para activar IA ni
+  procesar CV reales. En producción ya están aplicadas
+  `add_cv_analysis_persistence` y desplegadas las cuatro funciones, con
+  `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`; el frontend sigue
+  pendiente de publicación y las pruebas HTTP integrales no se han ejecutado.
 - En esta rama no se ejecutaron SQL, migraciones, despliegues ni cambios en
   Supabase; las migraciones de `pruebas` fueron aplicadas externamente y su
   historial se documenta en `DEPLOYMENT.md`.
@@ -471,9 +472,10 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - En el proyecto `pruebas` el esquema base y las migraciones CV ya están
   aplicados, incluida `add_cv_analysis_persistence` bajo la versión remota
   `20261214050227`; el archivo local conserva el prefijo `20261213100000` y la
-  reconciliación del historial sigue pendiente. Las funciones siguen sin
-  desplegar y no existe usuario RH sintético. No hay evidencia de aplicación en
-  producción.
+  reconciliación del historial sigue pendiente. Hay dos perfiles sintéticos
+  activos (RH y general) y las funciones siguen sin desplegar en `pruebas`. En
+  producción, la migración `add_cv_analysis_persistence` ya está aplicada y las
+  cuatro funciones están desplegadas y ACTIVE con `verify_jwt=true`.
 - El historial remoto usa versiones distintas de los prefijos locales; la
   reconciliación está documentada en `DEPLOYMENT.md` y no se ejecutó.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
@@ -518,9 +520,8 @@ borrables. En el proyecto de pruebas `qaipllwgoocfesloivgj` la migración
 `20261212020000_add_cv_attempt_id.sql` (versión remota
 `20261214050222`) **ya está aplicada y verificada**: `public.cv_documents.attempt_id`
 es `uuid`, nullable y sin valor por defecto; no se realizó backfill.
-`supabase/schema.sql` refleja el estado final. **No hay evidencia de que esté
-aplicada en producción**; su estado debe verificarse antes de cualquier
-despliegue productivo.
+`supabase/schema.sql` refleja el estado final. La fase 10 no verificó el estado
+de esta migración en producción; debe confirmarse antes de procesar CV reales.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
@@ -529,10 +530,10 @@ despliegue productivo.
 `20261212013000_fix_cv_documents_additional_object.sql` (versión remota
 `20261214050219`) **ya está aplicada y verificada**; convierte arrays, escalares
 y SQL `NULL` a `{}` y conserva los objetos existentes. `supabase/schema.sql`
-refleja el estado final. **No hay evidencia de que esté aplicada en producción**;
-su estado debe verificarse antes de cualquier despliegue productivo. En un
-entorno nuevo, la migración debe ejecutarse sin procesamientos activos porque el
-trigger `updated_at` puede refrescar las filas corregidas.
+refleja el estado final. La fase 10 no verificó el estado de esta migración en
+producción; debe confirmarse antes de procesar CV reales. En un entorno nuevo, la
+migración debe ejecutarse sin procesamientos activos porque el trigger
+`updated_at` puede refrescar las filas corregidas.
 
 ## Eliminación y concurrencia
 

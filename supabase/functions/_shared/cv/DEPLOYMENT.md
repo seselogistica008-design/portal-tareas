@@ -1,26 +1,29 @@
-# Resumir CVs · preparación de despliegue (fase 9/10)
+# Resumir CVs · despliegue y operación (fase 10)
 
-Documento operativo para llevar el módulo CV a un **entorno de pruebas**.
-No autoriza por sí mismo cambios en Supabase, producción ni despliegues.
+Documento operativo del módulo CV para el **entorno de pruebas** y la
+operación controlada en producción. No autoriza por sí mismo cambios en
+Supabase, producción ni despliegues.
 
 ## 1. Estado y decisión
 
 - Base de código: rama de correcciones de auditoría; commit de referencia
-  `51960b4db4ad79b1868d7c07f5fac5b8eb0d9892` (fase 10).
+  `cfb1efe065e931183535375025e881c27c80851f` (fase 10).
 - Proyecto de pruebas: `pruebas` (`qaipllwgoocfesloivgj`), PostgreSQL 17,
   ACTIVE_HEALTHY.
-- Esquema base y migraciones CV: **aplicados en `pruebas`**, no en producción.
-- `cv_documents`: 0 registros; RLS activa; `authenticated` solo `SELECT`;
-  bucket `hr-cvs` privado (10 MiB, PDF/DOCX).
-- Edge Functions: **no desplegadas** en `pruebas`.
-- Usuarios sintéticos: **existen dos perfiles activos en `pruebas`**, uno RH (`department='hr'`, `role='member'`) y otro general (`department='general'`, `role='member'`).
-- Secretos de Edge Functions: **no verificados**.
-- Frontend: `assets/config.js` sigue apuntando a producción; el frontend de
-  pruebas es independiente y no se ha conectado todavía.
+- En `pruebas`: esquema base y las cuatro migraciones CV registradas como
+  aplicadas; dos perfiles sintéticos activos (RH y general); Edge Functions no
+  desplegadas; secretos no verificados.
+- En producción: la migración `add_cv_analysis_persistence` ya fue aplicada y las
+  cuatro Edge Functions (`cv-create`, `cv-download`, `cv-delete`, `cv-process`)
+  están desplegadas y ACTIVE con `verify_jwt=true`.
+- Producción mantiene `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
+- El frontend productivo sigue pendiente de integración/publicación. No se han
+  completado pruebas HTTP integrales contra producción.
 - Deno, Supabase CLI, PostgreSQL/`psql` y navegador automatizado: no disponibles
-  en el entorno usado para preparar esta guía.
-- Decisión: **LISTO CON OBSERVACIONES para un entorno de pruebas**, nunca para
-  producción todavía. Las observaciones bloqueantes están en la sección 11.
+  en el equipo usado para esta revisión.
+- Decisión: **listo para Pull Request con observaciones**; no autoriza activar
+  IA, retirar la pausa ni publicar el frontend productivo. Las observaciones
+  restantes están en la sección 11.
 
 ## 2. Funciones y responsabilidades
 
@@ -275,7 +278,8 @@ Notas:
   `supabase migration repair`** en este proyecto.
 - Existen dos perfiles sintéticos activos: uno RH (`hr`/`member`) y otro general
   (`general`/`member`).
-- Las Edge Functions siguen sin desplegar y los secretos no están verificados.
+- En `pruebas` las Edge Functions siguen sin desplegar y los secretos no están
+  verificados. En producción ya están desplegadas (ver sección 1).
 
 Para un entorno nuevo, decidir primero:
 
@@ -478,7 +482,7 @@ node tools/serve-test.mjs
 
 No usar producción como entorno de pruebas.
 
-## 8. Procedimiento de despliegue (no ejecutado)
+## 8. Procedimiento de despliegue (referencia)
 
 ### Orden seguro
 
@@ -496,13 +500,13 @@ No usar producción como entorno de pruebas.
    compatibles.
 9. Ejecutar pruebas funcionales de extremo a extremo con datos sintéticos.
 
-**El merge no es inocuo:** `main` alimenta GitHub Pages y fusionar puede publicar
-automáticamente el frontend antes de que el backend y el esquema estén listos.
-No debe adelantarse la fusión a la preparación del backend ni tratarse como un
-paso de prueba. En `pruebas` consta un historial remoto aplicado, pero el
-historial local/remoto sigue pendiente de reconciliación; no hay evidencia de que
-la migración esté aplicada en producción ni de un despliegue de pruebas exitoso
-de las Edge Functions.
+**El merge no es inocuo:** `main` alimenta GitHub Pages y fusionar publica el
+frontend. En producción el backend CV ya está desplegado y la migración
+`add_cv_analysis_persistence` ya está aplicada, pero la interfaz CV aún no se ha
+publicado ni se han completado pruebas HTTP integrales. La fusión debe ser una
+decisión explícita y no un paso de prueba. En `pruebas` el historial remoto
+figura aplicado, pero el historial local/remoto sigue pendiente de reconciliación
+y las Edge Functions no se han desplegado allí.
 
 ### Etapa A · Preparación
 
@@ -568,30 +572,40 @@ de las Edge Functions.
 
 ## 10. Validaciones locales realizadas
 
-- `node --test` del módulo: **404/404**.
-- `node --check` de archivos JS modificados en fases anteriores.
-- `git diff --check`.
+- `node --test "tests/cv/*.test.ts" "tests/cv/*.test.js"`: **404/404** (376
+  backend + 28 interfaz).
+- `node --check` de los JavaScript modificados: correcto.
+- `git diff --check`: sin errores.
+- Verificación estática de imports relativos de las cuatro Edge Functions:
+  28/36/29/29 archivos, sin imports faltantes ni rutas fuera de
+  `supabase/functions`. Dependencias externas: `@supabase/supabase-js`,
+  `unpdf` y `fflate`.
 - Auditoría estática de RLS, grants, migración, Storage, variables y logs.
-- No se ejecutaron Deno, PostgreSQL, Supabase ni navegador.
+- No se ejecutaron Deno, PostgreSQL ni navegador: no disponibles en este equipo.
 
-## 11. Observaciones bloqueantes para producción
+## 11. Observaciones pendientes
 
-1. Aplicar y verificar la migración **antes** de desplegar `cv-process` en el
-   entorno donde aún no esté registrada; en `pruebas` ya consta aplicada y no se
-   debe reaplicar. No hay evidencia de aplicación en producción.
-2. Ejecutar `deno check`/lint con Deno real.
-3. Ejecutar `tests/sql/76` y las pruebas SQL base en PostgreSQL local.
-4. Validar bucket, policy y URLs firmadas en un proyecto de pruebas.
-5. Validar la UI en navegador, responsive, modo oscuro y teclado.
-6. El repositorio contiene `supabase/config.toml` con `verify_jwt = true` para
-   `cv-create`, `cv-process`, `cv-delete` y `cv-download`. La configuración
-   local estática no demuestra que se haya desplegado ni aplicado correctamente
-   en Supabase: antes de desplegar hay que verificar la configuración efectiva y
-   usar el procedimiento autorizado.
-7. Confirmar que `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` están
-   configuradas en el entorno de pruebas.
+1. El frontend CV aún no se ha publicado ni validado en navegador; fusionar
+   `main` lo publicaría en GitHub Pages.
+2. No se han ejecutado pruebas HTTP integrales contra producción: 401/403,
+   pausa (503), límites, extractor, Storage y revisión de logs reales.
+3. `deno check`, `deno lint` y `deno fmt --check` siguen pendientes porque Deno no
+   está disponible.
+4. `tests/sql/76` y las pruebas SQL base no se ejecutaron: PostgreSQL/`psql` no
+   están disponibles. No se ejecutan contra Supabase.
+5. La UI no se ha validado en navegador (responsive, modo oscuro, teclado).
+6. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` deben permanecer así.
+   Activar IA o retirar la pausa exige autorización expresa, migración verificada
+   y pruebas con documentos sintéticos.
+7. La reconciliación del historial de migraciones de `pruebas` sigue pendiente;
+   no ejecutar `db push` ni `migration repair`.
+8. La verificación del bucket `hr-cvs`, sus policies y las URLs firmadas contra un
+   proyecto real sigue pendiente en `pruebas`; en producción no se ha probado el
+   flujo completo de extremo a extremo.
 
 ## 12. Decisión
 
-**LISTO CON OBSERVACIONES para entorno de pruebas.** No listo para producción
-hasta completar las observaciones bloqueantes y obtener autorización expresa.
+**Listo para revisión y Pull Request; no listo para uso con CV reales.** El
+backend de producción está desplegado con la IA desactivada y la pausa activa; el
+frontend sigue pendiente de publicación y las validaciones de la sección 11 no se
+han completado. No se autoriza activar IA, retirar la pausa ni procesar CV reales.

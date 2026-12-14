@@ -60,8 +60,8 @@ test('contrato: el límite de persistencia es 1 MiB y no se trunca', () => {
   assert.doesNotMatch(persistence, /\.slice\(0, MAX_ANALYSIS_RESULT_BYTES\)/);
 });
 
-test('contrato: no se aplicó la migración ni se añadió SQL operativo', () => {
+test('contrato: la migración es aditiva, aplicada externamente y sin SQL operativo', () => {
   const migration = read('supabase/migrations/20261213100000_add_cv_analysis_persistence.sql');
-  assert.match(migration, /NO se ha ejecutado en Supabase/);
+  assert.match(migration, /se aplicó externamente en `pruebas` y en producción/);
   assert.doesNotMatch(migration, /insert into|update public\.cv_documents|delete from/i);
 });

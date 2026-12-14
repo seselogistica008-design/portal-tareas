@@ -30,10 +30,13 @@ function safePath(urlPath) {
     return null;
   }
   if (pathname === '/' || pathname === '/index.test.html') return INDEX;
+  // Rechazar segmentos de navegación y separadores de Windows antes de resolver.
+  if (pathname.includes('\\') || pathname.split('/').some((part) => part === '..' || part === '.')) return null;
   if (!pathname.startsWith('/assets/')) return null;
   // El servidor de pruebas no debe entregar configuración productiva ni el
-  // registrador del Service Worker.
-  if (pathname === '/assets/config.js' || pathname === '/assets/pwa.js') return null;
+  // registrador del Service Worker. Windows no distingue mayúsculas.
+  const lowerPath = pathname.toLowerCase();
+  if (lowerPath === '/assets/config.js' || lowerPath === '/assets/pwa.js') return null;
   const target = resolve(ROOT, '.' + pathname);
   if (!target.startsWith(ASSETS + sep)) return null;
   return target;
