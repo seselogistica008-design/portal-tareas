@@ -92,7 +92,7 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
   constructor(options: OpenAiProviderOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
-    this.baseUrl = (options.baseUrl || 'https://api.openai.com/v1').replace(/\\/+$/, '');
+    this.baseUrl = (options.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
     this.timeoutMs = options.timeoutMs || 90_000;
     this.fetchImpl = options.fetchImpl || fetch;
   }
