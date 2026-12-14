@@ -127,7 +127,7 @@ function representedFacts(result: CvAnalysisResult, allowed?: Set<string>): CvFa
   const blocked = blockingIds(result.contradictions);
   return result.facts
     .filter((entry) =>
-      entry.validity === 'valid' &&
+      (entry.validity === 'valid' || entry.validity === 'ambiguous') &&
       entry.fact.status === 'explicit' &&
       represented.has(entry.fact.id) &&
       (!allowed || allowed.has(entry.fact.id)) &&
