@@ -172,6 +172,21 @@ recuperación de datos.
 - Eliminación: primero Storage y después la fila; una tumba permite reintentar.
 - Un fallo de Storage deja la fila en estado de error/tumba, no completada.
 
+### Privacidad de `analysis_result`
+
+- `analysis_result` puede contener fragmentos literales de texto extraídos de CV
+  reales y, por tanto, datos personales.
+- El acceso queda restringido a los perfiles autorizados de RH mediante
+  `cv_documents_select_hr`, `is_cv_hr()` y las funciones del módulo.
+- Esos fragmentos no deben aparecer en logs, mensajes de error, URLs, telemetría
+  ni herramientas de diagnóstico.
+- Antes de procesar CV reales debe aprobarse una política de retención y
+  eliminación de `analysis_result` y de los documentos originales.
+- Mientras esa decisión siga pendiente, no se autoriza el uso con CV reales; las
+  pruebas deben usar datos sintéticos.
+- No se elimina ni altera la evidencia textual en esta fase; cualquier cambio de
+  esquema o persistencia requiere aprobación separada.
+
 Comprobaciones pendientes en el entorno de pruebas:
 
 1. El bucket existe y es privado.
@@ -333,6 +348,26 @@ CHECK, nulabilidad y filas antiguas.
 No usar producción como entorno de pruebas.
 
 ## 8. Procedimiento de despliegue (no ejecutado)
+
+### Orden seguro
+
+1. Preparar y verificar un entorno Supabase aislado de pruebas.
+2. Respaldar y verificar la base de datos de pruebas.
+3. Aplicar las migraciones del módulo CV en orden, incluida
+   `20261213100000_add_cv_analysis_persistence.sql`.
+4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
+5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
+6. Verificar sus variables y secretos sin revelar valores.
+7. Mantener `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
+8. Publicar/probar el frontend únicamente cuando backend y esquema sean
+   compatibles.
+9. Ejecutar pruebas funcionales de extremo a extremo con datos sintéticos.
+
+**El merge no es inocuo:** `main` alimenta GitHub Pages y fusionar puede publicar
+automáticamente el frontend antes de que el backend y el esquema estén listos.
+No debe adelantarse la fusión a la preparación del backend ni tratarse como un
+paso de prueba. En el estado auditado no hay evidencia de que la migración esté
+aplicada ni de que exista un despliegue de pruebas exitoso.
 
 ### Etapa A · Preparación
 

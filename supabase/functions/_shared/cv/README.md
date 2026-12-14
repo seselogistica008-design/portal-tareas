@@ -334,6 +334,11 @@ documento. Un fallo en un documento no detiene el resto del lote.
   protegidas por la misma policy `cv_documents_select_hr` que el documento
   original: solo `is_cv_hr()` puede leer la fila. No se añaden INSERT/UPDATE/
   DELETE para `authenticated` ni se cambia RLS, Storage o `is_cv_hr()`.
+- Privacidad: `analysis_result` puede contener datos personales en las
+  evidencias. No debe aparecer en logs, errores, URLs, telemetría ni diagnóstico.
+  La retención/eliminación requiere aprobación antes de procesar CV reales;
+  mientras tanto solo se usan datos sintéticos. No se autoriza todavía el uso con
+  CV reales ni se ha decidido conservar esos fragmentos en producción.
 - La base no impone la invariante “`completed` siempre con traza”: las filas
   antiguas y las restauraciones pueden tener `NULL`. La aplicación exige
   `analysis` en `saveCompleted`; no se añade un CHECK que rompería filas previas
