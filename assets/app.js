@@ -897,6 +897,30 @@
     return date.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
   }
 
+  function formatCreatedAt(iso) {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (isNaN(date.getTime())) return '—';
+    const exact = date.toLocaleString('es-MX', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    });
+    const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+    let relative;
+    if (minutes < 1) relative = 'Hace un momento';
+    else if (minutes < 60) relative = 'Hace ' + minutes + ' min';
+    else if (minutes < 1440) relative = 'Hace ' + Math.floor(minutes / 60) + ' h';
+    else {
+      const days = Math.floor(minutes / 1440);
+      relative = 'Hace ' + days + (days === 1 ? ' día' : ' días');
+    }
+    return exact + ' (' + relative + ')';
+  }
+
   function timeAgo(iso) {
     if (!iso) return '';
     const diff = Date.now() - new Date(iso).getTime();
@@ -1472,6 +1496,7 @@
       '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
+      '<p class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</p>' +
       '<div class="task-card-foot">' +
         '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
@@ -1566,6 +1591,7 @@
                 '<span class="status-marker" style="background:' + status.color + '"></span>' +
                 '<span class="cell-title-text"><span class="row-title">' + esc(t.title) + '</span>' +
                   (t.description ? '<span class="row-desc">' + esc(truncate(t.description, 90)) + '</span>' : '') +
+                  '<span class="row-created">Creada: ' + esc(formatCreatedAt(t.createdAt)) + '</span>' +
                 '</span>' +
               '</span>' +
               '<span class="cell">' + statusBadge(t.status) + '</span>' +
@@ -1794,7 +1820,7 @@
           return '<div class="comment">' +
             avatar(author, 'sm') +
             '<div class="comment-body">' +
-              '<div class="comment-head"><strong>' + esc(author ? author.name : 'Usuario eliminado') + '</strong><span>' + timeAgo(comment.createdAt) + '</span></div>' +
+              '<div class="comment-head"><strong>' + esc(author ? author.name : 'Usuario eliminado') + '</strong><time datetime="' + esc(comment.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(comment.createdAt)) + '</time></div>' +
               '<p>' + esc(comment.body) + '</p>' +
             '</div>' +
           '</div>';
@@ -1820,7 +1846,7 @@
         '<div class="detail-head-main">' +
           '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + departmentChip + '</div>' +
           '<h1 class="detail-title">' + esc(task.title) + '</h1>' +
-          '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + formatDateShort(task.createdAt) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
+          '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + esc(formatCreatedAt(task.createdAt)) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
         '</div>' +
         '<div class="view-actions">' +
           (canEditTaskFields(task, me) ? '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' : '') +
@@ -1874,7 +1900,7 @@
             '<dl class="meta-list">' +
               '<div><dt>Responsables</dt><dd>' + esc(taskAssigneeLabel(task)) + '</dd></div>' +
               '<div><dt>Creada por</dt><dd>' + esc(creator ? creator.name : '—') + '</dd></div>' +
-              '<div><dt>Fecha de creación</dt><dd>' + formatDateShort(task.createdAt) + '</dd></div>' +
+              '<div><dt>Fecha de creación</dt><dd>' + esc(formatCreatedAt(task.createdAt)) + '</dd></div>' +
               '<div><dt>Última actualización</dt><dd>' + timeAgo(task.updatedAt) + '</dd></div>' +
               '<div><dt>Comentarios</dt><dd>' + comments.length + '</dd></div>' +
             '</dl>' +
@@ -3368,7 +3394,7 @@
         '<div class="private-reply-head">' +
           '<strong>' + authorName + '</strong>' +
           (own ? '<span class="you-tag">Tú</span>' : '') +
-          '<time class="private-reply-time" datetime="' + esc(reply.createdAt || '') + '" title="' + esc(formatDateShort(reply.createdAt)) + '">' + timeAgo(reply.createdAt) + '</time>' +
+          '<time class="private-reply-time" datetime="' + esc(reply.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(reply.createdAt)) + '</time>' +
           (edited ? '<span class="private-reply-edited">Editada</span>' : '') +
           '<div class="private-reply-actions">' +
             '<button type="button" class="icon-btn" data-action="edit-space-reply" data-id="' + esc(reply.id) + '" title="Editar respuesta" aria-label="Editar respuesta">' + icon('edit', 14) + '</button>' +
@@ -3471,7 +3497,7 @@
             '<span class="private-entry-type is-' + entryType + '">' + icon(entryType === 'mensaje' ? 'message' : 'fileText', 12) + typeLabel + '</span>' +
             '<span class="private-entry-author">' + authorAvatar + '<span>' + authorName + '</span></span>' +
             '<span class="private-entry-sep">·</span>' +
-            '<span>Creada el ' + formatDateShort(entry.createdAt) + '</span>' +
+            '<span>Creada el ' + esc(formatCreatedAt(entry.createdAt)) + '</span>' +
           '</p>' +
         '</div>' +
         '<div class="private-entry-actions">' +
