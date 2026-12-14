@@ -17,3 +17,6 @@ Thumbs.db
 .opencode/
 opencode.jsonc
 documentacion-interna/
+
+# Configuración local del frontend de pruebas (contiene la publishable key de pruebas)
+assets/config.test.local.js

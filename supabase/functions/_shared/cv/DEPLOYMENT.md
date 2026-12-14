@@ -1,12 +1,22 @@
-# Resumir CVs · preparación de despliegue (fase 9)
+# Resumir CVs · preparación de despliegue (fase 9/10)
 
 Documento operativo para llevar el módulo CV a un **entorno de pruebas**.
 No autoriza por sí mismo cambios en Supabase, producción ni despliegues.
 
 ## 1. Estado y decisión
 
-- Base de código: fase 8, commit `0ab8e02973fb987a89fc6cccca81a0c750261202`.
-- Migración de fase 6: **pendiente de aplicar**.
+- Base de código: rama de correcciones de auditoría; commit de referencia
+  `51960b4db4ad79b1868d7c07f5fac5b8eb0d9892` (fase 10).
+- Proyecto de pruebas: `pruebas` (`qaipllwgoocfesloivgj`), PostgreSQL 17,
+  ACTIVE_HEALTHY.
+- Esquema base y migraciones CV: **aplicados en `pruebas`**, no en producción.
+- `cv_documents`: 0 registros; RLS activa; `authenticated` solo `SELECT`;
+  bucket `hr-cvs` privado (10 MiB, PDF/DOCX).
+- Edge Functions: **no desplegadas** en `pruebas`.
+- Usuario RH sintético: **no creado**.
+- Secretos de Edge Functions: **no verificados**.
+- Frontend: `assets/config.js` sigue apuntando a producción; el frontend de
+  pruebas es independiente y no se ha conectado todavía.
 - Deno, Supabase CLI, PostgreSQL/`psql` y navegador automatizado: no disponibles
   en el entorno usado para preparar esta guía.
 - Decisión: **LISTO CON OBSERVACIONES para un entorno de pruebas**, nunca para
@@ -113,6 +123,33 @@ existente y el orden de la sección siguiente es obligatorio.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
 
+### Historial aplicado en `pruebas` y reconciliación pendiente
+
+En el proyecto `pruebas` el historial remoto registra:
+
+| Versión | Nombre |
+|---|---|
+| 20261214045931 | `bootstrap_portal_schema` |
+| 20261214050219 | `fix_cv_documents_additional_object` |
+| 20261214050222 | `add_cv_attempt_id` |
+| 20261214050227 | `add_cv_analysis_persistence` |
+
+Los archivos locales conservan otros prefijos (`20261212013000`,
+`20261212020000`, `20261213100000`) y no existe un archivo local con la versión
+`bootstrap_portal_schema`. **No renombrar, reparar ni reaplicar el historial
+desde esta fase.** Antes de un `db push` futuro hay que:
+
+1. Conservar el historial remoto como fuente de verdad de lo ya aplicado.
+2. Crear un baseline local verificable para `bootstrap_portal_schema`.
+3. Alinear nombres/checksums de las migraciones CV con las versiones remotas,
+   con autorización y sin volver a ejecutar el SQL.
+4. Usar `supabase migration repair` solo en una tarea autorizada y tras
+   respaldo; no ejecutarlo ahora.
+
+Mientras no se reconcilie, no usar `supabase db push` contra `pruebas`: podría
+intentar reaplicar migraciones ya registradas. No hay evidencia de que este
+historial esté aplicado en producción.
+
 ### Verificación posterior
 
 ```sql
@@ -182,6 +219,8 @@ recuperación de datos.
   ni herramientas de diagnóstico.
 - Antes de procesar CV reales debe aprobarse una política de retención y
   eliminación de `analysis_result` y de los documentos originales.
+- La eliminación del documento borra la fila de `cv_documents` y, con ella,
+  `analysis_result`; el objeto de Storage se elimina antes que la fila.
 - Mientras esa decisión siga pendiente, no se autoriza el uso con CV reales; las
   pruebas deben usar datos sintéticos.
 - No se elimina ni altera la evidencia textual en esta fase; cualquier cambio de
@@ -316,11 +355,17 @@ CHECK, nulabilidad y filas antiguas.
 
 ### 7.7 Usuario RH sintético
 
-- Crear un usuario de Auth ficticio, sin datos personales reales.
-- Crear su fila en `profiles` con `active=true`, `department='hr'` y
-  `role='admin'` o `'member'`.
+- Crear un usuario de Auth ficticio desde **Authentication → Users** del proyecto
+  de pruebas, con correo y contraseña de prueba no personales.
+- `handle_new_user()` crea automáticamente un perfil `active=false`,
+  `department='general'`, `role='member'`, `is_super_admin=false`. Actualizar esa
+  fila existente, no insertar un duplicado.
+- Actualizar el perfil a `active=true`, `department='hr'` y `role='admin'` o
+  `'member'`.
 - Mantener `is_super_admin=false`, porque el módulo excluye superadmins.
 - Crear un segundo usuario no HR para probar 403/RLS.
+- No usar cuentas, correos ni nombres de personas reales. No crear estos
+  usuarios en producción.
 
 ### 7.8 Verificaciones de Auth, RLS, PostgREST y Storage
 
@@ -344,6 +389,43 @@ CHECK, nulabilidad y filas antiguas.
   huérfano.
 - Conservar solo logs sanitizados de la ejecución.
 - No reutilizar datos sintéticos en producción.
+
+### 7.10 Frontend aislado de pruebas
+
+El punto de entrada `index.test.html` no carga `assets/config.js`, no registra
+Service Worker y no reutiliza cachés productivas.
+
+```bash
+cp assets/config.test.example.js assets/config.test.local.js
+# editar solo la URL y la publishable key del proyecto de pruebas
+node tools/serve-test.mjs
+# abrir http://127.0.0.1:4173/
+```
+
+- `assets/config.test.local.js` está en `.gitignore`; nunca se versiona.
+- La guarda `assets/test-config-guard.js` exige exactamente
+  `https://qaipllwgoocfesloivgj.supabase.co`, una publishable key no vacía y
+  rechaza `service_role` o claves de otro proyecto.
+- Si falta la configuración o no coincide, el portal no carga y muestra un
+  mensaje; no cae a producción.
+- El servidor `tools/serve-test.mjs` escucha solo en `127.0.0.1`, sirve
+  `index.test.html` y `assets/`, bloquea `assets/config.js`/`assets/pwa.js` y usa
+  únicamente módulos nativos de Node.
+- El frontend productivo `index.html` y `assets/config.js` no se modifican.
+
+### 7.11 Proveedor determinista para pruebas (propuesta, no implementada)
+
+- El pipeline Node ya se prueba con `MockStructuredProvider`, sin red.
+- El registro desplegable solo admite OpenAI y DeepSeek; no se añadirá un mock
+  al runtime productivo.
+- Para probar la Edge Function completa en Supabase sin llamadas externas se
+  necesitaría una variante de pruebas claramente aislada (por ejemplo, una
+  función de pruebas desplegada solo en `pruebas` y protegida por una guarda de
+  entorno no configurable desde el navegador).
+- Esa variante no se implementa ni se despliega en esta fase; requeriría
+  revisión de seguridad, un proyecto separado y datos exclusivamente sintéticos.
+- Alternativa inmediata: mantener las pruebas Node con mock y dejar la prueba
+  HTTP/Supabase pendiente hasta disponer de esa variante autorizada.
 
 No usar producción como entorno de pruebas.
 
@@ -373,7 +455,7 @@ aplicada ni de que exista un despliegue de pruebas exitoso.
 
 - [ ] Rama y commit aprobados; árbol limpio.
 - [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados.
-- [ ] 398 pruebas locales y pruebas SQL locales aprobadas.
+- [ ] 404 pruebas locales y pruebas SQL locales aprobadas.
 - [ ] Respaldo/point-in-time recovery del entorno de pruebas.
 - [ ] Migración revisada y orden confirmado.
 - [ ] Variables y secretos del entorno de pruebas verificados.
@@ -431,7 +513,7 @@ aplicada ni de que exista un despliegue de pruebas exitoso.
 
 ## 10. Validaciones locales realizadas
 
-- `node --test` del módulo: **398/398**.
+- `node --test` del módulo: **404/404**.
 - `node --check` de archivos JS modificados en fases anteriores.
 - `git diff --check`.
 - Auditoría estática de RLS, grants, migración, Storage, variables y logs.

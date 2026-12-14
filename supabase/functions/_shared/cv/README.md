@@ -412,7 +412,7 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
   versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
   capa de datos y la interfaz.
-- La suite completa queda en **398 pruebas** (370 backend + 28 interfaz).
+- La suite completa queda en **404 pruebas** (376 backend + 28 interfaz).
 - Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
   disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
@@ -440,6 +440,27 @@ documento. Un fallo en un documento no detiene el resto del lote.
   red ni tokens. No se añadió una ruta de proveedor mock al runtime.
 - `DEPLOYMENT.md` incluye la auditoría de `additional` y el aprovisionamiento
   completo de un Supabase de pruebas.
+
+## Fase 10 · entorno aislado de pruebas
+
+- `index.test.html` es el punto de entrada local de pruebas. No carga
+  `assets/config.js`, no registra Service Worker y no reutiliza cachés de
+  producción.
+- `assets/config.test.example.js` es la plantilla versionada;
+  `assets/config.test.local.js` está ignorado por Git y debe completarse solo con
+  la URL y la publishable key del proyecto `pruebas`
+  (`qaipllwgoocfesloivgj`).
+- `assets/test-config-guard.js` rechaza configuración ausente, otro proyecto,
+  claves `service_role` o claves de otro `ref`; nunca cae a producción.
+- `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
+  `127.0.0.1`, usando módulos nativos de Node.
+- `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
+- En el proyecto `pruebas` el esquema base y las migraciones CV ya están
+  aplicados; las funciones siguen sin desplegar y no existe usuario RH sintético.
+- El historial remoto usa versiones distintas de los prefijos locales; la
+  reconciliación está documentada en `DEPLOYMENT.md` y no se ejecutó.
+- No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
+  `CV_PROCESSING_PAUSED=true` siguen vigentes.
 
 ## Seguridad
 
@@ -635,10 +656,10 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **398 pruebas** (370 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **404 pruebas** (376 backend + 28 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de

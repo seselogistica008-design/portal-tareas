@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portal de tareas · Pruebas</title>
+  <meta name="description" content="Entorno local aislado de pruebas del portal de tareas.">
+  <meta name="theme-color" content="#171717">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script src="assets/theme.js"></script>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <div id="app">
+    <div class="boot-screen" id="boot-fallback">
+      <div class="boot-card">
+        <span class="boot-spinner" aria-hidden="true"></span>
+        <h1>Portal de pruebas</h1>
+        <p id="boot-fallback-text">Cargando la configuración local de pruebas…</p>
+      </div>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-stack" aria-live="polite"></div>
+  <noscript>
+    <div class="noscript">Este portal necesita JavaScript activado para funcionar.</div>
+  </noscript>
+
+  <!-- Configuración local ignorada por Git; nunca se carga config.js de producción. -->
+  <script src="assets/config.test.local.js"></script>
+  <script src="assets/test-config-guard.js"></script>
+  <script src="assets/test-bootstrap.js"></script>
+</body>
+</html>
