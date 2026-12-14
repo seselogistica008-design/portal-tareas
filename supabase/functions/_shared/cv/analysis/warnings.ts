@@ -4,6 +4,7 @@
 import type { CvWarning, WarningCode, WarningSeverity } from './types.ts';
 
 const MESSAGES: Record<WarningCode, string> = {
+  invalid_fact: 'Se descartó un hecho con forma inválida.',
   empty_fact_id: 'Un hecho no tiene identificador.',
   duplicate_fact_id: 'Hay hechos con el mismo identificador.',
   invalid_category: 'Un hecho usa una categoría no permitida.',
@@ -36,6 +37,7 @@ const MESSAGES: Record<WarningCode, string> = {
 };
 
 const SEVERITIES: Record<WarningCode, WarningSeverity> = {
+  invalid_fact: 'error',
   empty_fact_id: 'error',
   duplicate_fact_id: 'error',
   invalid_category: 'error',

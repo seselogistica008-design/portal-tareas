@@ -209,24 +209,38 @@ export function buildSafeSummary(
   );
   for (const key of sortedKeys(certificationGroups)) {
     const group = certificationGroups.get(key) || [];
-    const name = first(group, 'name');
-    const issuer = first(group, 'issuer');
-    const period = first(group, 'period');
+    const names = all(group, 'name');
+    const issuers = all(group, 'issuer');
+    const periods = all(group, 'period');
     const label = group[0]?.category === 'course' ? 'Curso' : 'Certificación';
 
-    if (name) {
+    // Igual que en idiomas: una unidad de sección no demuestra qué emisor o
+    // periodo corresponde a cada nombre. Solo se combinan si hay un único
+    // nombre y como máximo un emisor y un periodo; en caso contrario cada
+    // hecho se presenta por separado.
+    const onlyName = names.length === 1 ? names[0] : undefined;
+    if (onlyName && issuers.length <= 1 && periods.length <= 1) {
+      const issuer = issuers[0];
+      const period = periods[0];
       const detail = [
         issuer ? issuer.value : '',
         period ? period.value : ''
       ].filter(Boolean).join(' · ');
       addStatement(
         certificationsSection,
-        `${label}: ${name.value}${detail ? ' · ' + detail : ''}.`,
-        [name.id, issuer?.id, period?.id].filter((id): id is string => Boolean(id))
+        `${label}: ${onlyName.value}${detail ? ' · ' + detail : ''}.`,
+        [onlyName.id, issuer?.id, period?.id].filter((id): id is string => Boolean(id))
       );
-    } else if (issuer) {
+      continue;
+    }
+
+    for (const name of names) {
+      addStatement(certificationsSection, `${label}: ${name.value}.`, [name.id]);
+    }
+    for (const issuer of issuers) {
       addStatement(certificationsSection, `Emisor: ${issuer.value}.`, [issuer.id]);
-    } else if (period) {
+    }
+    for (const period of periods) {
       addStatement(certificationsSection, `Periodo: ${period.value}.`, [period.id]);
     }
   }

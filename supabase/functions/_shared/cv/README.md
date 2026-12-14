@@ -186,6 +186,59 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Fallback: sin hechos válidos, todos ambiguos, contradicciones relevantes,
   error de validación o resumen vacío → estado explícito `insufficient` con
   advertencias, conservando los hechos válidos disponibles.
+
+## Fase 5B · pruebas integrales y contratos
+
+- Flujo integral cubierto:
+  `CvFact[] → validateFacts() → detectContradictions() → buildSafeSummary() → runCvAnalysis()`.
+- `tests/cv/analysis-integration.test.ts` comprueba evidencia, unidades,
+  duplicados, contradicciones, periodos, idiomas, certificaciones, resumen,
+  trazabilidad y resiliencia con documentos sintéticos.
+- Contratos:
+  - `CvAnalysisResult`: `facts`, `contradictions`, `warnings`, `summary`.
+  - `FactValidationResult`: `facts` validados e `issues`.
+  - `ValidatedFact`: `fact`, `validity`, `issueCodes`; validez `valid`,
+    `ambiguous`, `invalid` o `not_summarizable`.
+  - `CvContradiction`: `code`, `severity`, `factIds`, `unitIds`, `blocking`.
+  - `CvWarning`: `code`, `severity`, `message`, `factIds`, `blockIds`, `unitIds`.
+  - `SafeSummary`: `status`, `sections`, `factIds`, `excludedFactIds`.
+  - `SummarySection`: `kind`, `heading`, `statements`.
+  - `SummaryStatement`: `text`, `factIds`.
+- Reglas comprobadas:
+  - IDs duplicados invalidan **todos** los hechos que los usan.
+  - Conflictos de campo solo dentro de una unidad real; sin unidad no se agrupa.
+  - `period_overlap` solo se emite entre unidades reales distintas; sin unidad
+    o en la misma unidad no se compara.
+  - Los meses inicial y final se interpretan por separado.
+  - Certificaciones y cursos solo combinan nombre, emisor y periodo cuando hay
+    un único nombre y como máximo un emisor y un periodo en la unidad; en caso
+    contrario se presentan por separado.
+  - Las entradas que no son objetos se descartan con `invalid_fact`; no forman
+    parte de `facts` ni del resumen y no alteran el estado. El resto se proyecta
+    al contrato de `CvFact` sin claves arbitrarias, con el valor recortado y la
+    evidencia conservada.
+  - `summary.factIds` no se solapa con `excludedFactIds`; no hay IDs repetidos
+    dentro de `summary.factIds`.
+  - Trazabilidad: cada `SummaryStatement.factIds` referencia hechos de entrada;
+    `summary.factIds` es la unión sin duplicados de las afirmaciones y
+    `excludedFactIds` contiene todos los hechos de entrada no representados,
+    incluidos inválidos, ambiguos, no resumibles y bloqueados.
+  - Un hecho válido no representado se informa como excluido.
+  - `ok`: sin incertidumbre de validez ni contradicción bloqueante; los avisos
+    no bloqueantes no lo degradan. `partial`: hay exclusiones resumibles o
+    incertidumbre; `insufficient`: no hay secciones. `email`, `phone` y
+    `location` son `not_summarizable`; `full_name` no forma parte del resumen
+    profesional y se excluye por diseño.
+  - Las salidas solo exponen las propiedades del contrato; `ValidatedFact.fact`
+    se proyecta sin claves arbitrarias de la entrada.
+- Limitaciones conocidas: las pruebas usan solo documentos y hechos sintéticos;
+  no miden calidad lingüística ni sustituyen una validación con Deno, que no
+  está disponible en este equipo. El módulo sigue desconectado del
+  procesamiento real. El consumidor debe tratar los textos del resumen como
+  texto plano, nunca como HTML.
+- Fuera de alcance: integración con `cv-process`, persistencia, UI, proveedores
+  e IA. La fase sigue siendo pruebas y módulos aislados.
+
 ## Seguridad
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
@@ -368,10 +421,10 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **307 pruebas** (286 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **335 pruebas** (314 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de

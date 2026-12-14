@@ -102,10 +102,6 @@ function rangesOverlap(left: ParsedPeriod, right: ParsedPeriod): boolean {
   return left.start <= rightEnd && right.start <= leftEnd;
 }
 
-function unitKey(fact: ValidatedFact): string {
-  return fact.fact.unitId || 'sin-unidad';
-}
-
 export function detectContradictions(facts: ValidatedFact[]): CvContradiction[] {
   const result: CvContradiction[] = [];
   const seen = new Set<string>();
@@ -212,7 +208,9 @@ export function detectContradictions(facts: ValidatedFact[]): CvContradiction[] 
     for (let right = left + 1; right < periods.length; right += 1) {
       const a = periods[left];
       const b = periods[right];
-      if (unitKey(a) === unitKey(b)) continue;
+      // Solo entre unidades reales distintas: sin unidad o en la misma unidad
+      // no hay relación documental que comparar.
+      if (!a.fact.unitId || !b.fact.unitId || a.fact.unitId === b.fact.unitId) continue;
       if (!rangesOverlap(parsePeriod(a.fact.value), parsePeriod(b.fact.value))) continue;
       add(
         'period_overlap',

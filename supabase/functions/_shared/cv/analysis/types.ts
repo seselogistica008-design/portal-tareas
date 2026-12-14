@@ -7,6 +7,7 @@ export type WarningSeverity = 'info' | 'warning' | 'error';
 
 export type WarningCode =
   // Validación de hechos.
+  | 'invalid_fact'
   | 'empty_fact_id'
   | 'duplicate_fact_id'
   | 'invalid_category'
@@ -99,8 +100,9 @@ export interface SafeSummary {
   sections: SummarySection[];
   /** Hechos usados en alguna afirmación, en orden de aparición. */
   factIds: string[];
-  /** Hechos válidos que no se usaron por ambigüedad, invalidación o
-   *  contradicción. */
+  /** Todos los hechos de entrada que no se representaron en el resumen:
+   *  inválidos, ambiguos, no resumibles, bloqueados por contradicción o
+   *  válidos que no llegaron a una afirmación. */
   excludedFactIds: string[];
 }
 

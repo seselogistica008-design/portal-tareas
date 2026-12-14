@@ -30,6 +30,79 @@ function normalized(value: string): string {
   return canonical(value).toLocaleLowerCase('es');
 }
 
+function isTokenChar(char: string): boolean {
+  return char.length > 0 && /[\p{L}\p{N}+#_]/u.test(char);
+}
+
+/** Exige una aparición literal del valor y evita aceptar subcadenas dentro de
+ *  tokens mayores (por ejemplo, `SQL` en `MySQL`, `C` en `C++` o `SQL_Server`). */
+function supportedBy(value: string, text: string): boolean {
+  const target = normalized(value);
+  if (!target) return false;
+  const source = normalized(text);
+  if (source === target) return true;
+
+  const startsToken = isTokenChar(target[0]);
+  const endsToken = isTokenChar(target[target.length - 1]);
+  let index = source.indexOf(target);
+  while (index !== -1) {
+    const before = index === 0 ? '' : source[index - 1];
+    const after = source[index + target.length] || '';
+    const leftOk = !startsToken || !isTokenChar(before);
+    const rightOk = !endsToken || !isTokenChar(after);
+    if (leftOk && rightOk) return true;
+    index = source.indexOf(target, index + 1);
+  }
+  return false;
+}
+
+function safeEvidence(evidence: unknown): CvFact['evidence'] {
+  if (!Array.isArray(evidence)) return [];
+  const result: CvFact['evidence'] = [];
+  for (const entry of evidence) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const blockId = typeof record.blockId === 'string' ? record.blockId : '';
+    if (!blockId) continue;
+    result.push({
+      blockId,
+      page: typeof record.page === 'number' && Number.isFinite(record.page) ? record.page : 0,
+      section: typeof record.section === 'string' ? record.section : null,
+      // La validación admite texto coercible; la proyección conserva esa
+      // misma representación para que la evidencia no quede vacía.
+      text: typeof record.text === 'string'
+        ? record.text
+        : record.text === null || record.text === undefined
+          ? ''
+          : String(record.text)
+    });
+  }
+  return result;
+}
+
+/** Proyecta el hecho a las propiedades del contrato: la salida no arrastra
+ *  claves arbitrarias que pudieran venir de la entrada. También se usa en la
+ *  ruta de fallo del pipeline. */
+export function projectFact(
+  fact: CvFact,
+  factId: string,
+  field: string,
+  value: string,
+  blockIds: string[]
+): CvFact {
+  const category = fact.category as FactCategory;
+  return {
+    id: factId,
+    category: FACT_CATEGORIES.includes(category) ? category : 'additional',
+    field,
+    value,
+    status: fact.status === 'explicit' ? 'explicit' : 'ambiguous',
+    unitId: typeof fact.unitId === 'string' && fact.unitId ? fact.unitId : null,
+    blockIds: blockIds.slice(),
+    evidence: safeEvidence(fact.evidence)
+  };
+}
+
 function blockText(block: DocumentBlock): string {
   if (block.text) return block.text;
   if (block.kind === 'table' && block.rows) {
@@ -79,6 +152,10 @@ export function validateFacts(
   const validated: ValidatedFact[] = [];
 
   for (const fact of source) {
+    if (!fact || typeof fact !== 'object' || Array.isArray(fact)) {
+      issues.push(makeWarning('invalid_fact'));
+      continue;
+    }
     const codes: WarningCode[] = [];
     const factId = typeof fact?.id === 'string' ? fact.id.trim() : '';
     const blockIds = Array.isArray(fact?.blockIds)
@@ -179,8 +256,7 @@ export function validateFacts(
     }
 
     if (value) {
-      const target = normalized(value);
-      const supported = evidence.some((entry) => normalized(entry?.text || '').includes(target));
+      const supported = evidence.some((entry) => supportedBy(value, entry?.text || ''));
       if (!supported) add('unsupported_value');
     }
 
@@ -201,7 +277,11 @@ export function validateFacts(
       validity = 'valid';
     }
 
-    validated.push({ fact, validity, issueCodes: uniqueCodes });
+    validated.push({
+      fact: projectFact(fact, factId, field, value, blockIds),
+      validity,
+      issueCodes: uniqueCodes
+    });
   }
 
   return { facts: validated, issues: dedupeWarnings(issues) };
