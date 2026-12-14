@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea filas `pending` y devuelve un token de subida por documento |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, extrae texto, llama al proveedor de IA y guarda el resultado |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda la vista compatible |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo y purga objeto y fila tras el plazo de seguridad |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -52,8 +52,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   caso contrario se mantiene el orden de lectura disponible.
 - `cv-process` sigue haciendo **una sola llamada** al proveedor por CV. El texto
   que recibe incluye secciones, páginas y tablas; no se añaden llamadas por etapa.
-- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) quedan
-  pendientes. No hay OCR ni visión artificial en esta entrega.
+- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) están
+  implementadas e integradas en `cv-process` mediante la fase 5C. Sigue sin
+  haber OCR ni visión artificial en esta entrega.
 - Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
   forma heurística; si ambas columnas comparten líneas base, se mantiene el
   orden vertical y no se separan. Los PDF escaneados o imágenes no se leen.
@@ -67,16 +68,16 @@ documento. Un fallo en un documento no detiene el resto del lote.
   determinista. `buildDocumentUnits` crea una unidad por sección con
   `reliability` (`reliable`, `heuristic`, `unreliable`) y solo guarda IDs y
   metadatos, nunca texto.
-- `documentToEvidencePromptText` serializa los IDs para la futura extracción de
-  hechos. **No se usa en el flujo actual**: `extractCvText` sigue llamando a
-  `documentToPromptText` y el modo legacy no cambia.
-- `StructuredProvider.generate` es la interfaz común para las futuras
-  operaciones de hechos y resumen. OpenAI y DeepSeek la implementan; solo hay
-  pruebas con mocks, sin llamadas reales. `MockStructuredProvider` no usa red.
+- `documentToEvidencePromptText` serializa los IDs para la extracción de hechos;
+  lo usa `extractCvFacts`, no el serializador legacy.
+- `StructuredProvider.generate` es la interfaz común para las operaciones de
+  hechos y resumen. OpenAI y DeepSeek la implementan; solo hay pruebas con mocks,
+  sin llamadas reales. `MockStructuredProvider` no usa red.
 - `attempt_id` y `CV_PROCESSING_PAUSED` son la infraestructura de concurrencia y
-  ventana operativa. No se activa el motor de hechos estructurados.
+  ventana operativa. El motor de hechos está integrado, pero la IA sigue
+  deshabilitada (`CV_AI_ENABLED=false`) hasta autorización expresa.
 
-## Fase 3 · extracción de hechos (módulo aislado)
+## Fase 3 · extracción de hechos
 
 - Contrato: `facts/types.ts`. Categorías `identity`, `experience`, `education`,
   `skill`, `certification`, `course`, `language` y `additional`, con campos
@@ -107,17 +108,19 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
   tokens de salida.
 - `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
-  la operación `facts`. **No está conectado a `cv-process`, no persiste y no
-  cambia el flujo legacy.** `createStructuredProvider` reutiliza la
-  configuración de proveedores existente; OpenAI es el proveedor previsto para
-  esta operación y DeepSeek permanece inactivo. La IA de producción sigue
-  deshabilitada (`CV_AI_ENABLED=false`).
+  la operación `facts`. La fase 5C lo conecta a `cv-process`: el flujo descarga
+  y reconstruye el documento, extrae hechos y ejecuta validación, contradicciones
+  y resumen seguro antes de guardar. `createStructuredProvider` reutiliza la
+  configuración de proveedores existente: OpenAI y DeepSeek implementan la
+  operación `facts` y se usa el proveedor configurado. Ninguno se ejecuta
+  mientras `CV_AI_ENABLED=false`; DeepSeek sigue sin uso en producción. La IA de
+  producción permanece deshabilitada.
 - Solo identidad/contacto permitidos: `full_name`, `email`, `phone`, `location`.
   No se extraen puntuaciones, recomendaciones ni atributos personales sensibles.
 - La fase 4 segmenta unidades y mantiene la relación hecho→unidad. La fase 5A
   valida hechos, detecta contradicciones y construye un resumen seguro y
-  trazable. Pendiente para la fase 5B: integración con el flujo completo y
-  validación en producción.
+  trazable. La fase 5B cubre las pruebas integrales y la fase 5C la integración
+  con `cv-process`; la validación en producción sigue pendiente.
 
 ## Fase 4 · unidades documentales y relaciones
 
@@ -144,9 +147,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `documentToEvidencePromptText` recorre todas las unidades de una sección,
   repite el título con cada `[uN]` y no omite ni duplica bloques.
 - La relación hecho→unidad sigue siendo `fact.unitId`; no se añade una capa de
-  relaciones ni se conecta al flujo legacy. `facts/validate.ts` no se debilita:
-  sigue comprobando bloque, unidad, pertenencia, categoría, confiabilidad y
-  valor.
+  relaciones. `facts/validate.ts` no se debilita: sigue comprobando bloque,
+  unidad, pertenencia, categoría, confiabilidad y valor.
 - Limitaciones: tablas y listas multiítem no se parten a nivel de fila/ítem;
   certificaciones repartidas en varios bloques solo se agrupan si el nombre y el
   emisor preceden al periodo; cabeceras de más de dos líneas son ambiguas y no
@@ -154,7 +156,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
 
 ## Fase 5A · validación determinista y resumen seguro
 
-- Módulo aislado en `analysis/`, sin conexión a `cv-process` ni persistencia.
+- Módulo de `analysis/`; la fase 5C lo integra en `cv-process` mediante un
+  adaptador, sin persistir directamente hechos ni advertencias.
 - `analysis/validate.ts` valida el `CvFact[]` ya normalizado contra el
   `ReconstructedDocument`: IDs únicos, categoría/campo permitidos, valor no vacío
   y dentro de límites, evidencia existente y consistente con bloque/página,
@@ -240,11 +243,60 @@ documento. Un fallo en un documento no detiene el resto del lote.
     se proyecta sin claves arbitrarias de la entrada.
 - Limitaciones conocidas: las pruebas usan solo documentos y hechos sintéticos;
   no miden calidad lingüística ni sustituyen una validación con Deno, que no
-  está disponible en este equipo. El módulo sigue desconectado del
-  procesamiento real. El consumidor debe tratar los textos del resumen como
-  texto plano, nunca como HTML.
-- Fuera de alcance: integración con `cv-process`, persistencia, UI, proveedores
-  e IA. La fase sigue siendo pruebas y módulos aislados.
+  está disponible en este equipo. La integración con el procesamiento real se
+  completa en la fase 5C; la validación en producción sigue pendiente. El
+  consumidor debe tratar los textos del resumen como texto plano, nunca como
+  HTML.
+- Fuera de alcance de 5B: integración con `cv-process`, persistencia, UI,
+  proveedores e IA. La integración se realiza en la fase 5C.
+
+## Fase 5C · integración con `cv-process`
+
+- Flujo anterior: descarga → `extractCvText` → `AiProvider.analyze(texto)` en una
+  sola llamada legacy → validación del resumen → `saveCompleted`.
+- Flujo actual: descarga → `extractCvDocument` (documento reconstruido con
+  bloques y unidades) → `extractCvFacts` con `StructuredProvider` →
+  `runCvAnalysis` (validación, contradicciones, advertencias y resumen seguro) →
+  `buildLegacyAnalysis` → `saveCompleted`.
+- `integration.ts` expone `runCvPipeline(document, provider)` y devuelve:
+  - `analysis`: vista legacy `AiResult` compatible con las columnas actuales.
+  - `extraction`: hechos, uso, modelo y `FACTS_PROMPT_VERSION`.
+  - `result`: `CvAnalysisResult` completo, con hechos válidos/ambiguos/rechazados,
+    contradicciones, advertencias y resumen.
+  - `status`, `counts`, `warnings` y `contradictions` derivados del resultado.
+- La vista legacy usa solo hechos válidos, explícitos, no bloqueados y presentes
+  en el resumen seguro; nunca promociona un hecho ambiguo. `candidateName` se
+  devuelve solo si hay un único nombre y no existe `identity_conflict`; un nombre
+  de más de 160 caracteres se descarta. El resumen es la unión de afirmaciones
+  seguras, recortado a 12000 caracteres en un límite de palabra: si se recorta,
+  el resultado pasa a `partial`. No se aplican topes artificiales a las listas;
+  experiencia exige empresa o puesto, y formación exige institución o programa.
+  Las entradas con solo periodo o herramientas no crean registros fantasma.
+- Errores: extracción inválida conserva `extract_failed`/`text_too_large`;
+  respuesta de hechos inválida lanza `schema_invalid`; fallo desconocido del
+  proveedor se sanea como `ai_request_failed`; un resumen `insufficient` no se
+  guarda y se marca `summary_length`; un fallo de persistencia es `save_failed`.
+- Resultado parcial: si el resumen es `partial` o la persistencia recorta el
+  resumen, se guarda la vista segura y el resultado de `cv-process` expone
+  `analysisStatus: 'partial'` y `warningCount`. La columna `status` sigue siendo
+  `completed` porque el procesamiento terminó; no significa que todos los hechos
+  se aceptaran. `cv-process` registra los códigos únicos de advertencia y
+  contradicción en el log (sin texto del CV), pero no se persisten en la fila.
+  La API devuelve `analysisStatus` y `warningCount`; una recarga posterior no
+  conserva esa marca.
+- Persistencia y compatibilidad: no hay cambios de esquema, migraciones, SQL ni
+  RLS. Solo se guardan `candidate_name`, `summary`, `experience`, `education`,
+  `skills`, `additional`, `model`, `prompt_version`, tokens y fechas. Se persiste
+  `FACTS_PROMPT_VERSION` como `prompt_version`. No caben en el esquema actual los
+  hechos completos, unidades, evidencia, contradicciones ni advertencias; se
+  documenta como incompatibilidad y no se improvisan columnas. Un contrato futuro
+  necesitaría una tabla o columnas JSONB específicas para trazabilidad. La vista
+  legacy admite un puesto por unidad: puestos adicionales quedan en el resumen,
+  no en `experience`. `additional.languages` contiene solo nombres de idioma
+  únicos; el nivel permanece en el resumen.
+- Duplicación: una sola llamada estructurada de hechos, un solo pipeline y un
+  solo `saveCompleted`; no se llama al análisis legacy en paralelo. El reclamo y
+  el estado `completed` existentes siguen impidiendo reprocesar.
 
 ## Seguridad
 
@@ -370,6 +422,10 @@ se deben crear registros vacíos solo para rellenar esas listas.
 
 ## Resumen ejecutivo
 
+> Contrato del proveedor legacy (`AiProvider.analyze`). Desde la fase 5C
+> `cv-process` ya no usa este resumen: persiste el resumen seguro determinista
+> descrito arriba. El validador y el prompt se conservan por compatibilidad.
+
 - Objetivo habitual: 120–160 palabras; máximo absoluto: 180.
 - Sin mínimo obligatorio: si el CV tiene poca información, el resumen puede ser
   más corto. Solo se rechaza vacío.
@@ -428,14 +484,15 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
 ```
 
-Las **337 pruebas** (316 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las **359 pruebas** (338 backend + 21 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
-hechos, contradicciones y resumen seguro, concurrencia
+hechos, contradicciones y resumen seguro, integración del pipeline con
+`cv-process`, concurrencia
 del reclamo, límite de intentos, errores, borrado con tumba y plazo de gracia,
 carreras entre workers, descarga, persistencia del estado de error y la lógica
 de la interfaz: acceso, selección, estados, errores, mensajes de 1 vs varios
