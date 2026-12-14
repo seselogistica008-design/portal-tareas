@@ -404,9 +404,14 @@ node tools/serve-test.mjs
 
 - `assets/config.test.local.js` está en `.gitignore`; nunca se versiona.
 - La guarda `assets/test-config-guard.js` exige exactamente
-  `https://qaipllwgoocfesloivgj.supabase.co`, una publishable key reconocida
-  (`sb_publishable_...` o JWT `anon` con `ref` del proyecto) y rechaza claves
-  arbitrarias, `service_role` o claves de otro proyecto.
+  `https://qaipllwgoocfesloivgj.supabase.co` y una publishable key reconocida.
+  Para JWT antiguo valida `role='anon'` y `ref` del proyecto. Para
+  `sb_publishable_...` solo valida el formato: **no demuestra por sí mismo la
+  pertenencia al proyecto**. Esa correspondencia debe confirmarse con una
+  comprobación de conexión autorizada contra el proyecto esperado. Rechaza
+  claves arbitrarias, `service_role` y JWT de otro proyecto. La guarda no
+  verifica la firma criptográfica del JWT; esa validación corresponde al
+  servidor.
 - Si falta la configuración o no coincide, el portal no carga y muestra un
   mensaje; no cae a producción.
 - El servidor `tools/serve-test.mjs` escucha solo en `127.0.0.1`, sirve
@@ -527,7 +532,11 @@ aplicada ni de que exista un despliegue de pruebas exitoso.
 3. Ejecutar `tests/sql/76` y las pruebas SQL base en PostgreSQL local.
 4. Validar bucket, policy y URLs firmadas en un proyecto de pruebas.
 5. Validar la UI en navegador, responsive, modo oscuro y teclado.
-6. Confirmar `verify_jwt=true` en el despliegue (no hay `config.toml` en el repo).
+6. El repositorio contiene `supabase/config.toml` con `verify_jwt = true` para
+   `cv-create`, `cv-process`, `cv-delete` y `cv-download`. La configuración
+   local estática no demuestra que se haya desplegado ni aplicado correctamente
+   en Supabase: antes de desplegar hay que verificar la configuración efectiva y
+   usar el procedimiento autorizado.
 7. Confirmar que `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` están
    configuradas en el entorno de pruebas.
 

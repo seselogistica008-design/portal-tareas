@@ -38,34 +38,90 @@
     return null;
   }
 
-  function isPublishableKey(key) {
+  function keyInfo(key) {
     // Formato nuevo de Supabase: prefijo público, no es un JWT.
-    if (/^sb_publishable_[A-Za-z0-9_-]{8,}$/.test(key)) return true;
+    if (/^sb_publishable_[A-Za-z0-9_-]{8,}$/.test(key)) {
+      return {
+        valid: true,
+        projectVerified: false,
+        requiresConnectionCheck: true,
+        kind: 'sb_publishable'
+      };
+    }
 
     // Formato antiguo: JWT anon con el ref exacto del proyecto de pruebas.
     var payload = jwtPayload(key);
-    return Boolean(payload && payload.role === 'anon' && payload.ref === TEST_PROJECT_ID);
+    if (payload && payload.role === 'anon' && payload.ref === TEST_PROJECT_ID) {
+      return {
+        valid: true,
+        projectVerified: true,
+        requiresConnectionCheck: false,
+        kind: 'jwt-anon'
+      };
+    }
+
+    return {
+      valid: false,
+      projectVerified: false,
+      requiresConnectionCheck: false,
+      kind: 'invalid'
+    };
   }
 
   function validateTestConfig(config) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
-      return { ok: false, message: MISSING_MESSAGE };
+      return {
+        ok: false,
+        projectVerified: false,
+        requiresConnectionCheck: false,
+        message: MISSING_MESSAGE
+      };
     }
     if (normalizeUrl(config.supabaseUrl) !== TEST_URL) {
-      return { ok: false, message: URL_MESSAGE };
+      return {
+        ok: false,
+        projectVerified: false,
+        requiresConnectionCheck: false,
+        message: URL_MESSAGE
+      };
     }
     var key = typeof config.supabaseKey === 'string' ? config.supabaseKey.trim() : '';
-    if (!key) return { ok: false, message: KEY_MESSAGE };
+    if (!key) {
+      return {
+        ok: false,
+        projectVerified: false,
+        requiresConnectionCheck: false,
+        message: KEY_MESSAGE
+      };
+    }
 
     var payload = jwtPayload(key);
     if (payload && payload.role === 'service_role') {
-      return { ok: false, message: 'La clave configurada no es una publishable key de pruebas.' };
-    }
-    if (!isPublishableKey(key)) {
-      return { ok: false, message: KEY_MESSAGE };
+      return {
+        ok: false,
+        projectVerified: false,
+        requiresConnectionCheck: false,
+        message: 'La clave configurada no es una publishable key de pruebas.'
+      };
     }
 
-    return { ok: true, message: '' };
+    var info = keyInfo(key);
+    if (!info.valid) {
+      return {
+        ok: false,
+        projectVerified: false,
+        requiresConnectionCheck: false,
+        message: KEY_MESSAGE
+      };
+    }
+
+    return {
+      ok: true,
+      projectVerified: info.projectVerified,
+      requiresConnectionCheck: info.requiresConnectionCheck,
+      keyKind: info.kind,
+      message: ''
+    };
   }
 
   return {

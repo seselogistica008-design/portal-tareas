@@ -454,9 +454,11 @@ documento. Un fallo en un documento no detiene el resto del lote.
   la URL y la publishable key del proyecto `pruebas`
   (`qaipllwgoocfesloivgj`).
 - `assets/test-config-guard.js` rechaza configuración ausente, otro proyecto,
-  claves arbitrarias, `service_role` o claves de otro `ref`; acepta el formato
-  `sb_publishable_...` y el JWT `anon` con `ref` del proyecto de pruebas. Nunca
-  cae a producción.
+  claves arbitrarias, `service_role` o JWT de otro `ref`. Acepta el JWT `anon`
+  con `ref` del proyecto de pruebas y el formato `sb_publishable_...`; este
+  último **solo se valida por formato y no demuestra pertenencia al proyecto**.
+  La pertenencia real debe confirmarse con una comprobación de conexión
+  autorizada. Nunca cae a producción.
 - `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
   `127.0.0.1`, usando módulos nativos de Node.
 - `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
