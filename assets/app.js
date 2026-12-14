@@ -77,7 +77,7 @@
     dashboardScope: 'mine',
     commentDrafts: {},
     board: { q: '', assignee: 'all', priority: 'all' },
-    list: { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' },
+    list: { q: '', status: 'active', assignee: 'all', priority: 'all', sort: 'newest' },
     resources: { q: '', category: 'all', favoritesOnly: false },
     library: { q: '', category: 'all', department: '', folderId: null },
     preferences: {},
@@ -1513,7 +1513,7 @@
         '<input type="search" data-search="list" value="' + esc(state.list.q) + '" placeholder="Buscar por título o descripción..." aria-label="Buscar tareas">' +
       '</div>' +
       '<div class="toolbar-filters">' +
-        '<select data-filter="list-status" aria-label="Filtrar por estado"><option value="all">Todos los estados</option>' +
+        '<select data-filter="list-status" aria-label="Filtrar por estado"><option value="active"' + (state.list.status === 'active' ? ' selected' : '') + '>Tareas activas</option><option value="all"' + (state.list.status === 'all' ? ' selected' : '') + '>Todos los estados</option>' +
           STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (state.list.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
         '</select>' +
         '<select data-filter="list-assignee" aria-label="Filtrar por responsable">' + assigneeOptions(state.list.assignee, (isSuperAdmin(state.user) || isAreaAdmin(state.user)) ? 'Todas las personas' : 'Todas') + '</select>' +
@@ -1583,7 +1583,7 @@
     const q = state.list.q.trim().toLowerCase();
     const tasks = DB.getTasks().filter(function (t) {
       return matchesQuery(t, q) &&
-        (state.list.status === 'all' || t.status === state.list.status) &&
+        (state.list.status === 'all' || (state.list.status === 'active' ? t.status !== 'done' : t.status === state.list.status)) &&
         matchesAssignee(t, state.list.assignee) &&
         (state.list.priority === 'all' || t.priority === state.list.priority);
     });
@@ -6001,7 +6001,7 @@
         break;
 
       case 'go-user-tasks':
-        state.list = { q: '', status: 'all', assignee: target.dataset.id, priority: 'all', sort: 'newest' };
+        state.list = { q: '', status: 'active', assignee: target.dataset.id, priority: 'all', sort: 'newest' };
         go('#/tareas');
         break;
 
@@ -6117,7 +6117,7 @@
         break;
 
       case 'clear-list-filters':
-        state.list = { q: '', status: 'all', assignee: 'all', priority: 'all', sort: 'newest' };
+        state.list = { q: '', status: 'active', assignee: 'all', priority: 'all', sort: 'newest' };
         render();
         break;
 
