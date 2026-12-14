@@ -68,6 +68,9 @@
     analysis_too_large: 'El análisis generado es demasiado grande para guardarse. No se reintentará automáticamente.',
     duplicate_file: 'Este archivo ya fue procesado. La reutilización automática se habilitará en una próxima entrega.',
     processing_paused: 'El procesamiento de CVs está pausado temporalmente.',
+    replacement_conflict: 'El CV ya no está disponible para reemplazo o hay otro reemplazo en curso.',
+    replacement_failed: 'No se pudo confirmar el reemplazo del CV. Revisa el estado de los documentos antes de reintentar.',
+    replacement_unavailable: 'El reemplazo de CVs no está disponible. Falta aplicar la migración correspondiente.',
     internal: 'Ocurrió un error interno. Intenta de nuevo.',
     unknown: 'Ocurrió un error inesperado.'
   };
@@ -201,6 +204,38 @@
     if (doc.errorCode === 'analysis_too_large') return false;
     var attempts = Number(doc.attempts) || 0;
     return (doc.status === 'pending' || doc.status === 'error') && attempts < MAX_ATTEMPTS;
+  }
+
+  function hasActiveCvReplacement(documents, candidateId, excludeId) {
+    if (!candidateId) return false;
+    return (documents || []).some(function (doc) {
+      if (!doc || doc.candidateId !== candidateId) return false;
+      if (excludeId && doc.id === excludeId) return false;
+      if (!doc.replacesDocumentId) return false;
+      if (isDeletePending(doc.errorCode)) return false;
+      return doc.status === 'pending' || doc.status === 'processing';
+    });
+  }
+
+  function canReplaceCv(doc, documents) {
+    if (!doc || !doc.candidateId || doc.isCurrent !== true) return false;
+    if (doc.status !== 'completed' && doc.status !== 'error') return false;
+    if (isDeletePending(doc.errorCode)) return false;
+    return !hasActiveCvReplacement(documents, doc.candidateId, doc.id);
+  }
+
+  function cvDocumentLabel(doc) {
+    if (!doc) return '';
+    if (doc.isCurrent === true && isDeletePending(doc.errorCode)) return 'Eliminación pendiente';
+    if (doc.isCurrent === true) return 'CV vigente';
+    if (!isDeletePending(doc.errorCode) && doc.replacesDocumentId &&
+        (doc.status === 'pending' || doc.status === 'processing')) {
+      return doc.status === 'processing' ? 'Reemplazo en proceso' : 'Reemplazo pendiente';
+    }
+    if (doc.errorCode === 'delete_pending_upload') return 'Reemplazo pendiente de limpieza';
+    if (isDeletePending(doc.errorCode)) return 'Archivo anterior pendiente de eliminación';
+    if (doc.replacesDocumentId) return 'Reemplazo rechazado';
+    return 'Documento no vigente';
   }
 
   function errorMessage(code) {
@@ -1350,6 +1385,9 @@
     statusClass: statusClass,
     isDeletePending: isDeletePending,
     canRetryCv: canRetryCv,
+    hasActiveCvReplacement: hasActiveCvReplacement,
+    canReplaceCv: canReplaceCv,
+    cvDocumentLabel: cvDocumentLabel,
     errorMessage: errorMessage,
     normalizeCvError: normalizeCvError,
     isSessionExpired: isSessionExpired,

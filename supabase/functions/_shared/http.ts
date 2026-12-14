@@ -106,6 +106,12 @@ export function safeMessage(code: string): string {
       return 'El proveedor de IA devolvió un resultado incompleto.';
     case 'summary_length':
       return 'El resumen generado no cumple la extensión requerida.';
+    case 'replacement_conflict':
+      return 'El CV ya no está disponible para reemplazo o hay otro reemplazo en curso.';
+    case 'replacement_failed':
+      return 'No se pudo confirmar el reemplazo del CV. Revisa el estado de los documentos antes de reintentar.';
+    case 'replacement_unavailable':
+      return 'El reemplazo de CVs no está disponible. Falta aplicar la migración correspondiente.';
     default:
       return 'Ocurrió un error interno.';
   }

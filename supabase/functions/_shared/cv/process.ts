@@ -30,7 +30,20 @@ export interface CvDocumentState {
   createdAt: string;
   updatedAt: string;
   errorCode: string;
+  candidateId?: string | null;
+  replacesDocumentId?: string | null;
 }
+
+export interface ReplacementOutcome {
+  replacedDocumentId: string | null;
+  cleanup: 'deleted' | 'pending';
+}
+
+export type ActivateReplacementResult =
+  | { status: 'ok'; replacedDocumentId: string | null; cleanup: 'deleted' | 'pending' }
+  | { status: 'conflict' }
+  | { status: 'unavailable' }
+  | { status: 'error' };
 
 export interface ProcessDeps {
   findVisible(id: string): Promise<CvDocumentState | null>;
@@ -42,6 +55,7 @@ export interface ProcessDeps {
     storagePath: string
   ): Promise<ReconstructedDocument>;
   authorizeAi(id: string, attemptId: string): Promise<boolean>;
+  activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(document: ReconstructedDocument): Promise<CvPipelineResult>;
   sha256?(bytes: Uint8Array): Promise<string>;
   findCompletedHash?(sha256: string, excludeId: string): Promise<string | null>;
@@ -79,8 +93,9 @@ export type ProcessOutcome =
       warningCodes: string[];
       contradictionCodes: string[];
       counts: CvPipelineResult['counts'];
+      replacement?: ReplacementOutcome;
     }
-  | { status: 'error'; code: CvErrorCode; attempts: number }
+  | { status: 'error'; code: CvErrorCode; attempts: number; replacement?: ReplacementOutcome }
   | { status: 'conflict'; reason: ProcessConflictReason }
   | { status: 'not_found' };
 
@@ -127,6 +142,7 @@ export async function processCvDocument(
 
   const nextAttempts = attempts + 1;
   let sha256 = '';
+  let replacement: ReplacementOutcome | undefined;
 
   try {
     let bytes: Uint8Array;
@@ -178,6 +194,29 @@ export async function processCvDocument(
     const text = normalizeText(document.text);
     if (text.length < 40) throw new ExtractError('extract_failed');
     if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+
+    // Reemplazo: solo después de validar los bytes reales, el hash y la
+    // extracción se activa el nuevo documento como vigente y se deja el
+    // anterior en tumba para limpiarlo. Si algo de lo anterior falla, el
+    // documento anterior permanece intacto. Después de activarlo, un fallo de
+    // análisis conserva el nuevo documento vigente en estado error.
+    if (doc.replacesDocumentId) {
+      let activation: ActivateReplacementResult;
+      try {
+        activation = deps.activateReplacement
+          ? await deps.activateReplacement(doc.id)
+          : { status: 'error' };
+      } catch {
+        activation = { status: 'error' };
+      }
+      if (activation.status === 'conflict') throw new AiError('replacement_conflict');
+      if (activation.status === 'unavailable') throw new AiError('replacement_unavailable');
+      if (activation.status === 'error') throw new AiError('replacement_failed');
+      replacement = {
+        replacedDocumentId: activation.replacedDocumentId,
+        cleanup: activation.cleanup
+      };
+    }
 
     // Autorización atómica inmediatamente antes de la llamada externa:
     // la tumba de eliminación o un intento posterior invalidan el token y
@@ -245,7 +284,8 @@ export async function processCvDocument(
       contradictionCodes: Array.from(new Set(
         pipeline.contradictions.map((contradiction) => contradiction.code)
       )),
-      counts: pipeline.counts
+      counts: pipeline.counts,
+      replacement
     };
   } catch (error) {
     const code: CvErrorCode = isExtractError(error) || isAiError(error)
@@ -259,6 +299,6 @@ export async function processCvDocument(
       // y podrá reclamarse como obsoleto pasados 15 minutos.
     }
 
-    return { status: 'error', code, attempts: nextAttempts };
+    return { status: 'error', code, attempts: nextAttempts, replacement };
   }
 }

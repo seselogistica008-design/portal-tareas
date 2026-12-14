@@ -29,6 +29,9 @@ export type CvErrorCode =
   | 'analysis_too_large'
   | 'duplicate_file'
   | 'processing_paused'
+  | 'replacement_conflict'
+  | 'replacement_failed'
+  | 'replacement_unavailable'
   | 'internal';
 
 export class HttpError extends Error {

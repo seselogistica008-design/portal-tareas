@@ -889,3 +889,43 @@ test('perfil: etiquetas de auditoría legibles y valores formateados', () => {
   assert.equal(CvCore.formatProfileAuditValue(['A', 'B']), 'A, B');
   assert.equal(CvCore.formatProfileAuditValue('Texto'), 'Texto');
 });
+
+test('reemplazo: solo el CV vigente se puede reemplazar y no admite dos a la vez', () => {
+  const old = {
+    id: 'old',
+    candidateId: 'candidate-1',
+    status: 'completed',
+    isCurrent: true,
+    replacesDocumentId: null,
+    errorCode: ''
+  };
+  assert.equal(CvCore.canReplaceCv(old, [old]), true);
+  assert.equal(CvCore.canReplaceCv({ ...old, status: 'pending' }, [old]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, status: 'processing' }, [old]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, errorCode: 'delete_pending' }, [old]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, isCurrent: false }, [old]), false);
+
+  const pending = {
+    id: 'new',
+    candidateId: 'candidate-1',
+    status: 'pending',
+    isCurrent: false,
+    replacesDocumentId: 'old',
+    errorCode: ''
+  };
+  assert.equal(CvCore.hasActiveCvReplacement([old, pending], 'candidate-1', 'old'), true);
+  assert.equal(CvCore.canReplaceCv(old, [old, pending]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, status: 'error' }, []), true);
+});
+
+test('reemplazo: etiquetas legibles y avisos de limpieza pendiente', () => {
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: true, status: 'completed', errorCode: '' }), 'CV vigente');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'pending', replacesDocumentId: 'old', errorCode: '' }), 'Reemplazo pendiente');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'processing', replacesDocumentId: 'old', errorCode: '' }), 'Reemplazo en proceso');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'error', replacesDocumentId: 'old', errorCode: 'delete_pending_upload' }), 'Reemplazo pendiente de limpieza');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'error', replacesDocumentId: null, errorCode: 'delete_pending' }), 'Archivo anterior pendiente de eliminación');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'error', replacesDocumentId: 'old', errorCode: 'extract_failed' }), 'Reemplazo rechazado');
+  assert.match(CvCore.errorMessage('replacement_conflict'), /reemplazo en curso/);
+  assert.match(CvCore.errorMessage('replacement_failed'), /No se pudo confirmar/);
+  assert.match(CvCore.errorMessage('replacement_unavailable'), /migración/);
+});

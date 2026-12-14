@@ -21,6 +21,7 @@ import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvDocument } from '../_shared/cv/extract.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import {
+  activateCvReplacement,
   authorizeAi,
   claimDocument,
   downloadDocument,
@@ -54,7 +55,10 @@ function statusFor(code: CvErrorCode): number {
     case 'summary_length':
       return 502;
     case 'duplicate_file':
+    case 'replacement_conflict':
       return 409;
+    case 'replacement_unavailable':
+      return 503;
     default:
       return 500;
   }
@@ -112,6 +116,7 @@ Deno.serve(async (request) => {
       download: (path) => downloadDocument(env, path),
       extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       authorizeAi: (id, attemptId) => authorizeAi(env, id, attemptId),
+      activateReplacement: (id) => activateCvReplacement(env, id),
       analyzeDocument: (document) => runCvPipeline(document, provider),
       sha256: (bytes) => sha256Hex(bytes),
       findCompletedHash: (hash, excludeId) => findCompletedHash(env, hash, excludeId),
@@ -131,9 +136,10 @@ Deno.serve(async (request) => {
         warningCount: outcome.warningCount,
         warningCodes: outcome.warningCodes,
         contradictionCodes: outcome.contradictionCodes,
+        replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
         ms: Date.now() - started
       });
-      return jsonResponse({
+      const response: Record<string, unknown> = {
         ok: true,
         document: {
           id: documentId,
@@ -142,7 +148,9 @@ Deno.serve(async (request) => {
           analysisStatus: outcome.analysisStatus,
           warningCount: outcome.warningCount
         }
-      }, 200, cors);
+      };
+      if (outcome.replacement) response.replacement = outcome.replacement;
+      return jsonResponse(response, 200, cors);
     }
 
     if (outcome.status === 'not_found') {
@@ -164,6 +172,7 @@ Deno.serve(async (request) => {
       documentId,
       code: outcome.code,
       attempts: outcome.attempts,
+      replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
       ms: Date.now() - started
     });
     return errorResponse(new HttpError(statusFor(outcome.code), outcome.code), cors);

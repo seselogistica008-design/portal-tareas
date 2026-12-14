@@ -7,13 +7,14 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 
 | Función | Entrada | Responsabilidad |
 |---|---|---|
-| `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda `cv-analysis-v1` + `cv-profile-v2` |
-| `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo y purga objeto y fila tras el plazo de seguridad |
+| `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda `cv-analysis-v1` + `cv-profile-v2`. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
 Flujo: `cv-create` → subida directa con `uploadToSignedUrl` → `cv-process` por
-documento. Un fallo en un documento no detiene el resto del lote.
+documento. Un fallo en un documento no detiene el resto del lote. El reemplazo
+usa el mismo flujo con un único archivo y `replaceDocumentId`.
 
 ## Extracción estructurada (etapa 1)
 
@@ -583,7 +584,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
   completado.
 - `cv-delete` elimina el documento y el objeto de Storage, pero conserva la
   ficha `hr_candidates`; la eliminación integral y la fusión de candidatos se
-  implementarán en la siguiente entrega. En el rollback de `cv-create`,
+  implementarán en una entrega posterior. El reemplazo de CV del Bloque 2 sí
+  conserva la misma ficha y no crea otro candidato. En el rollback de `cv-create`,
   `insertDocuments()` y `deleteDocumentRows()` usan `deleteOrphanCandidates()`:
   comprueban errores de Supabase, borran solo fichas sin documentos asociados
   (nunca las referenciadas por otro documento válido) y verifican las filas
@@ -599,6 +601,69 @@ documento. Un fallo en un documento no detiene el resto del lote.
   formación, habilidades, idiomas, certificaciones, cursos e información
   adicional. No muestra JSON crudo, evidencias, IDs de hechos, prompts, tokens
   ni detalles del proveedor. Si `analysis_profile` es nulo, usa la vista legacy.
+
+## Bloque 2 · reemplazo seguro del CV
+
+- Solo un **admin RH** puede reemplazar el CV de un candidato existente. La
+  acción «Reemplazar CV» aparece en la ficha vigente y en el Historial; RH
+  member (viewer) no la ve y, aunque llamara a las funciones, `cv-create` y
+  `cv-process` exigen `is_cv_hr_admin()`. El reemplazo conserva la misma ficha
+  `hr_candidates` y sus `profile_overrides`; no se crea otro candidato ni se
+  modifican `analysis_profile` o `profile_overrides` por el simple hecho de
+  reemplazar el archivo.
+- Modelo: `hr_candidates.current_document_id` apunta al documento vigente y
+  `cv_documents.replaces_document_id` identifica el documento anterior de una
+  fila de reemplazo. La migración
+  `20261214140000_add_cv_replacement.sql` añade ambas columnas, backfillea el
+  documento vigente de cada candidato existente, crea un índice único parcial
+  para permitir como máximo un reemplazo `pending`/`processing` por candidato y
+  añade un trigger que impide modificar o eliminar el documento vigente mientras
+  exista un reemplazo activo. No añade tablas nuevas.
+- Preparación: el navegador valida el archivo (PDF/DOCX, no vacío, ≤ 10 MB),
+  pide `cv-create` con `replaceDocumentId` y un único archivo, y recibe un
+  token y una ruta generados por el servidor. `prepare_cv_replacement()` bloquea
+  la ficha, comprueba que el documento sea el vigente, que esté en
+  `completed`/`error` y que no haya otro reemplazo activo, y crea la fila nueva
+  en `pending` enlazada al mismo candidato. El puntero vigente y el archivo
+  anterior no se tocan durante esta etapa.
+- Subida y validación: el archivo se sube con la URL firmada existente. Si la
+  validación local, la creación o la subida fallan, el CV anterior permanece
+  intacto. Si la fila `pending` ya existe y la subida falla, se intenta su
+  limpieza con `cv-delete` (tumba `delete_pending_upload` si pudo emitirse una
+  URL) sin tocar el documento vigente. Después de subir, `cv-process` valida
+  bytes reales, tamaño, tipo, SHA-256, duplicados, extracción y longitud de
+  texto antes de activar el reemplazo.
+- Activación y limpieza: solo tras superar la validación de bytes,
+  `promote_cv_replacement()` mueve `current_document_id` al nuevo documento y
+  deja el anterior en tumba `delete_pending` en una misma transacción. La
+  función es idempotente para que un reintento complete la limpieza. Después se
+  elimina el objeto de Storage y la fila anterior; si cualquiera de los dos
+  falla, el nuevo documento sigue vigente y el anterior conserva su tumba para
+  completar la eliminación desde Historial con `cv-delete`. La interfaz muestra
+  un aviso honesto de limpieza pendiente y no afirma que todo se eliminó.
+- Análisis: la activación ocurre antes de la llamada a IA. Si el análisis del
+  nuevo CV falla, el nuevo documento queda vigente en `error` (no se elimina) y
+  RH admin puede reintentarlo manualmente; no hay reintentos automáticos. Si el
+  análisis falla o el procesamiento está pausado/desactivado antes de la
+  validación, el documento anterior sigue vigente.
+- Concurrencia: `prepare_cv_replacement()` y `promote_cv_replacement()` son
+  `SECURITY DEFINER` con `search_path=''`, bloquean la ficha con `FOR UPDATE` y
+  solo tienen `EXECUTE` para `service_role`; `anon` y `authenticated` no pueden
+  ejecutarlas. El índice único parcial y la comprobación del puntero vigente
+  impiden que dos reemplazos simultáneos dejen documentos vigentes
+  inconsistentes. El trigger de protección también bloquea un `cv-delete`
+  manual del documento vigente mientras hay un reemplazo activo.
+- UI: la lista de resultados solo muestra documentos vigentes; el Historial
+  etiqueta el documento vigente, el reemplazo pendiente/en proceso, el rechazo
+  de reemplazo y la limpieza pendiente del archivo anterior o de una subida
+  fallida. `CvCore.canReplaceCv()` exige admin, documento vigente en
+  `completed`/`error`, sin eliminación pendiente y sin otro reemplazo activo.
+- Despliegue: aplicar `20261214140000_add_cv_replacement.sql` antes de desplegar
+  las Edge Functions y el frontend actualizados, porque `cv-create`/`cv-process`
+  usan las RPC nuevas y el navegador selecciona `current_document_id` y
+  `replaces_document_id`. La migración queda pendiente de revisión y aplicación
+  externa; no se ejecutó desde este repositorio. `tests/sql/78_cv_replacement.sql`
+  prueba localmente estructura, permisos, protección y transición feliz.
 
 
 
@@ -633,7 +698,8 @@ capa adicional y no la única.
 | `additional` | `jsonb`, objeto | `AdditionalInfo` |
 | `analysis_status` | `text`, nullable | `ok`, `partial` o `NULL` |
 | `analysis_result` | `jsonb`, nullable | `cv-analysis-v1` o `NULL` |
-| `candidate_id` | `uuid`, nullable | Ficha de candidato; una por documento en esta fase |
+| `candidate_id` | `uuid`, nullable | Ficha de candidato; el reemplazo conserva la misma ficha |
+| `replaces_document_id` | `uuid`, nullable | Documento anterior de una fila de reemplazo; `NULL` en cargas iniciales |
 | `file_sha256` | `text`, nullable | SHA-256 hexadecimal de los bytes reales |
 | `analysis_profile` | `jsonb`, nullable | `cv-profile-v2` o `NULL` en filas antiguas |
 | `attempt_id` | `uuid`, nullable | Token interno de propiedad del intento; no se expone a la UI |
@@ -802,7 +868,7 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts
 ```
 
 Las pruebas de backend e interfaz cubren autorización con JWT simulado, validación del lote, firmas
@@ -847,7 +913,15 @@ inválidos.
 `tests/sql/77_cv_candidates_profile.sql` comprueba en `portal_test` la estructura
 de la fase 4A: `hr_candidates`, `hr_candidate_changes`, columnas de perfil/hash,
 funciones viewer/admin, RLS, privilegios de columnas y CHECK de `cv-profile-v2`.
-**Ninguna de las cuatro pruebas SQL se ejecutó en este entorno** porque no hay
+
+`tests/sql/78_cv_replacement.sql` comprueba en `portal_test` la estructura y
+permisos del reemplazo seguro: columnas `current_document_id` y
+`replaces_document_id`, FKs, índice único parcial, trigger de protección sobre el
+vigente, RPCs `prepare_cv_replacement()`/`promote_cv_replacement()` con
+`EXECUTE` solo para `service_role`, que preparar no mueva el vigente y que
+promover deje el anterior en tumba `delete_pending`. No se ejecutó en esta
+revisión y no debe correrse contra Supabase.
+**Ninguna de las pruebas SQL se ejecutó en este entorno** porque no hay
 `psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el

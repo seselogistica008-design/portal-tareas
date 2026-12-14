@@ -67,8 +67,8 @@
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const LIBRARY_BUCKET = 'library-documents';
   const CV_BUCKET = 'hr-cvs';
-  const CV_COLUMNS = 'id,uploaded_by,candidate_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
-  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,updated_at';
+  const CV_COLUMNS = 'id,uploaded_by,candidate_id,replaces_document_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
+  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -2607,6 +2607,9 @@
     return {
       id: candidate && candidate.id ? candidate.id : null,
       profileOverrides: overrides,
+      currentDocumentId: candidate && typeof candidate.current_document_id === 'string'
+        ? candidate.current_document_id
+        : null,
       updatedAt: candidate && candidate.updated_at ? candidate.updated_at : null
     };
   }
@@ -2637,6 +2640,9 @@
       id: row.id,
       uploadedBy: row.uploaded_by || null,
       candidateId: row.candidate_id || null,
+      replacesDocumentId: row.replaces_document_id || null,
+      isReplacement: !!row.replaces_document_id,
+      isCurrent: !!mappedCandidate.currentDocumentId && mappedCandidate.currentDocumentId === row.id,
       fileName: row.original_file_name || '',
       mimeType: row.mime_type || '',
       sizeBytes: Number(row.size_bytes) || 0,
@@ -2824,6 +2830,18 @@
     return cvDocuments.find(function (document) { return document.id === id; }) || null;
   }
 
+  function mapCreatedCvDocument(document) {
+    if (!document || !document.id || !document.path || !document.token) {
+      throw cvError('invalid_response');
+    }
+    return {
+      id: document.id,
+      path: document.path,
+      token: document.token,
+      expiresIn: Number(document.expiresIn) || 0
+    };
+  }
+
   async function createCvBatch(payload) {
     const body = await invokeCvFunction('cv-create', payload);
     const expected = payload && Array.isArray(payload.files) ? payload.files.length : 0;
@@ -2832,17 +2850,28 @@
       throw cvError('invalid_response');
     }
 
-    return body.documents.map(function (document) {
-      if (!document || !document.id || !document.path || !document.token) {
-        throw cvError('invalid_response');
-      }
-      return {
-        id: document.id,
-        path: document.path,
-        token: document.token,
-        expiresIn: Number(document.expiresIn) || 0
-      };
+    return body.documents.map(mapCreatedCvDocument);
+  }
+
+  async function createCvReplacement(documentId, payload) {
+    if (!documentId || typeof documentId !== 'string') {
+      throw cvError('invalid_request', 400);
+    }
+    const files = payload && Array.isArray(payload.files) ? payload.files : [];
+    const body = await invokeCvFunction('cv-create', {
+      replaceDocumentId: documentId,
+      files: files
     });
+    if (
+      !body ||
+      body.ok !== true ||
+      body.replacement !== true ||
+      !Array.isArray(body.documents) ||
+      body.documents.length !== 1
+    ) {
+      throw cvError('invalid_response');
+    }
+    return mapCreatedCvDocument(body.documents[0]);
   }
 
   async function uploadCvFile(path, token, file, mimeType) {
@@ -2887,6 +2916,15 @@
     }
 
     const candidate = await loadCvCandidateRow(result.data.candidate_id || null);
+    if (candidate && candidate.id) {
+      const mappedCandidate = mapCvCandidate(candidate);
+      cvDocuments.forEach(function (document) {
+        if (document.candidateId !== candidate.id) return;
+        document.profileOverrides = mappedCandidate.profileOverrides;
+        document.profileUpdatedAt = mappedCandidate.updatedAt;
+        document.isCurrent = mappedCandidate.currentDocumentId === document.id;
+      });
+    }
     const mapped = mapCvDocument(result.data, candidate);
     const index = cvDocuments.findIndex(function (document) { return document.id === id; });
     if (index === -1) cvDocuments.push(mapped);
@@ -2961,7 +2999,29 @@
   async function processCvDocument(id) {
     const body = await invokeCvFunction('cv-process', { documentId: id });
     if (!body || body.ok !== true) throw cvError('invalid_response');
-    return await reloadCvDocument(id);
+    const replacement = body.replacement && typeof body.replacement === 'object'
+      ? {
+          replacedDocumentId: typeof body.replacement.replacedDocumentId === 'string'
+            ? body.replacement.replacedDocumentId
+            : null,
+          cleanup: body.replacement.cleanup === 'pending' ? 'pending' : 'deleted'
+        }
+      : null;
+    if (replacement && replacement.replacedDocumentId) {
+      if (replacement.cleanup === 'deleted') {
+        cvDocuments = cvDocuments.filter(function (document) {
+          return document.id !== replacement.replacedDocumentId;
+        });
+      } else {
+        try {
+          await reloadCvDocument(replacement.replacedDocumentId);
+        } catch (error) {
+          /* La recarga completa del historial corrige el estado visual. */
+        }
+      }
+    }
+    const document = await reloadCvDocument(id);
+    return { document: document, replacement: replacement };
   }
 
   async function deleteCvDocument(id) {
@@ -3111,6 +3171,7 @@
     getCvDocument: getCvDocument,
     loadCvDocuments: loadCvDocuments,
     createCvBatch: createCvBatch,
+    createCvReplacement: createCvReplacement,
     uploadCvFile: uploadCvFile,
     processCvDocument: processCvDocument,
     reloadCvDocument: reloadCvDocument,

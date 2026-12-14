@@ -97,6 +97,7 @@
       loading: false,
       loaded: false,
       processing: {},
+      replacing: '',
       highlight: ''
     }
   };
@@ -3705,7 +3706,7 @@
   }
 
   function reloadCvView() {
-    if (state.cv.busy) return;
+    if (state.cv.busy || state.cv.replacing) return;
     state.cv.loaded = false;
     state.cv.loading = false;
     loadCvViewIfNeeded();
@@ -3732,6 +3733,7 @@
     state.cv.loading = false;
     state.cv.loaded = false;
     state.cv.processing = {};
+    state.cv.replacing = '';
     state.cv.highlight = '';
     state.cv.expanded = {};
     render();
@@ -3749,7 +3751,7 @@
   }
 
   function addCvFiles(fileList) {
-    if (state.cv.busy) return;
+    if (state.cv.busy || state.cv.replacing) return;
 
     const incoming = Array.prototype.slice.call(fileList || []);
     if (!incoming.length) return;
@@ -3823,7 +3825,7 @@
   }
 
   async function startCvBatch() {
-    if (state.cv.busy) return;
+    if (state.cv.busy || state.cv.replacing) return;
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede cargar y procesar CVs.', 'error');
       return;
@@ -3974,6 +3976,10 @@
       toast('Solo un administrador de RH puede reprocesar CVs.', 'error');
       return;
     }
+    if (state.cv.replacing) {
+      toast('Espera a que termine el reemplazo en curso.', 'info');
+      return;
+    }
     const doc = DB.getCvDocument(id);
     if (!doc || state.cv.processing[id]) return;
     if (!CvCore.canRetryCv(doc)) {
@@ -3990,7 +3996,7 @@
       const notice = CvCore.cvBatchNotice(1, false);
       setCvNotice(notice.message, notice.type);
     } catch (error) {
-      await DB.reloadCvDocument(id).catch(function () { return null; });
+      await DB.loadCvDocuments(true).catch(function () { return []; });
       const info = CvCore.normalizeCvError(error);
       if (info.code === 'ai_disabled') {
         setCvNotice(info.message, 'info');
@@ -4032,6 +4038,190 @@
     );
   }
 
+  function openCvReplaceModal(doc) {
+    if (!CvCore.canManageCv(state.user)) {
+      toast('Solo un administrador de RH puede reemplazar CVs.', 'error');
+      return;
+    }
+    if (!doc || !doc.id) return;
+    if (state.cv.replacing || state.cv.busy) {
+      toast('Ya hay una operación en curso. Espera a que termine.', 'info');
+      return;
+    }
+    if (!CvCore.canReplaceCv(doc, DB.getCvDocuments())) {
+      toast('Este CV no se puede reemplazar en su estado actual o ya hay un reemplazo en curso.', 'info');
+      return;
+    }
+    const title = CvCore.resultTitle(doc);
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Reemplazar CV</h2>' +
+          '<p class="modal-sub">' + esc(title) + ' · El candidato y su perfil se conservan.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="cv-replace" data-id="' + esc(doc.id) + '" novalidate>' +
+        '<div class="modal-body">' +
+          '<p class="cv-edit-intro">Selecciona el nuevo CV en PDF o DOCX (máximo 10 MB). El CV actual se conserva intacto hasta que el nuevo archivo se suba y valide correctamente. Cuando el nuevo CV quede vigente, el archivo anterior se eliminará.</p>' +
+          '<div class="field">' +
+            '<label for="cv-replace-file">Nuevo archivo del candidato</label>' +
+            '<input id="cv-replace-file" type="file" data-cv-replace-file accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>' +
+            '<p class="field-help" data-cv-replace-file-info>Formatos admitidos: PDF o DOCX.</p>' +
+          '</div>' +
+          '<p class="field-help">No se crea otro candidato ni se modifican los ajustes manuales del perfil. Si el análisis del nuevo CV falla, el documento quedará vigente en estado Error para reintentarlo manualmente.</p>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">' + icon('upload', 16) + ' Reemplazar CV</button>' +
+        '</div>' +
+      '</form>',
+      { className: 'cv-replace-modal' }
+    );
+  }
+
+  async function handleCvReplaceForm(form) {
+    if (!CvCore.canManageCv(state.user)) {
+      showFormError(form, 'Solo un administrador de RH puede reemplazar CVs.');
+      return;
+    }
+    if (state.cv.replacing || state.cv.busy) {
+      showFormError(form, 'Ya hay una operación en curso. Espera a que termine.');
+      return;
+    }
+    const doc = DB.getCvDocument(form.dataset.id);
+    if (!doc) {
+      showFormError(form, CvCore.errorMessage('not_found'));
+      return;
+    }
+    if (!CvCore.canReplaceCv(doc, DB.getCvDocuments())) {
+      showFormError(form, 'Este CV ya no se puede reemplazar. Actualiza la lista e inténtalo de nuevo.');
+      return;
+    }
+    const input = form.querySelector('[data-cv-replace-file]');
+    const file = input && input.files && input.files[0];
+    if (!file) {
+      showFormError(form, 'Selecciona un archivo PDF o DOCX.');
+      return;
+    }
+    const validation = CvCore.validateCvFile(file);
+    if (!validation.ok) {
+      showFormError(form, validation.message);
+      return;
+    }
+
+    const button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Reemplazando CV…');
+    clearCvNotice();
+    state.cv.replacing = doc.id;
+    let created = null;
+    let processingError = null;
+    let replacement = null;
+
+    try {
+      const payload = CvCore.buildCreatePayload([{ meta: validation.meta }]);
+      created = await DB.createCvReplacement(doc.id, payload);
+      state.cv.processing[created.id] = true;
+    } catch (error) {
+      const info = CvCore.normalizeCvError(error);
+      state.cv.replacing = '';
+      if (info.code === 'session_expired') {
+        handleCvSessionExpired();
+        return;
+      }
+      setBusy(button, false);
+      showFormError(form, info.message);
+      return;
+    }
+
+    try {
+      await DB.uploadCvFile(created.path, created.token, file, validation.meta.mimeType);
+    } catch (error) {
+      const info = CvCore.normalizeCvError(error);
+      try {
+        await DB.deleteCvDocument(created.id);
+      } catch (cleanupError) {
+        /* La tumba de la URL de subida queda para reintentar la limpieza. */
+      }
+      await DB.loadCvDocuments(true).catch(function () { return []; });
+      delete state.cv.processing[created.id];
+      state.cv.replacing = '';
+      if (info.code === 'session_expired') {
+        handleCvSessionExpired();
+        return;
+      }
+      closeModal();
+      state.cv.loaded = true;
+      setCvNotice('No se pudo subir el nuevo CV. El CV anterior se conserva intacto.', 'error');
+      toast('No se pudo subir el nuevo CV', 'error');
+      render();
+      return;
+    }
+
+    try {
+      const result = await DB.processCvDocument(created.id);
+      replacement = result && result.replacement ? result.replacement : null;
+    } catch (error) {
+      processingError = CvCore.normalizeCvError(error);
+    }
+    await DB.loadCvDocuments(true).catch(function () { return []; });
+
+    delete state.cv.processing[created.id];
+    state.cv.replacing = '';
+    if (processingError && processingError.code === 'session_expired') {
+      handleCvSessionExpired();
+      return;
+    }
+    const refreshed = DB.getCvDocument(created.id);
+    const previous = DB.getCvDocument(doc.id);
+    const promoted = !!(refreshed && refreshed.isCurrent === true);
+    const completed = !!(refreshed && refreshed.status === 'completed');
+    const cleanupPending = replacement
+      ? replacement.cleanup === 'pending'
+      : !!(previous && CvCore.isDeletePending(previous.errorCode));
+
+    closeModal();
+    state.cv.loaded = true;
+
+    if (processingError && !(promoted && completed)) {
+      if (processingError.code === 'ai_disabled' || processingError.code === 'processing_paused') {
+        setCvNotice('Nuevo CV subido, pendiente de procesar. El CV anterior se conserva hasta que el nuevo se valide y quede vigente.', 'info');
+        toast('Reemplazo pendiente de procesamiento', 'info');
+        state.cv.tab = 'history';
+      } else if (promoted) {
+        if (cleanupPending) {
+          setCvNotice('El nuevo CV quedó vigente, pero el análisis falló y el archivo anterior sigue pendiente de eliminación. Puedes reintentar el análisis y completar la limpieza desde Historial.', 'error');
+          toast('Revisa el análisis y la limpieza pendiente', 'info');
+        } else {
+          setCvNotice('El nuevo CV quedó vigente, pero el análisis falló: ' + processingError.message + ' Puedes reintentarlo desde Historial.', 'error');
+          toast('El análisis del nuevo CV falló', 'error');
+        }
+        state.cv.tab = 'history';
+      } else if (processingError.code === 'replacement_failed' || processingError.code === 'network_error' || processingError.code === 'invalid_response' || processingError.code === 'internal') {
+        setCvNotice('No se pudo confirmar el estado del reemplazo. Revisa Historial antes de reintentar.', 'error');
+        toast('Revisa el estado del reemplazo', 'info');
+        state.cv.tab = 'history';
+      } else {
+        setCvNotice('El nuevo CV no quedó vigente. ' + processingError.message + ' El CV anterior se conserva intacto.', 'error');
+        toast('El CV anterior se conserva', 'info');
+        state.cv.tab = 'history';
+      }
+      render();
+      return;
+    }
+
+    if (cleanupPending) {
+      setCvNotice('CV reemplazado: el nuevo CV ya está vigente, pero no se pudo eliminar el archivo anterior. Puedes completar la limpieza desde Historial.', 'error');
+      toast('Archivo anterior pendiente de eliminación', 'info');
+    } else {
+      setCvNotice('CV reemplazado correctamente. El archivo anterior se eliminó.', 'success');
+      toast('CV reemplazado');
+    }
+    state.cv.tab = 'results';
+    state.cv.highlight = created.id;
+    state.cv.expanded = CvCore.setCvResultExpanded(state.cv.expanded, created.id, true);
+    render();
+  }
+
   function cvPendingDeleteNotice(seconds) {
     const totalMinutes = Math.max(1, Math.ceil((Number(seconds) || 0) / 60));
     if (totalMinutes >= 60) {
@@ -4049,6 +4239,10 @@
     if (!doc || !doc.id) return;
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede eliminar CVs.', 'error');
+      return;
+    }
+    if (state.cv.replacing) {
+      toast('Espera a que termine el reemplazo en curso.', 'info');
       return;
     }
     const title = CvCore.displayText(doc.candidateName || doc.fileName);
@@ -5061,6 +5255,10 @@
     const analysis = CvCore.normalizeAnalysis(doc);
     const profile = CvCore.normalizeProfile(doc);
     const canManage = CvCore.canManageCv(state.user);
+    const allDocuments = DB.getCvDocuments();
+    const activeReplacement = CvCore.hasActiveCvReplacement(allDocuments, doc.candidateId, doc.id);
+    const canReplace = canManage && !state.cv.replacing && !state.cv.busy &&
+      CvCore.canReplaceCv(doc, allDocuments);
     const canEditProfile = canManage && profile.available && !!doc.candidateId;
     const canViewProfileHistory = profile.available && !!doc.candidateId;
     const hasProfileOverrides = CvCore.profileOverrideCount(doc.profileOverrides) > 0;
@@ -5091,6 +5289,9 @@
         sections +
       '</div>' +
       '<div class="cv-result-foot">' +
+        (activeReplacement
+          ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
+          : '') +
         (canEditProfile
           ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-edit-profile" data-id="' + esc(doc.id) + '">' + icon('edit', 15) + ' Editar perfil</button>'
           : '') +
@@ -5098,7 +5299,10 @@
           ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-profile-history" data-id="' + esc(doc.id) + '">' + icon('clock', 15) + ' Historial</button>'
           : '') +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 15) + ' Descargar original</button>' +
-        (canManage
+        (canReplace
+          ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-replace" data-id="' + esc(doc.id) + '">' + icon('upload', 15) + ' Reemplazar CV</button>'
+          : '') +
+        (canManage && !activeReplacement
           ? '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 15) + ' Eliminar</button>'
           : '') +
       '</div>' +
@@ -5133,10 +5337,22 @@
     return '<div class="cv-history">' + documents.map(function (doc) {
       const processing = !!state.cv.processing[doc.id];
       const deleting = CvCore.isDeletePending(doc.errorCode);
-      const canDownload = (doc.status === 'completed' || doc.status === 'error') && !deleting;
+      const activeReplacement = CvCore.hasActiveCvReplacement(documents, doc.candidateId, doc.id);
+      const replacingCurrent = doc.isCurrent === true && activeReplacement;
+      const canReplace = canManage && !state.cv.replacing && !state.cv.busy &&
+        CvCore.canReplaceCv(doc, documents);
+      const canDownload = doc.isCurrent === true &&
+        (doc.status === 'completed' || doc.status === 'error') && !deleting;
+      const contextLabel = CvCore.cvDocumentLabel(doc);
+      const contextClass = doc.isCurrent === true
+        ? 'is-current'
+        : (deleting ? 'is-warning' : 'is-secondary');
       return '<article class="card cv-history-row">' +
         '<div class="cv-history-main">' +
-          '<strong title="' + esc(doc.fileName) + '">' + esc(doc.fileName || 'Archivo') + '</strong>' +
+          '<div class="cv-history-title">' +
+            '<strong title="' + esc(doc.fileName) + '">' + esc(doc.fileName || 'Archivo') + '</strong>' +
+            '<span class="cv-history-tag ' + contextClass + '">' + esc(contextLabel) + '</span>' +
+          '</div>' +
           '<span>' + esc(CvCore.resultTitle(doc)) + ' · ' + esc(formatDateShort(doc.createdAt)) + '</span>' +
           (doc.errorCode ? '<span class="cv-error-text">' + esc(CvCore.errorMessage(doc.errorCode)) + '</span>' : '') +
           '<span class="hint">Intento ' + Math.min(doc.attempts, CvCore.MAX_ATTEMPTS) + ' de ' + CvCore.MAX_ATTEMPTS + '</span>' +
@@ -5144,16 +5360,19 @@
         '<div class="cv-history-side">' +
           cvStatusChip(doc.status) +
           '<div class="cv-history-actions">' +
-            (doc.status === 'completed'
+            (doc.status === 'completed' && doc.isCurrent === true
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-view" data-id="' + esc(doc.id) + '">' + icon('eye', 14) + ' Ver ficha</button>'
               : '') +
-            (canManage && CvCore.canRetryCv(doc)
+            (canManage && CvCore.canRetryCv(doc) && !replacingCurrent
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-retry" data-id="' + esc(doc.id) + '"' + (processing ? ' disabled' : '') + '>' + icon('undo', 14) + (processing ? ' Procesando…' : ' Reintentar') + '</button>'
+              : '') +
+            (canReplace
+              ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-replace" data-id="' + esc(doc.id) + '">' + icon('upload', 14) + ' Reemplazar CV</button>'
               : '') +
             (canDownload
               ? '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-download" data-id="' + esc(doc.id) + '">' + icon('download', 14) + ' Original</button>'
               : '') +
-            (canManage
+            (canManage && !replacingCurrent
               ? '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete" data-id="' + esc(doc.id) + '">' + icon('trash', 14) + (deleting ? ' Completar eliminación' : ' Eliminar') + '</button>'
               : '') +
           '</div>' +
@@ -5164,7 +5383,9 @@
 
   function viewCv() {
     const documents = DB.getCvDocuments();
-    const completed = documents.filter(function (doc) { return doc.status === 'completed'; });
+    const completed = documents.filter(function (doc) {
+      return doc.status === 'completed' && doc.isCurrent === true;
+    });
     const canManage = CvCore.canManageCv(state.user);
     if (!canManage && state.cv.tab === 'upload') state.cv.tab = 'results';
     if (state.cv.tab !== 'upload' && state.cv.tab !== 'results' && state.cv.tab !== 'history') {
@@ -6222,6 +6443,12 @@
         await retryCvDocument(target.dataset.id);
         break;
 
+      case 'cv-replace': {
+        const cvDoc = DB.getCvDocument(target.dataset.id);
+        if (cvDoc) openCvReplaceModal(cvDoc);
+        break;
+      }
+
       case 'cv-result-toggle': {
         const id = target.dataset.id;
         state.cv.expanded = CvCore.toggleCvResultExpanded(state.cv.expanded, id);
@@ -6600,6 +6827,7 @@
         state.cv.loading = false;
         state.cv.loaded = false;
         state.cv.processing = {};
+        state.cv.replacing = '';
         state.cv.highlight = '';
         state.library = { q: '', category: 'all', department: '', folderId: null };
         applyColorPreferences({});
@@ -6793,6 +7021,7 @@
     if (kind === 'library-folder') return handleLibraryFolderForm(form);
     if (kind === 'library-version') return handleLibraryVersionForm(form);
     if (kind === 'cv-profile') return handleCvProfileForm(form);
+    if (kind === 'cv-replace') return handleCvReplaceForm(form);
   }
 
   async function handleLogin(form) {
@@ -7171,6 +7400,26 @@
         return;
       }
       if (files.length) addCvFiles(files);
+      return;
+    }
+
+    if (el.matches('[data-cv-replace-file]')) {
+      const form = el.closest('form');
+      const file = el.files && el.files[0] ? el.files[0] : null;
+      const info = form ? form.querySelector('[data-cv-replace-file-info]') : null;
+      if (form) clearFormError(form);
+      if (!info) return;
+      if (!file) {
+        info.textContent = 'Formatos admitidos: PDF o DOCX.';
+        return;
+      }
+      const validation = CvCore.validateCvFile(file);
+      if (!validation.ok) {
+        info.textContent = validation.message;
+        return;
+      }
+      info.textContent = validation.meta.name + ' · ' + CvCore.fileSizeLabel(validation.meta.size) +
+        ' · listo para reemplazar';
       return;
     }
 
