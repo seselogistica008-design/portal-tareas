@@ -225,9 +225,15 @@ export async function saveCompleted(
   env: FunctionEnv,
   documentId: string,
   result: AiResult,
-  attemptId: string
+  attemptId: string,
+  promptVersion: string = PROMPT_VERSION
 ): Promise<void> {
   const client = serviceClient(env);
+  const version = typeof promptVersion === 'string' &&
+    promptVersion.trim().length > 0 &&
+    promptVersion.length <= 40
+    ? promptVersion.trim()
+    : PROMPT_VERSION;
   const { data, error } = await client
     .from('cv_documents')
     .update({
@@ -239,7 +245,7 @@ export async function saveCompleted(
       skills: result.analysis.skills,
       additional: result.analysis.additional,
       model: result.model,
-      prompt_version: PROMPT_VERSION,
+      prompt_version: version,
       tokens_in: result.usage.inputTokens,
       tokens_out: result.usage.outputTokens,
       processed_at: new Date().toISOString(),

@@ -12,6 +12,8 @@ import { assertKindForMime, normalizeText } from './files.ts';
 import { AiError, ExtractError, isAiError, isExtractError } from '../errors.ts';
 import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
+import type { ReconstructedDocument } from './document.ts';
+import type { CvPipelineResult } from './integration.ts';
 
 export interface CvDocumentState {
   id: string;
@@ -30,10 +32,19 @@ export interface ProcessDeps {
   findVisible(id: string): Promise<CvDocumentState | null>;
   claim(id: string, expectedStatus: string, expectedAttempts: number): Promise<string | null>;
   download(path: string): Promise<Uint8Array>;
-  extract(bytes: Uint8Array, mimeType: string, storagePath: string): Promise<string>;
+  extractDocument(
+    bytes: Uint8Array,
+    mimeType: string,
+    storagePath: string
+  ): Promise<ReconstructedDocument>;
   authorizeAi(id: string, attemptId: string): Promise<boolean>;
-  analyze(text: string): Promise<AiResult>;
-  saveCompleted(id: string, result: AiResult, attemptId: string): Promise<void>;
+  analyzeDocument(document: ReconstructedDocument): Promise<CvPipelineResult>;
+  saveCompleted(
+    id: string,
+    result: AiResult,
+    attemptId: string,
+    promptVersion?: string
+  ): Promise<void>;
   markError(id: string, code: CvErrorCode, attemptId: string): Promise<void>;
   now(): number;
 }
@@ -47,7 +58,19 @@ export type ProcessConflictReason =
   | 'lease_lost';
 
 export type ProcessOutcome =
-  | { status: 'completed'; candidateName: string | null; attempts: number; model: string }
+  | {
+      status: 'completed';
+      candidateName: string | null;
+      attempts: number;
+      model: string;
+      /** `partial` indica que el resumen seguro excluyó hechos; el
+       *  procesamiento terminó, pero no todos los hechos eran utilizables. */
+      analysisStatus: 'ok' | 'partial';
+      warningCount: number;
+      warningCodes: string[];
+      contradictionCodes: string[];
+      counts: CvPipelineResult['counts'];
+    }
   | { status: 'error'; code: CvErrorCode; attempts: number }
   | { status: 'conflict'; reason: ProcessConflictReason }
   | { status: 'not_found' };
@@ -106,19 +129,17 @@ export async function processCvDocument(
 
     assertKindForMime(bytes, doc.mimeType);
 
-    let rawText: string;
+    let document: ReconstructedDocument;
     try {
-      rawText = await deps.extract(bytes, doc.mimeType, doc.storagePath);
+      document = await deps.extractDocument(bytes, doc.mimeType, doc.storagePath);
     } catch (error) {
       if (isExtractError(error)) throw error;
       throw new ExtractError('extract_failed');
     }
 
-    const text = normalizeText(rawText);
+    const text = normalizeText(document.text);
     if (text.length < 40) throw new ExtractError('extract_failed');
     if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
-
-    const promptText = text;
 
     // Autorización atómica inmediatamente antes de la llamada externa:
     // la tumba de eliminación o un intento posterior invalidan el token y
@@ -131,25 +152,51 @@ export async function processCvDocument(
     }
     if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
 
-    let result: AiResult;
+    let pipeline: CvPipelineResult;
     try {
-      result = await deps.analyze(promptText);
+      pipeline = await deps.analyzeDocument(document);
     } catch (error) {
       if (isAiError(error)) throw error;
       throw new AiError('ai_request_failed');
     }
 
+    // Un documento sin resumen seguro no se marca como completado: sería un
+    // éxito engañoso. Se conserva el código existente de resumen no válido.
+    if (
+      !pipeline ||
+      !pipeline.analysis ||
+      !pipeline.analysis.analysis ||
+      !pipeline.result ||
+      !pipeline.extraction ||
+      pipeline.status === 'insufficient' ||
+      !pipeline.analysis.analysis.summary
+    ) {
+      throw new AiError('summary_length');
+    }
+
     try {
-      await deps.saveCompleted(doc.id, result, attemptId);
+      await deps.saveCompleted(
+        doc.id,
+        pipeline.analysis,
+        attemptId,
+        pipeline.extraction.promptVersion
+      );
     } catch {
       throw new AiError('save_failed');
     }
 
     return {
       status: 'completed',
-      candidateName: result.analysis.candidateName,
+      candidateName: pipeline.analysis.analysis.candidateName,
       attempts: nextAttempts,
-      model: result.model
+      model: pipeline.analysis.model,
+      analysisStatus: pipeline.status,
+      warningCount: pipeline.warnings.length,
+      warningCodes: Array.from(new Set(pipeline.warnings.map((warning) => warning.code))),
+      contradictionCodes: Array.from(new Set(
+        pipeline.contradictions.map((contradiction) => contradiction.code)
+      )),
+      counts: pipeline.counts
     };
   } catch (error) {
     const code: CvErrorCode = isExtractError(error) || isAiError(error)
