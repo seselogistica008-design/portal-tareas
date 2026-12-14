@@ -2,7 +2,7 @@
    primero deja una tumba y devuelve 202; la purga física se completa tras el
    plazo de seguridad con otra llamada. La ruta se lee de PostgreSQL. */
 
-import { requireCvHr } from '../_shared/auth.ts';
+import { requireCvHrAdmin } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { HttpError } from '../_shared/errors.ts';
 import {
@@ -36,7 +36,7 @@ Deno.serve(async (request) => {
   let documentId = '';
 
   try {
-    const auth = await requireCvHr(request, env);
+    const auth = await requireCvHrAdmin(request, env);
     checkRateLimit(`cv-delete:${auth.userId}`, 30, 60_000);
 
     const body = await readJson(request);

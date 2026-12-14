@@ -16,6 +16,7 @@ import { runCvPipeline } from '../../supabase/functions/_shared/cv/integration.t
 import { processCvDocument } from '../../supabase/functions/_shared/cv/process.ts';
 import { buildCompletedUpdatePayload } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
 import type { CvAnalysisPersistence } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
+import type { CvProfileV2 } from '../../supabase/functions/_shared/cv/analysis/profile.ts';
 import { makeDoc as makeCvState, pdfBytes } from './helpers.ts';
 
 const require = createRequire(import.meta.url);
@@ -126,7 +127,13 @@ class FakeProvider implements StructuredProvider {
 function processDeps(
   document: ReconstructedDocument,
   provider: StructuredProvider,
-  onSave: (result: AiResult, promptVersion: string, analysis: CvAnalysisPersistence) => void,
+  onSave: (
+    result: AiResult,
+    promptVersion: string,
+    analysis: CvAnalysisPersistence,
+    profile: CvProfileV2,
+    sha256: string
+  ) => void,
   onError: (code: string) => void
 ) {
   return {
@@ -141,9 +148,11 @@ function processDeps(
       result: AiResult,
       _attemptId: string,
       promptVersion: string,
-      analysis: CvAnalysisPersistence
+      analysis: CvAnalysisPersistence,
+      profile: CvProfileV2,
+      sha256: string
     ) => {
-      onSave(result, promptVersion, analysis);
+      onSave(result, promptVersion, analysis, profile, sha256);
     },
     markError: async (_id: string, code: string) => {
       onError(code);
@@ -163,8 +172,8 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
     processDeps(
       document,
       provider,
-      (result, promptVersion, analysis) => {
-        payload = buildCompletedUpdatePayload(result, promptVersion, analysis);
+      (result, promptVersion, analysis, profile, sha256) => {
+        payload = buildCompletedUpdatePayload(result, promptVersion, analysis, profile, sha256);
       },
       (code) => { errorCode = code; }
     )
@@ -176,8 +185,10 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
   assert.ok(payload);
   assert.equal(payload.status, 'completed');
   assert.equal(payload.analysis_status, 'ok');
-  assert.equal(payload.prompt_version, 'cv-facts-v1');
+  assert.equal(payload.prompt_version, 'cv-facts-v2');
   assert.equal(payload.error_code, null);
+  assert.equal((payload.analysis_profile as { schema_version?: string }).schema_version, 'cv-profile-v2');
+  assert.match(String(payload.file_sha256 || ''), /^[0-9a-f]{64}$/);
 
   const analysis = payload.analysis_result;
   assert.equal(analysis.schema_version, 'cv-analysis-v1');
@@ -259,8 +270,8 @@ test('flujo integral parcial: no se convierte en ok y conserva la vista segura',
 
   const outcome = await processCvDocument(
     makeCvState().id,
-    processDeps(document, provider, (result, promptVersion, analysis) => {
-      payload = buildCompletedUpdatePayload(result, promptVersion, analysis);
+    processDeps(document, provider, (result, promptVersion, analysis, profile, sha256) => {
+      payload = buildCompletedUpdatePayload(result, promptVersion, analysis, profile, sha256);
     }, () => {})
   );
 

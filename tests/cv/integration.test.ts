@@ -282,7 +282,7 @@ test('pipeline completo: hechos verificables, resumen seguro y vista legacy', as
     false
   );
   assert.equal(pipeline.analysis.model, 'modelo-ficticio-5c');
-  assert.equal(pipeline.extraction.promptVersion, 'cv-facts-v1');
+  assert.equal(pipeline.extraction.promptVersion, 'cv-facts-v2');
   assert.equal(pipeline.counts.rejected, 0);
 
   const summaryIds = pipeline.result.summary.factIds;
@@ -490,7 +490,7 @@ test('cv-process ejecuta el pipeline y guarda la vista legacy sin duplicar', asy
   assert.equal(provider.calls, 1);
   assert.equal(errorCode, '');
   assert.equal(saves, 1);
-  assert.equal(savedPrompt, 'cv-facts-v1');
+  assert.equal(savedPrompt, 'cv-facts-v2');
   assert.match(savedSummary, /Ficosa North America/);
   assert.ok(saved);
   assert.equal(saved.model, 'modelo-ficticio-5c');

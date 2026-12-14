@@ -67,7 +67,8 @@
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
   const LIBRARY_BUCKET = 'library-documents';
   const CV_BUCKET = 'hr-cvs';
-  const CV_COLUMNS = 'id,uploaded_by,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,processed_at,created_at,updated_at';
+  const CV_COLUMNS = 'id,uploaded_by,candidate_id,replaces_document_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
+  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -2596,7 +2597,24 @@
     return error;
   }
 
-  function mapCvDocument(row) {
+  function mapCvCandidate(candidate) {
+    const overrides = candidate &&
+      candidate.profile_overrides &&
+      typeof candidate.profile_overrides === 'object' &&
+      !Array.isArray(candidate.profile_overrides)
+      ? candidate.profile_overrides
+      : {};
+    return {
+      id: candidate && candidate.id ? candidate.id : null,
+      profileOverrides: overrides,
+      currentDocumentId: candidate && typeof candidate.current_document_id === 'string'
+        ? candidate.current_document_id
+        : null,
+      updatedAt: candidate && candidate.updated_at ? candidate.updated_at : null
+    };
+  }
+
+  function mapCvDocument(row, candidate) {
     const skills = row.skills && typeof row.skills === 'object' && !Array.isArray(row.skills)
       ? row.skills
       : {};
@@ -2608,13 +2626,23 @@
       !Array.isArray(row.analysis_result)
       ? row.analysis_result
       : null;
+    const analysisProfile = row.analysis_profile &&
+      typeof row.analysis_profile === 'object' &&
+      !Array.isArray(row.analysis_profile)
+      ? row.analysis_profile
+      : null;
     const analysisStatus = row.analysis_status === 'ok' || row.analysis_status === 'partial'
       ? row.analysis_status
       : null;
+    const mappedCandidate = mapCvCandidate(candidate);
 
     return {
       id: row.id,
       uploadedBy: row.uploaded_by || null,
+      candidateId: row.candidate_id || null,
+      replacesDocumentId: row.replaces_document_id || null,
+      isReplacement: !!row.replaces_document_id,
+      isCurrent: !!mappedCandidate.currentDocumentId && mappedCandidate.currentDocumentId === row.id,
       fileName: row.original_file_name || '',
       mimeType: row.mime_type || '',
       sizeBytes: Number(row.size_bytes) || 0,
@@ -2633,10 +2661,36 @@
       tokensOut: Number(row.tokens_out) || 0,
       analysisStatus: analysisStatus,
       analysisResult: analysisResult,
+      analysisProfile: analysisProfile,
+      profileOverrides: mappedCandidate.profileOverrides,
+      profileUpdatedAt: mappedCandidate.updatedAt,
       processedAt: row.processed_at || null,
       createdAt: row.created_at || null,
       updatedAt: row.updated_at || null
     };
+  }
+
+  function isMissingCvTableError(error) {
+    const code = error && error.code ? String(error.code) : '';
+    return code === 'PGRST205' || code === '42P01' || code === '42703';
+  }
+
+  async function loadCvCandidateRow(candidateId) {
+    if (!candidateId) return null;
+    const result = await client
+      .from('hr_candidates')
+      .select(CV_CANDIDATE_COLUMNS)
+      .eq('id', candidateId)
+      .maybeSingle();
+    if (result.error) {
+      if (isMissingCvTableError(result.error)) return null;
+      if (result.status === 401 || result.error.code === 'PGRST301') {
+        throw cvError('session_expired', 401);
+      }
+      if (result.status === 403) throw cvError('forbidden', 403);
+      throw cvError('request_failed', result.status || 0);
+    }
+    return result.data || null;
   }
 
   function sortCvDocumentList() {
@@ -2712,10 +2766,15 @@
 
     cvLoading = (async function () {
       try {
-        const result = await client
-          .from('cv_documents')
-          .select(CV_COLUMNS)
-          .order('created_at', { ascending: false });
+        const [result, candidatesResult] = await Promise.all([
+          client
+            .from('cv_documents')
+            .select(CV_COLUMNS)
+            .order('created_at', { ascending: false }),
+          client
+            .from('hr_candidates')
+            .select(CV_CANDIDATE_COLUMNS)
+        ]);
 
         if (result.error) {
           if (result.error.code === 'PGRST205') {
@@ -2730,7 +2789,28 @@
           throw cvError('request_failed', result.status || 0);
         }
 
-        cvDocuments = (result.data || []).map(mapCvDocument);
+        let candidates = [];
+        if (candidatesResult.error) {
+          if (!isMissingCvTableError(candidatesResult.error)) {
+            if (candidatesResult.status === 401 || candidatesResult.error.code === 'PGRST301') {
+              throw cvError('session_expired', 401);
+            }
+            if (candidatesResult.status === 403) throw cvError('forbidden', 403);
+            throw cvError('request_failed', candidatesResult.status || 0);
+          }
+        } else {
+          candidates = Array.isArray(candidatesResult.data) ? candidatesResult.data : [];
+        }
+        const candidateById = {};
+        candidates.forEach(function (candidate) {
+          if (candidate && typeof candidate.id === 'string') {
+            candidateById[candidate.id] = candidate;
+          }
+        });
+
+        cvDocuments = (result.data || []).map(function (row) {
+          return mapCvDocument(row, row.candidate_id ? candidateById[row.candidate_id] : null);
+        });
         sortCvDocumentList();
         cvLoaded = true;
         return cvDocuments;
@@ -2750,6 +2830,18 @@
     return cvDocuments.find(function (document) { return document.id === id; }) || null;
   }
 
+  function mapCreatedCvDocument(document) {
+    if (!document || !document.id || !document.path || !document.token) {
+      throw cvError('invalid_response');
+    }
+    return {
+      id: document.id,
+      path: document.path,
+      token: document.token,
+      expiresIn: Number(document.expiresIn) || 0
+    };
+  }
+
   async function createCvBatch(payload) {
     const body = await invokeCvFunction('cv-create', payload);
     const expected = payload && Array.isArray(payload.files) ? payload.files.length : 0;
@@ -2758,17 +2850,28 @@
       throw cvError('invalid_response');
     }
 
-    return body.documents.map(function (document) {
-      if (!document || !document.id || !document.path || !document.token) {
-        throw cvError('invalid_response');
-      }
-      return {
-        id: document.id,
-        path: document.path,
-        token: document.token,
-        expiresIn: Number(document.expiresIn) || 0
-      };
+    return body.documents.map(mapCreatedCvDocument);
+  }
+
+  async function createCvReplacement(documentId, payload) {
+    if (!documentId || typeof documentId !== 'string') {
+      throw cvError('invalid_request', 400);
+    }
+    const files = payload && Array.isArray(payload.files) ? payload.files : [];
+    const body = await invokeCvFunction('cv-create', {
+      replaceDocumentId: documentId,
+      files: files
     });
+    if (
+      !body ||
+      body.ok !== true ||
+      body.replacement !== true ||
+      !Array.isArray(body.documents) ||
+      body.documents.length !== 1
+    ) {
+      throw cvError('invalid_response');
+    }
+    return mapCreatedCvDocument(body.documents[0]);
   }
 
   async function uploadCvFile(path, token, file, mimeType) {
@@ -2812,7 +2915,17 @@
       return null;
     }
 
-    const mapped = mapCvDocument(result.data);
+    const candidate = await loadCvCandidateRow(result.data.candidate_id || null);
+    if (candidate && candidate.id) {
+      const mappedCandidate = mapCvCandidate(candidate);
+      cvDocuments.forEach(function (document) {
+        if (document.candidateId !== candidate.id) return;
+        document.profileOverrides = mappedCandidate.profileOverrides;
+        document.profileUpdatedAt = mappedCandidate.updatedAt;
+        document.isCurrent = mappedCandidate.currentDocumentId === document.id;
+      });
+    }
+    const mapped = mapCvDocument(result.data, candidate);
     const index = cvDocuments.findIndex(function (document) { return document.id === id; });
     if (index === -1) cvDocuments.push(mapped);
     else cvDocuments[index] = mapped;
@@ -2820,10 +2933,95 @@
     return mapped;
   }
 
+  async function saveCvProfileOverrides(candidateId, overrides) {
+    if (!candidateId || typeof candidateId !== 'string') {
+      throw cvError('profile_not_found', 404);
+    }
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+      throw cvError('profile_invalid', 422);
+    }
+    const result = await client.rpc('update_cv_candidate_profile', {
+      p_candidate_id: candidateId,
+      p_profile_overrides: overrides
+    });
+    if (result.error) {
+      const code = String(result.error.code || '');
+      const status = Number(result.status) || 0;
+      if (status === 401 || code === 'PGRST301' || code === 'PGRST303') {
+        throw cvError('session_expired', 401);
+      }
+      if (status === 403 || code === '42501') throw cvError('profile_forbidden', 403);
+      if (code === 'P0002' || code === 'PGRST116') throw cvError('profile_not_found', 404);
+      if (code === '22023' || code === '23514' || code === '22P02') {
+        throw cvError('profile_invalid', 422);
+      }
+      if (code === 'PGRST202' || code === '42883') throw cvError('profile_unavailable', 503);
+      throw cvError('profile_save_failed', status);
+    }
+    const body = result.data;
+    if (!body || typeof body !== 'object' || body.ok !== true ||
+        !body.profile_overrides || typeof body.profile_overrides !== 'object' ||
+        Array.isArray(body.profile_overrides)) {
+      throw cvError('invalid_response');
+    }
+    return body;
+  }
+
+  async function getCvCandidateChanges(candidateId) {
+    if (!candidateId) return [];
+    const result = await client
+      .from('hr_candidate_changes')
+      .select('id,candidate_id,changed_by,field_path,old_value,new_value,created_at')
+      .eq('candidate_id', candidateId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (result.error) {
+      if (isMissingCvTableError(result.error)) return [];
+      if (result.status === 401 || result.error.code === 'PGRST301') {
+        throw cvError('session_expired', 401);
+      }
+      if (result.status === 403) throw cvError('forbidden', 403);
+      throw cvError('request_failed', result.status || 0);
+    }
+    return (result.data || []).map(function (row) {
+      return {
+        id: row.id,
+        candidateId: row.candidate_id,
+        changedBy: row.changed_by || null,
+        fieldPath: row.field_path || '',
+        oldValue: row.old_value,
+        newValue: row.new_value,
+        createdAt: row.created_at || null
+      };
+    });
+  }
+
   async function processCvDocument(id) {
     const body = await invokeCvFunction('cv-process', { documentId: id });
     if (!body || body.ok !== true) throw cvError('invalid_response');
-    return await reloadCvDocument(id);
+    const replacement = body.replacement && typeof body.replacement === 'object'
+      ? {
+          replacedDocumentId: typeof body.replacement.replacedDocumentId === 'string'
+            ? body.replacement.replacedDocumentId
+            : null,
+          cleanup: body.replacement.cleanup === 'pending' ? 'pending' : 'deleted'
+        }
+      : null;
+    if (replacement && replacement.replacedDocumentId) {
+      if (replacement.cleanup === 'deleted') {
+        cvDocuments = cvDocuments.filter(function (document) {
+          return document.id !== replacement.replacedDocumentId;
+        });
+      } else {
+        try {
+          await reloadCvDocument(replacement.replacedDocumentId);
+        } catch (error) {
+          /* La recarga completa del historial corrige el estado visual. */
+        }
+      }
+    }
+    const document = await reloadCvDocument(id);
+    return { document: document, replacement: replacement };
   }
 
   async function deleteCvDocument(id) {
@@ -2973,11 +3171,14 @@
     getCvDocument: getCvDocument,
     loadCvDocuments: loadCvDocuments,
     createCvBatch: createCvBatch,
+    createCvReplacement: createCvReplacement,
     uploadCvFile: uploadCvFile,
     processCvDocument: processCvDocument,
     reloadCvDocument: reloadCvDocument,
     deleteCvDocument: deleteCvDocument,
     getCvDownloadUrl: getCvDownloadUrl,
+    saveCvProfileOverrides: saveCvProfileOverrides,
+    getCvCandidateChanges: getCvCandidateChanges,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,

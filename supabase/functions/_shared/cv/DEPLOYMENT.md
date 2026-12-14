@@ -10,7 +10,7 @@ Supabase, producción ni despliegues.
   `e1ea207f626a62a927a10ebf08e9054e034a1fcd` (fase 10).
 - Proyecto de pruebas: `pruebas` (`qaipllwgoocfesloivgj`), PostgreSQL 17,
   ACTIVE_HEALTHY.
-- En `pruebas`: esquema base y las cuatro migraciones CV registradas como
+- En `pruebas`: esquema base y las migraciones CV versionadas registradas como
   aplicadas; dos perfiles sintéticos activos (RH y general); Edge Functions no
   desplegadas; secretos no verificados.
 - En producción: la migración `add_cv_analysis_persistence` ya fue aplicada y las
@@ -31,10 +31,10 @@ Supabase, producción ni despliegues.
 
 | Función | Autenticación | Escritura | Dependencias externas |
 |---|---|---|---|
-| `cv-create` | JWT + `is_cv_hr()` | filas `pending` + URLs de subida | Storage, `service_role` |
-| `cv-process` | JWT + `is_cv_hr()`, después pausa/IA | `cv_documents` | Storage, proveedor estructurado, `service_role` |
-| `cv-delete` | JWT + `is_cv_hr()` | tumba y purga | Storage, `service_role` |
-| `cv-download` | JWT + `is_cv_hr()` | ninguna | Storage, `service_role` |
+| `cv-create` | JWT + `is_cv_hr_admin()` | ficha de candidato + filas `pending` + URLs de subida; con `replaceDocumentId`, fila de reemplazo en el mismo candidato sin mover el vigente | Storage, `service_role`, RPC `prepare_cv_replacement()` |
+| `cv-process` | JWT + `is_cv_hr_admin()`, después pausa/IA | `cv_documents`; activa reemplazo validado y limpia el anterior | Storage, proveedor estructurado, `service_role`, RPC `promote_cv_replacement()` |
+| `cv-delete` | JWT + `is_cv_hr_admin()` | tumba y purga; también completa limpieza de un documento anterior reemplazado | Storage, `service_role` |
+| `cv-download` | JWT + `is_cv_hr_viewer()` | ninguna | Storage, `service_role` |
 | `notify-teams` | fuera del módulo CV | notificaciones | `TEAMS_WEBHOOK_URL` |
 
 `cv-process` ejecuta `extractCvDocument → extractCvFacts → runCvAnalysis →
@@ -125,20 +125,40 @@ existente y el orden de la sección siguiente es obligatorio.
 2. `20261212013000_fix_cv_documents_additional_object.sql`.
 3. `20261212020000_add_cv_attempt_id.sql`.
 4. `20261213100000_add_cv_analysis_persistence.sql`.
+5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A: candidatos,
+   `cv-profile-v2`, hash y auditoría). Debe aplicarse antes de desplegar las
+   Edge Functions de la fase 4A.
+6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por
+   RH y auditoría mediante RPC). Añade `update_cv_candidate_profile(uuid, jsonb)`,
+   revoca el UPDATE directo de `profile_overrides` y retira la policy de UPDATE
+   directo. Queda pendiente de aplicar en remoto.
+7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (reemplaza la RPC
+   para registrar los valores efectivos anteriores y nuevos en el historial de
+   auditoría). Queda pendiente de aplicar en remoto.
+8. `20261214140000_add_cv_replacement.sql` (Bloque 2: documento vigente por
+   candidato, índice único de reemplazo activo, trigger de protección y RPC
+   `prepare_cv_replacement()`/`promote_cv_replacement()`). Debe aplicarse antes
+   de desplegar las funciones y el frontend actualizados. Queda pendiente de
+   aplicar en remoto.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
 
 ### Dependencias de esquema del código desplegado
 
 Auditoría estática, sin ejecutar SQL. El código de las Edge Functions y del
-frontend usa estas columnas de `public.cv_documents`:
+frontend usa estas columnas de `public.cv_documents` y de `public.hr_candidates`:
 
 | Columna | Contrato esperado | Uso en el código | Si falta o no coincide |
 |---|---|---|---|
 | `attempt_id` | `uuid` nullable | `findVisibleDocument` la selecciona; `claimDocument` la escribe; `authorizeAi`, `saveCompleted`, `markError` y `markDeleting` filtran por ella. `cv-download` la recibe por el selector compartido aunque no la use directamente | PostgREST falla por columna inexistente: `cv-delete`, `cv-download` y `cv-process` devuelven 500. `cv-create` y el listado del frontend no la usan |
 | `analysis_status` | `text` nullable; `NULL`, `ok` o `partial` | `claimDocument` la limpia; `buildCompletedUpdatePayload` la escribe; `assets/cloud.js` la selecciona | El listado de CV falla al seleccionar una columna inexistente; el claim y el guardado del análisis fallan |
 | `analysis_result` | `jsonb` nullable; objeto JSONB o `NULL` | Igual que `analysis_status` | Igual que `analysis_status` |
+| `candidate_id` | `uuid` nullable, FK a `hr_candidates` | `cv-create` la escribe al crear la ficha; el listado del frontend la selecciona | El listado falla si la columna no existe; la creación de documentos falla al insertar |
+| `file_sha256` | `text` nullable, 64 hex minúsculas | `cv-process` la calcula sobre los bytes y la guarda al completar o marcar error; no se envía desde el navegador | El guardado y la detección de duplicados fallan |
+| `analysis_profile` | `jsonb` nullable, objeto con `schema_version = 'cv-profile-v2'` | `cv-process` la guarda junto a `analysis_result`; `assets/cloud.js` la selecciona y la ficha la usa si existe | El guardado falla si el CHECK no existe o no coincide; el frontend cae a la vista legacy si es nula |
 | `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el CHECK de array, la subida puede funcionar pero el guardado final falla; si el default o el tipo no admiten objeto, puede fallar la subida. Las filas antiguas con array se muestran como `{}` |
+| `replaces_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `cv-create` crea reemplazos con este campo; `cv-process`/`data.ts` lo lee para activar; `cloud.js` lo selecciona | El listado del frontend y `findVisibleDocument` fallan si falta la columna; no se puede distinguir un reemplazo |
+| `hr_candidates.current_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `insertDocuments` lo fija en cargas iniciales; `prepare_cv_replacement()` lo conserva; `promote_cv_replacement()` lo mueve; `cloud.js` lo selecciona | El listado de candidatos falla si falta; no se puede determinar el documento vigente |
 
 Columnas base como `id`, `storage_path`, `status`, `attempts`, `error_code`,
 `created_at` y `updated_at` forman parte del esquema inicial y se asumen
@@ -174,7 +194,7 @@ Estado de estas dependencias:
   aplicada. No se verificó desde este equipo.
 - **Producción, pendiente de verificar:** `attempt_id`, el contrato de
   `additional`, los CHECK de `analysis_*` y los índices efectivos.
-- **`pruebas`:** las tres migraciones figuran registradas como aplicadas. La
+- **`pruebas`:** las migraciones CV versionadas figuran registradas como aplicadas. La
   verificación de columnas y del contrato de `additional` consta en la
   documentación de la fase 10; no se reejecutó en esta revisión.
 
@@ -185,7 +205,10 @@ Comprobación de solo lectura propuesta (no ejecutada en esta fase):
 select column_name, data_type, is_nullable, column_default
 from information_schema.columns
 where table_schema = 'public' and table_name = 'cv_documents'
-  and column_name in ('attempt_id', 'analysis_status', 'analysis_result', 'additional')
+  and column_name in (
+    'attempt_id', 'analysis_status', 'analysis_result', 'additional',
+    'candidate_id', 'file_sha256', 'analysis_profile'
+  )
 order by column_name;
 
 -- CHECK de la tabla
@@ -301,8 +324,13 @@ recuperación de datos.
 - Ruta: `<document_id>/<uuid>.(pdf|docx)` generada por el servidor.
 - Subida: URL firmada de 2 h; el navegador no elige ruta.
 - Lectura: URL firmada de 60 s; la policy `hr_cvs_storage_read` exige
-  `bucket_id='hr-cvs'` y `is_cv_hr()`.
+  `bucket_id='hr-cvs'` y `is_cv_hr_viewer()`.
 - Eliminación: primero Storage y después la fila; una tumba permite reintentar.
+- Reemplazo: el documento anterior solo se marca como tumba `delete_pending`
+  después de que `promote_cv_replacement()` confirme el nuevo como vigente; si
+  falla el borrado en Storage o de la fila, el nuevo permanece vigente y la
+  limpieza se completa después con `cv-delete`. No se guardan versiones
+  anteriores como historial.
 - Un fallo de Storage deja la fila en estado de error/tumba, no completada.
 
 ### Privacidad de `analysis_result`
@@ -310,7 +338,8 @@ recuperación de datos.
 - `analysis_result` puede contener fragmentos literales de texto extraídos de CV
   reales y, por tanto, datos personales.
 - El acceso queda restringido a los perfiles autorizados de RH mediante
-  `cv_documents_select_hr`, `is_cv_hr()` y las funciones del módulo.
+  `cv_documents_select_hr`, `is_cv_hr_viewer()`/`is_cv_hr_admin()` y las
+  funciones del módulo.
 - Esos fragmentos no deben aparecer en logs, mensajes de error, URLs, telemetría
   ni herramientas de diagnóstico.
 - Antes de procesar CV reales debe aprobarse una política de retención y
@@ -366,7 +395,7 @@ Notas:
 
 ### Estado actual de `pruebas` (`qaipllwgoocfesloivgj`)
 
-- Las cuatro migraciones figuran registradas como aplicadas.
+- Las migraciones CV versionadas figuran registradas como aplicadas.
 - **No ejecutar SQL de migraciones, `supabase db push` ni
   `supabase migration repair`** en este proyecto.
 - Existen dos perfiles sintéticos activos: uno RH (`hr`/`member`) y otro general
@@ -431,26 +460,30 @@ se ejecuta en esta fase.
 
 ### 7.3 Funciones y permisos
 
-- Confirmar las firmas y permisos de `is_cv_hr()`: `SECURITY DEFINER`,
-  `search_path=''`, ejecución solo para `authenticated`.
-- Confirmar que `anon` y `service_role` no ejecutan `is_cv_hr()`.
+- Confirmar las firmas y permisos de `is_cv_hr_viewer()` y
+  `is_cv_hr_admin()`: `SECURITY DEFINER`, `search_path=''`, ejecución solo para
+  `authenticated`. `is_cv_hr()` se conserva como alias de compatibilidad de
+  viewer.
+- Confirmar que `anon` y `service_role` no ejecutan ninguna de las tres.
 - Mantener `authenticated` con `SELECT` en `cv_documents`; las escrituras son de
   `service_role` desde las Edge Functions.
-- No crear funciones `SECURITY DEFINER` adicionales.
+- No crear funciones `SECURITY DEFINER` adicionales fuera de las tres de
+  autorización CV.
 
 ### 7.4 Bucket `hr-cvs`
 
 - Confirmar bucket privado, límite de 10 MiB y MIME PDF/DOCX.
-- Confirmar policy `hr_cvs_storage_read` con `is_cv_hr()`.
+- Confirmar policy `hr_cvs_storage_read` con `is_cv_hr_viewer()`.
 - Verificar que no existe listado público ni policy de escritura para
   `authenticated`.
 - Probar ruta `<document_id>/<uuid>.<ext>` y URL firmada de 60 s.
 
 ### 7.5 Migraciones CV
 
-**En `pruebas`:** las cuatro migraciones ya están registradas como aplicadas. No
-ejecutar SQL de migraciones, `supabase db push` ni `supabase migration repair`.
-La reconciliación del historial local/remoto sigue pendiente.
+**En `pruebas`:** las migraciones CV versionadas ya están registradas como
+aplicadas. No ejecutar SQL de migraciones, `supabase db push` ni
+`supabase migration repair`. La reconciliación del historial local/remoto sigue
+pendiente.
 
 **En un entorno nuevo:** aplicar solo después de:
 
@@ -464,6 +497,10 @@ Secuencia local, en orden:
 1. `20261212013000_fix_cv_documents_additional_object.sql`.
 2. `20261212020000_add_cv_attempt_id.sql`.
 3. `20261213100000_add_cv_analysis_persistence.sql`.
+4. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
+5. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles y auditoría).
+6. `20261214130000_fix_cv_profile_audit_effective_values.sql` (valores efectivos en auditoría).
+7. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV y limpieza del anterior).
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
 sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
@@ -581,10 +618,16 @@ No usar producción como entorno de pruebas.
 
 1. Preparar y verificar un entorno Supabase aislado de pruebas.
 2. Respaldar y verificar la base de datos de pruebas.
-3. En un entorno nuevo, aplicar las migraciones del módulo CV en orden, incluida
-   `20261213100000_add_cv_analysis_persistence.sql`, solo tras reconciliar el
-   historial y con respaldo/autorización. En `pruebas` ya están registradas: no
-   reaplicarlas.
+3. En un entorno nuevo, aplicar las migraciones del módulo CV en orden, incluidas
+   `20261213100000_add_cv_analysis_persistence.sql`,
+   `20261214100000_add_cv_candidates_profiles.sql`,
+   `20261214120000_add_cv_profile_overrides_rpc.sql`,
+   `20261214130000_fix_cv_profile_audit_effective_values.sql` y
+   `20261214140000_add_cv_replacement.sql`, solo tras reconciliar el historial y
+   con respaldo/autorización. En `pruebas` ya están registradas las dos primeras:
+   no reaplicarlas; las de edición de perfiles, auditoría efectiva y reemplazo
+   quedan pendientes. El reemplazo debe aplicarse antes de desplegar las
+   funciones y el frontend actualizados.
 4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
 5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
 6. Verificar sus variables y secretos sin revelar valores.
@@ -605,7 +648,7 @@ y las Edge Functions no se han desplegado allí.
 
 - [ ] Rama y commit aprobados; árbol limpio.
 - [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados.
-- [ ] 410 pruebas locales y pruebas SQL locales aprobadas.
+- [ ] Pruebas locales backend/interfaz y pruebas SQL locales aprobadas.
 - [ ] Respaldo/point-in-time recovery del entorno de pruebas.
 - [ ] Migración revisada y orden confirmado; no ejecutar `db push` ni
       `migration repair` en `pruebas`.
@@ -617,6 +660,9 @@ y las Edge Functions no se han desplegado allí.
 
 - [ ] En un entorno nuevo: aplicar migraciones en orden solo tras reconciliar el
       historial, con respaldo y autorización. En `pruebas` no reaplicar.
+- [ ] Verificar `current_document_id`, `replaces_document_id`, el índice único
+      de reemplazo activo, el trigger de protección y los `EXECUTE` exclusivos
+      de `service_role` para `prepare_cv_replacement()`/`promote_cv_replacement()`.
 - [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK en el entorno que
       se esté preparando; si ya consta verificado, no repetirlo.
 - [ ] Verificar que las filas antiguas siguen con `NULL`.
@@ -691,8 +737,11 @@ y las Edge Functions no se han desplegado allí.
    pausa (503), límites, extractor, Storage y revisión de logs reales.
 3. `deno check`, `deno lint` y `deno fmt --check` siguen pendientes porque Deno no
    está disponible.
-4. `tests/sql/76` y las pruebas SQL base no se ejecutaron: PostgreSQL/`psql` no
-   están disponibles. No se ejecutan contra Supabase.
+4. `tests/sql/76`, `tests/sql/77`, `tests/sql/78` y las pruebas SQL base no se
+   ejecutaron: PostgreSQL/`psql` no están disponibles. No se ejecutan contra
+   Supabase. Las pruebas Node nuevas del Bloque 2
+   (`tests/cv/replacement.test.ts` y `tests/cv/replacement-static.test.ts`)
+   tampoco se ejecutaron en esta revisión.
 5. La UI no se ha validado en navegador (responsive, modo oscuro, teclado).
 6. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` deben permanecer así.
    Activar IA o retirar la pausa exige autorización expresa, esquema verificado
@@ -703,12 +752,46 @@ y las Edge Functions no se han desplegado allí.
    proyecto real sigue pendiente en `pruebas`; en producción no se ha probado el
    flujo completo de extremo a extremo.
 9. Confirmar en producción, con la comprobación de solo lectura de la sección 4,
-   que existen `attempt_id`, `analysis_status`, `analysis_result`, el contrato
-   objeto de `additional` y los CHECK/índices esperados. Sin esa confirmación no
-   se debe habilitar el procesamiento.
+   que existen `attempt_id`, `analysis_status`, `analysis_result`, `candidate_id`,
+   `file_sha256`, `analysis_profile`, `hr_candidates`, `hr_candidate_changes`,
+   `is_cv_hr_viewer()`/`is_cv_hr_admin()`, el contrato objeto de `additional` y
+   los CHECK/índices esperados. Sin esa confirmación no se debe habilitar el
+   procesamiento.
 10. Probar en un navegador real que el cliente Supabase vendorizado acepta la
     publishable key del proyecto QA y completa el login; la guarda solo confirma
     que la clave es aceptada por el gateway.
+11. La fase 4A no implementa fusión/actualización de candidatos ni eliminación
+    integral de `hr_candidates`; quedan pendientes. La edición de perfiles por
+    RH y su auditoría sí están implementadas en la UI y en la RPC
+    `public.update_cv_candidate_profile(uuid, jsonb)`; falta aplicar en remoto
+    `supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql` y
+    `supabase/migrations/20261214130000_fix_cv_profile_audit_effective_values.sql`
+    antes de habilitar la edición. El Bloque 2 implementa el reemplazo seguro
+    del CV de un candidato existente en la misma ficha:
+    `20261214140000_add_cv_replacement.sql` añade `current_document_id`,
+    `replaces_document_id`, el índice único de reemplazo activo, el trigger de
+    protección y las RPC `prepare_cv_replacement()`/`promote_cv_replacement()`
+    (solo `service_role`); el documento anterior se conserva hasta validar y
+    activar el nuevo, y si falla la limpieza del anterior el nuevo sigue vigente
+    y la tumba se completa desde Historial con `cv-delete`. Falta aplicar esa
+    migración antes de desplegar las funciones y el frontend actualizados. No se
+    ejecutaron pruebas locales ni SQL en esta revisión. Los campos
+    que el contrato de hechos no expone de forma segura (edad, tipo de
+    experiencia, estado de formación, movilidad, licencia, expectativa salarial)
+    permanecen en `null`. La ficha y el resumen seguro usan `profile_value`
+    (`string` o `null`) solo en campos genéricos que necesiten traducción; si es
+    `null`, falta o el campo es protegido, usan `value` literal. Nombres
+    propios, empresas, instituciones, fechas, certificaciones,
+    productos/tecnologías y denominaciones oficiales se conservan siempre
+    literales desde `value`.
+    `findCompletedHash()` no es una reserva
+    atómica: dos documentos con el mismo hash reclamados en paralelo pueden
+    llamar a la IA antes de que el primero complete; la reserva atómica queda
+    pendiente. La limpieza de fichas en `deleteDocumentRows()` y en el rollback
+    de `insertDocuments()` borra solo candidatos sin documento asociado, verifica
+    errores y filas borradas de Supabase, registra
+    `candidate_cleanup_failed`/`document_cleanup_failed` con etapa, conteos y
+    código, y no informa éxito si queda alguna ficha huérfana o sin verificar.
 
 ## 12. Decisión
 

@@ -9,6 +9,9 @@ import type { AiResult } from '../ai/types.ts';
 import type { CvAnalysisResult, ValidatedFact } from './types.ts';
 import type { CvContradiction, CvWarning, SafeSummary } from './types.ts';
 import type { DocumentUnit, ReconstructedDocument } from '../document.ts';
+import { MAX_FACT_VALUE_CHARS, usesProfileValue } from '../facts/types.ts';
+import { assertCvProfile } from './profile.ts';
+import type { CvProfileV2 } from './profile.ts';
 
 export const CV_ANALYSIS_SCHEMA_VERSION = 'cv-analysis-v1';
 export const MAX_ANALYSIS_RESULT_BYTES = 1024 * 1024;
@@ -62,6 +65,13 @@ function assertFact(value: unknown): asserts value is ValidatedFact {
     typeof fact.category !== 'string' ||
     typeof fact.field !== 'string' ||
     typeof fact.value !== 'string' ||
+    (fact.profileValue !== undefined &&
+      fact.profileValue !== null &&
+      (
+        typeof fact.profileValue !== 'string' ||
+        fact.profileValue.length > MAX_FACT_VALUE_CHARS ||
+        !fact.profileValue.trim()
+      )) ||
     (fact.status !== 'explicit' && fact.status !== 'ambiguous') ||
     !(typeof fact.unitId === 'string' || fact.unitId === null) ||
     !['valid', 'ambiguous', 'invalid', 'not_summarizable'].includes(String(value.validity))
@@ -181,6 +191,10 @@ export function buildPersistedAnalysis(
         category: entry.fact.category,
         field: entry.fact.field,
         value: entry.fact.value,
+        ...(typeof entry.fact.profileValue === 'string' &&
+          usesProfileValue(entry.fact.category, entry.fact.field)
+          ? { profileValue: entry.fact.profileValue }
+          : {}),
         status: entry.fact.status,
         unitId: entry.fact.unitId,
         blockIds: entry.fact.blockIds.slice(),
@@ -240,24 +254,30 @@ export function serializeAnalysisResult(value: PersistedCvAnalysis): {
   return { json, bytes };
 }
 
-/** Payload único de finalización: legacy y trazabilidad se escriben juntos.
- *  No se permite completar sin `analysis` válido. */
+/** Payload único de finalización: legacy, trazabilidad y perfil se escriben
+ *  juntos. No se permite completar sin `analysis` válido. */
 export function buildCompletedUpdatePayload(
   result: AiResult,
   promptVersion: string | undefined,
   analysis: CvAnalysisPersistence | undefined,
+  profile?: CvProfileV2,
+  fileSha256?: string,
   processedAt: string = new Date().toISOString()
 ): Record<string, unknown> {
   if (!analysis || (analysis.status !== 'ok' && analysis.status !== 'partial')) {
     throw new AiError('analysis_invalid');
   }
   serializeAnalysisResult(analysis.result);
+  if (profile) assertCvProfile(profile);
+  if (fileSha256 !== undefined && !/^[0-9a-f]{64}$/.test(fileSha256)) {
+    throw new AiError('analysis_invalid', 'file_sha256');
+  }
   const version = typeof promptVersion === 'string' &&
     promptVersion.trim().length > 0 &&
     promptVersion.length <= 40
     ? promptVersion.trim()
     : PROMPT_VERSION;
-  return {
+  const payload: Record<string, unknown> = {
     status: 'completed',
     candidate_name: result.analysis.candidateName,
     summary: result.analysis.summary,
@@ -274,4 +294,7 @@ export function buildCompletedUpdatePayload(
     processed_at: processedAt,
     error_code: null
   };
+  if (profile) payload.analysis_profile = profile;
+  if (fileSha256) payload.file_sha256 = fileSha256;
+  return payload;
 }

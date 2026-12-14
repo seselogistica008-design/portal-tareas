@@ -13,11 +13,12 @@ import {
   isDeletePendingCode
 } from './constants.ts';
 import { persistMarkError } from './mark-error.ts';
-import type { CvDocumentState } from './process.ts';
+import type { ActivateReplacementResult, CvDocumentState } from './process.ts';
 import type { AiResult } from './ai/types.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCompletedUpdatePayload } from './analysis/persistence.ts';
-import type { CvDocumentInsert } from './validation.ts';
+import type { CvProfileV2 } from './analysis/profile.ts';
+import type { CvDocumentInsert, CvReplacementDraft } from './validation.ts';
 
 interface CvRow {
   id: string;
@@ -30,6 +31,8 @@ interface CvRow {
   created_at: string;
   updated_at: string;
   error_code: string | null;
+  candidate_id?: string | null;
+  replaces_document_id?: string | null;
 }
 
 export function mapCvRow(row: CvRow): CvDocumentState {
@@ -43,7 +46,9 @@ export function mapCvRow(row: CvRow): CvDocumentState {
     attemptId: row.attempt_id || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    errorCode: row.error_code || ''
+    errorCode: row.error_code || '',
+    candidateId: row.candidate_id || null,
+    replacesDocumentId: row.replaces_document_id || null
   };
 }
 
@@ -78,7 +83,7 @@ export async function findVisibleDocument(
   const client = userClient(env, token);
   const { data, error } = await client
     .from('cv_documents')
-    .select('id,storage_path,mime_type,size_bytes,status,attempts,attempt_id,created_at,updated_at,error_code')
+    .select('id,storage_path,mime_type,size_bytes,status,attempts,attempt_id,created_at,updated_at,error_code,candidate_id,replaces_document_id')
     .eq('id', documentId)
     .maybeSingle();
 
@@ -87,13 +92,330 @@ export async function findVisibleDocument(
   return mapCvRow(data as CvRow);
 }
 
+/** Detecta un archivo idéntico ya completado. No devuelve contenido ni datos
+ *  del candidato: solo evita una segunda llamada a la IA.
+ *  Limitación conocida: es una consulta best-effort fuera de una reserva
+ *  atómica. Dos documentos con el mismo hash reclamados en paralelo pueden
+ *  superar esta comprobación antes de que el primero complete y ambos llamar
+ *  a la IA. La reserva atómica queda pendiente de diseño. */
+export async function findCompletedHash(
+  env: FunctionEnv,
+  sha256: string,
+  excludeId: string
+): Promise<string | null> {
+  const client = serviceClient(env);
+  const { data, error } = await client
+    .from('cv_documents')
+    .select('id')
+    .eq('file_sha256', sha256)
+    .eq('status', 'completed')
+    .neq('id', excludeId)
+    .limit(1);
+  if (error) throw new HttpError(500, 'internal');
+  return Array.isArray(data) && data.length === 1 ? String(data[0].id) : null;
+}
+
+interface CandidateCleanupResult {
+  ok: boolean;
+  stage?: 'reference_check' | 'candidate_delete';
+  code?: string;
+  attempted?: number;
+  remaining?: number;
+}
+
+function safeErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(code)) return code;
+  }
+  return error ? 'exception' : 'unknown';
+}
+
+function logCandidateCleanupFailure(result: CandidateCleanupResult): void {
+  logEvent('cv-create', {
+    outcome: 'candidate_cleanup_failed',
+    stage: result.stage || 'unknown',
+    count: result.attempted || 0,
+    remaining: result.remaining || 0,
+    code: result.code || 'unknown'
+  });
+}
+
+function logDocumentCleanupFailure(stage: string, count: number, error: unknown): void {
+  logEvent('cv-create', {
+    outcome: 'document_cleanup_failed',
+    stage,
+    count,
+    code: safeErrorCode(error)
+  });
+}
+
+/** Elimina solo fichas sin ningún documento asociado. Consulta las referencias
+ *  restantes después de borrar el lote y verifica qué fichas se borraron
+ *  realmente; nunca elimina una ficha asociada a otro documento válido. */
+async function deleteOrphanCandidates(
+  client: ReturnType<typeof serviceClient>,
+  candidateIds: string[]
+): Promise<CandidateCleanupResult> {
+  const uniqueIds = Array.from(new Set(candidateIds));
+  if (!uniqueIds.length) return { ok: true };
+
+  let references: unknown[] | null = null;
+  let referenceError: unknown = null;
+  try {
+    const result = await client
+      .from('cv_documents')
+      .select('candidate_id')
+      .in('candidate_id', uniqueIds);
+    referenceError = result.error;
+    references = Array.isArray(result.data) ? result.data : null;
+  } catch (caught) {
+    referenceError = caught;
+  }
+  if (referenceError || references === null) {
+    return {
+      ok: false,
+      stage: 'reference_check',
+      code: referenceError ? safeErrorCode(referenceError) : 'no_data',
+      attempted: uniqueIds.length,
+      remaining: uniqueIds.length
+    };
+  }
+
+  const stillReferenced = new Set<string>();
+  for (const row of references) {
+    const id = row && typeof row === 'object'
+      ? (row as { candidate_id?: unknown }).candidate_id
+      : null;
+    if (typeof id === 'string' && id.length > 0) stillReferenced.add(id);
+  }
+  const orphanIds = uniqueIds.filter((id) => !stillReferenced.has(id));
+  if (!orphanIds.length) return { ok: true };
+
+  let deleteError: unknown = null;
+  let deletedRows: unknown[] | null = null;
+  try {
+    const result = await client
+      .from('hr_candidates')
+      .delete()
+      .in('id', orphanIds)
+      .select('id');
+    deleteError = result.error;
+    deletedRows = Array.isArray(result.data) ? result.data : null;
+  } catch (caught) {
+    deleteError = caught;
+  }
+  const deletedIds = new Set<string>();
+  for (const row of Array.isArray(deletedRows) ? deletedRows : []) {
+    const id = row && typeof row === 'object' ? (row as { id?: unknown }).id : null;
+    if (typeof id === 'string' && orphanIds.includes(id)) deletedIds.add(id);
+  }
+  const deletedCount = deletedIds.size;
+  if (deleteError || deletedCount !== orphanIds.length) {
+    return {
+      ok: false,
+      stage: 'candidate_delete',
+      code: deleteError ? safeErrorCode(deleteError) : 'incomplete_delete',
+      attempted: orphanIds.length,
+      remaining: Math.max(0, orphanIds.length - deletedCount)
+    };
+  }
+  return { ok: true };
+}
+
 export async function insertDocuments(
   env: FunctionEnv,
   rows: CvDocumentInsert[]
 ): Promise<void> {
+  if (!rows.length) return;
   const client = serviceClient(env);
+  const candidateIds = rows.map((row) => row.candidate_id);
+  const candidates = rows.map((row) => ({
+    id: row.candidate_id,
+    created_by: row.uploaded_by
+  }));
+
+  const candidatesResult = await client.from('hr_candidates').insert(candidates);
+  if (candidatesResult.error) throw new HttpError(500, 'internal');
+
   const { error } = await client.from('cv_documents').insert(rows);
-  if (error) throw new HttpError(500, 'internal');
+  if (error) {
+    // Rollback de fichas recién creadas: solo se borran las que no tengan
+    // ningún documento asociado. Si la limpieza falla se registra y se
+    // conserva el error original; nunca se informa éxito.
+    const cleanup = await deleteOrphanCandidates(client, candidateIds);
+    if (!cleanup.ok) logCandidateCleanupFailure(cleanup);
+    throw new HttpError(500, 'internal');
+  }
+
+  // La carga inicial ya es el documento vigente del candidato, aunque esté
+  // pendiente de subida y procesamiento. Un reemplazo no usa esta función.
+  for (const row of rows) {
+    const pointerResult = await client
+      .from('hr_candidates')
+      .update({ current_document_id: row.id })
+      .eq('id', row.candidate_id)
+      .select('id');
+    if (
+      pointerResult.error ||
+      !Array.isArray(pointerResult.data) ||
+      pointerResult.data.length !== 1
+    ) {
+      const rollback = await deleteDocumentRows(env, rows.map((item) => item.id));
+      if (!rollback.ok) {
+        logEvent('cv-create', {
+          outcome: 'document_cleanup_failed',
+          stage: 'candidate_pointer',
+          count: rows.length,
+          code: pointerResult.error ? safeErrorCode(pointerResult.error) : 'incomplete_update'
+        });
+      }
+      throw new HttpError(500, 'internal');
+    }
+  }
+}
+
+/** Registra un reemplazo pending en el mismo candidato mediante la RPC
+ *  atómica prepare_cv_replacement(). No crea otro candidato y no mueve aún
+ *  el documento vigente. */
+export async function insertReplacementDocument(
+  env: FunctionEnv,
+  oldDocumentId: string,
+  draft: CvReplacementDraft
+): Promise<{ candidateId: string }> {
+  const client = serviceClient(env);
+  let data: unknown = null;
+  let error: unknown = null;
+  try {
+    const result = await client.rpc('prepare_cv_replacement', {
+      p_old_document_id: oldDocumentId,
+      p_new_document_id: draft.id,
+      p_uploaded_by: draft.uploaded_by,
+      p_original_file_name: draft.original_file_name,
+      p_storage_path: draft.storage_path,
+      p_mime_type: draft.mime_type,
+      p_size_bytes: draft.size_bytes
+    });
+    data = result.data;
+    error = result.error;
+  } catch (caught) {
+    error = caught;
+  }
+
+  if (error) {
+    const code = String((error as { code?: unknown }).code || '');
+    logEvent('cv-create', {
+      outcome: 'replacement_insert_failed',
+      code: safeErrorCode(error)
+    });
+    if (code === 'PGRST202' || code === '42883') {
+      throw new HttpError(503, 'replacement_unavailable');
+    }
+    if (code === 'P0002') throw new HttpError(404, 'not_found');
+    if (
+      code === 'P0001' ||
+      code === '23505' ||
+      code === '23503' ||
+      code === '23514' ||
+      code === '22P02'
+    ) {
+      throw new HttpError(409, 'replacement_conflict');
+    }
+    throw new HttpError(500, 'internal');
+  }
+
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    (data as { ok?: unknown }).ok !== true ||
+    typeof (data as { candidate_id?: unknown }).candidate_id !== 'string' ||
+    !(data as { candidate_id: string }).candidate_id
+  ) {
+    logEvent('cv-create', { outcome: 'replacement_insert_invalid' });
+    throw new HttpError(500, 'internal');
+  }
+
+  return { candidateId: (data as { candidate_id: string }).candidate_id };
+}
+
+/** Activa un reemplazo ya validado y limpia el documento anterior. La RPC
+ *  mueve el puntero y deja el anterior en tumba en la misma transacción; si
+ *  la limpieza de Storage o de la fila falla, devuelve cleanup='pending' sin
+ *  tocar el nuevo documento. Un reintento vuelve a llamar a la RPC idempotente. */
+export async function activateCvReplacement(
+  env: FunctionEnv,
+  documentId: string
+): Promise<ActivateReplacementResult> {
+  const client = serviceClient(env);
+  let data: unknown = null;
+  let error: unknown = null;
+  try {
+    const result = await client.rpc('promote_cv_replacement', {
+      p_document_id: documentId
+    });
+    data = result.data;
+    error = result.error;
+  } catch (caught) {
+    error = caught;
+  }
+
+  if (error) {
+    const code = String((error as { code?: unknown }).code || '');
+    logEvent('cv-process', {
+      outcome: 'replacement_activation_failed',
+      documentId,
+      code: safeErrorCode(error)
+    });
+    if (code === 'PGRST202' || code === '42883') {
+      return { status: 'unavailable' };
+    }
+    if (code === 'P0002' || code === 'P0001' || code === '23505' || code === '40001') {
+      return { status: 'conflict' };
+    }
+    return { status: 'error' };
+  }
+
+  if (!data || typeof data !== 'object' || (data as { ok?: unknown }).ok !== true) {
+    return { status: 'error' };
+  }
+
+  const oldDocumentId = typeof (data as { old_document_id?: unknown }).old_document_id === 'string'
+    ? String((data as { old_document_id: string }).old_document_id)
+    : '';
+  const storagePath = typeof (data as { storage_path?: unknown }).storage_path === 'string'
+    ? String((data as { storage_path: string }).storage_path)
+    : '';
+
+  if (!oldDocumentId) {
+    return { status: 'ok', replacedDocumentId: null, cleanup: 'deleted' };
+  }
+  if (!storagePath) {
+    return { status: 'ok', replacedDocumentId: oldDocumentId, cleanup: 'pending' };
+  }
+
+  let removed = false;
+  try {
+    const result = await removeObject(env, storagePath);
+    removed = result.ok === true;
+  } catch {
+    removed = false;
+  }
+  if (!removed) {
+    return { status: 'ok', replacedDocumentId: oldDocumentId, cleanup: 'pending' };
+  }
+
+  let rowDeleted = false;
+  try {
+    const result = await deleteDocumentRow(env, oldDocumentId);
+    rowDeleted = result.ok === true;
+  } catch {
+    rowDeleted = false;
+  }
+  return {
+    status: 'ok',
+    replacedDocumentId: oldDocumentId,
+    cleanup: rowDeleted ? 'deleted' : 'pending'
+  };
 }
 
 export async function deleteDocumentRows(
@@ -102,8 +424,34 @@ export async function deleteDocumentRows(
 ): Promise<{ ok: boolean }> {
   if (!ids.length) return { ok: true };
   const client = serviceClient(env);
-  const { error } = await client.from('cv_documents').delete().in('id', ids);
-  return { ok: !error };
+  const { data, error } = await client
+    .from('cv_documents')
+    .select('candidate_id')
+    .in('id', ids);
+  if (error) {
+    logDocumentCleanupFailure('select_candidates', ids.length, error);
+    return { ok: false };
+  }
+  const candidateIds = (data || [])
+    .map((row) => row.candidate_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  const { error: deleteError } = await client.from('cv_documents').delete().in('id', ids);
+  if (deleteError) {
+    logDocumentCleanupFailure('delete_documents', ids.length, deleteError);
+    return { ok: false };
+  }
+
+  if (candidateIds.length) {
+    const cleanup = await deleteOrphanCandidates(client, candidateIds);
+    if (!cleanup.ok) {
+      logCandidateCleanupFailure(cleanup);
+      // Los documentos ya se eliminaron, pero la limpieza del lote no puede
+      // informarse como exitosa si quedó alguna ficha huérfana o sin verificar.
+      return { ok: false };
+    }
+  }
+  return { ok: true };
 }
 
 export async function createUploadUrl(
@@ -143,7 +491,9 @@ export async function claimDocument(
       error_code: null,
       // Un intento nuevo no hereda la traza de un intento fallido o incompleto.
       analysis_status: null,
-      analysis_result: null
+      analysis_result: null,
+      analysis_profile: null,
+      file_sha256: null
     })
     .eq('id', documentId)
     .eq('status', expectedStatus)
@@ -231,9 +581,20 @@ export async function saveCompleted(
   result: AiResult,
   attemptId: string,
   promptVersion: string,
-  analysis: CvAnalysisPersistence
+  analysis: CvAnalysisPersistence,
+  profile: CvProfileV2,
+  fileSha256: string
 ): Promise<void> {
-  const payload = buildCompletedUpdatePayload(result, promptVersion, analysis);
+  if (!profile || !/^[0-9a-f]{64}$/.test(fileSha256)) {
+    throw new HttpError(500, 'save_failed');
+  }
+  const payload = buildCompletedUpdatePayload(
+    result,
+    promptVersion,
+    analysis,
+    profile,
+    fileSha256
+  );
   const client = serviceClient(env);
   const { data, error } = await client
     .from('cv_documents')
@@ -253,9 +614,18 @@ export async function markError(
   env: FunctionEnv,
   documentId: string,
   code: string,
-  attemptId: string
+  attemptId: string,
+  fileSha256?: string
 ): Promise<void> {
   const client = serviceClient(env);
+  const update: Record<string, unknown> = {
+    status: 'error',
+    error_code: code,
+    processed_at: null
+  };
+  if (fileSha256 && /^[0-9a-f]{64}$/.test(fileSha256)) {
+    update.file_sha256 = fileSha256;
+  }
 
   await persistMarkError(
     documentId,
@@ -264,7 +634,7 @@ export async function markError(
     async (id, errorCode, token) => {
       const { data, error } = await client
         .from('cv_documents')
-        .update({ status: 'error', error_code: errorCode, processed_at: null })
+        .update({ ...update, error_code: errorCode })
         .eq('id', id)
         .eq('status', 'processing')
         .eq('attempt_id', token)

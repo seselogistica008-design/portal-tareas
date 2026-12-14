@@ -1,8 +1,12 @@
 /* cv-create: valida el lote y crea las filas pending + URLs de subida.
    La ruta de Storage la genera el servidor; el navegador solo recibe el token
-   y la ruta ya generada, nunca una ruta propia. */
+   y la ruta ya generada, nunca una ruta propia.
 
-import { requireCvHr } from '../_shared/auth.ts';
+   Con `replaceDocumentId` registra un único reemplazo pending en el mismo
+   candidato sin crear otra ficha ni mover el documento vigente. El documento
+   anterior solo se reemplaza cuando el nuevo archivo se valida en cv-process. */
+
+import { requireCvHrAdmin } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { HttpError } from '../_shared/errors.ts';
 import {
@@ -15,12 +19,25 @@ import {
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
 import { SIGNED_UPLOAD_SECONDS } from '../_shared/cv/constants.ts';
-import { buildRows, validateCreateBatch } from '../_shared/cv/validation.ts';
+import {
+  buildReplacementDraft,
+  buildRows,
+  validateCreateBatch,
+  validateReplacementRequest
+} from '../_shared/cv/validation.ts';
 import {
   createUploadUrl,
   deleteDocumentRows,
-  insertDocuments
+  insertDocuments,
+  insertReplacementDocument
 } from '../_shared/cv/data.ts';
+
+function isReplacementRequest(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.prototype.hasOwnProperty.call(value, 'replaceDocumentId');
+}
 
 Deno.serve(async (request) => {
   const env = Deno.env.toObject() as FunctionEnv;
@@ -33,10 +50,37 @@ Deno.serve(async (request) => {
   }
 
   try {
-    const auth = await requireCvHr(request, env);
+    const auth = await requireCvHrAdmin(request, env);
     checkRateLimit(`cv-create:${auth.userId}`, 5, 60_000);
 
     const body = await readJson(request);
+
+    if (isReplacementRequest(body)) {
+      const replacement = validateReplacementRequest(body);
+      const draft = buildReplacementDraft(replacement.file, auth.userId);
+
+      // La URL se firma antes de crear la fila: si falla la firma no queda
+      // ninguna fila de reemplazo ni se toca el documento vigente.
+      const upload = await createUploadUrl(env, draft.storage_path);
+      await insertReplacementDocument(env, replacement.oldDocumentId, draft);
+
+      const documents = [{
+        id: draft.id,
+        path: draft.storage_path,
+        token: upload.token,
+        expiresIn: SIGNED_UPLOAD_SECONDS
+      }];
+
+      logEvent('cv-create', {
+        outcome: 'ok',
+        replacement: true,
+        count: documents.length,
+        ms: Date.now() - started
+      });
+
+      return jsonResponse({ ok: true, replacement: true, documents }, 200, cors);
+    }
+
     const files = validateCreateBatch(body);
     const rows = buildRows(files, auth.userId);
 

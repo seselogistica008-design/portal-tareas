@@ -19,6 +19,8 @@ import type {
 } from './analysis/types.ts';
 import { extractCvFacts } from './facts/pipeline.ts';
 import type { CvFact, CvFactsExtraction } from './facts/types.ts';
+import { buildCvProfile } from './analysis/profile.ts';
+import type { CvProfileV2 } from './analysis/profile.ts';
 import type {
   AdditionalInfo,
   AiResult,
@@ -51,6 +53,7 @@ export interface CvPipelineResult {
   /** El resumen persistido se recortó por el límite de la columna. */
   persistenceTruncated: boolean;
   persistedAnalysis: PersistedCvAnalysis;
+  profile?: CvProfileV2;
   persistedBytes: number;
 }
 
@@ -301,6 +304,7 @@ export async function runCvPipeline(
     persistedAnalysis.summary.status = 'partial';
   }
   const serialized = serializeAnalysisResult(persistedAnalysis);
+  const profile = buildCvProfile(result);
   const status = result.summary.status === 'ok' && legacy.truncated
     ? 'partial'
     : result.summary.status;
@@ -319,6 +323,7 @@ export async function runCvPipeline(
     contradictions: result.contradictions,
     persistenceTruncated: legacy.truncated,
     persistedAnalysis,
+    profile,
     persistedBytes: serialized.bytes
   };
 }

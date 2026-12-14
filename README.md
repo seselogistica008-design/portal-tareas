@@ -15,7 +15,7 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - Búsqueda, filtros y vistas de resumen.
 - Directorio de recursos compartidos.
 - Biblioteca documental con ámbito General, categorías, carpetas, búsqueda, versiones, ZIP y vista previa/impresión de PDF.
-- Resumir CVs para Recursos Humanos: carga de PDF/DOCX, procesamiento individual, resultados estructurados e historial. La IA está desactivada por defecto. Ver `supabase/functions/_shared/cv/README.md`.
+- Resumir CVs para Recursos Humanos: carga de PDF/DOCX, procesamiento individual, ficha profesional `cv-profile-v2`, candidatos, historial, edición de perfiles, reemplazo seguro del CV de un candidato y permisos separados de consulta/administración. La IA está desactivada por defecto. Ver `supabase/functions/_shared/cv/README.md`.
 - Herramienta local de QR a PDF y lector de correos Splan `.eml` para generar pases de visitante, sin subir archivos. Ver `SPLAN.md`.
 - Modo claro y oscuro, diseño responsive y uso sin conexión de la interfaz.
 
@@ -37,6 +37,10 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 2. `20261212013000_fix_cv_documents_additional_object.sql`.
 3. `20261212020000_add_cv_attempt_id.sql`.
 4. `20261213100000_add_cv_analysis_persistence.sql`.
+5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
+6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría; pendiente de aplicar).
+7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil; pendiente de aplicar).
+8. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior; pendiente de aplicar).
 
 ## Uso local
 

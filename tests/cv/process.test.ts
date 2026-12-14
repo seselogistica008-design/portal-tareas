@@ -354,7 +354,7 @@ test('el prompt de hechos se pasa al guardado', async () => {
   });
   const outcome = await processCvDocument(makeDoc().id, deps);
   assert.equal(outcome.status, 'completed');
-  assert.equal(savedPrompt, 'cv-facts-v1');
+  assert.equal(savedPrompt, 'cv-facts-v2');
 });
 
 test('si falla markError no se rompe el flujo', async () => {
@@ -875,4 +875,68 @@ test('un worker antiguo no puede marcar error sobre un intento posterior', async
   assert.equal(store.doc.status, 'completed');
   assert.equal(store.doc.attempts, 2);
   assert.equal(store.doc.errorCode, '');
+});
+
+test('procesa con SHA-256 del servidor y persiste perfil y análisis juntos', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const hash = 'b'.repeat(64);
+  let savedProfile: unknown = null;
+  let savedHash = '';
+  let savedAnalysis: unknown = null;
+
+  const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
+    sha256: async () => hash,
+    findCompletedHash: async () => null,
+    saveCompleted: async (
+      id,
+      result,
+      attemptId,
+      _promptVersion,
+      analysis,
+      profile,
+      sha256
+    ) => {
+      savedAnalysis = analysis;
+      savedProfile = profile;
+      savedHash = sha256;
+      await store.saveCompleted(id, result, attemptId);
+    }
+  }));
+
+  assert.equal(outcome.status, 'completed');
+  assert.equal(savedHash, hash);
+  assert.equal((savedProfile as { schema_version?: string }).schema_version, 'cv-profile-v2');
+  assert.equal((savedAnalysis as { result?: { schema_version?: string } }).result?.schema_version, 'cv-analysis-v1');
+});
+
+test('un hash ya completado no llama a la IA y marca duplicate_file', async () => {
+  const store = new FakeCvStore(makeDoc());
+  const hash = 'c'.repeat(64);
+  let analyzed = 0;
+  let saved = 0;
+  let errorHash = '';
+
+  const outcome = await processCvDocument(store.doc.id, storeProcessDeps(store, {
+    sha256: async () => hash,
+    findCompletedHash: async () => 'otro-documento',
+    analyzeDocument: async () => {
+      analyzed += 1;
+      return store.analyze('No debe ejecutarse');
+    },
+    saveCompleted: async () => {
+      saved += 1;
+    },
+    markError: async (id, code, attemptId, sha256) => {
+      errorHash = sha256 || '';
+      await store.markError(id, code, attemptId);
+    }
+  }));
+
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'duplicate_file');
+  assert.equal(analyzed, 0);
+  assert.equal(saved, 0);
+  assert.equal(store.doc.status, 'error');
+  assert.equal(store.doc.errorCode, 'duplicate_file');
+  assert.equal(errorHash, hash);
 });

@@ -10,7 +10,8 @@ import {
   FACT_CATEGORY_FIELDS,
   FACT_COMPATIBLE_UNIT_KINDS,
   MAX_FACT_BLOCK_REFS,
-  MAX_FACT_VALUE_CHARS
+  MAX_FACT_VALUE_CHARS,
+  usesProfileValue
 } from '../facts/types.ts';
 import type { CvFact, FactCategory } from '../facts/types.ts';
 import { dedupeWarnings, makeWarning, severityFor } from './warnings.ts';
@@ -88,10 +89,11 @@ export function projectFact(
   factId: string,
   field: string,
   value: string,
-  blockIds: string[]
+  blockIds: string[],
+  profileValue?: string | null
 ): CvFact {
   const category = fact.category as FactCategory;
-  return {
+  const projected: CvFact = {
     id: factId,
     category: FACT_CATEGORIES.includes(category) ? category : 'additional',
     field,
@@ -101,6 +103,14 @@ export function projectFact(
     blockIds: blockIds.slice(),
     evidence: safeEvidence(fact.evidence)
   };
+  if (
+    usesProfileValue(projected.category, field) &&
+    typeof profileValue === 'string' &&
+    profileValue.trim()
+  ) {
+    projected.profileValue = profileValue.trim().slice(0, MAX_FACT_VALUE_CHARS);
+  }
+  return projected;
 }
 
 function blockText(block: DocumentBlock): string {
@@ -187,6 +197,26 @@ export function validateFacts(
     const value = typeof fact?.value === 'string' ? fact.value.trim() : '';
     if (!value) add('empty_value');
     else if (value.length > MAX_FACT_VALUE_CHARS) add('value_too_long');
+
+    // `profile_value` solo se considera en campos genéricos traducibles; en
+    // los protegidos (nombres, empresas, instituciones, fechas, certificaciones,
+    // productos/tecnologías) se ignora y se conserva `value`. `null` es ausencia
+    // válida de traducción.
+    const allowsProfileValue = categoryValid && usesProfileValue(category, field);
+    const profileValue = allowsProfileValue && typeof fact?.profileValue === 'string'
+      ? fact.profileValue.trim()
+      : '';
+    if (
+      allowsProfileValue &&
+      fact?.profileValue !== undefined &&
+      fact?.profileValue !== null
+    ) {
+      if (!profileValue) add('empty_value');
+      else if (profileValue.length > MAX_FACT_VALUE_CHARS) add('value_too_long');
+    }
+    const safeProfileValue = allowsProfileValue && profileValue && profileValue.length <= MAX_FACT_VALUE_CHARS
+      ? profileValue
+      : '';
 
     if (fact?.status !== 'explicit' && fact?.status !== 'ambiguous') add('invalid_status');
 
@@ -278,7 +308,7 @@ export function validateFacts(
     }
 
     validated.push({
-      fact: projectFact(fact, factId, field, value, blockIds),
+      fact: projectFact(fact, factId, field, value, blockIds, safeProfileValue || undefined),
       validity,
       issueCodes: uniqueCodes
     });

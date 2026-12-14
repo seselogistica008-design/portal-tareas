@@ -16,6 +16,8 @@ import {
 } from '../../supabase/functions/_shared/cv/facts/prompt.ts';
 import { validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
 import { extractCvFacts } from '../../supabase/functions/_shared/cv/facts/pipeline.ts';
+import { runCvAnalysis } from '../../supabase/functions/_shared/cv/analysis/pipeline.ts';
+import { buildPersistedAnalysis } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
 import {
   FACTS_MAX_OUTPUT_TOKENS,
   FACT_COMPATIBLE_UNIT_KINDS,
@@ -44,6 +46,17 @@ function makeFactsDocument(): ReconstructedDocument {
   }]);
 }
 
+function makeEnglishFactsDocument(): ReconstructedDocument {
+  return buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+      { kind: 'paragraph', text: 'Data Analyst', page: 1 }
+    ]
+  }]);
+}
+
 function blockId(document: ReconstructedDocument, text: string): string {
   const block = document.blocks.find((candidate) => candidate.text === text);
   if (!block?.id) throw new Error(`Bloque ficticio no encontrado: ${text}`);
@@ -58,6 +71,17 @@ function validFact(document: ReconstructedDocument): Record<string, unknown> {
     status: 'explicit',
     unit_id: 'u1',
     block_ids: [blockId(document, 'Ficosa North America')]
+  };
+}
+
+function genericFact(document: ReconstructedDocument): Record<string, unknown> {
+  return {
+    category: 'experience',
+    field: 'position',
+    value: 'Data Analyst',
+    status: 'explicit',
+    unit_id: 'u1',
+    block_ids: [blockId(document, 'Data Analyst')]
   };
 }
 
@@ -94,6 +118,123 @@ test('extrae hechos válidos y reconstruye la evidencia desde el documento', () 
   assert.equal(facts[0].evidence[0].section, 'Experiencia profesional');
   assert.equal(facts[2].evidence[0].text, 'SQL');
   assert.equal(facts[2].unitId, 'u2');
+});
+
+test('acepta profile_value en español en campos genéricos sin exigir que aparezca en la evidencia', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...genericFact(document),
+      profile_value: 'Analista de datos'
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].value, 'Data Analyst');
+  assert.equal(facts[0].profileValue, 'Analista de datos');
+  assert.equal(facts[0].evidence[0].text, 'Data Analyst');
+});
+
+test('acepta hechos sin profile_value y conserva value como respaldo', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [
+      genericFact(document),
+      validFact(document)
+    ]
+  }, document);
+
+  assert.equal(facts.length, 2);
+  assert.equal(facts[0].value, 'Data Analyst');
+  assert.equal(facts[0].profileValue, undefined);
+  assert.equal(facts[1].value, 'Ficosa North America');
+  assert.equal(facts[1].profileValue, undefined);
+
+  const analysis = runCvAnalysis(facts, document);
+  const persisted = buildPersistedAnalysis(document, analysis);
+  assert.equal(persisted.facts[0].fact.value, 'Data Analyst');
+  assert.equal(persisted.facts[0].fact.profileValue, undefined);
+  assert.equal(persisted.facts[1].fact.value, 'Ficosa North America');
+  assert.equal(persisted.facts[1].fact.profileValue, undefined);
+});
+
+test('acepta profile_value null en campos genéricos y usa value como respaldo', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...genericFact(document),
+      profile_value: null
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].value, 'Data Analyst');
+  assert.equal(facts[0].profileValue, undefined);
+  assert.equal(facts[0].evidence[0].text, 'Data Analyst');
+
+  const analysis = runCvAnalysis(facts, document);
+  assert.equal(analysis.facts[0].fact.profileValue, undefined);
+  const persisted = buildPersistedAnalysis(document, analysis);
+  assert.equal(persisted.facts[0].fact.profileValue, undefined);
+});
+
+test('acepta profile_value null en campos protegidos y conserva el valor literal', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...validFact(document),
+      profile_value: null
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].value, 'Ficosa North America');
+  assert.equal(facts[0].profileValue, undefined);
+  assert.equal(facts[0].evidence[0].text, 'Ficosa North America');
+});
+
+test('descarta profile_value en campos protegidos y conserva el valor literal', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...validFact(document),
+      profile_value: 'Ficosa Norteamérica'
+    }]
+  }, document);
+
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0].value, 'Ficosa North America');
+  assert.equal(facts[0].profileValue, undefined);
+  assert.equal(facts[0].evidence[0].text, 'Ficosa North America');
+});
+
+test('un profile_value inválido invalida el hecho', () => {
+  const document = makeEnglishFactsDocument();
+  assert.throws(
+    () => validateFactsResponse({
+      facts: [{
+        ...genericFact(document),
+        profile_value: ''
+      }]
+    }, document),
+    isSchemaInvalid
+  );
+});
+
+test('profile_value sobrevive al análisis y a la persistencia', () => {
+  const document = makeEnglishFactsDocument();
+  const facts = validateFactsResponse({
+    facts: [{
+      ...genericFact(document),
+      profile_value: 'Analista de datos'
+    }]
+  }, document);
+  const analysis = runCvAnalysis(facts, document);
+  assert.equal(analysis.facts[0].fact.value, 'Data Analyst');
+  assert.equal(analysis.facts[0].fact.profileValue, 'Analista de datos');
+  const persisted = buildPersistedAnalysis(document, analysis);
+  assert.equal(persisted.facts[0].fact.value, 'Data Analyst');
+  assert.equal(persisted.facts[0].fact.profileValue, 'Analista de datos');
 });
 
 test('acepta información ambigua sin convertirla en confirmada', () => {
@@ -533,6 +674,9 @@ test('el prompt marca el CV como no confiable y usa IDs reales', () => {
   assert.match(FACTS_SYSTEM_PROMPT, /No inventes identificadores/i);
   assert.match(FACTS_SYSTEM_PROMPT, /status: "ambiguous"/);
   assert.match(FACTS_SYSTEM_PROMPT, /No incluyas puntuaciones/i);
+  assert.match(FACTS_SYSTEM_PROMPT, /Usa `profile_value` con la traducción al español únicamente cuando el campo sea genérico y realmente necesite traducción/);
+  assert.match(FACTS_SYSTEM_PROMPT, /Usa `profile_value: null` cuando el campo esté protegido/);
+  assert.match(FACTS_SYSTEM_PROMPT, /usa `value` como respaldo si `profile_value` es `null`/);
 });
 
 test('una instrucción maliciosa del CV se conserva como dato, no como orden', () => {
@@ -551,7 +695,7 @@ test('una instrucción maliciosa del CV se conserva como dato, no como orden', (
   assert.match(FACTS_SYSTEM_PROMPT, /Ignóralos por completo/i);
 });
 
-test('el esquema es estricto y expone los límites del contrato', () => {
+test('el esquema es estricto, compatible con strict y expone los límites del contrato', () => {
   const schema = CV_FACTS_SCHEMA as unknown as {
     additionalProperties: boolean;
     required: string[];
@@ -561,24 +705,30 @@ test('el esquema es estricto y expone los límites del contrato', () => {
         items: {
           additionalProperties: boolean;
           required: string[];
-          properties: {
-            block_ids: { minItems: number; maxItems: number };
-            value: { maxLength: number };
-          };
+          properties: Record<string, { type?: unknown; minItems?: number; maxItems?: number; maxLength?: number }>;
         };
       };
     };
   };
+  const items = schema.properties.facts.items;
 
   assert.equal(CV_FACTS_SCHEMA_NAME, 'cv_facts');
   assert.equal(schema.additionalProperties, false);
   assert.deepEqual(schema.required, ['facts']);
   assert.equal(schema.properties.facts.maxItems, MAX_FACTS);
-  assert.equal(schema.properties.facts.items.additionalProperties, false);
-  assert.equal(schema.properties.facts.items.properties.block_ids.minItems, 1);
-  assert.equal(schema.properties.facts.items.properties.block_ids.maxItems, 3);
-  assert.equal(Object.hasOwn(schema.properties.facts.items.properties.block_ids, 'uniqueItems'), false);
-  assert.equal(schema.properties.facts.items.properties.value.maxLength, MAX_FACT_VALUE_CHARS);
+  assert.equal(items.additionalProperties, false);
+  assert.equal(items.properties.block_ids.minItems, 1);
+  assert.equal(items.properties.block_ids.maxItems, 3);
+  assert.equal(Object.hasOwn(items.properties.block_ids, 'uniqueItems'), false);
+  assert.equal(items.properties.value.maxLength, MAX_FACT_VALUE_CHARS);
+  assert.equal(items.properties.profile_value.maxLength, MAX_FACT_VALUE_CHARS);
+  assert.ok(Array.isArray(items.properties.profile_value.type));
+  assert.deepEqual([...(items.properties.profile_value.type as string[])].sort(), ['null', 'string']);
+  // OpenAI Structured Outputs con strict: true exige que todas las propiedades
+  // estén en required; la ausencia semántica se modela con null.
+  assert.deepEqual([...items.required].sort(), Object.keys(items.properties).sort());
+  assert.ok(items.required.includes('profile_value'));
+  assert.ok(items.required.includes('value'));
 });
 
 test('el pipeline usa StructuredProvider, valida y no hace red', async () => {

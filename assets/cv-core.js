@@ -13,6 +13,8 @@
   var MAX_BATCH = 15;
   var MAX_BYTES = 10 * 1024 * 1024;
   var MAX_ATTEMPTS = 10;
+  // Debe coincidir con STALE_PROCESSING_MS de supabase/functions/_shared/cv/constants.ts.
+  var STALE_PROCESSING_MS = 15 * 60 * 1000;
   var MIME_PDF = 'application/pdf';
   var MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   var MIME_BY_EXT = { pdf: MIME_PDF, docx: MIME_DOCX };
@@ -56,11 +58,21 @@
     extract_failed: 'No se pudo extraer texto del documento.',
     text_too_large: 'El documento contiene demasiado texto.',
     save_failed: 'No se pudieron guardar los resultados.',
+    profile_forbidden: 'Solo un administrador de RH puede editar perfiles.',
+    profile_not_found: 'El candidato ya no existe.',
+    profile_invalid: 'Revisa los datos del perfil: hay un valor que no es válido.',
+    profile_save_failed: 'No se pudieron guardar los cambios del perfil.',
+    profile_unavailable: 'La edición de perfiles no está disponible. Falta aplicar la migración correspondiente.',
     storage_sign_failed: 'No se pudo preparar la subida del documento.',
     storage_delete_failed: 'No se pudo eliminar el archivo del almacenamiento.',
     delete_pending: 'Eliminación pendiente. Vuelve a intentarlo cuando termine el plazo de seguridad.',
     delete_pending_upload: 'Eliminación pendiente hasta que caduque la URL de subida.',
     analysis_too_large: 'El análisis generado es demasiado grande para guardarse. No se reintentará automáticamente.',
+    duplicate_file: 'Este archivo ya fue procesado. La reutilización automática se habilitará en una próxima entrega.',
+    processing_paused: 'El procesamiento de CVs está pausado temporalmente.',
+    replacement_conflict: 'El CV ya no está disponible para reemplazo o hay otro reemplazo en curso.',
+    replacement_failed: 'No se pudo confirmar el reemplazo del CV. Revisa el estado de los documentos antes de reintentar.',
+    replacement_unavailable: 'El reemplazo de CVs no está disponible. Falta aplicar la migración correspondiente.',
     internal: 'Ocurrió un error interno. Intenta de nuevo.',
     unknown: 'Ocurrió un error inesperado.'
   };
@@ -188,12 +200,55 @@
     return code === 'delete_pending' || code === 'delete_pending_upload';
   }
 
-  function canRetryCv(doc) {
+  function isCvProcessingStale(doc, now) {
+    if (!doc || doc.status !== 'processing') return false;
+    var updated = Date.parse(String(doc.updatedAt || ''));
+    if (!isFinite(updated)) return false;
+    var current = typeof now === 'number' && isFinite(now) ? now : Date.now();
+    return current - updated > STALE_PROCESSING_MS;
+  }
+
+  function canRetryCv(doc, now) {
     if (!doc) return false;
     if (isDeletePending(doc.errorCode)) return false;
     if (doc.errorCode === 'analysis_too_large') return false;
     var attempts = Number(doc.attempts) || 0;
-    return (doc.status === 'pending' || doc.status === 'error') && attempts < MAX_ATTEMPTS;
+    if (attempts >= MAX_ATTEMPTS) return false;
+    if (doc.status === 'pending' || doc.status === 'error') return true;
+    if (doc.status === 'processing') return isCvProcessingStale(doc, now);
+    return false;
+  }
+
+  function hasActiveCvReplacement(documents, candidateId, excludeId) {
+    if (!candidateId) return false;
+    return (documents || []).some(function (doc) {
+      if (!doc || doc.candidateId !== candidateId) return false;
+      if (excludeId && doc.id === excludeId) return false;
+      if (!doc.replacesDocumentId) return false;
+      if (isDeletePending(doc.errorCode)) return false;
+      return doc.status === 'pending' || doc.status === 'processing';
+    });
+  }
+
+  function canReplaceCv(doc, documents) {
+    if (!doc || !doc.candidateId || doc.isCurrent !== true) return false;
+    if (doc.status !== 'completed' && doc.status !== 'error') return false;
+    if (isDeletePending(doc.errorCode)) return false;
+    return !hasActiveCvReplacement(documents, doc.candidateId, doc.id);
+  }
+
+  function cvDocumentLabel(doc) {
+    if (!doc) return '';
+    if (doc.isCurrent === true && isDeletePending(doc.errorCode)) return 'Eliminación pendiente';
+    if (doc.isCurrent === true) return 'CV vigente';
+    if (!isDeletePending(doc.errorCode) && doc.replacesDocumentId &&
+        (doc.status === 'pending' || doc.status === 'processing')) {
+      return doc.status === 'processing' ? 'Reemplazo en proceso' : 'Reemplazo pendiente';
+    }
+    if (doc.errorCode === 'delete_pending_upload') return 'Reemplazo pendiente de limpieza';
+    if (isDeletePending(doc.errorCode)) return 'Archivo anterior pendiente de eliminación';
+    if (doc.replacesDocumentId) return 'Reemplazo rechazado';
+    return 'Documento no vigente';
   }
 
   function errorMessage(code) {
@@ -292,6 +347,14 @@
 
   function resultTitle(doc) {
     if (!doc) return FALLBACK;
+    var profile = normalizeProfile(doc);
+    if (profile.available && profile.candidate.full_name) {
+      return displayText(profile.candidate.full_name);
+    }
+    if (profile.available && isPlainObject(doc.profileOverrides) &&
+        hasOwn(doc.profileOverrides, 'candidate.full_name')) {
+      return displayText(doc.fileName || doc.original_file_name);
+    }
     var name = doc.candidateName || doc.candidate_name || '';
     if (name && String(name).trim().toLowerCase() !== FALLBACK.toLowerCase()) {
       return displayText(name);
@@ -343,6 +406,17 @@
   }
 
   function cvResultRole(doc) {
+    var profile = normalizeProfile(doc);
+    if (profile.available) {
+      var firstProfile = profile.experience[0];
+      if (firstProfile) {
+        var profileParts = [];
+        if (firstProfile.position) profileParts.push(firstProfile.position);
+        if (firstProfile.company) profileParts.push(firstProfile.company);
+        return profileParts.join(' · ');
+      }
+      return '';
+    }
     var first = doc && Array.isArray(doc.experience) ? doc.experience[0] : null;
     if (!first) return '';
     var position = displayText(first.position);
@@ -485,6 +559,10 @@
     return !!object && Object.prototype.hasOwnProperty.call(object, key);
   }
 
+  function isPlainObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+  }
+
   function mapValue(map, key, fallback) {
     return hasOwn(map, key) ? map[key] : fallback;
   }
@@ -534,6 +612,548 @@
       contradictions: [],
       summary: null
     };
+  }
+
+  var PROFILE_SCHEMA_VERSION = 'cv-profile-v2';
+  var PROFILE_FIELD_MAX_CHARS = 500;
+  var PROFILE_SUMMARY_MAX_CHARS = 5000;
+  var PROFILE_LIST_MAX_ITEMS = 100;
+  var PROFILE_EXPERIENCE_TYPE_LABELS = {
+    formal: 'Formal',
+    internship: 'Prácticas',
+    social_service: 'Servicio social',
+    freelance: 'Freelance'
+  };
+  var PROFILE_EXPERIENCE_TYPES = Object.keys(PROFILE_EXPERIENCE_TYPE_LABELS);
+  var PROFILE_ENTRY_FIELDS = {
+    experience: [
+      { name: 'company', kind: 'string' },
+      { name: 'position', kind: 'string' },
+      { name: 'type', kind: 'type' },
+      { name: 'period', kind: 'string' },
+      { name: 'responsibilities', kind: 'list' },
+      { name: 'activities', kind: 'list' },
+      { name: 'tools', kind: 'list' }
+    ],
+    education: [
+      { name: 'institution', kind: 'string' },
+      { name: 'program', kind: 'string' },
+      { name: 'level', kind: 'string' },
+      { name: 'period', kind: 'string' },
+      { name: 'status', kind: 'string' }
+    ],
+    languages: [
+      { name: 'name', kind: 'string' },
+      { name: 'level', kind: 'string' }
+    ],
+    certifications: [
+      { name: 'name', kind: 'string' },
+      { name: 'institution', kind: 'string' },
+      { name: 'date', kind: 'string' }
+    ],
+    courses: [
+      { name: 'name', kind: 'string' },
+      { name: 'institution', kind: 'string' },
+      { name: 'date', kind: 'string' }
+    ]
+  };
+  var PROFILE_SKILL_FIELDS = ['technical', 'professional', 'tools'];
+  var PROFILE_ADDITIONAL_STRING_FIELDS = ['availability', 'mobility', 'driver_license', 'salary_expectation'];
+  var PROFILE_SIMPLE_FIELD_LABELS = {
+    'summary': 'Resumen profesional',
+    'candidate.full_name': 'Nombre completo',
+    'candidate.age': 'Edad',
+    'candidate.email': 'Correo',
+    'candidate.phone': 'Teléfono',
+    'candidate.location': 'Ubicación',
+    'skills.technical': 'Conocimientos técnicos',
+    'skills.professional': 'Habilidades profesionales',
+    'skills.tools': 'Herramientas y programas',
+    'additional.availability': 'Disponibilidad',
+    'additional.mobility': 'Movilidad',
+    'additional.driver_license': 'Licencia de conducir',
+    'additional.salary_expectation': 'Expectativa salarial',
+    'additional.achievements': 'Logros'
+  };
+  var PROFILE_ENTRY_SECTION_LABELS = {
+    experience: 'Experiencia',
+    education: 'Formación',
+    languages: 'Idioma',
+    certifications: 'Certificación',
+    courses: 'Curso'
+  };
+  var PROFILE_ENTRY_FIELD_LABELS = {
+    company: 'Empresa',
+    position: 'Puesto',
+    type: 'Tipo',
+    period: 'Periodo',
+    responsibilities: 'Responsabilidades',
+    activities: 'Actividades',
+    tools: 'Herramientas',
+    institution: 'Institución',
+    program: 'Programa',
+    level: 'Nivel',
+    status: 'Estado',
+    name: 'Nombre',
+    date: 'Fecha'
+  };
+
+  function canManageCv(user) {
+    return canAccessCv(user) && user.role === 'admin' && user.isSuperAdmin !== true;
+  }
+
+  function profileString(value) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  function profileStringOrNull(value) {
+    var text = profileString(value);
+    return text || null;
+  }
+
+  function profileArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function profileList(value) {
+    return profileArray(value).map(profileString).filter(Boolean);
+  }
+
+  function profileNumberOrNull(value) {
+    return typeof value === 'number' && isFinite(value) ? value : null;
+  }
+
+  function profileEmpty() {
+    return {
+      available: false,
+      candidate: {
+        full_name: null,
+        age: null,
+        email: null,
+        phone: null,
+        location: null
+      },
+      summary: '',
+      experience: [],
+      education: [],
+      skills: { technical: [], professional: [], tools: [] },
+      languages: [],
+      certifications: [],
+      courses: [],
+      additional: {
+        availability: null,
+        mobility: null,
+        driver_license: null,
+        salary_expectation: null,
+        achievements: []
+      }
+    };
+  }
+
+  function normalizeOriginalProfile(doc) {
+    var raw = doc && doc.analysisProfile;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.schema_version !== PROFILE_SCHEMA_VERSION) {
+      return profileEmpty();
+    }
+
+    var candidateRaw = raw.candidate && typeof raw.candidate === 'object' && !Array.isArray(raw.candidate)
+      ? raw.candidate
+      : {};
+    var skillsRaw = raw.skills && typeof raw.skills === 'object' && !Array.isArray(raw.skills)
+      ? raw.skills
+      : {};
+    var additionalRaw = raw.additional && typeof raw.additional === 'object' && !Array.isArray(raw.additional)
+      ? raw.additional
+      : {};
+
+    var experience = profileArray(raw.experience).map(function (item) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      var type = profileString(item.type);
+      return {
+        company: profileStringOrNull(item.company),
+        position: profileStringOrNull(item.position),
+        type: type && PROFILE_EXPERIENCE_TYPE_LABELS[type] ? type : null,
+        typeLabel: type && PROFILE_EXPERIENCE_TYPE_LABELS[type] ? PROFILE_EXPERIENCE_TYPE_LABELS[type] : '',
+        period: profileStringOrNull(item.period),
+        responsibilities: profileList(item.responsibilities),
+        activities: profileList(item.activities),
+        tools: profileList(item.tools)
+      };
+    }).filter(function (item) {
+      return !!item && (item.company || item.position || item.period ||
+        item.responsibilities.length || item.activities.length || item.tools.length);
+    });
+
+    var education = profileArray(raw.education).map(function (item) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      return {
+        institution: profileStringOrNull(item.institution),
+        program: profileStringOrNull(item.program),
+        level: profileStringOrNull(item.level),
+        period: profileStringOrNull(item.period),
+        status: profileStringOrNull(item.status)
+      };
+    }).filter(function (item) {
+      return !!item && (item.institution || item.program || item.level || item.period);
+    });
+
+    var languages = profileArray(raw.languages).map(function (item) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      var name = profileString(item.name);
+      if (!name) return null;
+      return { name: name, level: profileStringOrNull(item.level) };
+    }).filter(Boolean);
+
+    function certificationList(value) {
+      return profileArray(value).map(function (item) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        var name = profileString(item.name);
+        if (!name) return null;
+        return {
+          name: name,
+          institution: profileStringOrNull(hasOwn(item, 'institution') ? item.institution : item.issuer),
+          date: profileStringOrNull(hasOwn(item, 'date') ? item.date : item.period)
+        };
+      }).filter(Boolean);
+    }
+
+    return {
+      available: true,
+      candidate: {
+        full_name: profileStringOrNull(candidateRaw.full_name),
+        age: profileNumberOrNull(candidateRaw.age),
+        email: profileStringOrNull(candidateRaw.email),
+        phone: profileStringOrNull(candidateRaw.phone),
+        location: profileStringOrNull(candidateRaw.location)
+      },
+      summary: profileString(raw.summary),
+      experience: experience,
+      education: education,
+      skills: {
+        technical: profileList(skillsRaw.technical),
+        professional: profileList(skillsRaw.professional),
+        tools: profileList(skillsRaw.tools)
+      },
+      languages: languages,
+      certifications: certificationList(raw.certifications),
+      courses: certificationList(raw.courses),
+      additional: {
+        availability: profileStringOrNull(additionalRaw.availability),
+        mobility: profileStringOrNull(additionalRaw.mobility),
+        driver_license: profileStringOrNull(additionalRaw.driver_license),
+        salary_expectation: profileStringOrNull(additionalRaw.salary_expectation),
+        achievements: profileList(additionalRaw.achievements)
+      }
+    };
+  }
+
+  function profileExperienceTypeLabel(type) {
+    return PROFILE_EXPERIENCE_TYPE_LABELS[type] || '';
+  }
+
+  function profileCanonicalNullableString(value) {
+    if (value === null) return null;
+    if (typeof value !== 'string') return undefined;
+    var text = value.trim();
+    return text || null;
+  }
+
+  function profileCanonicalList(value) {
+    if (!Array.isArray(value)) return undefined;
+    var result = [];
+    for (var i = 0; i < value.length; i += 1) {
+      if (typeof value[i] !== 'string') return undefined;
+      var text = value[i].trim();
+      if (text) result.push(text);
+    }
+    return result;
+  }
+
+  function profileCanonicalAge(value) {
+    if (value === null) return null;
+    if (typeof value !== 'number' || !isFinite(value)) return undefined;
+    return value;
+  }
+
+  function profileCanonicalType(value) {
+    if (value === null) return null;
+    if (typeof value !== 'string') return undefined;
+    return hasOwn(PROFILE_EXPERIENCE_TYPE_LABELS, value) ? value : undefined;
+  }
+
+  function profileCanonicalByKind(kind, value) {
+    if (kind === 'list') {
+      var list = profileCanonicalList(value);
+      return list === undefined ? [] : list;
+    }
+    if (kind === 'type') {
+      var type = profileCanonicalType(value === undefined ? null : value);
+      return type === undefined ? null : type;
+    }
+    var text = profileCanonicalNullableString(value === undefined ? null : value);
+    return text === undefined ? null : text;
+  }
+
+  function cloneNormalizedProfile(profile) {
+    return {
+      available: profile.available,
+      candidate: {
+        full_name: profile.candidate.full_name,
+        age: profile.candidate.age,
+        email: profile.candidate.email,
+        phone: profile.candidate.phone,
+        location: profile.candidate.location
+      },
+      summary: profile.summary,
+      experience: profile.experience.map(function (item) {
+        return {
+          company: item.company,
+          position: item.position,
+          type: item.type,
+          typeLabel: item.typeLabel,
+          period: item.period,
+          responsibilities: item.responsibilities.slice(),
+          activities: item.activities.slice(),
+          tools: item.tools.slice()
+        };
+      }),
+      education: profile.education.map(function (item) {
+        return {
+          institution: item.institution,
+          program: item.program,
+          level: item.level,
+          period: item.period,
+          status: item.status
+        };
+      }),
+      skills: {
+        technical: profile.skills.technical.slice(),
+        professional: profile.skills.professional.slice(),
+        tools: profile.skills.tools.slice()
+      },
+      languages: profile.languages.map(function (item) {
+        return { name: item.name, level: item.level };
+      }),
+      certifications: profile.certifications.map(function (item) {
+        return { name: item.name, institution: item.institution, date: item.date };
+      }),
+      courses: profile.courses.map(function (item) {
+        return { name: item.name, institution: item.institution, date: item.date };
+      }),
+      additional: {
+        availability: profile.additional.availability,
+        mobility: profile.additional.mobility,
+        driver_license: profile.additional.driver_license,
+        salary_expectation: profile.additional.salary_expectation,
+        achievements: profile.additional.achievements.slice()
+      }
+    };
+  }
+
+  /** Aplica únicamente los ajustes manuales de RH sobre una copia del perfil
+   *  original. Las claves desconocidas o con tipos inválidos se ignoran.
+   *  Con `keepEmpty` conserva las entradas aunque queden vacías para edición. */
+  function applyProfileOverrides(profile, overrides, options) {
+    var next = cloneNormalizedProfile(profile);
+    var keepEmpty = !!(options && options.keepEmpty);
+    if (!isPlainObject(overrides)) return next;
+
+    ['full_name', 'email', 'phone', 'location'].forEach(function (field) {
+      var key = 'candidate.' + field;
+      if (!hasOwn(overrides, key)) return;
+      var value = profileCanonicalNullableString(overrides[key]);
+      if (value !== undefined) next.candidate[field] = value;
+    });
+    if (hasOwn(overrides, 'candidate.age')) {
+      var age = profileCanonicalAge(overrides['candidate.age']);
+      if (age !== undefined) next.candidate.age = age;
+    }
+    if (hasOwn(overrides, 'summary')) {
+      if (overrides.summary === null) next.summary = '';
+      else if (typeof overrides.summary === 'string') next.summary = overrides.summary.trim();
+    }
+
+    Object.keys(PROFILE_ENTRY_FIELDS).forEach(function (section) {
+      var fields = PROFILE_ENTRY_FIELDS[section];
+      next[section].forEach(function (item, index) {
+        var prefix = section + '.' + index + '.';
+        fields.forEach(function (field) {
+          var key = prefix + field.name;
+          if (!hasOwn(overrides, key)) return;
+          if (field.kind === 'list') {
+            var list = profileCanonicalList(overrides[key]);
+            if (list !== undefined) item[field.name] = list;
+          } else if (field.kind === 'type') {
+            var type = profileCanonicalType(overrides[key]);
+            if (type !== undefined) {
+              item.type = type;
+              item.typeLabel = type ? profileExperienceTypeLabel(type) : '';
+            }
+          } else {
+            var text = profileCanonicalNullableString(overrides[key]);
+            if (text !== undefined) item[field.name] = text;
+          }
+        });
+      });
+    });
+
+    if (!keepEmpty) {
+      next.experience = next.experience.filter(function (item) {
+        return !!(item.company || item.position || item.period ||
+          item.responsibilities.length || item.activities.length || item.tools.length);
+      });
+      next.education = next.education.filter(function (item) {
+        return !!(item.institution || item.program || item.level || item.period || item.status);
+      });
+    }
+    PROFILE_SKILL_FIELDS.forEach(function (field) {
+      var key = 'skills.' + field;
+      if (!hasOwn(overrides, key)) return;
+      var list = profileCanonicalList(overrides[key]);
+      if (list !== undefined) next.skills[field] = list;
+    });
+    if (!keepEmpty) {
+      next.languages = next.languages.filter(function (item) { return !!item.name; });
+      next.certifications = next.certifications.filter(function (item) { return !!item.name; });
+      next.courses = next.courses.filter(function (item) { return !!item.name; });
+    }
+
+    PROFILE_ADDITIONAL_STRING_FIELDS.forEach(function (field) {
+      var key = 'additional.' + field;
+      if (!hasOwn(overrides, key)) return;
+      var text = profileCanonicalNullableString(overrides[key]);
+      if (text !== undefined) next.additional[field] = text;
+    });
+    if (hasOwn(overrides, 'additional.achievements')) {
+      var achievements = profileCanonicalList(overrides['additional.achievements']);
+      if (achievements !== undefined) next.additional.achievements = achievements;
+    }
+    return next;
+  }
+
+  function normalizeProfile(doc) {
+    var original = normalizeOriginalProfile(doc);
+    if (!original.available) return original;
+    var overrides = doc && doc.profileOverrides;
+    return isPlainObject(overrides) ? applyProfileOverrides(original, overrides) : original;
+  }
+
+  /** Calcula los ajustes mínimos respecto al perfil original. edited debe
+   *  conservar el mismo orden y número de entradas que el perfil original. */
+  function diffProfileOverrides(original, edited) {
+    var overrides = {};
+    if (!isPlainObject(original) || original.available !== true || !isPlainObject(edited)) {
+      return overrides;
+    }
+    var originalCandidate = isPlainObject(original.candidate) ? original.candidate : {};
+    var editedCandidate = isPlainObject(edited.candidate) ? edited.candidate : {};
+    ['full_name', 'email', 'phone', 'location'].forEach(function (field) {
+      var before = profileCanonicalNullableString(
+        originalCandidate[field] === undefined ? null : originalCandidate[field]
+      );
+      var after = profileCanonicalNullableString(
+        editedCandidate[field] === undefined ? null : editedCandidate[field]
+      );
+      before = before === undefined ? null : before;
+      after = after === undefined ? null : after;
+      if (before !== after) overrides['candidate.' + field] = after;
+    });
+    var beforeAge = profileCanonicalAge(
+      originalCandidate.age === undefined ? null : originalCandidate.age
+    );
+    var afterAge = profileCanonicalAge(
+      editedCandidate.age === undefined ? null : editedCandidate.age
+    );
+    beforeAge = beforeAge === undefined ? null : beforeAge;
+    afterAge = afterAge === undefined ? null : afterAge;
+    if (beforeAge !== afterAge) overrides['candidate.age'] = afterAge;
+
+    var beforeSummary = typeof original.summary === 'string' ? original.summary.trim() : '';
+    var afterSummary = typeof edited.summary === 'string' ? edited.summary.trim() : '';
+    if (beforeSummary !== afterSummary) overrides.summary = afterSummary;
+
+    Object.keys(PROFILE_ENTRY_FIELDS).forEach(function (section) {
+      var fields = PROFILE_ENTRY_FIELDS[section];
+      var beforeItems = Array.isArray(original[section]) ? original[section] : [];
+      var afterItems = Array.isArray(edited[section]) ? edited[section] : [];
+      beforeItems.forEach(function (beforeItem, index) {
+        var afterItem = isPlainObject(afterItems[index]) ? afterItems[index] : {};
+        fields.forEach(function (field) {
+          var before = profileCanonicalByKind(field.kind, beforeItem ? beforeItem[field.name] : null);
+          var after = profileCanonicalByKind(field.kind, afterItem[field.name]);
+          if (JSON.stringify(before) !== JSON.stringify(after)) {
+            overrides[section + '.' + index + '.' + field.name] = after;
+          }
+        });
+      });
+    });
+
+    var originalSkills = isPlainObject(original.skills) ? original.skills : {};
+    var editedSkills = isPlainObject(edited.skills) ? edited.skills : {};
+    PROFILE_SKILL_FIELDS.forEach(function (field) {
+      var before = profileCanonicalByKind('list', originalSkills[field]);
+      var after = profileCanonicalByKind('list', editedSkills[field]);
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        overrides['skills.' + field] = after;
+      }
+    });
+
+    var originalAdditional = isPlainObject(original.additional) ? original.additional : {};
+    var editedAdditional = isPlainObject(edited.additional) ? edited.additional : {};
+    PROFILE_ADDITIONAL_STRING_FIELDS.forEach(function (field) {
+      var before = profileCanonicalByKind('string', originalAdditional[field]);
+      var after = profileCanonicalByKind('string', editedAdditional[field]);
+      if (before !== after) overrides['additional.' + field] = after;
+    });
+    var beforeAchievements = profileCanonicalByKind('list', originalAdditional.achievements);
+    var afterAchievements = profileCanonicalByKind('list', editedAdditional.achievements);
+    if (JSON.stringify(beforeAchievements) !== JSON.stringify(afterAchievements)) {
+      overrides['additional.achievements'] = afterAchievements;
+    }
+    return overrides;
+  }
+
+  function profileOverridesEqual(left, right) {
+    var a = isPlainObject(left) ? left : {};
+    var b = isPlainObject(right) ? right : {};
+    var keys = Object.keys(a);
+    Object.keys(b).forEach(function (key) {
+      if (keys.indexOf(key) === -1) keys.push(key);
+    });
+    for (var i = 0; i < keys.length; i += 1) {
+      var key = keys[i];
+      if (!hasOwn(a, key) || !hasOwn(b, key)) return false;
+      if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) return false;
+    }
+    return true;
+  }
+
+  function profileOverrideCount(value) {
+    return isPlainObject(value) ? Object.keys(value).length : 0;
+  }
+
+  function profileOverrideLabel(path) {
+    var key = String(path || '');
+    if (hasOwn(PROFILE_SIMPLE_FIELD_LABELS, key)) return PROFILE_SIMPLE_FIELD_LABELS[key];
+    var match = /^(experience|education|languages|certifications|courses)\.([0-9]+)\.([a-z_]+)$/.exec(key);
+    if (match) {
+      return PROFILE_ENTRY_SECTION_LABELS[match[1]] + ' ' + (Number(match[2]) + 1) + ': ' +
+        (hasOwn(PROFILE_ENTRY_FIELD_LABELS, match[3]) ? PROFILE_ENTRY_FIELD_LABELS[match[3]] : 'Campo');
+    }
+    return 'Campo del perfil';
+  }
+
+  function formatProfileAuditValue(value) {
+    if (value === null || value === undefined) return 'Vacío';
+    if (Array.isArray(value)) {
+      var items = value.map(function (item) {
+        return String(item === null || item === undefined ? '' : item).trim();
+      }).filter(Boolean);
+      return items.length ? items.join(', ') : 'Sin elementos';
+    }
+    var text = String(value).trim();
+    if (!text) return 'Vacío';
+    return text.length > 140 ? text.slice(0, 137).trim() + '…' : text;
   }
 
   function normalizeAnalysis(doc) {
@@ -751,18 +1371,38 @@
     MAX_BATCH: MAX_BATCH,
     MAX_BYTES: MAX_BYTES,
     MAX_ATTEMPTS: MAX_ATTEMPTS,
+    STALE_PROCESSING_MS: STALE_PROCESSING_MS,
     MIME_PDF: MIME_PDF,
     MIME_DOCX: MIME_DOCX,
     FALLBACK: FALLBACK,
     ANALYSIS_SCHEMA_VERSION: ANALYSIS_SCHEMA_VERSION,
+    PROFILE_SCHEMA_VERSION: PROFILE_SCHEMA_VERSION,
+    PROFILE_FIELD_MAX_CHARS: PROFILE_FIELD_MAX_CHARS,
+    PROFILE_SUMMARY_MAX_CHARS: PROFILE_SUMMARY_MAX_CHARS,
+    PROFILE_LIST_MAX_ITEMS: PROFILE_LIST_MAX_ITEMS,
+    PROFILE_EXPERIENCE_TYPES: PROFILE_EXPERIENCE_TYPES,
     canAccessCv: canAccessCv,
+    canManageCv: canManageCv,
+    normalizeOriginalProfile: normalizeOriginalProfile,
+    normalizeProfile: normalizeProfile,
+    applyProfileOverrides: applyProfileOverrides,
+    diffProfileOverrides: diffProfileOverrides,
+    profileOverridesEqual: profileOverridesEqual,
+    profileOverrideCount: profileOverrideCount,
+    profileOverrideLabel: profileOverrideLabel,
+    formatProfileAuditValue: formatProfileAuditValue,
+    profileExperienceTypeLabel: profileExperienceTypeLabel,
     validateCvFile: validateCvFile,
     validateCvSelection: validateCvSelection,
     buildCreatePayload: buildCreatePayload,
     statusLabel: statusLabel,
     statusClass: statusClass,
     isDeletePending: isDeletePending,
+    isCvProcessingStale: isCvProcessingStale,
     canRetryCv: canRetryCv,
+    hasActiveCvReplacement: hasActiveCvReplacement,
+    canReplaceCv: canReplaceCv,
+    cvDocumentLabel: cvDocumentLabel,
     errorMessage: errorMessage,
     normalizeCvError: normalizeCvError,
     isSessionExpired: isSessionExpired,

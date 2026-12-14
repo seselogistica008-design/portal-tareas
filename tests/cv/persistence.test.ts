@@ -178,14 +178,14 @@ test('el payload de finalización guarda legacy y análisis juntos', () => {
       usage: { inputTokens: 10, outputTokens: 5 },
       model: 'modelo-ficticio'
     },
-    'cv-facts-v1',
+    'cv-facts-v2',
     { status: 'partial', result: persisted }
   );
 
   assert.equal(payload.status, 'completed');
   assert.equal(payload.analysis_status, 'partial');
   assert.deepEqual(payload.analysis_result, persisted);
-  assert.equal(payload.prompt_version, 'cv-facts-v1');
+  assert.equal(payload.prompt_version, 'cv-facts-v2');
   assert.equal(payload.summary, validAnalysis().summary);
   assert.equal(payload.error_code, null);
 });
@@ -194,7 +194,7 @@ test('no se puede completar sin análisis persistido', () => {
   assert.throws(
     () => buildCompletedUpdatePayload(
       { analysis: validAnalysis(), usage: { inputTokens: 1, outputTokens: 1 }, model: 'x' },
-      'cv-facts-v1',
+      'cv-facts-v2',
       undefined
     ),
     (error: unknown) => error instanceof AiError && error.code === 'analysis_invalid'

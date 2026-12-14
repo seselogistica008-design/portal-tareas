@@ -104,6 +104,61 @@ test('estados, reintentos y límite de 10 intentos', () => {
   assert.match(CvCore.errorMessage('delete_pending_upload'), /URL de subida/i);
 });
 
+test('processing obsoleto: solo se recupera tras el umbral del backend y sin alterar otros estados', () => {
+  const now = Date.parse('2026-01-01T12:00:00.000Z');
+  const staleMs = CvCore.STALE_PROCESSING_MS;
+  assert.equal(staleMs, 15 * 60 * 1000);
+
+  const recent = {
+    status: 'processing',
+    attempts: 1,
+    updatedAt: new Date(now - 5 * 60 * 1000).toISOString()
+  };
+  const boundary = {
+    status: 'processing',
+    attempts: 1,
+    updatedAt: new Date(now - staleMs).toISOString()
+  };
+  const stale = {
+    status: 'processing',
+    attempts: 1,
+    updatedAt: new Date(now - staleMs - 1).toISOString()
+  };
+
+  assert.equal(CvCore.isCvProcessingStale(recent, now), false);
+  assert.equal(CvCore.isCvProcessingStale(boundary, now), false);
+  assert.equal(CvCore.isCvProcessingStale(stale, now), true);
+  assert.equal(CvCore.canRetryCv(recent, now), false);
+  assert.equal(CvCore.canRetryCv(boundary, now), false);
+  assert.equal(CvCore.canRetryCv(stale, now), true);
+  assert.equal(CvCore.canRetryCv({ ...stale, attempts: 10 }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, errorCode: 'delete_pending' }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, errorCode: 'delete_pending_upload' }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, updatedAt: '' }, now), false);
+  assert.equal(CvCore.canRetryCv({ ...stale, updatedAt: 'fecha-invalida' }, now), false);
+  assert.equal(CvCore.canRetryCv({ status: 'pending', attempts: 0 }, now), true);
+  assert.equal(CvCore.canRetryCv({ status: 'error', attempts: 0, updatedAt: '' }, now), true);
+  assert.equal(CvCore.canRetryCv({ status: 'completed', attempts: 1 }, now), false);
+  assert.equal(CvCore.isCvProcessingStale({ status: 'pending', updatedAt: stale.updatedAt }, now), false);
+});
+
+test('estático: recuperación de processing obsoleto alinea backend y UI', () => {
+  const core = read('assets/cv-core.js');
+  const app = read('assets/app.js');
+  const backendConstants = read('supabase/functions/_shared/cv/constants.ts');
+  const processSource = read('supabase/functions/_shared/cv/process.ts');
+
+  assert.match(backendConstants, /STALE_PROCESSING_MS = 15 \* 60 \* 1000/);
+  assert.match(core, /STALE_PROCESSING_MS = 15 \* 60 \* 1000/);
+  assert.match(core, /function isCvProcessingStale/);
+  assert.match(core, /current - updated > STALE_PROCESSING_MS/);
+  assert.match(processSource, /if \(doc\.status === 'processing' && !isStale\(doc, deps\.now\(\)\)\)/);
+  assert.match(processSource, /const attemptId = await deps\.claim\(doc\.id, doc\.status, attempts\)/);
+  assert.match(app, /CvCore\.isCvProcessingStale\(doc\)/);
+  assert.match(app, /staleProcessing \? ' Recuperar' : ' Reintentar'/);
+  assert.match(app, /El procesamiento superó el tiempo de espera; se recuperará con un intento nuevo\./);
+});
+
 test('avisos CV: mensaje según procesados e incidencias', () => {
   assert.deepEqual(CvCore.cvBatchNotice(1, false), {
     message: 'CV procesado. Revisa Resultados.',
@@ -644,4 +699,288 @@ test('estático: identidad neutra en documentación e instrucciones', () => {
   assert.ok(splanCode.includes("doc.text('INTERNATIONAL'"));
   assert.ok(!corporate.test(splanDoc));
   assert.ok(!corporate.test(splanCode));
+});
+
+test('permisos CV: solo admin RH administra; el miembro solo consulta', () => {
+  const admin = { active: true, department: 'hr', role: 'admin', isSuperAdmin: false };
+  const member = { active: true, department: 'hr', role: 'member', isSuperAdmin: false };
+  const superadmin = { active: true, department: 'hr', role: 'admin', isSuperAdmin: true };
+  assert.equal(CvCore.canManageCv(admin), true);
+  assert.equal(CvCore.canManageCv(member), false);
+  assert.equal(CvCore.canManageCv(superadmin), false);
+  assert.equal(CvCore.canAccessCv(member), true);
+  assert.equal(CvCore.canManageCv(null), false);
+});
+
+test('normaliza cv-profile-v2 sin exponer evidencia ni identificadores internos', () => {
+  const doc = {
+    analysisProfile: {
+      schema_version: 'cv-profile-v2',
+      candidate: {
+        full_name: 'Ana María Pérez',
+        age: 35,
+        email: 'ana@example.test',
+        phone: '+52 55 1234 5678',
+        location: 'Ciudad de México'
+      },
+      summary: 'Línea uno.\nLínea dos.\nLínea tres.',
+      experience: [{
+        company: 'Ficosa North America, S.A. de C.V.',
+        position: 'Analista de datos',
+        type: 'formal',
+        period: 'Enero 2020 - Diciembre 2024',
+        responsibilities: ['Informes'],
+        activities: ['Revisión'],
+        tools: ['Excel']
+      }],
+      education: [{
+        institution: 'Universidad Nacional Autónoma de México',
+        program: 'Administración',
+        level: 'Licenciatura',
+        period: '2015 - 2019',
+        status: null
+      }],
+      skills: {
+        technical: ['SQL'],
+        professional: ['Gestión documental'],
+        tools: ['Power BI']
+      },
+      languages: [{ name: 'Inglés', level: 'B2' }],
+      certifications: [{ name: 'Certificación ficticia', institution: 'Instituto ficticio', date: '2022' }],
+      courses: [{ name: 'Curso ficticio', institution: 'Academia ficticia', date: '2023' }],
+      additional: {
+        availability: 'Inmediata',
+        mobility: null,
+        driver_license: null,
+        salary_expectation: null,
+        achievements: []
+      }
+    }
+  };
+
+  const profile = CvCore.normalizeProfile(doc);
+  assert.equal(profile.available, true);
+  assert.equal(profile.candidate.full_name, 'Ana María Pérez');
+  assert.equal(profile.candidate.age, 35);
+  assert.equal(profile.experience[0].typeLabel, 'Formal');
+  assert.equal(profile.experience[0].period, 'Enero 2020 - Diciembre 2024');
+  assert.deepEqual(profile.experience[0].responsibilities, ['Informes']);
+  assert.deepEqual(profile.skills.tools, ['Power BI']);
+  assert.equal(profile.languages[0].level, 'B2');
+  assert.equal(profile.certifications[0].institution, 'Instituto ficticio');
+  assert.equal(profile.courses[0].name, 'Curso ficticio');
+  assert.equal(profile.additional.availability, 'Inmediata');
+  assert.ok(!JSON.stringify(profile).includes('evidence'));
+  assert.ok(!JSON.stringify(profile).includes('factIds'));
+  assert.equal(CvCore.resultTitle(doc), 'Ana María Pérez');
+});
+
+test('perfil ausente o inválido devuelve una vista vacía compatible', () => {
+  const missing = CvCore.normalizeProfile({ status: 'completed', summary: 'Legacy', experience: [] });
+  assert.equal(missing.available, false);
+  assert.equal(missing.candidate.full_name, null);
+  assert.deepEqual(missing.experience, []);
+  assert.deepEqual(missing.skills, { technical: [], professional: [], tools: [] });
+
+  const invalid = CvCore.normalizeProfile({ analysisProfile: { schema_version: 'cv-profile-v1' } });
+  assert.equal(invalid.available, false);
+  assert.equal(CvCore.resultTitle({ analysisProfile: invalid, candidateName: 'Nombre legacy' }), 'Nombre legacy');
+});
+
+function overrideBaseProfile() {
+  return {
+    schema_version: 'cv-profile-v2',
+    candidate: {
+      full_name: 'Ana Original',
+      age: 30,
+      email: 'ana@example.test',
+      phone: '+52 55 1234 5678',
+      location: 'Ciudad de México'
+    },
+    summary: 'Resumen original',
+    experience: [{
+      company: 'Acme Corp',
+      position: 'Data Analyst',
+      type: 'formal',
+      period: 'Enero 2020 - Diciembre 2024',
+      responsibilities: ['Build reports'],
+      activities: ['Review metrics'],
+      tools: ['Power BI']
+    }],
+    education: [{
+      institution: 'Universidad Ficticia',
+      program: 'Business Administration',
+      level: 'Bachelor Degree',
+      period: '2015 - 2019',
+      status: null
+    }],
+    skills: {
+      technical: ['SQL'],
+      professional: ['Gestión documental'],
+      tools: ['Power BI']
+    },
+    languages: [{ name: 'Inglés', level: 'B2' }],
+    certifications: [{ name: 'Cloud Fundamentals', institution: 'Acme Institute', date: '2024' }],
+    courses: [{ name: 'Safety Training', institution: 'Acme Academy', date: '2023' }],
+    additional: {
+      availability: 'Inmediata',
+      mobility: null,
+      driver_license: null,
+      salary_expectation: null,
+      achievements: []
+    }
+  };
+}
+
+test('perfil: combina profile_overrides con analysis_profile sin modificar el original', () => {
+  const analysisProfile = overrideBaseProfile();
+  const doc = {
+    analysisProfile: analysisProfile,
+    profileOverrides: {
+      'candidate.full_name': 'Ana Corregida',
+      'candidate.email': null,
+      'summary': '',
+      'experience.0.position': 'Analista de datos',
+      'experience.0.responsibilities': [],
+      'education.0.program': 'Administración de Empresas',
+      'skills.tools': [],
+      'languages.0.level': 'C1',
+      'certifications.0.institution': null,
+      'additional.availability': 'Inmediata',
+      'unknown.field': 'ignorado',
+      'experience.5.position': 'No debe agregarse'
+    }
+  };
+
+  const profile = CvCore.normalizeProfile(doc);
+  assert.equal(profile.candidate.full_name, 'Ana Corregida');
+  assert.equal(profile.candidate.email, null);
+  assert.equal(profile.summary, '');
+  assert.equal(profile.experience.length, 1);
+  assert.equal(profile.experience[0].position, 'Analista de datos');
+  assert.equal(profile.experience[0].company, 'Acme Corp');
+  assert.deepEqual(profile.experience[0].responsibilities, []);
+  assert.deepEqual(profile.experience[0].tools, ['Power BI']);
+  assert.equal(profile.education[0].program, 'Administración de Empresas');
+  assert.equal(profile.education[0].institution, 'Universidad Ficticia');
+  assert.deepEqual(profile.skills.tools, []);
+  assert.deepEqual(profile.skills.technical, ['SQL']);
+  assert.deepEqual(profile.languages, [{ name: 'Inglés', level: 'C1' }]);
+  assert.equal(profile.certifications[0].institution, null);
+  assert.equal(profile.certifications[0].name, 'Cloud Fundamentals');
+  assert.equal(profile.additional.availability, 'Inmediata');
+
+  assert.equal(analysisProfile.candidate.full_name, 'Ana Original');
+  assert.equal(analysisProfile.candidate.email, 'ana@example.test');
+  assert.equal(analysisProfile.summary, 'Resumen original');
+  assert.equal(analysisProfile.experience[0].position, 'Data Analyst');
+  assert.deepEqual(analysisProfile.experience[0].responsibilities, ['Build reports']);
+  assert.ok(!JSON.stringify(profile).includes('unknown.field'));
+  assert.equal(CvCore.profileOverrideCount(doc.profileOverrides), 12);
+
+  const clearedName = CvCore.normalizeProfile({
+    analysisProfile: overrideBaseProfile(),
+    profileOverrides: { 'candidate.full_name': null },
+    candidateName: 'Ana Original',
+    fileName: 'cv.pdf'
+  });
+  assert.equal(clearedName.candidate.full_name, null);
+  assert.equal(CvCore.resultTitle({
+    analysisProfile: overrideBaseProfile(),
+    profileOverrides: { 'candidate.full_name': null },
+    candidateName: 'Ana Original',
+    fileName: 'cv.pdf'
+  }), 'cv.pdf');
+});
+
+test('perfil: diffProfileOverrides guarda solo cambios y permite limpiar valores', () => {
+  const original = CvCore.normalizeProfile({ analysisProfile: overrideBaseProfile() });
+  const edited = JSON.parse(JSON.stringify(original));
+  edited.candidate.phone = '+52 55 0000 0000';
+  edited.candidate.email = null;
+  edited.summary = '';
+  edited.experience[0].position = 'Analista senior';
+  edited.experience[0].responsibilities = ['Elaborar informes'];
+  edited.skills.tools = [];
+
+  const overrides = CvCore.diffProfileOverrides(original, edited);
+  assert.deepEqual(overrides, {
+    'candidate.email': null,
+    'candidate.phone': '+52 55 0000 0000',
+    'summary': '',
+    'experience.0.position': 'Analista senior',
+    'experience.0.responsibilities': ['Elaborar informes'],
+    'skills.tools': []
+  });
+  assert.equal(CvCore.profileOverridesEqual(overrides, overrides), true);
+  assert.equal(CvCore.profileOverridesEqual(overrides, {}), false);
+  assert.equal(CvCore.profileOverridesEqual({}, {}), true);
+
+  const merged = CvCore.normalizeProfile({ analysisProfile: overrideBaseProfile(), profileOverrides: overrides });
+  assert.equal(merged.candidate.email, null);
+  assert.equal(merged.candidate.phone, '+52 55 0000 0000');
+  assert.equal(merged.summary, '');
+  assert.equal(merged.experience[0].position, 'Analista senior');
+  assert.deepEqual(merged.experience[0].responsibilities, ['Elaborar informes']);
+  assert.equal(merged.experience[0].company, 'Acme Corp');
+  assert.deepEqual(merged.skills.tools, []);
+  assert.deepEqual(merged.skills.technical, ['SQL']);
+
+  // Sin ajustes o con valores nulos no se inventan entradas ni se altera el original.
+  const editable = CvCore.applyProfileOverrides(original, { 'experience.0.responsibilities': [] }, { keepEmpty: true });
+  assert.equal(editable.experience.length, original.experience.length);
+  assert.deepEqual(editable.experience[0].responsibilities, []);
+  assert.equal(original.experience[0].responsibilities.length, 1);
+});
+
+test('perfil: etiquetas de auditoría legibles y valores formateados', () => {
+  assert.equal(CvCore.profileOverrideLabel('candidate.full_name'), 'Nombre completo');
+  assert.equal(CvCore.profileOverrideLabel('experience.0.position'), 'Experiencia 1: Puesto');
+  assert.equal(CvCore.profileOverrideLabel('certifications.0.institution'), 'Certificación 1: Institución');
+  assert.equal(CvCore.profileOverrideLabel('campo.desconocido'), 'Campo del perfil');
+  assert.equal(CvCore.formatProfileAuditValue(null), 'Vacío');
+  assert.equal(CvCore.formatProfileAuditValue(''), 'Vacío');
+  assert.equal(CvCore.formatProfileAuditValue([]), 'Sin elementos');
+  assert.equal(CvCore.formatProfileAuditValue(['A', 'B']), 'A, B');
+  assert.equal(CvCore.formatProfileAuditValue('Texto'), 'Texto');
+});
+
+test('reemplazo: solo el CV vigente se puede reemplazar y no admite dos a la vez', () => {
+  const old = {
+    id: 'old',
+    candidateId: 'candidate-1',
+    status: 'completed',
+    isCurrent: true,
+    replacesDocumentId: null,
+    errorCode: ''
+  };
+  assert.equal(CvCore.canReplaceCv(old, [old]), true);
+  assert.equal(CvCore.canReplaceCv({ ...old, status: 'pending' }, [old]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, status: 'processing' }, [old]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, errorCode: 'delete_pending' }, [old]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, isCurrent: false }, [old]), false);
+
+  const pending = {
+    id: 'new',
+    candidateId: 'candidate-1',
+    status: 'pending',
+    isCurrent: false,
+    replacesDocumentId: 'old',
+    errorCode: ''
+  };
+  assert.equal(CvCore.hasActiveCvReplacement([old, pending], 'candidate-1', 'old'), true);
+  assert.equal(CvCore.canReplaceCv(old, [old, pending]), false);
+  assert.equal(CvCore.canReplaceCv({ ...old, status: 'error' }, []), true);
+});
+
+test('reemplazo: etiquetas legibles y avisos de limpieza pendiente', () => {
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: true, status: 'completed', errorCode: '' }), 'CV vigente');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'pending', replacesDocumentId: 'old', errorCode: '' }), 'Reemplazo pendiente');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'processing', replacesDocumentId: 'old', errorCode: '' }), 'Reemplazo en proceso');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'error', replacesDocumentId: 'old', errorCode: 'delete_pending_upload' }), 'Reemplazo pendiente de limpieza');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'error', replacesDocumentId: null, errorCode: 'delete_pending' }), 'Archivo anterior pendiente de eliminación');
+  assert.equal(CvCore.cvDocumentLabel({ isCurrent: false, status: 'error', replacesDocumentId: 'old', errorCode: 'extract_failed' }), 'Reemplazo rechazado');
+  assert.match(CvCore.errorMessage('replacement_conflict'), /reemplazo en curso/);
+  assert.match(CvCore.errorMessage('replacement_failed'), /No se pudo confirmar/);
+  assert.match(CvCore.errorMessage('replacement_unavailable'), /migración/);
 });

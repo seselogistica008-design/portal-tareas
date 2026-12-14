@@ -3085,17 +3085,23 @@ grant execute on function public.delete_library_document(uuid) to authenticated;
 -- ============================================================
 -- 13. Resumir CVs (exclusivo de Recursos Humanos)
 -- ============================================================
--- Acceso: solo perfiles activos de RH. La funcion excluye de forma explicita
--- al administrador general, aunque tenga department = 'hr': el superadmin no
--- entra por el portal, la API ni Storage. No se modifica is_hr() porque QR y
--- Splan dependen de ella y si deben admitir al admin general.
+-- Acceso: solo perfiles activos de RH. is_cv_hr_viewer() permite consultar y
+-- descargar a admin o miembro; is_cv_hr_admin() exige admin y habilita las
+-- escrituras. Ambas excluyen de forma explicita al administrador general,
+-- aunque tenga department = 'hr': el superadmin no entra por el portal, la API
+-- ni Storage. No se modifica is_hr() porque QR y Splan dependen de ella.
 --
 -- cv_documents solo concede SELECT a authenticated. Las altas y cambios de
 -- estado los hacen las Edge Functions con service_role despues de validar el
 -- perfil, para no confiar en identificadores ni rutas del navegador.
--- No hay borrado automatico: los CV se conservan hasta que RH los elimine.
+-- hr_candidates y hr_candidate_changes tienen RLS; las correcciones manuales
+-- pasan por public.update_cv_candidate_profile() (security definer, admin RH) y
+-- la auditoria es de solo lectura desde el navegador.
+-- No hay borrado automatico de candidatos: los CV se conservan hasta que RH los
+-- elimine o sean reemplazados por un CV nuevo ya validado. La limpieza del
+-- documento anterior usa la tumba delete_pending y puede reintentarse.
 
-create or replace function public.is_cv_hr()
+create or replace function public.is_cv_hr_viewer()
 returns boolean
 language sql
 stable
@@ -3113,12 +3119,72 @@ as $$
   );
 $$;
 
+create or replace function public.is_cv_hr_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.active = true
+      and p.department = 'hr'
+      and p.role = 'admin'
+      and p.is_super_admin = false
+  );
+$$;
+
+-- Compatibilidad: is_cv_hr() conserva el significado de consulta (viewer).
+create or replace function public.is_cv_hr()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public.is_cv_hr_viewer();
+$$;
+
 -- Solo authenticated: la policy se evalua con el JWT del usuario. Las Edge
 -- Functions validan el perfil con ese mismo JWT, nunca con service_role.
+revoke all on function public.is_cv_hr_viewer() from public;
+revoke all on function public.is_cv_hr_viewer() from anon;
+revoke all on function public.is_cv_hr_viewer() from service_role;
+grant execute on function public.is_cv_hr_viewer() to authenticated;
+
+revoke all on function public.is_cv_hr_admin() from public;
+revoke all on function public.is_cv_hr_admin() from anon;
+revoke all on function public.is_cv_hr_admin() from service_role;
+grant execute on function public.is_cv_hr_admin() to authenticated;
+
 revoke all on function public.is_cv_hr() from public;
 revoke all on function public.is_cv_hr() from anon;
 revoke all on function public.is_cv_hr() from service_role;
 grant execute on function public.is_cv_hr() to authenticated;
+
+-- Ficha de candidato. profile_overrides solo contiene correcciones de RH.
+create table if not exists public.hr_candidates (
+  id uuid primary key default gen_random_uuid(),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  profile_overrides jsonb not null default '{}'::jsonb,
+  -- Documento vigente del candidato; la FK se añade después de crear cv_documents.
+  current_document_id uuid,
+  constraint hr_candidates_profile_overrides_object
+    check (jsonb_typeof(profile_overrides) = 'object')
+);
+
+drop trigger if exists hr_candidates_updated_at on public.hr_candidates;
+create trigger hr_candidates_updated_at
+  before update on public.hr_candidates
+  for each row execute function public.set_updated_at();
+
+create index if not exists hr_candidates_created_idx
+  on public.hr_candidates(created_at desc);
 
 create table if not exists public.cv_documents (
   id uuid primary key default gen_random_uuid(),
@@ -3142,6 +3208,21 @@ create table if not exists public.cv_documents (
     check (attempts >= 0 and attempts <= 10),
   -- Token de propiedad del intento. NULL en filas anteriores a la fase 0.1.
   attempt_id uuid,
+  -- Ficha de candidato. NULL solo en filas historicas sin backfill.
+  candidate_id uuid references public.hr_candidates(id) on delete set null,
+  -- Documento anterior al que reemplaza esta fila. NULL en cargas iniciales.
+  replaces_document_id uuid,
+  -- SHA-256 hexadecimal calculado en el servidor sobre los bytes reales.
+  file_sha256 text
+    check (file_sha256 is null or file_sha256 ~ '^[0-9a-f]{64}$'),
+  -- Perfil normalizado cv-profile-v2. NULL en filas antiguas o sin perfil.
+  analysis_profile jsonb
+    check (
+      analysis_profile is null or (
+        jsonb_typeof(analysis_profile) = 'object'
+        and analysis_profile->>'schema_version' = 'cv-profile-v2'
+      )
+    ),
   -- Estado del analisis persistido (fase 6). NULL en filas antiguas o sin traza.
   analysis_status text
     check (analysis_status is null or analysis_status in ('ok', 'partial')),
@@ -3182,10 +3263,596 @@ create index if not exists cv_documents_created_idx
 create index if not exists cv_documents_status_idx
   on public.cv_documents(status, created_at desc);
 
+create index if not exists cv_documents_candidate_idx
+  on public.cv_documents(candidate_id);
+
+create index if not exists cv_documents_file_sha256_idx
+  on public.cv_documents(file_sha256)
+  where file_sha256 is not null;
+
+alter table public.hr_candidates
+  drop constraint if exists hr_candidates_current_document_fkey;
+alter table public.hr_candidates
+  add constraint hr_candidates_current_document_fkey
+  foreign key (current_document_id) references public.cv_documents(id)
+  on delete set null;
+
+alter table public.cv_documents
+  drop constraint if exists cv_documents_replaces_document_fkey;
+alter table public.cv_documents
+  add constraint cv_documents_replaces_document_fkey
+  foreign key (replaces_document_id) references public.cv_documents(id)
+  on delete set null;
+
+alter table public.cv_documents
+  drop constraint if exists cv_documents_not_replaces_self_check;
+alter table public.cv_documents
+  add constraint cv_documents_not_replaces_self_check
+  check (replaces_document_id is null or replaces_document_id <> id);
+
+-- Un candidato solo puede tener un reemplazo pendiente o en proceso.
+create unique index if not exists cv_documents_active_replacement_idx
+  on public.cv_documents(candidate_id)
+  where candidate_id is not null
+    and replaces_document_id is not null
+    and status in ('pending', 'processing');
+
 drop trigger if exists cv_documents_updated_at on public.cv_documents;
 create trigger cv_documents_updated_at
   before update on public.cv_documents
   for each row execute function public.set_updated_at();
+
+-- Auditoria de correcciones manuales. Solo lectura desde el navegador.
+create table if not exists public.hr_candidate_changes (
+  id uuid primary key default gen_random_uuid(),
+  candidate_id uuid not null references public.hr_candidates(id) on delete cascade,
+  changed_by uuid references public.profiles(id) on delete set null,
+  field_path text not null,
+  old_value jsonb,
+  new_value jsonb,
+  created_at timestamptz not null default now(),
+  constraint hr_candidate_changes_field_path_check
+    check (char_length(btrim(field_path)) between 1 and 200)
+);
+
+create index if not exists hr_candidate_changes_candidate_idx
+  on public.hr_candidate_changes(candidate_id, created_at desc);
+
+-- Edicion manual del perfil: actualiza solo profile_overrides y audita cada
+-- campo cambiado. No modifica cv_documents.analysis_profile.
+create or replace function public.update_cv_candidate_profile(
+  p_candidate_id uuid,
+  p_profile_overrides jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_old jsonb;
+  v_profile jsonb;
+  v_key text;
+  v_value jsonb;
+  v_item jsonb;
+  v_type text;
+  v_number numeric;
+  v_old_present boolean;
+  v_new_present boolean;
+  v_old_value jsonb;
+  v_new_value jsonb;
+  v_old_effective jsonb;
+  v_new_effective jsonb;
+  v_parts text[];
+  v_changed int := 0;
+  v_updated_at timestamptz;
+begin
+  if auth.uid() is null then
+    raise exception 'No hay una sesión activa.' using errcode = '42501';
+  end if;
+
+  if not public.is_cv_hr_admin() then
+    raise exception 'Solo un administrador de RH puede editar el perfil.' using errcode = '42501';
+  end if;
+
+  if p_profile_overrides is null or jsonb_typeof(p_profile_overrides) <> 'object' then
+    raise exception 'El perfil contiene ajustes inválidos.' using errcode = '22023';
+  end if;
+
+  if octet_length(p_profile_overrides::text) > 65536 then
+    raise exception 'El perfil contiene demasiados ajustes.' using errcode = '22023';
+  end if;
+
+  select c.profile_overrides
+    into v_old
+    from public.hr_candidates c
+   where c.id = p_candidate_id
+   for update;
+
+  if not found then
+    raise exception 'Candidato no encontrado.' using errcode = 'P0002';
+  end if;
+
+  v_old := coalesce(v_old, '{}'::jsonb);
+
+  -- Perfil original inmutable para resolver valores efectivos del historial.
+  select d.analysis_profile
+    into v_profile
+    from public.cv_documents d
+   where d.candidate_id = p_candidate_id
+     and d.analysis_profile is not null
+   order by d.processed_at desc nulls last, d.created_at desc
+   limit 1;
+
+  for v_key, v_value in
+    select key, value from jsonb_each(p_profile_overrides)
+  loop
+    v_type := jsonb_typeof(v_value);
+    if char_length(v_key) > 120 then
+      raise exception 'Campo de perfil no permitido.' using errcode = '22023';
+    end if;
+
+    if v_key = 'summary' then
+      if v_type <> 'string' then
+        raise exception 'El resumen del perfil no es válido.' using errcode = '22023';
+      end if;
+      if char_length(v_value #>> '{}') > 5000 then
+        raise exception 'El resumen del perfil es demasiado largo.' using errcode = '22023';
+      end if;
+    elsif v_key ~ '^(candidate\.(full_name|email|phone|location)|experience\.[0-9]{1,2}\.(company|position|period)|education\.[0-9]{1,2}\.(institution|program|level|period|status)|languages\.[0-9]{1,2}\.(name|level)|certifications\.[0-9]{1,2}\.(name|institution|date)|courses\.[0-9]{1,2}\.(name|institution|date)|additional\.(availability|mobility|driver_license|salary_expectation))$' then
+      if v_type <> 'null' then
+        if v_type <> 'string' then
+          raise exception 'Campo de perfil no válido: %', v_key using errcode = '22023';
+        end if;
+        if char_length(v_value #>> '{}') > 500 then
+          raise exception 'Campo de perfil demasiado largo: %', v_key using errcode = '22023';
+        end if;
+      end if;
+    elsif v_key = 'candidate.age' then
+      if v_type <> 'null' then
+        if v_type <> 'number' then
+          raise exception 'La edad del perfil no es válida.' using errcode = '22023';
+        end if;
+        v_number := (v_value #>> '{}')::numeric;
+        if v_number < 0 or v_number > 120 or v_number <> trunc(v_number) then
+          raise exception 'La edad del perfil no es válida.' using errcode = '22023';
+        end if;
+      end if;
+    elsif v_key ~ '^experience\.[0-9]{1,2}\.type$' then
+      if v_type <> 'null' then
+        if v_type <> 'string' then
+          raise exception 'Tipo de experiencia no válido.' using errcode = '22023';
+        end if;
+        if (v_value #>> '{}') not in ('formal', 'internship', 'social_service', 'freelance') then
+          raise exception 'Tipo de experiencia no válido.' using errcode = '22023';
+        end if;
+      end if;
+    elsif v_key ~ '^(experience\.[0-9]{1,2}\.(responsibilities|activities|tools)|skills\.(technical|professional|tools)|additional\.achievements)$' then
+      if v_type <> 'array' then
+        raise exception 'Lista de perfil no válida: %', v_key using errcode = '22023';
+      end if;
+      if jsonb_array_length(v_value) > 100 then
+        raise exception 'Lista de perfil demasiado larga: %', v_key using errcode = '22023';
+      end if;
+      for v_item in select value from jsonb_array_elements(v_value)
+      loop
+        if jsonb_typeof(v_item) <> 'string' then
+          raise exception 'Elemento de lista no válido: %', v_key using errcode = '22023';
+        end if;
+        if char_length(v_item #>> '{}') > 500 or btrim(v_item #>> '{}') = '' then
+          raise exception 'Elemento de lista no válido: %', v_key using errcode = '22023';
+        end if;
+      end loop;
+    else
+      raise exception 'Campo de perfil no permitido: %', v_key using errcode = '22023';
+    end if;
+  end loop;
+
+  for v_key in
+    select all_keys.key
+      from (
+        select key from jsonb_each(v_old)
+        union
+        select key from jsonb_each(p_profile_overrides)
+      ) all_keys
+     order by all_keys.key
+  loop
+    v_old_present := jsonb_exists(v_old, v_key);
+    v_new_present := jsonb_exists(p_profile_overrides, v_key);
+    v_old_value := case when v_old_present then v_old -> v_key else null::jsonb end;
+    v_new_value := case when v_new_present then p_profile_overrides -> v_key else null::jsonb end;
+    if v_old_present = v_new_present and v_old_value = v_new_value then
+      continue;
+    end if;
+
+    -- Valor efectivo anterior: ajuste previo o valor original del análisis.
+    if v_old_present then
+      v_old_effective := v_old_value;
+    elsif v_profile is null then
+      v_old_effective := null;
+    elsif v_key = 'summary' then
+      v_old_effective := v_profile -> 'summary';
+    elsif v_key ~ '^candidate\.' then
+      v_old_effective := v_profile -> 'candidate' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^skills\.' then
+      v_old_effective := v_profile -> 'skills' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^additional\.' then
+      v_old_effective := v_profile -> 'additional' -> split_part(v_key, '.', 2);
+    else
+      v_parts := string_to_array(v_key, '.');
+      v_old_effective := v_profile -> v_parts[1] -> (v_parts[2]::int) -> v_parts[3];
+    end if;
+
+    -- Valor efectivo nuevo: ajuste nuevo o valor original del análisis.
+    if v_new_present then
+      v_new_effective := v_new_value;
+    elsif v_profile is null then
+      v_new_effective := null;
+    elsif v_key = 'summary' then
+      v_new_effective := v_profile -> 'summary';
+    elsif v_key ~ '^candidate\.' then
+      v_new_effective := v_profile -> 'candidate' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^skills\.' then
+      v_new_effective := v_profile -> 'skills' -> split_part(v_key, '.', 2);
+    elsif v_key ~ '^additional\.' then
+      v_new_effective := v_profile -> 'additional' -> split_part(v_key, '.', 2);
+    else
+      v_parts := string_to_array(v_key, '.');
+      v_new_effective := v_profile -> v_parts[1] -> (v_parts[2]::int) -> v_parts[3];
+    end if;
+
+    insert into public.hr_candidate_changes (
+      candidate_id,
+      changed_by,
+      field_path,
+      old_value,
+      new_value
+    )
+    values (
+      p_candidate_id,
+      auth.uid(),
+      v_key,
+      v_old_effective,
+      v_new_effective
+    );
+    v_changed := v_changed + 1;
+  end loop;
+
+  if v_changed = 0 then
+    select c.updated_at
+      into v_updated_at
+      from public.hr_candidates c
+     where c.id = p_candidate_id;
+    return jsonb_build_object(
+      'ok', true,
+      'changed_fields', 0,
+      'profile_overrides', v_old,
+      'updated_at', v_updated_at
+    );
+  end if;
+
+  update public.hr_candidates
+     set profile_overrides = p_profile_overrides
+   where id = p_candidate_id
+  returning updated_at into v_updated_at;
+
+  return jsonb_build_object(
+    'ok', true,
+    'changed_fields', v_changed,
+    'profile_overrides', p_profile_overrides,
+    'updated_at', v_updated_at
+  );
+end;
+$$;
+
+-- Reemplazo seguro del CV: el documento vigente no se toca mientras exista un
+-- reemplazo pendiente o en proceso.
+create or replace function public.prevent_cv_replacement_target_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1
+      from public.hr_candidates c
+      join public.cv_documents r
+        on r.candidate_id = c.id
+     where c.current_document_id = old.id
+       and r.id <> old.id
+       and r.replaces_document_id is not null
+       and r.status in ('pending', 'processing')
+  ) then
+    raise exception 'No se puede modificar ni eliminar el CV vigente mientras hay un reemplazo en curso.'
+      using errcode = 'P0001';
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists cv_documents_protect_replacement_target on public.cv_documents;
+create trigger cv_documents_protect_replacement_target
+  before update or delete on public.cv_documents
+  for each row execute function public.prevent_cv_replacement_target_change();
+
+-- Registra una fila pending de reemplazo enlazada al mismo candidato y al
+-- documento vigente. No mueve current_document_id ni toca el documento actual.
+create or replace function public.prepare_cv_replacement(
+  p_old_document_id uuid,
+  p_new_document_id uuid,
+  p_uploaded_by uuid,
+  p_original_file_name text,
+  p_storage_path text,
+  p_mime_type text,
+  p_size_bytes bigint
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_candidate_id uuid;
+  v_candidate public.hr_candidates%rowtype;
+  v_old public.cv_documents%rowtype;
+begin
+  if p_old_document_id is null
+     or p_new_document_id is null
+     or p_new_document_id = p_old_document_id then
+    raise exception 'El reemplazo de CV no es válido.' using errcode = '22023';
+  end if;
+
+  select d.candidate_id
+    into v_candidate_id
+    from public.cv_documents d
+   where d.id = p_old_document_id;
+  if not found then
+    raise exception 'El CV vigente no existe.' using errcode = 'P0002';
+  end if;
+  if v_candidate_id is null then
+    raise exception 'El CV no pertenece a un candidato.' using errcode = 'P0001';
+  end if;
+
+  select *
+    into v_candidate
+    from public.hr_candidates c
+   where c.id = v_candidate_id
+   for update;
+  if not found then
+    raise exception 'El candidato no existe.' using errcode = 'P0002';
+  end if;
+
+  select *
+    into v_old
+    from public.cv_documents d
+   where d.id = p_old_document_id
+   for update;
+  if not found then
+    raise exception 'El CV vigente no existe.' using errcode = 'P0002';
+  end if;
+
+  if v_candidate.current_document_id is distinct from v_old.id then
+    raise exception 'El CV seleccionado ya no es el documento vigente.' using errcode = 'P0001';
+  end if;
+
+  if v_old.status not in ('completed', 'error')
+     or coalesce(v_old.error_code, '') in ('delete_pending', 'delete_pending_upload') then
+    raise exception 'El CV vigente no se puede reemplazar en su estado actual.' using errcode = 'P0001';
+  end if;
+
+  if exists (
+    select 1
+      from public.cv_documents d
+     where d.candidate_id = v_candidate.id
+       and d.replaces_document_id is not null
+       and d.status in ('pending', 'processing')
+  ) then
+    raise exception 'Ya hay un reemplazo en curso para este candidato.' using errcode = 'P0001';
+  end if;
+
+  insert into public.cv_documents (
+    id,
+    candidate_id,
+    uploaded_by,
+    original_file_name,
+    storage_path,
+    mime_type,
+    size_bytes,
+    status,
+    replaces_document_id
+  ) values (
+    p_new_document_id,
+    v_candidate.id,
+    p_uploaded_by,
+    p_original_file_name,
+    p_storage_path,
+    p_mime_type,
+    p_size_bytes,
+    'pending',
+    v_old.id
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'document_id', p_new_document_id,
+    'candidate_id', v_candidate.id,
+    'replaces_document_id', v_old.id
+  );
+end;
+$$;
+
+-- Confirma el reemplazo: mueve current_document_id al nuevo documento y marca
+-- el anterior como tumba delete_pending en una sola transacción. Es idempotente
+-- si el nuevo documento ya es el vigente, para que un reintento pueda completar
+-- la limpieza del anterior sin volver a mover el puntero.
+create or replace function public.promote_cv_replacement(p_document_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_candidate_id uuid;
+  v_candidate public.hr_candidates%rowtype;
+  v_new public.cv_documents%rowtype;
+  v_old public.cv_documents%rowtype;
+  v_old_id uuid;
+  v_old_path text;
+begin
+  if p_document_id is null then
+    raise exception 'El documento no es válido.' using errcode = '22023';
+  end if;
+
+  select d.candidate_id
+    into v_candidate_id
+    from public.cv_documents d
+   where d.id = p_document_id;
+  if not found then
+    raise exception 'El documento no existe.' using errcode = 'P0002';
+  end if;
+  if v_candidate_id is null then
+    raise exception 'El documento no pertenece a un candidato.' using errcode = 'P0001';
+  end if;
+
+  select *
+    into v_candidate
+    from public.hr_candidates c
+   where c.id = v_candidate_id
+   for update;
+  if not found then
+    raise exception 'El candidato no existe.' using errcode = 'P0002';
+  end if;
+
+  select *
+    into v_new
+    from public.cv_documents d
+   where d.id = p_document_id
+   for update;
+  if not found then
+    raise exception 'El documento no existe.' using errcode = 'P0002';
+  end if;
+
+  if v_candidate.current_document_id = p_document_id then
+    v_old_id := v_new.replaces_document_id;
+    if v_old_id is not null and v_old_id <> p_document_id then
+      select *
+        into v_old
+        from public.cv_documents d
+       where d.id = v_old_id
+       for update;
+      if found then
+        if v_old.status <> 'error' or coalesce(v_old.error_code, '') <> 'delete_pending' then
+          update public.cv_documents
+             set status = 'error',
+                 error_code = 'delete_pending',
+                 processed_at = null
+           where id = v_old.id;
+        end if;
+        v_old_path := v_old.storage_path;
+      else
+        v_old_id := null;
+      end if;
+    else
+      v_old_id := null;
+    end if;
+
+    return jsonb_build_object(
+      'ok', true,
+      'old_document_id', v_old_id,
+      'storage_path', v_old_path,
+      'already_current', true
+    );
+  end if;
+
+  if v_new.status <> 'processing' then
+    raise exception 'El nuevo CV no está listo para activarse.' using errcode = 'P0001';
+  end if;
+
+  if v_new.replaces_document_id is null
+     or v_candidate.current_document_id is distinct from v_new.replaces_document_id then
+    raise exception 'El CV vigente cambió durante el reemplazo.' using errcode = 'P0001';
+  end if;
+
+  select *
+    into v_old
+    from public.cv_documents d
+   where d.id = v_new.replaces_document_id
+   for update;
+  if not found or v_old.id = p_document_id then
+    raise exception 'El CV anterior ya no está disponible.' using errcode = 'P0001';
+  end if;
+
+  if v_old.status not in ('completed', 'error')
+     or coalesce(v_old.error_code, '') in ('delete_pending', 'delete_pending_upload') then
+    raise exception 'El CV anterior cambió durante el reemplazo.' using errcode = 'P0001';
+  end if;
+
+  update public.hr_candidates
+     set current_document_id = p_document_id
+   where id = v_candidate.id;
+
+  update public.cv_documents
+     set status = 'error',
+         error_code = 'delete_pending',
+         processed_at = null
+   where id = v_old.id;
+
+  return jsonb_build_object(
+    'ok', true,
+    'old_document_id', v_old.id,
+    'storage_path', v_old.storage_path,
+    'already_current', false
+  );
+end;
+$$;
+
+-- Una ficha por cada documento historico sin candidate_id. No se agrupan
+-- documentos por nombre, correo ni similitud en esta fase.
+do $$
+declare
+  doc record;
+  new_candidate_id uuid;
+begin
+  for doc in
+    select id, uploaded_by, created_at
+    from public.cv_documents
+    where candidate_id is null
+    order by created_at
+  loop
+    new_candidate_id := gen_random_uuid();
+    insert into public.hr_candidates (id, created_by, created_at, updated_at)
+    values (
+      new_candidate_id,
+      doc.uploaded_by,
+      coalesce(doc.created_at, now()),
+      now()
+    );
+    update public.cv_documents
+      set candidate_id = new_candidate_id
+      where id = doc.id;
+    update public.hr_candidates
+      set current_document_id = doc.id
+      where id = new_candidate_id;
+  end loop;
+end $$;
+
+-- Backfill de candidatos existentes que ya tenían candidate_id pero aún no
+-- tenían documento vigente (referencia canónica; las migraciones lo aplican).
+update public.hr_candidates c
+   set current_document_id = latest.id
+  from (
+    select distinct on (d.candidate_id) d.candidate_id, d.id
+      from public.cv_documents d
+     where d.candidate_id is not null
+     order by d.candidate_id, d.created_at desc, d.id desc
+  ) latest
+ where latest.candidate_id = c.id
+   and c.current_document_id is null;
 
 -- Bucket privado. La ruta la genera el servidor: <document_id>/<uuid>.<ext>.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -3205,14 +3872,36 @@ on conflict (id) do update
       file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;
 
+alter table public.hr_candidates enable row level security;
+alter table public.hr_candidate_changes enable row level security;
 alter table public.cv_documents enable row level security;
+
+drop policy if exists "hr_candidates_select_hr" on public.hr_candidates;
+create policy "hr_candidates_select_hr"
+  on public.hr_candidates
+  for select
+  to authenticated
+  using (public.is_cv_hr_viewer());
+
+-- Las correcciones de profile_overrides se realizan mediante la RPC auditada
+-- public.update_cv_candidate_profile(); no hay policy de UPDATE directo.
+
+drop policy if exists "hr_candidate_changes_select_hr" on public.hr_candidate_changes;
+create policy "hr_candidate_changes_select_hr"
+  on public.hr_candidate_changes
+  for select
+  to authenticated
+  using (public.is_cv_hr_viewer());
+
+-- No hay policies de INSERT/UPDATE/DELETE para authenticated en la auditoria.
+-- Tampoco hay INSERT/DELETE de candidatos desde el navegador.
 
 drop policy if exists "cv_documents_select_hr" on public.cv_documents;
 create policy "cv_documents_select_hr"
   on public.cv_documents
   for select
   to authenticated
-  using (public.is_cv_hr());
+  using (public.is_cv_hr_viewer());
 
 -- Lectura para poder firmar URLs temporales del documento original.
 -- Las URLs firmadas deben caducar en pocos minutos (60 segundos es suficiente),
@@ -3227,14 +3916,71 @@ create policy "hr_cvs_storage_read"
   to authenticated
   using (
     bucket_id = 'hr-cvs'
-    and public.is_cv_hr()
+    and public.is_cv_hr_viewer()
   );
+
+revoke all on public.hr_candidates from public;
+revoke all on public.hr_candidates from anon;
+revoke all on public.hr_candidates from authenticated;
+grant select on public.hr_candidates to authenticated;
+-- Sin UPDATE directo: las correcciones pasan por update_cv_candidate_profile().
+
+revoke all on public.hr_candidate_changes from public;
+revoke all on public.hr_candidate_changes from anon;
+revoke all on public.hr_candidate_changes from authenticated;
+grant select on public.hr_candidate_changes to authenticated;
+
+revoke all on function public.update_cv_candidate_profile(uuid, jsonb) from public;
+revoke all on function public.update_cv_candidate_profile(uuid, jsonb) from anon;
+revoke all on function public.update_cv_candidate_profile(uuid, jsonb) from service_role;
+grant execute on function public.update_cv_candidate_profile(uuid, jsonb) to authenticated;
+
+revoke all on function public.prevent_cv_replacement_target_change() from public;
+revoke all on function public.prevent_cv_replacement_target_change() from anon;
+revoke all on function public.prevent_cv_replacement_target_change() from authenticated;
+grant execute on function public.prevent_cv_replacement_target_change() to service_role;
+
+revoke all on function public.prepare_cv_replacement(uuid, uuid, uuid, text, text, text, bigint) from public;
+revoke all on function public.prepare_cv_replacement(uuid, uuid, uuid, text, text, text, bigint) from anon;
+revoke all on function public.prepare_cv_replacement(uuid, uuid, uuid, text, text, text, bigint) from authenticated;
+grant execute on function public.prepare_cv_replacement(uuid, uuid, uuid, text, text, text, bigint) to service_role;
+
+revoke all on function public.promote_cv_replacement(uuid) from public;
+revoke all on function public.promote_cv_replacement(uuid) from anon;
+revoke all on function public.promote_cv_replacement(uuid) from authenticated;
+grant execute on function public.promote_cv_replacement(uuid) to service_role;
+
+grant select, insert, update, delete on public.hr_candidates to service_role;
+grant select, insert, update, delete on public.hr_candidate_changes to service_role;
 
 revoke all on public.cv_documents from public;
 revoke all on public.cv_documents from anon;
 revoke all on public.cv_documents from authenticated;
 grant select on public.cv_documents to authenticated;
 grant select, insert, update, delete on public.cv_documents to service_role;
+
+comment on table public.hr_candidates is
+  'Ficha de candidato. profile_overrides contiene exclusivamente correcciones manuales de RH.';
+comment on column public.hr_candidates.current_document_id is
+  'Documento vigente del candidato. Solo lo actualizan cv-create y promote_cv_replacement() mediante service_role.';
+comment on column public.cv_documents.candidate_id is
+  'Ficha de candidato asociada. El reemplazo conserva la misma ficha y mueve current_document_id.';
+comment on column public.cv_documents.replaces_document_id is
+  'Documento anterior al que reemplaza esta fila. NULL en cargas iniciales y tras limpiar el anterior.';
+comment on column public.cv_documents.file_sha256 is
+  'SHA-256 hexadecimal calculado en el servidor sobre los bytes reales del CV.';
+comment on column public.cv_documents.analysis_profile is
+  'Perfil normalizado cv-profile-v2 construido desde los hechos validados de cv-analysis-v1.';
+comment on table public.hr_candidate_changes is
+  'Auditoria inmutable de correcciones manuales. Sin escrituras directas desde el navegador.';
+comment on function public.update_cv_candidate_profile(uuid, jsonb) is
+  'Actualiza solo profile_overrides de un candidato y registra en hr_candidate_changes los valores efectivos anteriores y nuevos del perfil. No modifica analysis_profile.';
+comment on function public.prepare_cv_replacement(uuid, uuid, uuid, text, text, text, bigint) is
+  'Registra un reemplazo pending en el mismo candidato sin mover el documento vigente ni crear otro candidato.';
+comment on function public.promote_cv_replacement(uuid) is
+  'Activa de forma atómica el nuevo documento como vigente y deja el anterior en tumba delete_pending para su limpieza.';
+comment on function public.prevent_cv_replacement_target_change() is
+  'Impide modificar o eliminar el documento vigente mientras existe un reemplazo pendiente o en proceso.';
 
 
 

@@ -7,13 +7,14 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 
 | Función | Entrada | Responsabilidad |
 |---|---|---|
-| `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea filas `pending` y devuelve un token de subida por documento |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda la vista compatible |
-| `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo y purga objeto y fila tras el plazo de seguridad |
+| `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda `cv-analysis-v1` + `cv-profile-v2`. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
 Flujo: `cv-create` → subida directa con `uploadToSignedUrl` → `cv-process` por
-documento. Un fallo en un documento no detiene el resto del lote.
+documento. Un fallo en un documento no detiene el resto del lote. El reemplazo
+usa el mismo flujo con un único archivo y `replaceDocumentId`.
 
 ## Extracción estructurada (etapa 1)
 
@@ -81,16 +82,27 @@ documento. Un fallo en un documento no detiene el resto del lote.
 
 - Contrato: `facts/types.ts`. Categorías `identity`, `experience`, `education`,
   `skill`, `certification`, `course`, `language` y `additional`, con campos
-  permitidos por categoría. Cada hecho tiene `value`, `status`
-  (`explicit`/`ambiguous`), `unit_id` y `block_ids`; el servidor añade `id` y
-  `evidence`.
+  permitidos por categoría. Cada hecho tiene `value` (texto literal validado),
+  `profile_value` (`string` o `null`; traducción solo para campos genéricos que
+  la necesiten, `null` si no hay traducción), `status` (`explicit`/`ambiguous`),
+  `unit_id` y `block_ids`; el servidor añade `id` y `evidence`.
 - La IA no devuelve citas, páginas ni secciones: solo IDs existentes. El
-  validador (`facts/validate.ts`) comprueba estructura, claves exactas,
-  categorías/campos, límites, bloques existentes, unidades existentes y que cada
-  bloque pertenezca a la unidad declarada. También exige que el valor completo
-  aparezca en **un bloque individual**; no concatena bloques para justificarlo.
-  La evidencia textual y la página se reconstruyen desde `ReconstructedDocument`;
-  una referencia inválida rechaza la respuesta (`schema_invalid`).
+  validador (`facts/validate.ts`) comprueba estructura, claves requeridas y
+  opcionales permitidas, categorías/campos, límites, bloques existentes,
+  unidades existentes y que cada bloque pertenezca a la unidad declarada.
+  También exige que `value` aparezca completo en **un bloque individual**; no
+  concatena bloques para justificarlo. `profile_value` no se valida contra el
+  texto porque es la versión en español; se valida su tipo y longitud y solo
+  se conserva en campos genéricos.
+- Separación de idioma: `PROFILE_VALUE_FIELDS` en `facts/types.ts` limita
+  `profile_value` a campos genéricos (puesto, responsabilidad, actividad,
+  programa/nivel de formación, habilidades administrativas/operativas/genéricas,
+  idioma y disponibilidad/notas). Nombres de personas, empresas, instituciones,
+  contacto/ubicación, fechas y periodos, certificaciones/cursos y sus emisores,
+  productos, tecnologías, herramientas y denominaciones oficiales se conservan
+  siempre literales desde `value`. El validador descarta `profile_value` en esos
+  campos y `factDisplayValue()` aplica la misma política en la ficha y en el
+  resumen seguro; no depende solo del prompt.
 - Compatibilidad categoría/unidad: `experience→experience`,
   `education→education`, `skill→skills`, `certification→certifications`,
   `course→certifications` (el reconstructor agrupa cursos ahí),
@@ -104,7 +116,13 @@ documento. Un fallo en un documento no detiene el resto del lote.
   una futura ampliación deberá definirlo sin concatenar arbitrariamente.
 - Prompt y esquema: `facts/prompt.ts` y `facts/schema.ts`. El prompt usa
   `documentToEvidencePromptText` y trata el CV como información no confiable.
-  `CV_FACTS_SCHEMA` es `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v1`.
+  Exige `value` literal y `profile_value` en `required` por compatibilidad con
+  OpenAI Structured Outputs `strict: true`; `profile_value` acepta `string` o
+  `null` y el prompt lo solicita únicamente cuando un campo genérico necesita
+  traducción al español, usando `null` en campos protegidos o sin traducción.
+  El servidor aplica la política de `PROFILE_VALUE_FIELDS` y usa `value` como
+  respaldo si `profile_value` es `null` o falta. `CV_FACTS_SCHEMA` es
+  `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
 - Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
   tokens de salida.
 - `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
@@ -185,6 +203,9 @@ documento. Un fallo en un documento no detiene el resto del lote.
   Compartir la unidad de una sección de idiomas tampoco basta: solo se asocia un
   nombre con un nivel si son el único nombre y el único nivel del grupo y
   comparten un bloque de evidencia; en caso contrario se presentan por separado.
+  Cuando un hecho trae `profile_value` (Fase 4A) y su campo es genérico según
+  `PROFILE_VALUE_FIELDS`, las frases usan esa versión en español; en campos
+  protegidos o si no existe, usan siempre `value`. Los `factIds` no cambian.
 - `analysis/pipeline.ts` orquesta todo. Ante un fallo inesperado conserva los
   hechos como ambiguos, emite `validation_failed` y devuelve un resumen
   insuficiente; nunca presenta un resultado parcial como completo. La ruta de
@@ -416,7 +437,8 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
   versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
   capa de datos y la interfaz.
-- La suite completa queda en **410 pruebas** (370 backend + 40 interfaz).
+- La suite local incluye pruebas backend e interfaz; las nuevas pruebas de la
+  fase 4A cubren `cv-profile-v2`, hash, permisos y persistencia conjunta.
 - Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
   disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
   pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
@@ -495,10 +517,160 @@ documento. Un fallo en un documento no detiene el resto del lote.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
   `CV_PROCESSING_PAUSED=true` siguen vigentes.
 
-## Seguridad
+## Fase 4A — MVP funcional de CV Analyzer
+
+- `cv-profile-v2` se construye de forma determinista desde los hechos validados
+  de `cv-analysis-v1` (`analysis/profile.ts`). No hay una segunda llamada a IA.
+- El perfil usa solo hechos `valid`, `explicit` y no bloqueados. Los campos que
+  el contrato de hechos todavía no extrae de forma segura quedan en `null` o
+  `[]`: edad, tipo de experiencia, estado de formación, movilidad, licencia de
+  conducir, expectativa salarial y logros. Si una unidad contiene varios idiomas
+  o certificaciones, sus campos se emparejan por orden; si el orden no es
+  fiable, el campo secundario queda en `null`.
+- `cv-analysis-v1` conserva en `fact.value` el texto literal validado contra la
+  evidencia, que puede estar en el idioma original del CV. La misma llamada de
+  extracción aporta `profile_value` (`string` o `null`) solo cuando un campo
+  genérico necesita traducción al español, pero el servidor solo lo usa en
+  campos genéricos (`PROFILE_VALUE_FIELDS`: puesto, responsabilidad,
+  actividad, programa/nivel de formación, habilidades administrativas,
+  operativas u otras genéricas, idioma y disponibilidad/notas). Nombres de
+  personas, empresas, instituciones, correos, teléfonos, ubicaciones, fechas y
+  periodos, certificaciones, cursos y sus emisores, productos, tecnologías,
+  herramientas y denominaciones oficiales se conservan siempre literales desde
+  `value`; si el proveedor envía `profile_value` en un campo protegido o fuera
+  de la política, se descarta. La ficha y el resumen seguro usan
+  `factDisplayValue()`; si `profile_value` es `null` o falta (incluidos los
+  análisis antiguos) se usa `value` como fallback y la evidencia conserva
+  siempre el texto literal. `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
+- Certificaciones y cursos de `cv-profile-v2` usan `name`, `institution` y
+  `date`; el adaptador mapea los hechos `name`, `issuer` y `period` a esos
+  campos.
+- `hr_candidates` guarda una ficha por candidato y `profile_overrides` contiene
+  exclusivamente ajustes manuales de RH como mapa plano de rutas de campo
+  (`candidate.full_name`, `summary`, `experience.0.position`, etc.) a su valor
+  corregido; `null` limpia un campo escalar y `[]` limpia una lista. No se
+  modifican ni se sobrescriben `cv_documents.analysis_profile`,
+  `analysis_result` ni los hechos originales. La ficha mostrada combina ambos
+  en el navegador (`CvCore.normalizeProfile` → `CvCore.applyProfileOverrides`);
+  un campo sin ajuste conserva el valor original y no se inventan campos vacíos.
+- La edición de perfiles está disponible solo para admin RH y pasa por la RPC
+  `update_cv_candidate_profile(p_candidate_id, p_profile_overrides)`
+  (`supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql`):
+  valida rutas, tipos y límites; actualiza solo `hr_candidates.profile_overrides`
+  y registra cada campo cambiado en `hr_candidate_changes` con
+  `changed_by = auth.uid()`, `created_at` y los valores efectivos anteriores y
+  nuevos del perfil (combinando `analysis_profile` con `profile_overrides`:
+  restaurar el original muestra el valor original y limpiar muestra vacío).
+  `20261214130000_fix_cv_profile_audit_effective_values.sql` reemplaza la RPC
+  para aplicar esa semántica de auditoría. La RPC es `security definer` con
+  `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
+  `profile_overrides` para que no exista una vía sin auditoría. Un miembro RH
+  viewer solo consulta el perfil y su historial, y descarga el original.
+- La UI ofrece «Editar perfil» (solo admin RH) e «Historial» (RH viewer/admin)
+  sin mostrar JSON ni detalles técnicos; los cambios persisten al recargar
+  porque `profile_overrides` se lee de `hr_candidates`.
+- `cv_documents.candidate_id` relaciona el documento con su ficha. La migración
+  crea una ficha por cada documento histórico sin candidate_id.
+- `cv_documents.file_sha256` se calcula en el servidor sobre los bytes reales.
+  Un hash ya completado evita una segunda llamada a IA y marca el nuevo
+  documento como `duplicate_file`; la reutilización/fusión queda para la
+  siguiente entrega. `findCompletedHash()` es una comprobación best-effort no
+  atómica: dos documentos con el mismo hash reclamados en paralelo pueden
+  superar la consulta antes de que el primero termine y ambos llamar a la IA.
+  La reserva atómica de duplicados queda pendiente de diseño en una próxima
+  entrega.
+- `cv_documents.analysis_profile` se persiste en la misma actualización que
+  `analysis_result`. Un fallo de persistencia no marca el documento como
+  completado.
+- `cv-delete` elimina el documento y el objeto de Storage, pero conserva la
+  ficha `hr_candidates`; la eliminación integral y la fusión de candidatos se
+  implementarán en una entrega posterior. El reemplazo de CV del Bloque 2 sí
+  conserva la misma ficha y no crea otro candidato. En el rollback de `cv-create`,
+  `insertDocuments()` y `deleteDocumentRows()` usan `deleteOrphanCandidates()`:
+  comprueban errores de Supabase, borran solo fichas sin documentos asociados
+  (nunca las referenciadas por otro documento válido) y verifican las filas
+  borradas. Si falla la comprobación o la limpieza, registran
+  `candidate_cleanup_failed` o `document_cleanup_failed` con etapa, conteos y
+  código; `deleteDocumentRows()` devuelve `ok: false` y no se informa éxito.
+- Permisos: `is_cv_hr_viewer()` permite consultar y descargar a RH admin o
+  miembro activo, nunca al superadmin. `is_cv_hr_admin()` exige RH admin activo.
+  `cv-create`, `cv-process` y `cv-delete` usan admin; `cv-download` usa viewer.
+  `hr_candidate_changes` es de solo lectura desde el navegador y
+  `profile_overrides` solo se modifica mediante la RPC auditada.
+- La ficha de la interfaz muestra datos de contacto, resumen, experiencia,
+  formación, habilidades, idiomas, certificaciones, cursos e información
+  adicional. No muestra JSON crudo, evidencias, IDs de hechos, prompts, tokens
+  ni detalles del proveedor. Si `analysis_profile` es nulo, usa la vista legacy.
+
+## Bloque 2 · reemplazo seguro del CV
+
+- Solo un **admin RH** puede reemplazar el CV de un candidato existente. La
+  acción «Reemplazar CV» aparece en la ficha vigente y en el Historial; RH
+  member (viewer) no la ve y, aunque llamara a las funciones, `cv-create` y
+  `cv-process` exigen `is_cv_hr_admin()`. El reemplazo conserva la misma ficha
+  `hr_candidates` y sus `profile_overrides`; no se crea otro candidato ni se
+  modifican `analysis_profile` o `profile_overrides` por el simple hecho de
+  reemplazar el archivo.
+- Modelo: `hr_candidates.current_document_id` apunta al documento vigente y
+  `cv_documents.replaces_document_id` identifica el documento anterior de una
+  fila de reemplazo. La migración
+  `20261214140000_add_cv_replacement.sql` añade ambas columnas, backfillea el
+  documento vigente de cada candidato existente, crea un índice único parcial
+  para permitir como máximo un reemplazo `pending`/`processing` por candidato y
+  añade un trigger que impide modificar o eliminar el documento vigente mientras
+  exista un reemplazo activo. No añade tablas nuevas.
+- Preparación: el navegador valida el archivo (PDF/DOCX, no vacío, ≤ 10 MB),
+  pide `cv-create` con `replaceDocumentId` y un único archivo, y recibe un
+  token y una ruta generados por el servidor. `prepare_cv_replacement()` bloquea
+  la ficha, comprueba que el documento sea el vigente, que esté en
+  `completed`/`error` y que no haya otro reemplazo activo, y crea la fila nueva
+  en `pending` enlazada al mismo candidato. El puntero vigente y el archivo
+  anterior no se tocan durante esta etapa.
+- Subida y validación: el archivo se sube con la URL firmada existente. Si la
+  validación local, la creación o la subida fallan, el CV anterior permanece
+  intacto. Si la fila `pending` ya existe y la subida falla, se intenta su
+  limpieza con `cv-delete` (tumba `delete_pending_upload` si pudo emitirse una
+  URL) sin tocar el documento vigente. Después de subir, `cv-process` valida
+  bytes reales, tamaño, tipo, SHA-256, duplicados, extracción y longitud de
+  texto antes de activar el reemplazo.
+- Activación y limpieza: solo tras superar la validación de bytes,
+  `promote_cv_replacement()` mueve `current_document_id` al nuevo documento y
+  deja el anterior en tumba `delete_pending` en una misma transacción. La
+  función es idempotente para que un reintento complete la limpieza. Después se
+  elimina el objeto de Storage y la fila anterior; si cualquiera de los dos
+  falla, el nuevo documento sigue vigente y el anterior conserva su tumba para
+  completar la eliminación desde Historial con `cv-delete`. La interfaz muestra
+  un aviso honesto de limpieza pendiente y no afirma que todo se eliminó.
+- Análisis: la activación ocurre antes de la llamada a IA. Si el análisis del
+  nuevo CV falla, el nuevo documento queda vigente en `error` (no se elimina) y
+  RH admin puede reintentarlo manualmente; no hay reintentos automáticos. Si el
+  análisis falla o el procesamiento está pausado/desactivado antes de la
+  validación, el documento anterior sigue vigente.
+- Concurrencia: `prepare_cv_replacement()` y `promote_cv_replacement()` son
+  `SECURITY DEFINER` con `search_path=''`, bloquean la ficha con `FOR UPDATE` y
+  solo tienen `EXECUTE` para `service_role`; `anon` y `authenticated` no pueden
+  ejecutarlas. El índice único parcial y la comprobación del puntero vigente
+  impiden que dos reemplazos simultáneos dejen documentos vigentes
+  inconsistentes. El trigger de protección también bloquea un `cv-delete`
+  manual del documento vigente mientras hay un reemplazo activo.
+- UI: la lista de resultados solo muestra documentos vigentes; el Historial
+  etiqueta el documento vigente, el reemplazo pendiente/en proceso, el rechazo
+  de reemplazo y la limpieza pendiente del archivo anterior o de una subida
+  fallida. `CvCore.canReplaceCv()` exige admin, documento vigente en
+  `completed`/`error`, sin eliminación pendiente y sin otro reemplazo activo.
+- Despliegue: aplicar `20261214140000_add_cv_replacement.sql` antes de desplegar
+  las Edge Functions y el frontend actualizados, porque `cv-create`/`cv-process`
+  usan las RPC nuevas y el navegador selecciona `current_document_id` y
+  `replaces_document_id`. La migración queda pendiente de revisión y aplicación
+  externa; no se ejecutó desde este repositorio. `tests/sql/78_cv_replacement.sql`
+  prueba localmente estructura, permisos, protección y transición feliz.
+
+
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
-  `public.is_cv_hr()` **con el JWT del usuario**. Nunca con `service_role`.
+  `public.is_cv_hr_viewer()` o `public.is_cv_hr_admin()` **con el JWT del
+  usuario**. Las funciones de escritura exigen admin; la descarga exige viewer.
+  Nunca se usa `service_role` para autorizar.
 - `service_role` se usa solo después de autorizar: insertar filas, reclamar,
   descargar, firmar y borrar.
 - La ruta de Storage la genera el servidor (`<document_id>/<uuid>.<ext>`); el
@@ -526,6 +698,10 @@ capa adicional y no la única.
 | `additional` | `jsonb`, objeto | `AdditionalInfo` |
 | `analysis_status` | `text`, nullable | `ok`, `partial` o `NULL` |
 | `analysis_result` | `jsonb`, nullable | `cv-analysis-v1` o `NULL` |
+| `candidate_id` | `uuid`, nullable | Ficha de candidato; el reemplazo conserva la misma ficha |
+| `replaces_document_id` | `uuid`, nullable | Documento anterior de una fila de reemplazo; `NULL` en cargas iniciales |
+| `file_sha256` | `text`, nullable | SHA-256 hexadecimal de los bytes reales |
+| `analysis_profile` | `jsonb`, nullable | `cv-profile-v2` o `NULL` en filas antiguas |
 | `attempt_id` | `uuid`, nullable | Token interno de propiedad del intento; no se expone a la UI |
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
@@ -556,6 +732,18 @@ migración debe ejecutarse sin procesamientos activos porque el trigger
   autorización, el guardado y el marcado de error exigen ese token, no solo el
   número de intento. Un worker antiguo no puede guardar aunque `attempts` se
   reutilice.
+- `processing` obsoleto: un documento `processing` solo se puede reclamar si
+  superó `STALE_PROCESSING_MS` (15 min) desde `updated_at`; un `processing`
+  reciente devuelve conflicto y no se reclama. Si un `cv-process` se interrumpe
+  después de activar un reemplazo y antes de guardar o marcar error, el
+  documento queda en `processing`; pasado el umbral, RH admin ve «Recuperar» en
+  Historial (`CvCore.isCvProcessingStale()` usa el mismo umbral que el backend).
+  El backend vuelve a validar `isStale()` y el claim condicional por
+  `status`/`attempts` garantiza que solo una recuperación gane; un segundo
+  intento simultáneo recibe conflicto y el token de intento impide que un worker
+  anterior guarde. En un reemplazo, la recuperación vuelve a pasar por la
+  activación idempotente y la limpieza pendiente antes de continuar; no hay
+  reintentos automáticos.
 - `CV_PROCESSING_PAUSED=true` bloquea nuevas reclamaciones **después** de
   autenticar y autorizar, antes de reclamar o modificar un documento:
   `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
@@ -692,10 +880,10 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts
 ```
 
-Las **410 pruebas** (370 backend + 40 interfaz) cubren autorización con JWT simulado, validación del lote, firmas
+Las pruebas de backend e interfaz cubren autorización con JWT simulado, validación del lote, firmas
 de archivo, ZIP, JSON Schema, proveedor simulado, OpenAI, DeepSeek, limpieza
 segura del resumen, filtrado de registros vacíos, `attempt_id`, compuerta de
 procesamiento, IDs/unidades documentales, hechos con evidencia, validación de
@@ -732,8 +920,21 @@ idempotente.
 `tests/sql/76_cv_analysis_persistence.sql` prueba en una base desechable
 `portal_cv_analysis_test*` la migración de fase 6: columnas nullable, CHECK de
 `analysis_status`/objeto JSONB, fila antigua sin backfill y rechazo de valores
-inválidos. **Ninguna de las tres pruebas SQL se ejecutó en este entorno**
-porque no hay `psql` ni PostgreSQL local.
+inválidos.
+
+`tests/sql/77_cv_candidates_profile.sql` comprueba en `portal_test` la estructura
+de la fase 4A: `hr_candidates`, `hr_candidate_changes`, columnas de perfil/hash,
+funciones viewer/admin, RLS, privilegios de columnas y CHECK de `cv-profile-v2`.
+
+`tests/sql/78_cv_replacement.sql` comprueba en `portal_test` la estructura y
+permisos del reemplazo seguro: columnas `current_document_id` y
+`replaces_document_id`, FKs, índice único parcial, trigger de protección sobre el
+vigente, RPCs `prepare_cv_replacement()`/`promote_cv_replacement()` con
+`EXECUTE` solo para `service_role`, que preparar no mueva el vigente y que
+promover deje el anterior en tumba `delete_pending`. No se ejecutó en esta
+revisión y no debe correrse contra Supabase.
+**Ninguna de las pruebas SQL se ejecutó en este entorno** porque no hay
+`psql` ni PostgreSQL local.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
 runtime Deno: esas comprobaciones quedan para el despliegue controlado. Tampoco

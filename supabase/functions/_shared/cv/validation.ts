@@ -7,7 +7,8 @@ import {
   MAX_FILE_BYTES,
   MIME_DOCX,
   MIME_PDF,
-  STORAGE_PATH_RE
+  STORAGE_PATH_RE,
+  UUID_RE
 } from './constants.ts';
 
 export interface FileMeta {
@@ -19,12 +20,28 @@ export interface FileMeta {
 
 export interface CvDocumentInsert {
   id: string;
+  candidate_id: string;
   uploaded_by: string;
   original_file_name: string;
   storage_path: string;
   mime_type: string;
   size_bytes: number;
   status: 'pending';
+}
+
+export interface CvReplacementDraft {
+  id: string;
+  uploaded_by: string;
+  original_file_name: string;
+  storage_path: string;
+  mime_type: string;
+  size_bytes: number;
+  status: 'pending';
+}
+
+export interface CvReplacementRequest {
+  oldDocumentId: string;
+  file: FileMeta;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,6 +103,7 @@ export function buildRows(
 ): CvDocumentInsert[] {
   return files.map((file) => {
     const id = uuid();
+    const candidateId = uuid();
     const fileId = uuid();
     const path = `${id}/${fileId}.${file.ext}`;
     if (!STORAGE_PATH_RE.test(path)) {
@@ -93,6 +111,7 @@ export function buildRows(
     }
     return {
       id,
+      candidate_id: candidateId,
       uploaded_by: userId,
       original_file_name: file.name,
       storage_path: path,
@@ -101,4 +120,38 @@ export function buildRows(
       status: 'pending'
     };
   });
+}
+
+/** Un reemplazo es siempre un único archivo y sobre un documento vigente. */
+export function validateReplacementRequest(input: unknown): CvReplacementRequest {
+  if (!isRecord(input)) badRequest();
+  const oldDocumentId = input.replaceDocumentId;
+  if (typeof oldDocumentId !== 'string' || !UUID_RE.test(oldDocumentId)) badRequest();
+
+  const files = validateCreateBatch({ files: input.files });
+  if (files.length !== 1) badRequest();
+
+  return { oldDocumentId, file: files[0] };
+}
+
+export function buildReplacementDraft(
+  file: FileMeta,
+  userId: string,
+  uuid: () => string = () => crypto.randomUUID()
+): CvReplacementDraft {
+  const id = uuid();
+  const fileId = uuid();
+  const path = `${id}/${fileId}.${file.ext}`;
+  if (!STORAGE_PATH_RE.test(path)) {
+    throw new HttpError(500, 'internal');
+  }
+  return {
+    id,
+    uploaded_by: userId,
+    original_file_name: file.name,
+    storage_path: path,
+    mime_type: file.mimeType,
+    size_bytes: file.sizeBytes,
+    status: 'pending'
+  };
 }

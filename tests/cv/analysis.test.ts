@@ -863,6 +863,57 @@ test('un marcador de dato ausente no llega al resumen', () => {
   assert.ok(result.summary.excludedFactIds.includes('f1'));
 });
 
+test('el resumen usa profile_value en campos genéricos y conserva literales los nombres propios', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Acme Corp', page: 1 },
+      { kind: 'paragraph', text: 'Data Analyst', page: 1 }
+    ]
+  }]);
+  const company = makeFact(document, {
+    anchor: 'Acme Corp',
+    id: 'f1',
+    field: 'company',
+    profileValue: 'Corporación Acme'
+  });
+  const position = makeFact(document, {
+    anchor: 'Data Analyst',
+    id: 'f2',
+    field: 'position',
+    profileValue: 'Analista de datos'
+  });
+  const result = runCvAnalysis([company, position], document);
+
+  assert.deepEqual(summaryTexts(result.summary), ['Analista de datos en Acme Corp.']);
+  assert.equal(result.facts[0].fact.value, 'Acme Corp');
+  assert.equal(result.facts[0].fact.profileValue, undefined);
+  assert.equal(result.facts[1].fact.value, 'Data Analyst');
+  assert.equal(result.facts[1].fact.profileValue, 'Analista de datos');
+});
+
+test('profile_value null se acepta como ausencia y el resumen usa value', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Data Analyst', page: 1 }
+    ]
+  }]);
+  const fact = makeFact(document, {
+    anchor: 'Data Analyst',
+    id: 'f1',
+    field: 'position',
+    profileValue: null
+  });
+  const result = runCvAnalysis([fact], document);
+
+  assert.deepEqual(summaryTexts(result.summary), ['Puesto: Data Analyst.']);
+  assert.equal(result.facts[0].fact.value, 'Data Analyst');
+  assert.equal(result.facts[0].fact.profileValue, undefined);
+});
+
 test('un fallo inesperado devuelve un resultado seguro', () => {
   const result = runCvAnalysis(
     [makeFact(makeDoc(), { anchor: 'Ficosa North America' })],

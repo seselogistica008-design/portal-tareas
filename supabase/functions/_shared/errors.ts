@@ -27,7 +27,11 @@ export type CvErrorCode =
   | 'summary_length'
   | 'analysis_invalid'
   | 'analysis_too_large'
+  | 'duplicate_file'
   | 'processing_paused'
+  | 'replacement_conflict'
+  | 'replacement_failed'
+  | 'replacement_unavailable'
   | 'internal';
 
 export class HttpError extends Error {
