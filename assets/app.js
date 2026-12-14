@@ -1790,7 +1790,7 @@
 
     const commentsHTML = comments.length
       ? comments.map(function (comment) {
-          const author = userById(comment.userId);
+          const author = taskUserById(comment.userId);
           return '<div class="comment">' +
             avatar(author, 'sm') +
             '<div class="comment-body">' +
