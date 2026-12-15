@@ -14,6 +14,7 @@ import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { CvPipelineResult } from './integration.ts';
+import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
 import { sha256Hex } from './hash.ts';
@@ -75,7 +76,7 @@ export interface ProcessDeps {
     result: AiResult,
     attemptId: string,
     promptVersion: string,
-    analysisStatus: 'ok' | 'partial',
+    analysis: CvAnalysisPersistence,
     profile: CvProfileV2,
     sha256: string
   ): Promise<void>;
@@ -270,12 +271,15 @@ export async function processCvDocument(
       !pipeline.analysis ||
       !pipeline.analysis.analysis ||
       !pipeline.result ||
-      !pipeline.extraction
+      !pipeline.extraction ||
+      !pipeline.persistedAnalysis
     ) {
       throw new AiError('analysis_invalid');
     }
     const insufficientProfessionalSummary = pipeline.status === 'insufficient' &&
-      pipeline.professionalSummary?.status === 'insufficient';
+      pipeline.professionalSummary?.status === 'insufficient' &&
+      pipeline.persistedAnalysis.professionalSummary?.status === 'insufficient' &&
+      pipeline.persistedAnalysis.summary.status === 'insufficient';
     if (
       !insufficientProfessionalSummary &&
       (pipeline.status === 'insufficient' || !pipeline.analysis.analysis.summary)
@@ -292,7 +296,7 @@ export async function processCvDocument(
         pipeline.analysis,
         attemptId,
         pipeline.extraction.promptVersion,
-        persistenceStatus,
+        { status: persistenceStatus, result: pipeline.persistedAnalysis },
         profile,
         sha256
       );
