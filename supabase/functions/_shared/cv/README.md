@@ -369,7 +369,10 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   Los documentos históricos con traza compatible pueden seguir mostrando ese
   panel.
 - El resumen se lee desde el perfil normalizado ya guardado. Abrir, recargar o
-  consultar la ficha no llama al proveedor de IA.
+  consultar la ficha no llama al proveedor de IA. Esta rama no añade una acción
+  de regeneración manual: los documentos `completed` siguen sin poder procesarse
+  otra vez. Si se incorpora después, deberá ser una acción explícita de admin RH
+  con aviso de consumo de API y control de concurrencia.
 - La lectura se mantiene dentro de la capa de datos autorizada; no hay
   escrituras directas desde `app.js` ni se expone el JSON de extracción.
 
