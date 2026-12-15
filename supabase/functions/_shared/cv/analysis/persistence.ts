@@ -360,11 +360,14 @@ export function serializeAnalysisResult(value: PersistedCvAnalysis): {
 export function buildCompletedUpdatePayload(
   result: AiResult,
   promptVersion: string | undefined,
-  analysisStatus: 'ok' | 'partial',
+  analysisStatusOrLegacy: 'ok' | 'partial' | CvAnalysisPersistence,
   profile?: CvProfileV2,
   fileSha256?: string,
   processedAt: string = new Date().toISOString()
 ): Record<string, unknown> {
+  const analysisStatus = typeof analysisStatusOrLegacy === 'string'
+    ? analysisStatusOrLegacy
+    : analysisStatusOrLegacy?.status;
   if (analysisStatus !== 'ok' && analysisStatus !== 'partial') {
     throw new AiError('analysis_invalid');
   }
