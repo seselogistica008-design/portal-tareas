@@ -183,7 +183,8 @@ function normalize(value: string): string {
 }
 
 function tokenize(value: string): string[] {
-  return normalize(value).match(/[a-z0-9]+/g) || [];
+  // Conserva símbolos que distinguen nombres técnicos (C, C#, C++, SQL_Server).
+  return normalize(value).match(/[\\p{L}\\p{N}+#._%/-]+/gu) || [];
 }
 
 function isUsableValue(value: string): boolean {
@@ -423,6 +424,10 @@ function validateStatement(
     if (!relatedFacts.length) continue;
     const units = new Set(relatedFacts.map((fact) => fact.unitId));
     if (units.size !== 1 || units.has(null)) return null;
+  }
+  if (kind === 'certifications_languages' &&
+      new Set(referencedFacts.map((fact) => fact.category)).size !== 1) {
+    return null;
   }
   const allowedCategories = SECTION_CATEGORIES[kind];
   if (allowedCategories && referencedFacts.some((fact) => !allowedCategories.includes(fact.category))) {
