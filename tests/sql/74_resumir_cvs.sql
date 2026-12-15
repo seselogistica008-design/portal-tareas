@@ -2,7 +2,7 @@
 -- 74_resumir_cvs.sql
 -- Resumir CVs: acceso exclusivo de RH, RLS, Storage y restricciones.
 -- Incluye el contrato JSON de additional corregido por
--- 20261212013000_fix_cv_documents_additional_object.sql.
+-- 20261212054220_fix_cv_documents_additional_object.sql.
 -- La migración correctiva se prueba en 75_cv_additional_migration.sql.
 -- Solo PostgreSQL local. Orden: ... -> 73 -> 74.
 -- ============================================================
