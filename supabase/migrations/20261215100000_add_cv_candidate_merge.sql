@@ -129,7 +129,7 @@ create table if not exists public.cv_candidate_merges (
   id uuid primary key default gen_random_uuid(),
   source_candidate_id uuid not null references public.hr_candidates(id) on delete restrict,
   target_candidate_id uuid not null references public.hr_candidates(id) on delete restrict,
-  merged_by uuid references public.profiles(id) on delete set null,
+  merged_by uuid references public.profiles(id) on delete restrict,
   merged_at timestamptz not null default now(),
   source_current_document_id uuid,
   target_current_document_id uuid,
@@ -157,6 +157,14 @@ create table if not exists public.cv_candidate_merges (
   constraint cv_candidate_merges_resulting_overrides_object
     check (jsonb_typeof(resulting_profile_overrides) = 'object')
 );
+
+-- La identidad histórica del evento no puede perderse al eliminar un perfil:
+-- la FK debe ser RESTRICT, coherente con el trigger append-only.
+alter table public.cv_candidate_merges
+  drop constraint if exists cv_candidate_merges_merged_by_fkey;
+alter table public.cv_candidate_merges
+  add constraint cv_candidate_merges_merged_by_fkey
+  foreign key (merged_by) references public.profiles(id) on delete restrict;
 
 create index if not exists cv_candidate_merges_target_idx
   on public.cv_candidate_merges(target_candidate_id, merged_at desc);
@@ -881,6 +889,7 @@ declare
   v_source_present boolean;
   v_conflicts jsonb := '[]'::jsonb;
   v_blockers jsonb := '[]'::jsonb;
+  v_invalid_chain boolean := false;
   v_options jsonb;
   v_expected jsonb;
   v_docs jsonb;
@@ -944,6 +953,36 @@ begin
      and (coalesce(v_source.profile_overrides, '{}'::jsonb) <> '{}'::jsonb
           or coalesce(v_target.profile_overrides, '{}'::jsonb) <> '{}'::jsonb) then
     v_blockers := v_blockers || jsonb_build_array(jsonb_build_object('code', 'merge_no_current_document'));
+  end if;
+
+  -- Mismas inconsistencias estructurales que valida merge_cv_candidates().
+  if exists (
+    select 1
+      from public.cv_documents d
+     where d.candidate_id in (p_source_candidate_id, p_target_candidate_id)
+       and d.replaces_document_id is not null
+       and not exists (
+         select 1 from public.cv_documents r
+          where r.id = d.replaces_document_id
+            and r.candidate_id in (p_source_candidate_id, p_target_candidate_id)
+       )
+  ) then
+    v_invalid_chain := true;
+  else
+    with recursive walk(start_id, current_id, path, is_cycle) as (
+      select d.id, d.replaces_document_id, array[d.id], false
+        from public.cv_documents d
+       where d.candidate_id in (p_source_candidate_id, p_target_candidate_id)
+      union all
+      select w.start_id, r.replaces_document_id, w.path || r.id, r.id = any(w.path)
+        from walk w
+        join public.cv_documents r on r.id = w.current_id
+       where not w.is_cycle and w.current_id is not null
+    )
+    select exists (select 1 from walk where is_cycle) into v_invalid_chain;
+  end if;
+  if v_invalid_chain then
+    v_blockers := v_blockers || jsonb_build_array(jsonb_build_object('code', 'invalid_replacement_chain'));
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(

@@ -831,10 +831,12 @@ directas. El diseño aprobado está en `CANDIDATE_MERGE_DESIGN.md`.
   conservando solo `SELECT` con RLS para RH) y `hr_candidate_changes.merge_id`
   identifica los cambios derivados. Triggers/FKs impiden borrar fichas fusionadas,
   con trazabilidad o auditoría, y constraint triggers diferidos garantizan al
-  `COMMIT` la correspondencia entre ficha terminal y evento. La vista previa
-  devuelve el blocker `merge_no_current_document` cuando no hay documento vigente
-  y existen overrides que reconciliar; la RPC de ejecución mantiene la misma
-  validación.
+  `COMMIT` la correspondencia entre ficha terminal y evento. La FK `merged_by`
+  usa `ON DELETE RESTRICT` para preservar la identidad histórica del evento. La
+  vista previa devuelve los blockers `merge_no_current_document` (sin documento
+  vigente con overrides que reconciliar) e `invalid_replacement_chain`
+  (referencias inexistentes, fuera de la unión o ciclos de reemplazo); la RPC de
+  ejecución mantiene sus validaciones independientes.
 - **Protección de limpieza/borrado:** `delete_cv_documents_safe(uuid[])` y
   `cleanup_cv_orphan_candidates(uuid[])` son RPC `SECURITY DEFINER` con
   `search_path=''`, `EXECUTE` solo para `service_role`; `deleteDocumentRow(s)` y

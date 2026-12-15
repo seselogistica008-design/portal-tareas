@@ -764,7 +764,8 @@ y las Edge Functions no se han desplegado allí.
       de `service_role` para `prepare_cv_replacement()`/`promote_cv_replacement()`.
 - [ ] Tras el preflight de solo lectura de la sección 4, aplicar y verificar la
       migración de fusión: `merged_into_candidate_id`/`merged_at`,
-      `cv_candidate_merges` (append-only con trigger `BEFORE UPDATE OR DELETE`),
+      `cv_candidate_merges` (append-only con trigger `BEFORE UPDATE OR DELETE` y
+      FK `merged_by` con `ON DELETE RESTRICT`),
       `hr_candidate_changes.merge_id`, triggers de protección/diferidos, RLS y
       grants de `preview_cv_candidate_merge()`/`merge_cv_candidates()` (solo
       `authenticated`) y de `delete_cv_documents_safe()`/

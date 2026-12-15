@@ -160,6 +160,7 @@ test('fusión: construcción estricta de decisiones de override', () => {
   assert.deepEqual(CvCore.buildCvMergeDecisions([], {}), { ok: true, decisions: {} });
   assert.match(CvCore.cvMergeBlockerLabel('active_replacement'), /reemplazo/i);
   assert.match(CvCore.cvMergeBlockerLabel('merge_no_current_document'), /documento vigente/i);
+  assert.match(CvCore.cvMergeBlockerLabel('invalid_replacement_chain'), /cadena de reemplazos/i);
   assert.match(CvCore.cvMergeBlockerLabel('desconocido'), /operación incompatible/i);
 });
 
@@ -218,6 +219,8 @@ test('fusión estática: app.js integra preview, conflictos, historial y bloqueo
   assert.match(app, /CvCore\.dedupeCvChanges/);
   assert.match(app, /CvCore\.hasInconsistentCvMergeChain/);
   assert.match(app, /cv-merge-warning/);
+  assert.match(app, /blockers\.length \? ' disabled' : ''/);
+  assert.match(app, /CvCore\.cvMergeBlockerLabel\(blocker\.code\)/);
   assert.match(app, /CvCore\.canEditCvProfile\(state\.user, doc, docCandidate\)/);
   assert.match(app, /CvCore\.canReplaceCv\(doc, allDocuments, docCandidate\)/);
   assert.match(app, /CvCore\.isMergedCvCandidate|canReplaceCv\(doc, allDocuments, docCandidate\)/);
@@ -256,6 +259,8 @@ test('fusión SQL: migración y schema consolidado con invariantes de seguridad'
     assert.match(source, /revoke all on public\.cv_candidate_merges from service_role;/);
     assert.match(source, /with recursive chain\(id, visited, is_cycle\)[\s\S]*not ch\.is_cycle/);
     assert.match(source, /merge_no_current_document/);
+    assert.match(source, /merged_by uuid references public\.profiles\(id\) on delete restrict/);
+    assert.match(source, /jsonb_build_object\('code', 'invalid_replacement_chain'\)/);
     assert.match(source, /cv_assert_candidate_merge_consistency/);
     assert.match(source, /create constraint trigger cv_candidates_merge_consistency[\s\S]*deferrable initially deferred/);
     assert.match(source, /create constraint trigger cv_candidate_merges_state_consistency[\s\S]*deferrable initially deferred/);
@@ -280,6 +285,7 @@ test('fusión SQL: migración y schema consolidado con invariantes de seguridad'
   }
 
   assert.match(schema, /create unique index if not exists hr_candidates_current_document_unique_idx/);
+  assert.match(migration, /alter table public\.cv_candidate_merges[\s\S]*foreign key \(merged_by\) references public\.profiles\(id\) on delete restrict/);
   assert.match(schema, /La ficha está fusionada y no puede editarse/);
   assert.match(schema, /La ficha está fusionada y no admite reemplazos/);
   assert.match(schema, /La ficha está fusionada y no admite promociones/);
@@ -290,6 +296,8 @@ test('fusión SQL: migración y schema consolidado con invariantes de seguridad'
   assert.match(sqlTest, /rollback intermedio/);
   assert.match(sqlTest, /append-only: PostgreSQL aceptó UPDATE/);
   assert.match(sqlTest, /ciclo preexistente: el trigger no detectó/);
+  assert.match(sqlTest, /FK merged_by: no está configurada como ON DELETE RESTRICT/);
+  assert.match(sqlTest, /cadena inválida caso/);
   assert.match(sqlTest, /TESTS 80 CV CANDIDATE MERGE OK/);
 });
 

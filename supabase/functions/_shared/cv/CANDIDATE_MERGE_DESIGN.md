@@ -323,7 +323,7 @@ create table if not exists public.cv_candidate_merges (
   id uuid primary key default gen_random_uuid(),
   source_candidate_id uuid not null references public.hr_candidates(id) on delete restrict,
   target_candidate_id uuid not null references public.hr_candidates(id) on delete restrict,
-  merged_by uuid references public.profiles(id) on delete set null,
+  merged_by uuid references public.profiles(id) on delete restrict,
   merged_at timestamptz not null default now(),
   source_current_document_id uuid,
   target_current_document_id uuid,

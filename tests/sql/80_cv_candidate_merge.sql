@@ -1698,6 +1698,11 @@ do $sec24$
 declare
   v_event_id uuid;
   v_failed boolean;
+  v_fk_profile uuid := 'c2c2c2c2-0099-4099-8099-000000000099';
+  v_fk_event_id uuid;
+  v_fk_preview jsonb;
+  v_fk_result jsonb;
+  v_prev_claims text := current_setting('request.jwt.claims');
 begin
   select id into v_event_id
     from public.cv_candidate_merges
@@ -1744,6 +1749,76 @@ begin
 
   if not exists (select 1 from public.cv_candidate_merges where id = v_event_id) then
     raise exception 'append-only: el evento desapareció tras intentos rechazados';
+  end if;
+
+  -- La FK de merged_by es RESTRICT y coherente con la inmutabilidad: eliminar
+  -- el perfil relacionado debe fallar sin modificar el evento.
+  if not exists (
+    select 1
+      from pg_constraint
+     where conrelid = 'public.cv_candidate_merges'::regclass
+       and conname = 'cv_candidate_merges_merged_by_fkey'
+       and contype = 'f'
+       and confdeltype = 'r'
+  ) then
+    raise exception 'FK merged_by: no está configurada como ON DELETE RESTRICT';
+  end if;
+  insert into auth.users (id, email, raw_user_meta_data)
+  values (v_fk_profile, 'merge.fk@example.test', '{"name":"Merge FK"}'::jsonb);
+  perform set_config('request.jwt.claims', '', true);
+  update public.profiles
+     set role = 'admin', department = 'hr', active = true, is_super_admin = false
+   where id = v_fk_profile;
+  insert into public.hr_candidates (id, created_by) values
+    ('d2d2d2d2-0060-4060-8060-000000000060', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0061-4061-8061-000000000061', 'c2c2c2c2-0001-4001-8001-000000000001');
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path, mime_type,
+    size_bytes, status, attempts, attempt_id, analysis_status, analysis_profile
+  ) values
+    ('e2e2e2e2-0060-4060-8060-000000000060','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0060-4060-8060-000000000060','fk-s.pdf','e2e2e2e2-0060-4060-8060-000000000060/f2f2f2f2-0060-4060-8060-000000000060.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0060-4060-8060-000000000060','ok','{"schema_version":"cv-profile-v2","candidate":{"full_name":"FK S"},"summary":"S","experience":[],"education":[],"skills":{},"additional":{}}'),
+    ('e2e2e2e2-0061-4061-8061-000000000061','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0061-4061-8061-000000000061','fk-t.pdf','e2e2e2e2-0061-4061-8061-000000000061/f2f2f2f2-0061-4061-8061-000000000061.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0061-4061-8061-000000000061','ok','{"schema_version":"cv-profile-v2","candidate":{"full_name":"FK T"},"summary":"T","experience":[],"education":[],"skills":{},"additional":{}}');
+  update public.hr_candidates set current_document_id = 'e2e2e2e2-0060-4060-8060-000000000060' where id = 'd2d2d2d2-0060-4060-8060-000000000060';
+  update public.hr_candidates set current_document_id = 'e2e2e2e2-0061-4061-8061-000000000061' where id = 'd2d2d2d2-0061-4061-8061-000000000061';
+
+  perform set_config(
+    'request.jwt.claims',
+    '{"sub":"c2c2c2c2-0099-4099-8099-000000000099","role":"authenticated"}',
+    true
+  );
+  v_fk_preview := public.preview_cv_candidate_merge(
+    'd2d2d2d2-0060-4060-8060-000000000060',
+    'd2d2d2d2-0061-4061-8061-000000000061',
+    'e2e2e2e2-0061-4061-8061-000000000061'
+  );
+  v_fk_result := public.merge_cv_candidates(
+    'd2d2d2d2-0060-4060-8060-000000000060',
+    'd2d2d2d2-0061-4061-8061-000000000061',
+    'e2e2e2e2-0061-4061-8061-000000000061',
+    '{}'::jsonb,
+    v_fk_preview->'expected'
+  );
+  v_fk_event_id := (v_fk_result->>'merge_id')::uuid;
+  perform set_config('request.jwt.claims', v_prev_claims, true);
+
+  v_failed := false;
+  begin
+    delete from public.profiles where id = v_fk_profile;
+  exception when foreign_key_violation then
+    if sqlerrm like '%cv_candidate_merges_merged_by_fkey%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'FK merged_by: permitió eliminar el perfil referenciado';
+  end if;
+  if not exists (select 1 from public.profiles where id = v_fk_profile) then
+    raise exception 'FK merged_by: el perfil desapareció tras el rechazo';
+  end if;
+  if not exists (
+    select 1 from public.cv_candidate_merges
+     where id = v_fk_event_id
+       and merged_by = v_fk_profile
+  ) then
+    raise exception 'FK merged_by: el evento perdió la identidad de merged_by';
   end if;
 
   if not has_table_privilege('authenticated', 'public.cv_candidate_merges', 'SELECT') then
@@ -1905,9 +1980,189 @@ begin
   end if;
 end $sec26_check$;
 
+-- 27. Vista previa detecta cadenas de reemplazo inválidas sin escribir
+do $sec27$
+declare
+  v_preview jsonb;
+  v_failed boolean;
+  v_case record;
+  v_candidates_before jsonb;
+  v_candidates_after jsonb;
+  v_docs_before jsonb;
+  v_docs_after jsonb;
+  v_events_before int;
+  v_events_after int;
+  v_prev_role text := current_setting('session_replication_role');
+begin
+  insert into public.hr_candidates (id, created_by) values
+    ('d2d2d2d2-0050-4050-8050-000000000050', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0051-4051-8051-000000000051', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0052-4052-8052-000000000052', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0053-4053-8053-000000000053', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0054-4054-8054-000000000054', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0055-4055-8055-000000000055', 'c2c2c2c2-0001-4001-8001-000000000001'),
+    ('d2d2d2d2-0057-4057-8057-000000000057', 'c2c2c2c2-0001-4001-8001-000000000001');
+
+  -- Caso 1: referencia a un documento inexistente (se inserta saltando la FK
+  -- solo para simular datos inconsistentes).
+  perform set_config('session_replication_role', 'replica', true);
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path, mime_type,
+    size_bytes, status, attempts, attempt_id, replaces_document_id
+  ) values (
+    'e2e2e2e2-0050-4050-8050-000000000050',
+    'c2c2c2c2-0001-4001-8001-000000000001',
+    'd2d2d2d2-0050-4050-8050-000000000050',
+    'ghost.pdf',
+    'e2e2e2e2-0050-4050-8050-000000000050/f2f2f2f2-0050-4050-8050-000000000050.pdf',
+    'application/pdf', 1024, 'completed', 1,
+    'a2a2a2a2-0050-4050-8050-000000000050',
+    'e2e2e2e2-9999-4999-8999-000000000099'
+  );
+  perform set_config('session_replication_role', v_prev_role, true);
+
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path, mime_type,
+    size_bytes, status, attempts, attempt_id
+  ) values
+    ('e2e2e2e2-0051-4051-8051-000000000051','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0051-4051-8051-000000000051','case1-t.pdf','e2e2e2e2-0051-4051-8051-000000000051/f2f2f2f2-0051-4051-8051-000000000051.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0051-4051-8051-000000000051'),
+    ('e2e2e2e2-0054-4054-8054-000000000054','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0054-4054-8054-000000000054','third.pdf','e2e2e2e2-0054-4054-8054-000000000054/f2f2f2f2-0054-4054-8054-000000000054.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0054-4054-8054-000000000054');
+
+  -- Caso 2: referencia a un documento de una tercera ficha fuera de la unión.
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path, mime_type,
+    size_bytes, status, attempts, attempt_id, replaces_document_id
+  ) values (
+    'e2e2e2e2-0052-4052-8052-000000000052','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0052-4052-8052-000000000052','outside.pdf','e2e2e2e2-0052-4052-8052-000000000052/f2f2f2f2-0052-4052-8052-000000000052.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0052-4052-8052-000000000052','e2e2e2e2-0054-4054-8054-000000000054'
+  );
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path, mime_type,
+    size_bytes, status, attempts, attempt_id
+  ) values (
+    'e2e2e2e2-0053-4053-8053-000000000053','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0053-4053-8053-000000000053','case2-t.pdf','e2e2e2e2-0053-4053-8053-000000000053/f2f2f2f2-0053-4053-8053-000000000053.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0053-4053-8053-000000000053'
+  );
+
+  -- Caso 3: ciclo de reemplazos entre dos documentos de la misma ficha.
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path, mime_type,
+    size_bytes, status, attempts, attempt_id
+  ) values
+    ('e2e2e2e2-0055-4055-8055-000000000055','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0055-4055-8055-000000000055','cycle-a.pdf','e2e2e2e2-0055-4055-8055-000000000055/f2f2f2f2-0055-4055-8055-000000000055.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0055-4055-8055-000000000055'),
+    ('e2e2e2e2-0056-4056-8056-000000000056','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0055-4055-8055-000000000055','cycle-b.pdf','e2e2e2e2-0056-4056-8056-000000000056/f2f2f2f2-0056-4056-8056-000000000056.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0056-4056-8056-000000000056'),
+    ('e2e2e2e2-0057-4057-8057-000000000057','c2c2c2c2-0001-4001-8001-000000000001','d2d2d2d2-0057-4057-8057-000000000057','case3-t.pdf','e2e2e2e2-0057-4057-8057-000000000057/f2f2f2f2-0057-4057-8057-000000000057.pdf','application/pdf',1024,'completed',1,'a2a2a2a2-0057-4057-8057-000000000057');
+  update public.cv_documents
+     set replaces_document_id = 'e2e2e2e2-0055-4055-8055-000000000055'
+   where id = 'e2e2e2e2-0056-4056-8056-000000000056';
+  update public.cv_documents
+     set replaces_document_id = 'e2e2e2e2-0056-4056-8056-000000000056'
+   where id = 'e2e2e2e2-0055-4055-8055-000000000055';
+
+  for v_case in
+    select * from (values
+      (1, 'd2d2d2d2-0050-4050-8050-000000000050'::uuid, 'd2d2d2d2-0051-4051-8051-000000000051'::uuid),
+      (2, 'd2d2d2d2-0052-4052-8052-000000000052'::uuid, 'd2d2d2d2-0053-4053-8053-000000000053'::uuid),
+      (3, 'd2d2d2d2-0055-4055-8055-000000000055'::uuid, 'd2d2d2d2-0057-4057-8057-000000000057'::uuid)
+    ) as t(case_no, source_id, target_id)
+  loop
+    select coalesce(jsonb_agg(to_jsonb(c) order by c.id), '[]'::jsonb)
+      into v_candidates_before
+      from public.hr_candidates c
+     where c.id in (
+       'd2d2d2d2-0050-4050-8050-000000000050','d2d2d2d2-0051-4051-8051-000000000051',
+       'd2d2d2d2-0052-4052-8052-000000000052','d2d2d2d2-0053-4053-8053-000000000053',
+       'd2d2d2d2-0054-4054-8054-000000000054','d2d2d2d2-0055-4055-8055-000000000055',
+       'd2d2d2d2-0057-4057-8057-000000000057'
+     );
+    select coalesce(jsonb_agg(to_jsonb(d) order by d.id), '[]'::jsonb)
+      into v_docs_before
+      from public.cv_documents d
+     where d.candidate_id in (
+       'd2d2d2d2-0050-4050-8050-000000000050','d2d2d2d2-0051-4051-8051-000000000051',
+       'd2d2d2d2-0052-4052-8052-000000000052','d2d2d2d2-0053-4053-8053-000000000053',
+       'd2d2d2d2-0054-4054-8054-000000000054','d2d2d2d2-0055-4055-8055-000000000055',
+       'd2d2d2d2-0057-4057-8057-000000000057'
+     );
+    select count(*) into v_events_before
+      from public.cv_candidate_merges m
+     where m.source_candidate_id in (v_case.source_id, v_case.target_id);
+
+    v_preview := public.preview_cv_candidate_merge(v_case.source_id, v_case.target_id, null);
+
+    select coalesce(jsonb_agg(to_jsonb(c) order by c.id), '[]'::jsonb)
+      into v_candidates_after
+      from public.hr_candidates c
+     where c.id in (
+       'd2d2d2d2-0050-4050-8050-000000000050','d2d2d2d2-0051-4051-8051-000000000051',
+       'd2d2d2d2-0052-4052-8052-000000000052','d2d2d2d2-0053-4053-8053-000000000053',
+       'd2d2d2d2-0054-4054-8054-000000000054','d2d2d2d2-0055-4055-8055-000000000055',
+       'd2d2d2d2-0057-4057-8057-000000000057'
+     );
+    select coalesce(jsonb_agg(to_jsonb(d) order by d.id), '[]'::jsonb)
+      into v_docs_after
+      from public.cv_documents d
+     where d.candidate_id in (
+       'd2d2d2d2-0050-4050-8050-000000000050','d2d2d2d2-0051-4051-8051-000000000051',
+       'd2d2d2d2-0052-4052-8052-000000000052','d2d2d2d2-0053-4053-8053-000000000053',
+       'd2d2d2d2-0054-4054-8054-000000000054','d2d2d2d2-0055-4055-8055-000000000055',
+       'd2d2d2d2-0057-4057-8057-000000000057'
+     );
+    select count(*) into v_events_after
+      from public.cv_candidate_merges m
+     where m.source_candidate_id in (v_case.source_id, v_case.target_id);
+
+    if v_candidates_before is distinct from v_candidates_after
+       or v_docs_before is distinct from v_docs_after
+       or v_events_before <> v_events_after then
+      raise exception 'cadena inválida caso %: la vista previa realizó escrituras', v_case.case_no;
+    end if;
+    if jsonb_array_length(v_preview->'blockers') <> 1
+       or not exists (
+         select 1 from jsonb_array_elements(v_preview->'blockers') b
+          where b->>'code' = 'invalid_replacement_chain'
+       ) then
+      raise exception 'cadena inválida caso %: blocker inesperado %', v_case.case_no, v_preview->'blockers';
+    end if;
+
+    v_failed := false;
+    begin
+      perform public.merge_cv_candidates(
+        v_case.source_id,
+        v_case.target_id,
+        null,
+        '{}'::jsonb,
+        v_preview->'expected'
+      );
+    exception when others then
+      if sqlerrm like 'merge_invalid_replacement_chain%' then v_failed := true; else raise; end if;
+    end;
+    if not v_failed then
+      raise exception 'cadena inválida caso %: merge no revalidó la cadena', v_case.case_no;
+    end if;
+  end loop;
+
+  if exists (
+    select 1 from public.cv_candidate_merges
+     where source_candidate_id in (
+       'd2d2d2d2-0050-4050-8050-000000000050',
+       'd2d2d2d2-0052-4052-8052-000000000052',
+       'd2d2d2d2-0055-4055-8055-000000000055'
+     )
+  ) or exists (
+    select 1 from public.hr_candidates
+     where id in (
+       'd2d2d2d2-0050-4050-8050-000000000050','d2d2d2d2-0051-4051-8051-000000000051',
+       'd2d2d2d2-0052-4052-8052-000000000052','d2d2d2d2-0053-4053-8053-000000000053',
+       'd2d2d2d2-0055-4055-8055-000000000055','d2d2d2d2-0057-4057-8057-000000000057'
+     )
+       and merged_into_candidate_id is not null
+  ) then
+    raise exception 'cadena inválida: los rechazos dejaron estado parcial';
+  end if;
+end $sec27$;
+
 rollback;
 
--- 27. Concurrencia con dblink sobre fixtures commiteados y limpiados al final.
+-- 28. Concurrencia con dblink sobre fixtures commiteados y limpiados al final.
 do $$
 begin
   if current_database() <> 'portal_test' then
