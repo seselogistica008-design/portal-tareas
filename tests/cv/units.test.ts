@@ -101,6 +101,41 @@ test('una experiencia con periodo pero sin cabecera identificable no es reliable
   assertCoverage(document);
 });
 
+test('una experiencia con empresa y periodo en la misma línea conserva una unidad reliable', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Asistente de producción', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America 2018-2024', page: 1 },
+      { kind: 'list', text: 'Soporte técnico', page: 1, items: ['Soporte técnico'] }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'reliable');
+  assert.ok(document.units[0].blockIds.includes(blockId(document, 'Ficosa North America 2018-2024')));
+  assert.ok(document.units[0].blockIds.includes(blockId(document, 'Asistente de producción')));
+  assertCoverage(document);
+});
+
+test('una experiencia conserva su unidad cuando hay descripción entre puesto y periodo', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+      { kind: 'paragraph', text: 'Asistente de producción', page: 1 },
+      { kind: 'paragraph', text: 'Gestión de inventarios y apoyo a operaciones', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'reliable');
+  assertCoverage(document);
+});
+
 test('dos experiencias separadas generan dos unidades sin mezclar bloques', () => {
   const document = twoExperiences();
   assert.equal(document.units.length, 2);
