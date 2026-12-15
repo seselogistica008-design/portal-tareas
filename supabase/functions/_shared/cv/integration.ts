@@ -5,7 +5,7 @@
 import { AiError } from '../errors.ts';
 import { runCvAnalysis } from './analysis/pipeline.ts';
 import { buildProfessionalSummaryFromResponse } from './analysis/professional_summary.ts';
-import { buildPersistedAnalysis, serializeAnalysisResult } from './analysis/persistence.ts';
+import { buildPersistedAnalysis } from './analysis/persistence.ts';
 import type { PersistedCvAnalysis } from './analysis/persistence.ts';
 import type {
   CvAnalysisResult,
@@ -52,7 +52,6 @@ export interface CvPipelineResult {
   /** Representación temporal para validación y límites; nunca se guarda en DB. */
   persistedAnalysis: PersistedCvAnalysis;
   persistenceTruncated: boolean;
-  persistedBytes: number;
   profile?: CvProfileV2;
 }
 
@@ -349,7 +348,6 @@ export async function runCvPipeline(
       persistedAnalysis.professionalSummary.status = 'partial';
     }
   }
-  const serialized = serializeAnalysisResult(persistedAnalysis);
   const combinedSummaryStatus: CvAnalysisResult['summary']['status'] =
     result.summary.status === 'insufficient' ||
       summaryOutcome.summary.status === 'insufficient'
@@ -381,7 +379,6 @@ export async function runCvPipeline(
     professionalSummary: summaryOutcome.summary,
     persistedAnalysis,
     persistenceTruncated: legacy.truncated,
-    persistedBytes: serialized.bytes,
     profile
   };
 }
