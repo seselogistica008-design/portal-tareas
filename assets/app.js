@@ -4732,6 +4732,160 @@
     '</div>';
   }
 
+  function cvAssistantIntent(message) {
+    const text = String(message || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[¿?¡!.,;:]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (
+      /\b(revisa|revisar|analiza|analizar|resume|resumir|muestra|mostrar|genera|generar)\b/.test(text) &&
+      /\b(cv|curriculum|curriculum vitae|resumen ejecutivo)\b/.test(text)
+    ) return 'review';
+    if (/aspectos por validar|aspectos debo validar|informacion faltante|informacion que falta|pendientes por validar/.test(text)) {
+      return 'missing';
+    }
+    if (/experiencia laboral|trayectoria laboral/.test(text)) return 'experience';
+    if (/formacion academica|estudios academicos/.test(text)) return 'education';
+    if (/habilidades|competencias profesionales|conocimientos tecnicos/.test(text)) return 'skills';
+    return null;
+  }
+
+  function appendCvAssistantMessage(container, role, content, html) {
+    if (!container) return;
+    const message = document.createElement('div');
+    message.className = 'cv-agent-message cv-agent-message-' + role;
+    const body = document.createElement('div');
+    body.className = 'cv-agent-message-body';
+    if (html) body.innerHTML = content;
+    else body.textContent = content;
+    message.appendChild(body);
+    container.appendChild(message);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function cvAssistantSectionHTML(analysis, kinds, emptyMessage) {
+    const professional = analysis && analysis.professionalSummary;
+    const sections = professional && Array.isArray(professional.sections)
+      ? professional.sections
+      : [];
+    const statements = [];
+    sections.forEach(function (section) {
+      if (kinds.indexOf(section.kind) === -1 || !Array.isArray(section.statements)) return;
+      section.statements.forEach(function (statement) {
+        if (statement && statement.text) statements.push(esc(statement.text));
+      });
+    });
+    return statements.length
+      ? '<p>' + statements.join(' ') + '</p>'
+      : '<p>' + esc(emptyMessage) + '</p>';
+  }
+
+  function openCvAssistantModal(doc) {
+    if (!doc || !doc.id) return;
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Asistente de CV</h2><p class="modal-sub">' + esc(CvCore.resultTitle(doc)) + '</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<div class="modal-body cv-agent-body">' +
+        '<div class="cv-agent-messages" data-cv-agent-messages aria-live="polite">' +
+          '<div class="cv-agent-message cv-agent-message-assistant"><div class="cv-agent-message-body">' +
+            '<p>Hola. Soy el asistente especializado en revisión de currículums. Puedo mostrar el resumen guardado, la experiencia, la formación o los aspectos por validar.</p>' +
+            '<p class="cv-agent-hint">Este chat consulta el análisis ya generado. Consultar la revisión guardada no realiza otra llamada a la IA ni consume tokens adicionales.</p>' +
+          '</div></div>' +
+        '</div>' +
+        '<div class="cv-agent-suggestions">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="Revisa este CV">Revisa este CV</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="¿Qué aspectos debo validar?">Aspectos por validar</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="Muestra la experiencia laboral">Experiencia</button>' +
+        '</div>' +
+        '<form data-form="cv-agent" data-id="' + esc(doc.id) + '" class="cv-agent-form" novalidate>' +
+          '<input type="text" name="message" maxlength="180" autocomplete="off" required placeholder="Escribe: Revisa este CV" aria-label="Instrucción para el asistente">' +
+          '<button type="submit" class="btn btn-primary">Enviar</button>' +
+        '</form>' +
+        '<p class="cv-agent-hint">El asistente solo acepta solicitudes relacionadas con este currículum. No es un chat de conversación general.</p>' +
+      '</div>',
+      { wide: true, className: 'cv-agent-modal' }
+    );
+  }
+
+  async function handleCvAssistantMessage(form) {
+    const input = form.querySelector('[name="message"]');
+    const message = String(input && input.value || '').trim();
+    const container = modalRoot.querySelector('[data-cv-agent-messages]');
+    if (!message || !container) return;
+    appendCvAssistantMessage(container, 'user', message, false);
+    input.value = '';
+
+    const intent = cvAssistantIntent(message);
+    if (!intent) {
+      appendCvAssistantMessage(
+        container,
+        'assistant',
+        'Este asistente está limitado a revisar currículums. Prueba con «Revisa este CV», «¿Qué aspectos debo validar?» o una consulta sobre experiencia, formación o competencias.',
+        false
+      );
+      return;
+    }
+
+    let doc = DB.getCvDocument(form.dataset.id);
+    if (!doc) {
+      appendCvAssistantMessage(container, 'assistant', 'No pude localizar este documento. Actualiza la lista de CVs e inténtalo de nuevo.', false);
+      return;
+    }
+
+    if (intent === 'review' && doc.status !== 'completed') {
+      if (doc.status === 'processing') {
+        appendCvAssistantMessage(container, 'assistant', 'Este currículum ya se encuentra en procesamiento. Espera a que termine para consultar el resultado.', false);
+        return;
+      }
+      if (!CvCore.canManageCv(state.user) || !CvCore.canRetryCv(doc)) {
+        appendCvAssistantMessage(container, 'assistant', 'Todavía no hay una revisión disponible para este documento. Un administrador de Recursos Humanos debe revisar su estado desde Historial.', false);
+        return;
+      }
+
+      appendCvAssistantMessage(container, 'assistant', 'El documento todavía no tiene una revisión terminada. Voy a procesarlo con el flujo autorizado del analizador.', false);
+      state.cv.processing[doc.id] = true;
+      render();
+      try {
+        await DB.processCvDocument(doc.id);
+        doc = DB.getCvDocument(doc.id) || doc;
+      } catch (error) {
+        const info = CvCore.normalizeCvError(error);
+        appendCvAssistantMessage(container, 'assistant', info.message, false);
+        return;
+      } finally {
+        delete state.cv.processing[doc.id];
+        state.cv.loaded = true;
+        render();
+      }
+    }
+
+    const analysis = CvCore.normalizeAnalysis(doc);
+    let response = '';
+    if (intent === 'review') {
+      response = cvProfessionalSummaryHTML(analysis);
+      if (!response && doc.summary) {
+        response = '<div class="cv-summary"><p>' + esc(doc.summary) + '</p></div>';
+      }
+      if (!response) response = '<p>Este currículum todavía no cuenta con un resumen ejecutivo disponible.</p>';
+      response += '<p class="cv-agent-hint">Resultado recuperado del análisis guardado; no se realizó una llamada adicional a la IA.</p>';
+    } else if (intent === 'missing') {
+      response = cvAssistantSectionHTML(analysis, ['missing_information'], 'No hay aspectos adicionales por validar registrados en el análisis guardado.');
+    } else if (intent === 'experience') {
+      response = cvAssistantSectionHTML(analysis, ['experience'], 'El análisis no contiene información suficiente para describir experiencia laboral.');
+    } else if (intent === 'education') {
+      response = cvAssistantSectionHTML(analysis, ['education'], 'El análisis no contiene información suficiente para describir formación académica.');
+    } else if (intent === 'skills') {
+      response = cvAssistantSectionHTML(analysis, ['skills', 'certifications_languages'], 'El análisis no contiene competencias, certificaciones o idiomas verificables para mostrar.');
+    }
+    appendCvAssistantMessage(container, 'assistant', response, true);
+  }
+
   function cvAnalysisSummaryHTML(analysis) {
     const summary = analysis.summary;
     if (!summary) {
@@ -5461,6 +5615,7 @@
       '</div>' +
       '<div class="cv-result-foot">' +
         chainWarning +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-assistant" data-id="' + esc(doc.id) + '">' + icon('messageCircle', 15) + ' Asistente de CV</button>' +
         (activeReplacement
           ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
           : '') +
@@ -6698,6 +6853,22 @@
         break;
       }
 
+      case 'cv-assistant': {
+        const cvDoc = DB.getCvDocument(target.dataset.id);
+        if (cvDoc) openCvAssistantModal(cvDoc);
+        break;
+      }
+
+      case 'cv-agent-fill': {
+        const form = modalRoot.querySelector('form[data-form="cv-agent"]');
+        const input = form && form.querySelector('[name="message"]');
+        if (input) {
+          input.value = target.dataset.command || '';
+          input.focus();
+        }
+        break;
+      }
+
       case 'cv-reload':
         reloadCvView();
         break;
@@ -7241,7 +7412,8 @@
       'library-folder': 'Guardando carpeta…',
       'library-version': 'Guardando versión…',
       'cv-profile': 'Guardando perfil…',
-      'cv-replace': 'Reemplazando CV…'
+      'cv-replace': 'Reemplazando CV…',
+      'cv-agent': 'Consultando revisión…'
     };
     const handlers = {
       login: handleLogin,
@@ -7262,7 +7434,8 @@
       'library-folder': handleLibraryFolderForm,
       'library-version': handleLibraryVersionForm,
       'cv-profile': handleCvProfileForm,
-      'cv-replace': handleCvReplaceForm
+      'cv-replace': handleCvReplaceForm,
+      'cv-agent': handleCvAssistantMessage
     };
     const handler = handlers[kind];
     if (!handler) return;
