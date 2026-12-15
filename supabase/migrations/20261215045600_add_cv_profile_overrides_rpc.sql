@@ -1,7 +1,7 @@
 -- ============================================================
 -- Edición de perfiles de candidatos por RH y auditoría.
 --
--- Aditiva sobre la migración 20261214100000:
+-- Aditiva sobre la migración 20261215045552:
 --   * No modifica analysis_profile ni analysis_result.
 --   * Actualiza únicamente hr_candidates.profile_overrides mediante una RPC
 --     controlada (security definer) que valida las claves y los tipos.
