@@ -180,12 +180,11 @@ export function isSafeProfileValue(
  *  genéricos pueden usar `profileValue`; los datos protegidos, `null`, una
  *  traducción ausente o una traducción que no supera la comprobación de
  *  fidelidad usan siempre `value` (texto original). */
+/** Se conserva el valor original hasta contar con una validación
+ *  semántica fiable de traducciones. Las comprobaciones léxicas de jerarquía,
+ *  números y negaciones no bastan para demostrar equivalencia de significado. */
 export function factDisplayValue(fact: CvFact): string {
-  if (!usesProfileValue(fact.category, fact.field)) return fact.value;
-  const profileValue = typeof fact.profileValue === 'string' ? fact.profileValue.trim() : '';
-  return profileValue && isSafeProfileValue(fact.category, fact.field, fact.value, profileValue)
-    ? profileValue
-    : fact.value;
+  return fact.value;
 }
 
 export const CATEGORIES_WITH_REQUIRED_UNIT: readonly FactCategory[] = [

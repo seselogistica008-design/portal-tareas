@@ -87,37 +87,7 @@ const SENTENCE_STARTERS = new Set([
   'destaca', 'muestra', 'acredita', 'realiza', 'desempeno', 'ha', 'han'
 ]);
 
-const GENERIC_TOKENS = new Set([
-  'a', 'al', 'algo', 'algun', 'alguna', 'algunas', 'alguno', 'algunos', 'ante', 'bajo', 'con',
-  'contra', 'de', 'del', 'desde', 'donde', 'durante', 'e', 'el', 'en', 'entre', 'era', 'es',
-  'esa', 'esas', 'ese', 'eso', 'esos', 'esta', 'estan', 'estas', 'este', 'esto', 'estos',
-  'fue', 'fueron', 'ha', 'han', 'hasta', 'hay', 'la', 'las', 'le', 'les', 'lo', 'los', 'mas',
-  'mediante', 'muy', 'ni', 'no', 'o', 'para', 'pero', 'por', 'que', 'se', 'segun', 'ser',
-  'si', 'sin', 'sobre', 'son', 'su', 'sus', 'tambien', 'tras', 'u', 'un', 'una', 'unas', 'uno',
-  'unos', 'y', 'ya', 'ademas', 'asimismo', 'actualmente', 'cuenta', 'tiene', 'posee',
-  'presenta', 'experiencia', 'formacion', 'habilidades', 'conocimientos', 'profesional',
-  'profesionales', 'laboral', 'laborales', 'academica', 'academico', 'trayectoria', 'perfil',
-  'areas', 'area', 'actividades', 'actividad', 'responsabilidades', 'responsabilidad',
-  'herramientas', 'tecnologias', 'certificaciones', 'certificacion', 'cursos', 'curso',
-  'idiomas', 'idioma', 'informacion', 'adicional', 'disponibilidad', 'movilidad', 'licencia',
-  'conducir', 'expectativa', 'salarial', 'nivel', 'niveles', 'documentada', 'documentado',
-  'identificadas', 'identificados', 'desempeno', 'realizo', 'ocupo', 'trabajo', 'logros',
-  'logro', 'notas', 'nota', 'empresa', 'empresas', 'institucion', 'instituciones', 'puesto',
-  'puestos', 'periodo', 'periodos', 'fechas', 'fecha', 'estudios', 'estudio', 'programa',
-  'programas', 'certificacion', 'certificaciones', 'curso', 'cursos', 'obtenida', 'obtenido',
-  'otorgada', 'otorgado', 'emitida', 'emitido', 'cursada', 'cursado', 'aprobada', 'aprobado',
-  'finalizada', 'finalizado', 'completada', 'completado', 'expedida', 'expedido', 'reconocida',
-  'reconocido', 'certifica', 'acredita', 'incluye', 'comprende', 'abarca', 'maneja', 'utiliza',
-  'domina', 'conoce', 'realiza', 'desarrolla', 'coordina', 'supervisa', 'gestiona', 'elabora',
-  'revisa', 'prepara', 'apoya', 'atiende', 'opera', 'administra', 'tecnicas', 'tecnicos',
-  'tecnica', 'tecnico', 'administrativas', 'administrativos', 'administrativa', 'administrativo',
-  'operativas', 'operativos', 'operativa', 'operativo', 'otras', 'otros', 'generales', 'general',
-  'especificas', 'especificos', 'basicas', 'basicos', 'avanzadas', 'avanzados', 'intermedias',
-  'intermedios', 'declarado', 'declarada', 'declarados', 'declaradas', 'curso', 'estudio',
-  'obtuvo', 'acredito', 'certifico', 'participo', 'colaboro', 'apoyo', 'atendio', 'gestiono',
-  'coordino', 'superviso', 'desarrollo', 'implemento', 'elaboro', 'preparo', 'reviso',
-  'analizo', 'manejo', 'utilizo', 'domina', 'conoce', 'cuenta', 'tiene', 'posee', 'presenta'
-]);
+
 
 export interface ProfessionalSummaryFactInput {
   id: string;
@@ -390,60 +360,51 @@ function factCorpus(facts: CvFact[]): { tokens: Set<string>; text: string } {
   return { tokens: new Set(tokenize(text)), text };
 }
 
+// Solo se permiten conectores gramaticales y encabezados neutrales que no
+// agregan contenido profesional. Verbos de acción, responsabilidades,
+// capacidades y adjetivos descriptivos deben aparecer en los hechos citados.
+const SUMMARY_CONNECTOR_TOKENS = new Set([
+  'a', 'al', 'algo', 'algun', 'alguna', 'algunas', 'alguno', 'algunos',
+  'ante', 'bajo', 'con', 'contra', 'de', 'del', 'desde', 'donde', 'durante',
+  'e', 'el', 'ella', 'ellas', 'ello', 'ellos', 'en', 'entre', 'es', 'esa',
+  'esas', 'ese', 'eso', 'esos', 'esta', 'estan', 'estas', 'este', 'esto',
+  'estos', 'fue', 'fueron', 'ha', 'han', 'hasta', 'hay', 'la', 'las', 'le',
+  'les', 'lo', 'los', 'mas', 'mediante', 'muy', 'ni', 'no', 'o', 'para',
+  'pero', 'por', 'que', 'se', 'segun', 'ser', 'si', 'sin', 'sobre', 'son',
+  'su', 'sus', 'tambien', 'tras', 'u', 'un', 'una', 'unas', 'uno', 'unos',
+  'y', 'ya', 'ademas', 'asimismo', 'actualmente',
+  // Encabezados descriptivos neutrales usados por el propio servidor.
+  'perfil', 'profesional', 'experiencia', 'experiencias', 'laboral',
+  'laborales', 'formacion', 'academica', 'academico', 'habilidades',
+  'conocimientos', 'identificados', 'identificadas', 'documentada',
+  'documentado', 'documentadas', 'documentados', 'informacion',
+  'adicional', 'periodo', 'periodos'
+]);
+
 function statementHasGrounding(
   text: string,
   facts: CvFact[],
-  kind: ProfessionalSummarySectionKind
+  _kind: ProfessionalSummarySectionKind
 ): boolean {
+  if (!facts.length) return false;
   const corpus = factCorpus(facts);
-  const rawTokens = text.match(/[\p{L}\p{N}]+/gu) || [];
-  if (!rawTokens.length) return false;
-
-  // Números, fechas, porcentajes y códigos como B2 deben existir en los hechos citados.
-  for (const token of rawTokens) {
-    if (/\d/.test(token) && !corpus.tokens.has(normalize(token))) return false;
-  }
-
-  // Nombres propios, acrónimos y mayúsculas internas no pueden aparecer si no
-  // están en los hechos citados. Se permite el inicio de frase con conectores
-  // habituales para no confundir mayúsculas gramaticales con nombres.
-  const sentences = text.split(/[.!?]+/);
-  for (const sentence of sentences) {
-    const tokens = sentence.match(/[\p{L}\p{N}]+/gu) || [];
-    for (let index = 0; index < tokens.length; index += 1) {
-      const token = tokens[index];
-      const normalized = normalize(token);
-      if (!normalized) continue;
-      const hasUppercase = token !== token.toLocaleLowerCase('es');
-      if (!hasUppercase) continue;
-      if (index === 0 && SENTENCE_STARTERS.has(normalized)) continue;
-      if (!corpus.tokens.has(normalized)) return false;
-    }
-  }
-
-  // Debe existir al menos una palabra con contenido respaldada por los hechos
-  // citados; una frase totalmente genérica no supera la comprobación.
   const statementTokens = tokenize(text);
-  const meaningful = statementTokens.filter((token) =>
-    token.length >= 2 && !GENERIC_TOKENS.has(token)
-  );
-  const strictVocabulary =
-    kind === 'skills' || kind === 'additional' || kind === 'certifications_languages';
-  if (strictVocabulary) {
-    const unknown = statementTokens.filter((token) =>
-      !GENERIC_TOKENS.has(token) && !corpus.tokens.has(token)
-    );
-    if (unknown.length) return false;
-    return statementTokens.some((token) => corpus.tokens.has(token));
+  if (!statementTokens.length) return false;
+
+  // Números, fechas, porcentajes y códigos deben existir literalmente en
+  // los valores de los hechos citados.
+  for (const token of statementTokens) {
+    if (/\\d/.test(token) && !corpus.tokens.has(token)) return false;
   }
-  if (meaningful.some((token) => corpus.tokens.has(token))) return true;
-  // Valores factuales muy cortos (por ejemplo un nivel "A" o "B") pueden
-  // sostenerse con un único token breve siempre que aparezca en los hechos.
-  const hasShortFactValue = facts.some((fact) =>
-    normalize(fact.value).length <= 2 || normalize(factDisplayValue(fact)).length <= 2
+
+  // Cada término con contenido debe aparecer en al menos uno de los hechos
+  // citados. No se acepta una coincidencia aislada mientras el resto de la
+  // afirmación introduce actividades, responsabilidades o cualidades nuevas.
+  const contentTokens = statementTokens.filter((token) =>
+    !SUMMARY_CONNECTOR_TOKENS.has(token)
   );
-  return hasShortFactValue &&
-    statementTokens.some((token) => corpus.tokens.has(token));
+  if (!contentTokens.length) return false;
+  return contentTokens.every((token) => corpus.tokens.has(token));
 }
 
 function validateStatement(
@@ -472,6 +433,14 @@ function validateStatement(
   if (!factIds.length) return null;
 
   const referencedFacts = factIds.map((id) => factById.get(id) as CvFact);
+  // Una afirmación de experiencia (incluido el perfil) no puede combinar
+  // hechos de distintas experiencias laborales. Sin una unidad identificada,
+  // no es seguro atribuir puestos, empresas o responsabilidades entre sí.
+  const referencedExperience = referencedFacts.filter((fact) => fact.category === 'experience');
+  if (referencedExperience.length) {
+    const experienceUnits = new Set(referencedExperience.map((fact) => fact.unitId));
+    if (experienceUnits.size !== 1 || experienceUnits.has(null)) return null;
+  }
   const allowedCategories = SECTION_CATEGORIES[kind];
   if (allowedCategories && referencedFacts.some((fact) => !allowedCategories.includes(fact.category))) {
     return null;
@@ -596,10 +565,24 @@ function uniqueValues(values: string[]): string[] {
 
 function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySection | null {
   const statements: ProfessionalSummaryStatement[] = [];
-  const experience = facts.filter((fact) => fact.category === 'experience');
-  const positions = experience.filter((fact) => fact.field === 'position').slice(0, 3);
-  const companies = experience.filter((fact) => fact.field === 'company').slice(0, 3);
-  if (positions.length || companies.length) {
+  const experienceGroups = new Map<string, CvFact[]>();
+
+  // Mantener cada puesto, empresa, periodo y responsabilidad dentro de su
+  // propia unidad laboral; nunca crear asociaciones por posición de arrays.
+  for (const fact of facts.filter((item) => item.category === 'experience')) {
+    const key = fact.unitId || `fact:${fact.id}`;
+    const group = experienceGroups.get(key) || [];
+    group.push(fact);
+    experienceGroups.set(key, group);
+  }
+
+  let experienceCount = 0;
+  for (const group of experienceGroups.values()) {
+    if (experienceCount >= 3) break;
+    const positions = group.filter((fact) => fact.field === 'position');
+    const companies = group.filter((fact) => fact.field === 'company');
+    if (!positions.length && !companies.length) continue;
+
     const positionValues = uniqueValues(positions.map(factDisplayValue));
     const companyValues = uniqueValues(companies.map(factDisplayValue));
     let text = 'Experiencia profesional documentada';
@@ -615,6 +598,7 @@ function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySectio
         text,
         factIds: [...positions, ...companies].map((fact) => fact.id)
       });
+      experienceCount += 1;
     }
   }
 
