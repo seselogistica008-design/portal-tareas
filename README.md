@@ -43,6 +43,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 8. `20261215045608_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior).
 9. `20261215045611_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA).
 10. `20261215045613_add_cv_candidate_merge.sql` (fusión manual de candidatos con vista previa, decisiones explícitas, snapshots SHA-256, bloqueos y trazabilidad; requiere el preflight de solo lectura de `DEPLOYMENT.md`).
+11. `20261215045749_revoke_cv_trigger_helper_exec.sql` (revoca la ejecución directa de funciones auxiliares que solo deben ejecutarse como triggers).
 
 Las migraciones CV están versionadas en el repositorio y sus versiones coinciden con el historial aplicado al proyecto Supabase autorizado al 2026-12-15. Las Edge Functions CV están desplegadas y GitHub Pages publicó el frontend. La IA permanece sin habilitar y no se han procesado CV reales. Consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo, los límites pendientes y la secuencia de verificación. El proyecto QA fue eliminado y no debe recrearse.
 
