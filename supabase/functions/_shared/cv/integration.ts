@@ -7,12 +7,7 @@
 
 import { AiError } from '../errors.ts';
 import { runCvAnalysis } from './analysis/pipeline.ts';
-import { generateProfessionalSummary } from './analysis/professional_summary.ts';
-import {
-  buildPersistedAnalysis,
-  serializeAnalysisResult
-} from './analysis/persistence.ts';
-import type { PersistedCvAnalysis } from './analysis/persistence.ts';
+import { buildProfessionalSummaryFromResponse } from './analysis/professional_summary.ts';
 import type {
   CvAnalysisResult,
   CvContradiction,
@@ -38,12 +33,6 @@ import type { ReconstructedDocument } from './document.ts';
 
 const MAX_PERSISTED_SUMMARY_CHARS = 12000;
 
-export interface CvPipelineOptions {
-  /** Revalidación de estado/intento/reserva inmediatamente antes de la
-   *  segunda llamada al proveedor. Debe fallar cerrado si no se concede. */
-  authorizeSummary?: () => Promise<boolean>;
-}
-
 export interface CvPipelineCounts {
   valid: number;
   ambiguous: number;
@@ -60,12 +49,8 @@ export interface CvPipelineResult {
   counts: CvPipelineCounts;
   warnings: CvWarning[];
   contradictions: CvContradiction[];
-  /** El resumen persistido se recortó por el límite de la columna. */
-  persistenceTruncated: boolean;
-  persistedAnalysis: PersistedCvAnalysis;
   professionalSummary?: ProfessionalSummary;
   profile?: CvProfileV2;
-  persistedBytes: number;
 }
 
 function clean(value: string): string {
@@ -326,7 +311,6 @@ function countFacts(result: CvAnalysisResult): CvPipelineCounts {
 export async function runCvPipeline(
   document: ReconstructedDocument,
   provider: StructuredProvider,
-  options: CvPipelineOptions = {}
 ): Promise<CvPipelineResult> {
   if (!document || typeof document !== 'object' || !Array.isArray(document.blocks)) {
     throw new AiError('extract_failed');
@@ -334,12 +318,14 @@ export async function runCvPipeline(
 
   const extraction = await extractCvFacts(document, provider);
   const baseResult = runCvAnalysis(extraction.facts, document);
-  // La segunda llamada vuelve a comprobar estado, intento, tumba y reserva
-  // justo antes de invocar al proveedor. Si se revoca, la excepción específica
-  // impide guardar resultados del intento revocado.
-  const summaryOutcome = await generateProfessionalSummary(baseResult, provider, {
-    authorizeProviderCall: options.authorizeSummary
-  });
+  // El resumen llega en la misma respuesta que los hechos. Se valida contra
+  // los hechos documentales aceptados; no se realiza una segunda llamada IA.
+  const summaryOutcome = buildProfessionalSummaryFromResponse(
+    baseResult,
+    extraction.professionalSummary,
+    extraction.model,
+    extraction.usage
+  );
   const result: CvAnalysisResult = summaryOutcome.warnings.length
     ? {
         ...baseResult,
@@ -353,7 +339,6 @@ export async function runCvPipeline(
     // Un fallo del adaptador no es un fallo del proveedor: no se disfraza.
     throw new AiError('internal');
   }
-  const persistedAnalysis = buildPersistedAnalysis(document, result, summaryOutcome.summary);
   const combinedSummaryStatus: CvAnalysisResult['summary']['status'] =
     result.summary.status === 'insufficient' ||
       summaryOutcome.summary.status === 'insufficient'
@@ -361,25 +346,13 @@ export async function runCvPipeline(
     : result.summary.status === 'partial' || summaryOutcome.summary.status === 'partial'
       ? 'partial'
       : 'ok';
-  if (legacy.truncated) {
-    // El resumen persistido se acorta por la columna legacy. El estado general
-    // ya es partial; el resumen persistido debe reflejar la misma limitación.
-    persistedAnalysis.summary.status = 'partial';
-    if (persistedAnalysis.professionalSummary &&
-        persistedAnalysis.professionalSummary.status === 'ok') {
-      persistedAnalysis.professionalSummary.status = 'partial';
-    }
-  }
-  const serialized = serializeAnalysisResult(persistedAnalysis);
   const profile = buildCvProfile(result, summaryOutcome.summary);
   const status = combinedSummaryStatus === 'ok' && legacy.truncated
     ? 'partial'
     : combinedSummaryStatus;
   const usage = {
-    inputTokens: (Number(extraction.usage?.inputTokens) || 0) +
-      (Number(summaryOutcome.usage?.inputTokens) || 0),
-    outputTokens: (Number(extraction.usage?.outputTokens) || 0) +
-      (Number(summaryOutcome.usage?.outputTokens) || 0)
+    inputTokens: Number(extraction.usage?.inputTokens) || 0,
+    outputTokens: Number(extraction.usage?.outputTokens) || 0
   };
 
   return {
@@ -394,10 +367,7 @@ export async function runCvPipeline(
     counts: countFacts(result),
     warnings: result.warnings,
     contradictions: result.contradictions,
-    persistenceTruncated: legacy.truncated,
-    persistedAnalysis,
     professionalSummary: summaryOutcome.summary,
-    profile,
-    persistedBytes: serialized.bytes
+    profile
   };
 }
