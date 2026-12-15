@@ -7,6 +7,7 @@ import { AiError } from '../../errors.ts';
 import type {
   CvAnalysisResult,
   ProfessionalSummary,
+  ProfessionalSummarySectionKind,
   ValidatedFact
 } from './types.ts';
 import type { CvFact } from '../facts/types.ts';
@@ -196,7 +197,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
     : [];
   const byKind = new Map(professionalSections.map((section) => [section.kind, section]));
   const paragraphs: string[] = [];
-  const paragraphGroups = [
+  const paragraphGroups: ProfessionalSummarySectionKind[][] = [
     ['profile', 'experience'],
     ['education', 'skills'],
     ['certifications_languages', 'additional']
