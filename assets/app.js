@@ -4781,7 +4781,7 @@
     });
     return statements.length
       ? '<p>' + statements.join(' ') + '</p>'
-      : '<p>' + esc(emptyMessage) + '</p>';
+      : (emptyMessage ? '<p>' + esc(emptyMessage) + '</p>' : '');
   }
 
   function openCvAssistantModal(doc) {
