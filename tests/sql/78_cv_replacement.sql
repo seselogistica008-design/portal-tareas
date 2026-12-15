@@ -5,10 +5,10 @@
 --   RPC prepare_cv_replacement/promote_cv_replacement y permisos.
 --
 -- Requiere la base local portal_test con el esquema y las migraciones
--- 20261214100000_add_cv_candidates_profiles.sql,
--- 20261214120000_add_cv_profile_overrides_rpc.sql,
--- 20261214130000_fix_cv_profile_audit_effective_values.sql y
--- 20261214140000_add_cv_replacement.sql aplicadas.
+-- 20261215045552_add_cv_candidates_profiles.sql,
+-- 20261215045600_add_cv_profile_overrides_rpc.sql,
+-- 20261215045603_fix_cv_profile_audit_effective_values.sql y
+-- 20261215045608_add_cv_replacement.sql aplicadas.
 -- No ejecutar contra Supabase ni producción.
 -- ============================================================
 

@@ -63,7 +63,7 @@ test('seguridad: RLS de cv_documents sigue siendo exclusiva de RH y solo SELECT'
 });
 
 test('seguridad: la migración de análisis no toca RLS, grants ni datos', () => {
-  const migration = read('supabase/migrations/20261213100000_add_cv_analysis_persistence.sql');
+  const migration = read('supabase/migrations/20261214060926_add_cv_analysis_persistence.sql');
   assert.match(migration, /analysis_status/);
   assert.match(migration, /analysis_result/);
   assert.doesNotMatch(migration, /row level security|create policy|grant |revoke /i);

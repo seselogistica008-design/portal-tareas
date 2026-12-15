@@ -1,7 +1,7 @@
 -- ============================================================
 -- 76_cv_analysis_persistence.sql
 -- Prueba local de la migración
--- 20261213100000_add_cv_analysis_persistence.sql.
+-- 20261214060926_add_cv_analysis_persistence.sql.
 --
 -- Requiere una base PostgreSQL desechable portal_cv_analysis_test*.
 -- No ejecutar sobre portal_test ni producción. No se ejecutó en esta fase.
@@ -37,7 +37,7 @@ create table public.cv_documents (
 insert into public.cv_documents (id, status, attempts) values (1, 'completed', 1);
 
 \echo 'MIG6-01: migración aditiva sobre una fila existente'
-\ir ../../supabase/migrations/20261213100000_add_cv_analysis_persistence.sql
+\ir ../../supabase/migrations/20261214060926_add_cv_analysis_persistence.sql
 
 do $$
 declare

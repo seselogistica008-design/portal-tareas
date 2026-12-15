@@ -34,17 +34,18 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 `supabase/schema.sql` es la referencia canónica. No lo ejecutes sobre una base existente como sustituto de las migraciones: `create table if not exists` no añade columnas a tablas ya creadas y las políticas se reemplazan. Cualquier cambio futuro de estructura debe reflejarse en este archivo. El orden documentado para CV es:
 
 1. Esquema base de `cv_documents` y `is_cv_hr()` ya existente en el proyecto.
-2. `20261212013000_fix_cv_documents_additional_object.sql`.
-3. `20261212020000_add_cv_attempt_id.sql`.
-4. `20261213100000_add_cv_analysis_persistence.sql`.
-5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
-6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría).
-7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil).
-8. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior).
-9. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA).
-10. `20261215100000_add_cv_candidate_merge.sql` (fusión manual de candidatos con vista previa, decisiones explícitas, snapshots SHA-256, bloqueos y trazabilidad; requiere el preflight de solo lectura de `DEPLOYMENT.md`).
+2. `20261212054220_fix_cv_documents_additional_object.sql`.
+3. `20261212213256_add_cv_attempt_id.sql`.
+4. `20261214060926_add_cv_analysis_persistence.sql`.
+5. `20261215045552_add_cv_candidates_profiles.sql` (fase 4A).
+6. `20261215045600_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría).
+7. `20261215045603_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil).
+8. `20261215045608_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior).
+9. `20261215045611_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA).
+10. `20261215045613_add_cv_candidate_merge.sql` (fusión manual de candidatos con vista previa, decisiones explícitas, snapshots SHA-256, bloqueos y trazabilidad; requiere el preflight de solo lectura de `DEPLOYMENT.md`).
+11. `20261215045749_revoke_cv_trigger_helper_exec.sql` (revoca la ejecución directa de funciones auxiliares que solo deben ejecutarse como triggers).
 
-Las migraciones están versionadas en el repositorio, pero no hay aplicación remota confirmada de las pendientes. El proyecto QA fue eliminado y no debe asumirse que existe un entorno de pruebas activo; consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo y la secuencia de verificación.
+Las migraciones CV están versionadas en el repositorio y sus versiones coinciden con el historial aplicado al proyecto Supabase autorizado al 2026-12-15. Las Edge Functions CV están desplegadas y GitHub Pages publicó el frontend. La IA permanece sin habilitar y no se han procesado CV reales. Consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo, los límites pendientes y la secuencia de verificación. El proyecto QA fue eliminado y no debe recrearse.
 
 ## Uso local
 

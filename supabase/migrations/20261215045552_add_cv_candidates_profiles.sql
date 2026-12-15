@@ -7,7 +7,7 @@
 --   * Crea una ficha histórica por cada documento sin candidate_id.
 --   * No aplica correcciones ni migra datos de producción.
 --
--- Orden: aplicar después de 20261213100000_add_cv_analysis_persistence.sql
+-- Orden: aplicar después de 20261214060926_add_cv_analysis_persistence.sql
 -- y antes de desplegar las Edge Functions de la fase 4A.
 -- ============================================================
 

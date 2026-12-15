@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const migration = readFileSync(
-  'supabase/migrations/20261214150000_add_cv_hash_reservations.sql',
+  'supabase/migrations/20261215045611_add_cv_hash_reservations.sql',
   'utf8'
 );
 const schema = readFileSync('supabase/schema.sql', 'utf8');

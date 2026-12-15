@@ -213,7 +213,7 @@ test('la capa de datos consulta y mapea los campos nuevos', () => {
 
 test('la migración es aditiva, nullable y valida el objeto JSON', () => {
   const migration = readFileSync(
-    'supabase/migrations/20261213100000_add_cv_analysis_persistence.sql',
+    'supabase/migrations/20261214060926_add_cv_analysis_persistence.sql',
     'utf8'
   );
   assert.match(migration, /add column if not exists analysis_status text/);

@@ -369,11 +369,11 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   (columnas y constraints), **después** desplegar `cv-process`. El reclamo limpia
   `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
   falla y el procesamiento existente se bloquea. La migración local
-  `20261213100000_add_cv_analysis_persistence.sql` está versionada; no hay
+  `20261214060926_add_cv_analysis_persistence.sql` está versionada; no hay
   aplicación remota confirmada ni un proyecto QA activo (el proyecto QA fue
   eliminado). No asumir que está aplicada en producción ni en otro Supabase.
 - Migración:
-  `supabase/migrations/20261213100000_add_cv_analysis_persistence.sql` añade
+  `supabase/migrations/20261214060926_add_cv_analysis_persistence.sql` añade
   columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
   El `ADD CHECK` valida la tabla bajo lock; con el tamaño actual de
   `cv_documents` es aceptable. Cualquier aplicación en un entorno autorizado
@@ -511,7 +511,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 - `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV;
   ello no implica que estén desplegadas ni verificadas actualmente.
 - No hay aplicación remota confirmada de las migraciones CV, incluidas
-  `add_cv_analysis_persistence` ni la fusión `20261215100000`; no asumir esquema
+  `add_cv_analysis_persistence` ni la fusión `20261215045613`; no asumir esquema
   ni funciones desplegadas en producción u otro entorno. El estado remoto es
   **no verificado**.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
@@ -555,15 +555,15 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   un campo sin ajuste conserva el valor original y no se inventan campos vacíos.
 - La edición de perfiles está disponible solo para admin RH y pasa por la RPC
   `update_cv_candidate_profile(p_candidate_id, p_profile_overrides)`
-  (`supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql`):
+  (`supabase/migrations/20261215045600_add_cv_profile_overrides_rpc.sql`):
   valida rutas, tipos y límites; actualiza solo `hr_candidates.profile_overrides`
   y registra cada campo cambiado en `hr_candidate_changes` con
   `changed_by = auth.uid()`, `created_at` y los valores efectivos anteriores y
   nuevos del perfil (combinando `analysis_profile` con `profile_overrides`:
   restaurar el original muestra el valor original y limpiar muestra vacío).
-  `20261214130000_fix_cv_profile_audit_effective_values.sql` reemplaza la RPC
+  `20261215045603_fix_cv_profile_audit_effective_values.sql` reemplaza la RPC
   para aplicar esa semántica de auditoría, y
-  `20261215100000_add_cv_candidate_merge.sql` la redefine para priorizar el
+  `20261215045613_add_cv_candidate_merge.sql` la redefine para priorizar el
   perfil del documento vigente y rechazar claves indexadas fuera de rango o con
   índices no canónicos respecto al perfil base. La RPC es `security definer` con
   `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
@@ -617,7 +617,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 - Modelo: `hr_candidates.current_document_id` apunta al documento vigente y
   `cv_documents.replaces_document_id` identifica el documento anterior de una
   fila de reemplazo. La migración
-  `20261214140000_add_cv_replacement.sql` añade ambas columnas, backfillea el
+  `20261215045608_add_cv_replacement.sql` añade ambas columnas, backfillea el
   documento vigente de cada candidato existente, crea un índice único parcial
   para permitir como máximo un reemplazo `pending`/`processing` por candidato y
   añade un trigger que impide modificar o eliminar el documento vigente mientras
@@ -661,7 +661,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   de reemplazo y la limpieza pendiente del archivo anterior o de una subida
   fallida. `CvCore.canReplaceCv()` exige admin, documento vigente en
   `completed`/`error`, sin eliminación pendiente y sin otro reemplazo activo.
-- Despliegue: `20261214140000_add_cv_replacement.sql` debe aplicarse antes de
+- Despliegue: `20261215045608_add_cv_replacement.sql` debe aplicarse antes de
   desplegar las Edge Functions y el frontend actualizados, porque
   `cv-create`/`cv-process` usan las RPC nuevas y el navegador selecciona
   `current_document_id` y `replaces_document_id`. La migración está versionada,
@@ -779,7 +779,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   validando JWT + `is_cv_hr_admin()` y la pausa antes de usar `service_role`.
   El hash no se envía al navegador ni se registra en logs; los errores de las
   RPC solo registran documento y código.
-- **Migración y pruebas:** `20261214150000_add_cv_hash_reservations.sql` crea
+- **Migración y pruebas:** `20261215045611_add_cv_hash_reservations.sql` crea
   tabla, índice, trigger, ambas RPC, permisos y comentarios; debe aplicarse antes
   de desplegar `cv-process` actualizado (si falta alguna RPC, el procesamiento
   falla cerrado). `tests/cv/hash-reservation.test.ts` cubre en lógica pura
@@ -856,7 +856,7 @@ directas. El diseño aprobado está en `CANDIDATE_MERGE_DESIGN.md`.
   actualización de vista previa ante `merge_preview_stale`/retryable, historial
   combinado deduplicado por `hr_candidate_changes.id` con línea de tiempo de
   eventos, y bloqueo/aviso ante cadenas inconsistentes o fichas terminales.
-- **Migración y pruebas:** `supabase/migrations/20261215100000_add_cv_candidate_merge.sql`
+- **Migración y pruebas:** `supabase/migrations/20261215045613_add_cv_candidate_merge.sql`
   (y `supabase/schema.sql` consolidado) debe aplicarse solo tras el preflight de
   solo lectura documentado en `DEPLOYMENT.md` y con autorización separada.
   `tests/sql/80_cv_candidate_merge.sql` cubre en `portal_test` fusión simple,
@@ -910,7 +910,7 @@ capa adicional y no la única.
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
 filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
-borrables. La migración `20261212020000_add_cv_attempt_id.sql` está versionada;
+borrables. La migración `20261212213256_add_cv_attempt_id.sql` está versionada;
 `public.cv_documents.attempt_id` es `uuid` nullable y sin valor por defecto en
 `supabase/schema.sql`, sin backfill. No hay aplicación remota confirmada (el
 proyecto QA fue eliminado) y no debe asumirse su estado en producción ni en otro
@@ -919,7 +919,7 @@ entorno; debe confirmarse antes de procesar CV reales.
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
 `jsonb_typeof(additional) = 'object'`. La migración
-`20261212013000_fix_cv_documents_additional_object.sql` está versionada;
+`20261212054220_fix_cv_documents_additional_object.sql` está versionada;
 convierte arrays, escalares y SQL `NULL` a `{}` y conserva los objetos
 existentes. `supabase/schema.sql` refleja el estado final deseado, pero no hay
 aplicación remota confirmada y no debe asumirse su estado en producción ni en

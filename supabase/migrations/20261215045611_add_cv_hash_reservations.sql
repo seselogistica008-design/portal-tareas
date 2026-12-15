@@ -1,7 +1,7 @@
 -- ============================================================
 -- Bloque 3 (fase 4A): reserva atómica de CV duplicados por SHA-256.
 --
--- Aditiva sobre 20261214140000:
+-- Aditiva sobre 20261215045608:
 --   * Crea public.cv_hash_reservations como tabla independiente. La clave
 --     primaria file_sha256 serializa la adquisición y evita depender de una
 --     consulta previa seguida de una escritura separada.
@@ -18,7 +18,7 @@
 --     completar el documento con un resultado válido; libera únicamente la
 --     reserva del intento anterior al pasar a error, tumba, reclamo o borrado.
 --
--- Requiere 20261214140000_add_cv_replacement.sql.
+-- Requiere 20261215045608_add_cv_replacement.sql.
 -- No modifica analysis_profile, analysis_result, profile_overrides ni datos
 -- existentes. No se ejecuta en Supabase desde el repositorio.
 -- ============================================================

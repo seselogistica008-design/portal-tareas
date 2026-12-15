@@ -8,7 +8,7 @@ function read(file: string): string {
 
 test('contrato: migración, schema.sql y pruebas SQL coinciden', () => {
   const schema = read('supabase/schema.sql');
-  const migration = read('supabase/migrations/20261213100000_add_cv_analysis_persistence.sql');
+  const migration = read('supabase/migrations/20261214060926_add_cv_analysis_persistence.sql');
 
   for (const source of [schema, migration]) {
     assert.match(source, /analysis_status/);
@@ -61,7 +61,7 @@ test('contrato: el límite de persistencia es 1 MiB y no se trunca', () => {
 });
 
 test('contrato: la migración es aditiva, aplicada externamente y sin SQL operativo', () => {
-  const migration = read('supabase/migrations/20261213100000_add_cv_analysis_persistence.sql');
+  const migration = read('supabase/migrations/20261214060926_add_cv_analysis_persistence.sql');
   assert.match(migration, /se aplicó externamente en `pruebas` y en producción/);
   assert.doesNotMatch(migration, /insert into|update public\.cv_documents|delete from/i);
 });

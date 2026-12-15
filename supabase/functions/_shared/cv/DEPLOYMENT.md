@@ -6,7 +6,7 @@
 >
 > - Migraciones equivalentes para `additional`, `attempt_id` y persistencia del análisis ya constaban en el historial remoto bajo las versiones `20261212054220`, `20261212213256` y `20261214060926`; sus columnas y CHECK se verificaron.
 > - Se aplicaron las fases de candidatos, edición auditada, reemplazo, reserva SHA-256 y fusión. Supabase registró respectivamente `20261215045552`, `20261215045600`, `20261215045603`, `20261215045608`, `20261215045611` y `20261215045613`.
-> - Se aplicó `20261215045749_revoke_cv_trigger_helper_exec` para retirar EXECUTE a cinco funciones auxiliares de trigger. La migración correspondiente está en el PR #48.
+> - Se aplicó `20261215045749_revoke_cv_trigger_helper_exec` para retirar EXECUTE a cinco funciones auxiliares de trigger. La migración correspondiente quedó integrada mediante el PR #48 (commit `5efc1fb309179e31967660a9cb6637286eeb4cae`).
 > - Las cuatro Edge Functions CV están activas y desplegadas desde el commit `8448519`: `cv-create` v18, `cv-process` v22, `cv-delete` v18 y `cv-download` v18. Todas conservan `verify_jwt=true`. `notify-teams` no se modificó.
 > - GitHub Pages completó correctamente el despliegue del commit `8448519` (run 93).
 > - El bucket `hr-cvs` existe, es privado y acepta PDF/DOCX con límite de 10 MiB.
@@ -23,13 +23,13 @@
 > Las secciones siguientes conservan el análisis y procedimiento previo al despliegue como referencia histórica; cuando contradigan esta actualización, prevalece este bloque.
 >
 > ---
-# Resumir CVs · operación posterior a la integración (post-PR #46)
+# Resumir CVs · registro previo al despliegue (histórico post-PR #46)
 
 Documento operativo del módulo CV Analyzer tras integrar la fusión manual de
 candidatos en `main`. No autoriza por sí mismo cambios en Supabase, despliegues
 ni procesamiento de CV reales.
 
-## 1. Estado y decisión
+## 1. Estado y decisión (fotografía anterior al despliegue del 2026-12-15)
 
 - Base de código: `main` en `73def869475554b45b2da17df1bd5dc556974ba5`,
   integración del PR #46 (`feat(cv): implementa fusión manual y segura de
@@ -40,7 +40,7 @@ ni procesamiento de CV reales.
   requisito de esta etapa y no se ejecutaron conexiones hacia el proyecto
   eliminado.
 - La migración de fusión
-  `supabase/migrations/20261215100000_add_cv_candidate_merge.sql` está
+  `supabase/migrations/20261215045613_add_cv_candidate_merge.sql` está
   versionada, implementada y probada en PostgreSQL local. **No hay aplicación
   remota confirmada** de esta ni de las demás migraciones pendientes; no debe
   asumirse que el esquema remoto coincida con `supabase/schema.sql`.
@@ -134,7 +134,7 @@ runtime de Supabase soporte la versión fijada de cada paquete.
 
 ### Qué cambia
 
-`supabase/migrations/20261213100000_add_cv_analysis_persistence.sql`:
+`supabase/migrations/20261214060926_add_cv_analysis_persistence.sql`:
 
 - añade `analysis_status text` nullable;
 - añade `analysis_result jsonb` nullable;
@@ -169,15 +169,15 @@ ninguna migración tiene estado remoto verificado actualmente.
 
 | Migración | Funcionalidad que incorpora | Estado en Git | Estado local conocido | Estado remoto conocido | Dependencias antes de desplegar |
 |---|---|---|---|---|---|
-| `20261212013000_fix_cv_documents_additional_object.sql` | Normaliza `cv_documents.additional` a objeto JSONB; CHECK, default `{}` y `NOT NULL`; protege contra restricciones ajenas. | Versionada | Prueba local disponible: `tests/sql/75_cv_additional_migration.sql`; no se reejecutó en esta actualización. | **No verificado.** Documentación histórica la asociaba a una versión remota del QA eliminado; no usar como estado actual. | Esquema base existente con `cv_documents.additional`; ejecutar antes del resto. |
-| `20261212020000_add_cv_attempt_id.sql` | Añade `cv_documents.attempt_id uuid` nullable para propiedad del intento. | Versionada | Migración aditiva simple; forma parte de bases locales usadas por pruebas SQL. | **No verificado.** Documentación histórica la daba por aplicada en QA eliminado; no confirmado. | Esquema base de `cv_documents`. |
-| `20261213100000_add_cv_analysis_persistence.sql` | Añade `cv_documents.analysis_status` y `analysis_result` con CHECK de estados y objeto JSONB, más comentarios. | Versionada | Prueba local disponible: `tests/sql/76_cv_analysis_persistence.sql`; no se reejecutó en esta actualización. | **No verificado.** La documentación histórica la citaba como aplicada en QA eliminado y producción; no comprobado aquí ni asumir aplicada. | Después de `20261212020000`; antes de desplegar `cv-process`. |
-| `20261214100000_add_cv_candidates_profiles.sql` | Crea `hr_candidates`, `hr_candidate_changes`, añade `candidate_id`, `file_sha256`, `analysis_profile` en `cv_documents`; funciones RH; RLS y backfill de fichas históricas. | Versionada | Prueba local disponible: `tests/sql/77_cv_candidates_profile.sql`; no se reejecutó en esta actualización. | **No verificado.** No hay aplicación remota confirmada; la documentación histórica es contradictoria. | Después de `20261213100000` y del esquema base con `profiles`. |
-| `20261214120000_add_cv_profile_overrides_rpc.sql` | RPC auditada `update_cv_candidate_profile`; retira `UPDATE(profile_overrides)` directo y la policy de UPDATE de `hr_candidates`. | Versionada | Dependencia de `tests/sql/77`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214100000`. |
-| `20261214130000_fix_cv_profile_audit_effective_values.sql` | Reemplaza la RPC de perfil para registrar valores efectivos anteriores/nuevos en auditoría. | Versionada | Dependencia de `tests/sql/77`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214120000`. |
-| `20261214140000_add_cv_replacement.sql` | Documento vigente y reemplazo seguro: `current_document_id`, `replaces_document_id`, índice único parcial, trigger y RPC de preparación/promoción. | Versionada | Prueba local disponible: `tests/sql/78_cv_replacement.sql`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214130000`. |
-| `20261214150000_add_cv_hash_reservations.sql` | Reserva atómica SHA-256, autorización previa a IA y trigger de sincronización; tabla `cv_hash_reservations` sin privilegios directos. | Versionada | Prueba local disponible: `tests/sql/79_cv_hash_reservation.sql` (requiere `dblink`); no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214140000`; antes de desplegar `cv-process`. |
-| `20261215100000_add_cv_candidate_merge.sql` | Fusión manual de candidatos: columnas de estado terminal, `cv_candidate_merges`, `merge_id` en auditoría, triggers/FKs, bloqueos, snapshots SHA-256, RPC de vista previa/ejecución, borrado seguro y limpieza de huérfanas. | Versionada | **Probada en PostgreSQL local** según documentación del Bloque 4 (`tests/sql/80_cv_candidate_merge.sql` aprobada en `portal_test`); no reejecutada aquí. | **No hay aplicación remota confirmada.** No asumir aplicada en ningún Supabase. | Después de `20261214150000`; requiere `pgcrypto` y ejecutar el preflight de solo lectura de esta sección antes de aplicarla. |
+| `20261212054220_fix_cv_documents_additional_object.sql` | Normaliza `cv_documents.additional` a objeto JSONB; CHECK, default `{}` y `NOT NULL`; protege contra restricciones ajenas. | Versionada | Prueba local disponible: `tests/sql/75_cv_additional_migration.sql`; no se reejecutó en esta actualización. | **No verificado.** Documentación histórica la asociaba a una versión remota del QA eliminado; no usar como estado actual. | Esquema base existente con `cv_documents.additional`; ejecutar antes del resto. |
+| `20261212213256_add_cv_attempt_id.sql` | Añade `cv_documents.attempt_id uuid` nullable para propiedad del intento. | Versionada | Migración aditiva simple; forma parte de bases locales usadas por pruebas SQL. | **No verificado.** Documentación histórica la daba por aplicada en QA eliminado; no confirmado. | Esquema base de `cv_documents`. |
+| `20261214060926_add_cv_analysis_persistence.sql` | Añade `cv_documents.analysis_status` y `analysis_result` con CHECK de estados y objeto JSONB, más comentarios. | Versionada | Prueba local disponible: `tests/sql/76_cv_analysis_persistence.sql`; no se reejecutó en esta actualización. | **No verificado.** La documentación histórica la citaba como aplicada en QA eliminado y producción; no comprobado aquí ni asumir aplicada. | Después de `20261212213256`; antes de desplegar `cv-process`. |
+| `20261215045552_add_cv_candidates_profiles.sql` | Crea `hr_candidates`, `hr_candidate_changes`, añade `candidate_id`, `file_sha256`, `analysis_profile` en `cv_documents`; funciones RH; RLS y backfill de fichas históricas. | Versionada | Prueba local disponible: `tests/sql/77_cv_candidates_profile.sql`; no se reejecutó en esta actualización. | **No verificado.** No hay aplicación remota confirmada; la documentación histórica es contradictoria. | Después de `20261214060926` y del esquema base con `profiles`. |
+| `20261215045600_add_cv_profile_overrides_rpc.sql` | RPC auditada `update_cv_candidate_profile`; retira `UPDATE(profile_overrides)` directo y la policy de UPDATE de `hr_candidates`. | Versionada | Dependencia de `tests/sql/77`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261215045552`. |
+| `20261215045603_fix_cv_profile_audit_effective_values.sql` | Reemplaza la RPC de perfil para registrar valores efectivos anteriores/nuevos en auditoría. | Versionada | Dependencia de `tests/sql/77`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261215045600`. |
+| `20261215045608_add_cv_replacement.sql` | Documento vigente y reemplazo seguro: `current_document_id`, `replaces_document_id`, índice único parcial, trigger y RPC de preparación/promoción. | Versionada | Prueba local disponible: `tests/sql/78_cv_replacement.sql`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261215045603`. |
+| `20261215045611_add_cv_hash_reservations.sql` | Reserva atómica SHA-256, autorización previa a IA y trigger de sincronización; tabla `cv_hash_reservations` sin privilegios directos. | Versionada | Prueba local disponible: `tests/sql/79_cv_hash_reservation.sql` (requiere `dblink`); no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261215045608`; antes de desplegar `cv-process`. |
+| `20261215045613_add_cv_candidate_merge.sql` | Fusión manual de candidatos: columnas de estado terminal, `cv_candidate_merges`, `merge_id` en auditoría, triggers/FKs, bloqueos, snapshots SHA-256, RPC de vista previa/ejecución, borrado seguro y limpieza de huérfanas. | Versionada | **Probada en PostgreSQL local** según documentación del Bloque 4 (`tests/sql/80_cv_candidate_merge.sql` aprobada en `portal_test`); no reejecutada aquí. | **No hay aplicación remota confirmada.** No asumir aplicada en ningún Supabase. | Después de `20261215045611`; requiere `pgcrypto` y ejecutar el preflight de solo lectura de esta sección antes de aplicarla. |
 
 `supabase/schema.sql` refleja el estado final deseado como referencia canónica,
 pero no es un historial de migraciones ni sustituye la aplicación ordenada de
@@ -199,31 +199,31 @@ los archivos anteriores.
 ### Orden de migraciones
 
 1. Esquema base de `cv_documents` y `is_cv_hr()` ya existente en el proyecto.
-2. `20261212013000_fix_cv_documents_additional_object.sql`.
-3. `20261212020000_add_cv_attempt_id.sql`.
-4. `20261213100000_add_cv_analysis_persistence.sql`.
-5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A: candidatos,
+2. `20261212054220_fix_cv_documents_additional_object.sql`.
+3. `20261212213256_add_cv_attempt_id.sql`.
+4. `20261214060926_add_cv_analysis_persistence.sql`.
+5. `20261215045552_add_cv_candidates_profiles.sql` (fase 4A: candidatos,
    `cv-profile-v2`, hash y auditoría). Debe aplicarse antes de desplegar las
    Edge Functions de la fase 4A.
-6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por
+6. `20261215045600_add_cv_profile_overrides_rpc.sql` (edición de perfiles por
    RH y auditoría mediante RPC). Añade `update_cv_candidate_profile(uuid, jsonb)`,
    revoca el UPDATE directo de `profile_overrides` y retira la policy de UPDATE
    directo. Sin aplicación remota confirmada.
-7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (reemplaza la RPC
+7. `20261215045603_fix_cv_profile_audit_effective_values.sql` (reemplaza la RPC
    para registrar los valores efectivos anteriores y nuevos en el historial de
    auditoría). Sin aplicación remota confirmada.
-8. `20261214140000_add_cv_replacement.sql` (Bloque 2: documento vigente por
+8. `20261215045608_add_cv_replacement.sql` (Bloque 2: documento vigente por
    candidato, índice único de reemplazo activo, trigger de protección y RPC
    `prepare_cv_replacement()`/`promote_cv_replacement()`). Debe aplicarse antes
    de desplegar las funciones y el frontend actualizados. Sin aplicación remota
    confirmada.
-9. `20261214150000_add_cv_hash_reservations.sql` (Bloque 3: reserva atómica
+9. `20261215045611_add_cv_hash_reservations.sql` (Bloque 3: reserva atómica
    por SHA-256, RPC `acquire_cv_hash_reservation()`,
    `authorize_cv_ai_processing()` y trigger
    `sync_cv_document_hash_reservation()`). Debe aplicarse antes de desplegar
    `cv-process` actualizado; sin las RPC el procesamiento falla cerrado. Sin
    aplicación remota confirmada.
-10. `20261215100000_add_cv_candidate_merge.sql` (Bloque 4: fusión manual de
+10. `20261215045613_add_cv_candidate_merge.sql` (Bloque 4: fusión manual de
     fichas duplicadas). Añade `hr_candidates.merged_into_candidate_id/merged_at`,
     `cv_candidate_merges`, `hr_candidate_changes.merge_id`, triggers/FKs de
     protección, `cv_merge_sha256()`, las RPC `preview_cv_candidate_merge()` y
@@ -434,8 +434,8 @@ un historial remoto vigente que consultar ni tareas de reconciliación sobre ese
 proyecto. No usar referencias históricas al desaparecido QA como fuente de
 estado actual.
 
-Los archivos locales usan los nombres `20261212013000`, `20261212020000`,
-`20261213100000`, `20261214100000`–`20261214150000` y `20261215100000`. No hay un
+Los archivos locales usan los nombres `20261212054220`, `20261212213256`,
+`20261214060926`, `20261215045552`–`20261215045611` y `20261215045613`. No hay un
 archivo local de baseline `bootstrap_portal_schema`. En cualquier entorno futuro
 autorizado debe verificarse el historial real antes de aplicar migraciones; no
 renombrar, reparar ni reaplicar historiales desde esta fase. No usar
@@ -460,7 +460,7 @@ where conrelid = 'public.cv_documents'::regclass
 Comprobar además que una fila antigua conserva ambos campos en `NULL` y que se
 rechazan `analysis_status='insufficient'` y un `analysis_result` array/escalar.
 
-### Auditoría de `additional` antes de aplicar 20261212013000
+### Auditoría de `additional` antes de aplicar 20261212054220
 
 La migración normaliza `NULL`, arrays y escalares a `{}` y conserva solo objetos.
 Eso puede descartar contenido histórico. SQL `NULL` (`additional is null`) y el
@@ -661,7 +661,7 @@ Cualquier entorno que se autorice debe verificarse contra el esquema esperado:
   `EXECUTE` solo para `service_role`.
 - `authenticated` conserva `SELECT` en las tablas CV con RLS; no debe tener
   escritura directa no prevista (`UPDATE(profile_overrides)` directo fue
-  revocado por `20261214120000`; `cv_candidate_merges` solo permite `SELECT` a
+  revocado por `20261215045600`; `cv_candidate_merges` solo permite `SELECT` a
   RH autorizado y su escritura es exclusiva de RPC/tabla interna).
 - Verificar `verify_jwt=true` para `cv-create`, `cv-process`, `cv-delete` y
   `cv-download` y que las funciones no exponen `service_role` al navegador.
@@ -692,15 +692,15 @@ entorno futuro autorizado, aplicar solo después de:
 
 Secuencia local, en orden, incluida la fusión del PR #46:
 
-1. `20261212013000_fix_cv_documents_additional_object.sql`.
-2. `20261212020000_add_cv_attempt_id.sql`.
-3. `20261213100000_add_cv_analysis_persistence.sql`.
-4. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
-5. `20261214120000_add_cv_profile_overrides_rpc.sql`.
-6. `20261214130000_fix_cv_profile_audit_effective_values.sql`.
-7. `20261214140000_add_cv_replacement.sql`.
-8. `20261214150000_add_cv_hash_reservations.sql`.
-9. `20261215100000_add_cv_candidate_merge.sql`.
+1. `20261212054220_fix_cv_documents_additional_object.sql`.
+2. `20261212213256_add_cv_attempt_id.sql`.
+3. `20261214060926_add_cv_analysis_persistence.sql`.
+4. `20261215045552_add_cv_candidates_profiles.sql` (fase 4A).
+5. `20261215045600_add_cv_profile_overrides_rpc.sql`.
+6. `20261215045603_fix_cv_profile_audit_effective_values.sql`.
+7. `20261215045608_add_cv_replacement.sql`.
+8. `20261215045611_add_cv_hash_reservations.sql`.
+9. `20261215045613_add_cv_candidate_merge.sql`.
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
 sección 4; antes de la novena, ejecutar el preflight de fusión de la sección 4.
@@ -791,8 +791,8 @@ referencia futura:
 2. Respaldar y verificar la base del entorno autorizado y comprobar que existe el
    esquema base con `cv_documents` e `is_cv_hr()`.
 3. Aplicar las 9 migraciones del módulo CV en el orden de la sección 4, desde
-   `20261212013000_fix_cv_documents_additional_object.sql` hasta
-   `20261215100000_add_cv_candidate_merge.sql`, solo con autorización expresa,
+   `20261212054220_fix_cv_documents_additional_object.sql` hasta
+   `20261215045613_add_cv_candidate_merge.sql`, solo con autorización expresa,
    respaldo y verificación de historial/versiones. La fusión requiere además el
    preflight de solo lectura de la sección 4. No asumir que alguna migración ya
    está aplicada en remoto.
@@ -1018,7 +1018,7 @@ se eliminan al desaparecer QA.
 9. El bucket privado `hr-cvs` y su policy están definidos en `schema.sql`; ninguna
    migración CV crea el bucket. Debe verificarse su existencia, límite, MIME y
    policies en cualquier entorno que se autorice antes de desplegar funciones.
-10. Las migraciones CV, incluida la fusión `20261215100000`, no tienen aplicación
+10. Las migraciones CV, incluida la fusión `20261215045613`, no tienen aplicación
     remota confirmada. No asumir que fueron aplicadas y no ejecutar `db push`,
     `migration repair` ni SQL remoto sin procedimiento, respaldo y autorización.
 11. La implementación de la fusión, perfiles, reemplazo, reserva SHA-256 y
