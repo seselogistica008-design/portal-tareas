@@ -4914,6 +4914,7 @@
       return;
     }
 
+    let processedNow = false;
     if (intent === 'review' && doc.status !== 'completed') {
       if (doc.status === 'processing') {
         appendCvAssistantMessage(container, 'assistant', 'Este currículum ya se encuentra en procesamiento. Espera a que termine para consultar el resultado.', false);
@@ -4929,6 +4930,7 @@
       render();
       try {
         await DB.processCvDocument(doc.id);
+        processedNow = true;
         doc = DB.getCvDocument(doc.id) || doc;
       } catch (error) {
         const info = CvCore.normalizeCvError(error);
@@ -4947,7 +4949,9 @@
     if (intent === 'review') {
       response = cvAssistantStoredSummaryHTML(doc, profile, analysis);
       if (!response) response = '<p>Este currículum todavía no cuenta con un resumen ejecutivo disponible.</p>';
-      response += '<p class="cv-agent-hint">Resultado recuperado del análisis guardado; no se realizó una llamada adicional a la IA.</p>';
+      response += '<p class="cv-agent-hint">' + (processedNow
+        ? 'La revisión se acaba de generar mediante el procesamiento autorizado del CV.'
+        : 'Resultado recuperado del análisis guardado; no se realizó una llamada adicional a la IA.') + '</p>';
     } else if (intent === 'missing') {
       response = cvAssistantMissingHTML(doc, profile, analysis);
     } else if (intent === 'experience' || intent === 'education' || intent === 'skills') {
