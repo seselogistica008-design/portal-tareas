@@ -183,9 +183,9 @@ test('el resumen ejecutivo se agrupa en párrafos naturales y no supera 250 pala
   };
 
   const profile = buildCvProfile(fullResult(), professionalSummary);
-  const words = profile.summary.trim().split(/\\s+/).filter(Boolean);
+  const words = profile.summary.trim().split(/\s+/).filter(Boolean);
   assert.ok(words.length <= 250);
-  assert.ok(profile.summary.split('\\n').length <= 4);
+  assert.ok(profile.summary.split('\n').length <= 4);
   assert.match(profile.summary, /Aspectos por validar:/);
 });
 
