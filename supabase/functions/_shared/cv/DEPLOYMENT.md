@@ -42,7 +42,11 @@ La implementación de código del CV Analyzer incluye:
 
 - Extracción estructurada de CV (PDF/DOCX).
 - Validación de hechos y evidencias.
-- Resumen seguro y perfil normalizado `cv-profile-v2`.
+- Resumen seguro determinista y resumen profesional redactado con IA a partir
+  de hechos validados, con trazabilidad por afirmación y sección de información
+  faltante generada por el servidor.
+- Perfil normalizado `cv-profile-v2` (incluye movilidad, licencia, expectativa
+  salarial y logros cuando existen hechos explícitos).
 - Perfiles de candidatos y correcciones manuales auditadas.
 - Reemplazo seguro de documentos con documento vigente por candidato.
 - Reserva atómica de duplicados por SHA-256 y recuperación de procesos
@@ -66,9 +70,19 @@ desplegadas ni que el módulo esté habilitado operativamente.
 | `notify-teams` | fuera del módulo CV | notificaciones | `TEAMS_WEBHOOK_URL` |
 
 `cv-process` ejecuta `extractCvDocument → extractCvFacts → runCvAnalysis →
-buildLegacyView → saveCompleted` con `createStructuredProvider`. La autorización
-se resuelve antes de comprobar `CV_PROCESSING_PAUSED`; el reclamo es atómico y el
-guardado exige `attempt_id`.
+generateProfessionalSummary → buildLegacyView → buildPersistedAnalysis →
+buildCvProfile → saveCompleted` con `createStructuredProvider`. La segunda
+llamada estructurada (redacción profesional) solo se hace si hay hechos
+validados suficientes y la IA está activa; su salida se valida contra los hechos
+y se guarda como campo opcional `analysis_result.professionalSummary` dentro de
+`cv-analysis-v1` (sin migración SQL). Si falla, se conserva el resumen
+determinista de respaldo. Si no hay hechos validados suficientes no se llama a
+la IA y se guarda como análisis parcial (`analysis_status=partial`,
+`summary.status=insufficient`) con la sección determinista de información
+faltante. La autorización se resuelve antes de comprobar
+`CV_PROCESSING_PAUSED`; el reclamo es atómico y el guardado exige `attempt_id`.
+Los PDF/DOCX escaneados sin texto seleccionable no tienen OCR: fallan en
+extracción antes de llamar a la IA y no producen un resumen inventado.
 
 ## 3. Auditoría Deno
 
@@ -939,6 +953,15 @@ con Node 24 y PostgreSQL 17 local (`127.0.0.1:55432`), sin conexión remota:
   índices no canónicos; `update_cv_candidate_profile` valida la aplicabilidad
   contra el perfil base con `IS DISTINCT FROM 'array'`, incluyendo propiedades
   ausentes, `null` JSON y tipos no-array.
+- Se añadió la etapa de resumen profesional (`analysis/professional_summary.ts`):
+  redacción en seis secciones con `factIds`, validación de IDs/categorías/grounding,
+  sección de información faltante generada por el servidor, respaldo
+  determinista y persistencia opcional en `cv-analysis-v1`; no requiere
+  migración SQL.
+- Se reforzó la validación de traducciones `profile_value` (fidelidad semántica,
+  números, negaciones y jerarquía/seniority; se conserva `value` si no es fiable)
+  y se amplió el contrato de hechos con logros, movilidad, licencia de conducir
+  y expectativa salarial.
 - Se corrigió el error de sintaxis de `facts/prompt.ts` (backticks escapados) y
   el resumen seguro de `analysis/summary.ts` (solo hechos `validity === 'valid'`).
 - En interfaz se ajustaron el reintento de vista previa ante
@@ -951,6 +974,9 @@ con Node 24 y PostgreSQL 17 local (`127.0.0.1:55432`), sin conexión remota:
 - Deno no está instalado: `deno check`, `deno lint` y `deno fmt --check` siguen
   sin ejecutarse. No se validó en navegador real ni contra Supabase remoto.
   `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` permanecen sin cambios.
+- La implementación posterior del resumen profesional no ejecutó pruebas en
+  esta etapa, por instrucción expresa; no se procesaron CV reales ni se
+  desplegaron cambios.
 
 Las pruebas Node y SQL locales se conservan como herramientas de regresión y no
 se eliminan al desaparecer QA.
