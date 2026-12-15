@@ -6,7 +6,7 @@
 -- y ve después de guardar, combinando analysis_profile con profile_overrides.
 -- No modifica analysis_profile, analysis_result ni los datos existentes.
 --
--- Requiere 20261214120000_add_cv_profile_overrides_rpc.sql.
+-- Requiere 20261215045600_add_cv_profile_overrides_rpc.sql.
 -- No ejecutar en Supabase sin revisión y autorización expresa.
 -- ============================================================
 
