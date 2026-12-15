@@ -360,7 +360,7 @@ export function serializeAnalysisResult(value: PersistedCvAnalysis): {
 export function buildCompletedUpdatePayload(
   result: AiResult,
   promptVersion: string | undefined,
-  analysisStatusOrLegacy: 'ok' | 'partial' | CvAnalysisPersistence,
+  analysisStatusOrLegacy: 'ok' | 'partial' | CvAnalysisPersistence | undefined,
   profile?: CvProfileV2,
   fileSha256?: string,
   processedAt: string = new Date().toISOString()
