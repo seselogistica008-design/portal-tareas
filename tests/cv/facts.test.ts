@@ -14,7 +14,7 @@ import {
   FACTS_SYSTEM_PROMPT,
   buildFactsUserPrompt
 } from '../../supabase/functions/_shared/cv/facts/prompt.ts';
-import { validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
+import { validateFactsAndSummaryResponse, validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
 import { extractCvFacts } from '../../supabase/functions/_shared/cv/facts/pipeline.ts';
 import { runCvAnalysis } from '../../supabase/functions/_shared/cv/analysis/pipeline.ts';
 import { buildPersistedAnalysis } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
@@ -756,6 +756,35 @@ test('el pipeline usa StructuredProvider, valida y no hace red', async () => {
   assert.equal(result.facts.length, 1);
   assert.equal(result.usage.inputTokens, 100);
   assert.equal(result.model, 'mock-structured-model');
+});
+
+test('una sola respuesta contiene hechos y resumen; las referencias se remapean a IDs internos', async () => {
+  const document = makeFactsDocument();
+  const provider = new MockStructuredProvider([{
+    json: {
+      facts: [{ ...validFact(document), source_id: 'x1' }],
+      professional_summary: {
+        profile: [],
+        experience: [{ text: 'Ficosa North America', fact_ids: ['x1'] }],
+        education: [],
+        skills: [],
+        certifications_languages: [],
+        additional: []
+      }
+    },
+    usage: { inputTokens: 100, outputTokens: 80 },
+    model: 'mock-structured-model'
+  }]);
+
+  const result = await extractCvFacts(document, provider);
+  const summary = result.professionalSummary as {
+    experience: Array<{ fact_ids: string[] }>;
+  };
+
+  assert.equal(provider.calls.length, 1);
+  assert.equal(provider.calls[0].operation, 'facts');
+  assert.equal(result.facts[0].id, 'f1');
+  assert.deepEqual(summary.experience[0].fact_ids, ['f1']);
 });
 
 test('el pipeline propaga errores del proveedor sin red', async () => {
