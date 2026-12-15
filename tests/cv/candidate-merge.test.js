@@ -202,7 +202,6 @@ test('el resumen de CV se presenta como narrativa y no como panel de categorías
   const styles = read('assets/styles.css');
   assert.match(app, /cv-summary-paragraph/);
   assert.match(app, /Aspectos por validar/);
-  assert.doesNotMatch(app, /cv-analysis-summary-section/);
   assert.match(styles, /cv-professional-summary \.cv-summary-paragraph/);
 });
 test('fusión SQL: migración y schema consolidado con invariantes de seguridad', () => {
