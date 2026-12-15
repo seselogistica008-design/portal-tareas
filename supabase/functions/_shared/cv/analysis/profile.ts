@@ -205,6 +205,11 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
     }
     if (lines.length >= 5) break;
   }
+  const pending = professionalSections.find((section) => section.kind === 'missing_information');
+  if (pending && pending.statements.length) {
+    const notes = pending.statements.slice(0, 2).map((statement) => clean(statement.text)).filter(Boolean);
+    if (notes.length) lines.push('Aspectos por validar: ' + notes.join(' '));
+  }
   if (!lines.length) {
     for (const section of result.summary.sections) {
       for (const statement of section.statements) {
