@@ -155,6 +155,20 @@ function validEntryHeaders(
   return validEntryHeaderIndexes(section, periodIndex) !== null;
 }
 
+/** Una sección sin fechas puede seguir representar una única entrada si hay
+ *  exactamente una pareja de señales complementarias. Si aparecen varias
+ *  parejas, la relación entre ellas queda ambigua y no se agrupan. */
+function singleEntryHeaderIndexes(section: DocumentSection): number[] | null {
+  const pairs = new Map<string, number[]>();
+  for (let index = 0; index < section.blocks.length; index += 1) {
+    const pair = validEntryHeaderIndexes(section, index);
+    if (!pair) continue;
+    const key = pair.join(':');
+    pairs.set(key, pair);
+  }
+  return pairs.size === 1 ? Array.from(pairs.values())[0] : null;
+}
+
 function blockIds(blocks: DocumentBlock[]): string[] {
   return blocks
     .map((block) => block.id)
@@ -206,7 +220,9 @@ function segmentEntrySection(
     if (!section.blocks.length) {
       return [{ blockIds: [], reliability: 'unreliable' }];
     }
-    const anchored = periods.length === 1 && validEntryHeaders(section, periods[0]);
+    const anchored = periods.length === 1
+      ? validEntryHeaders(section, periods[0])
+      : singleEntryHeaderIndexes(section) !== null;
     return [{
       blockIds: blockIds(section.blocks),
       reliability: exact && anchored ? 'reliable' : 'heuristic'
