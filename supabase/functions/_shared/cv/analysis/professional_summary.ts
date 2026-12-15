@@ -69,23 +69,7 @@ const FORBIDDEN_STATEMENT_RE =
 const MISSING_OR_NEGATIVE_RE =
   /\b(no\s+se\s+(?:especifica|encontr[oó]|registra|menciona|identific[oó])|no\s+(?:tiene|cuenta\s+con|posee|presenta|cumple)|carece\s+de|sin\s+(?:experiencia|formaci[oó]n|estudios|conocimientos|habilidades|certificaciones|idiomas))\b/i;
 
-const SENTENCE_STARTERS = new Set([
-  'cuenta', 'tiene', 'ha', 'han', 'se', 'su', 'sus', 'con', 'en', 'la', 'el', 'los', 'las',
-  'un', 'una', 'unos', 'unas', 'durante', 'entre', 'como', 'para', 'por', 'y', 'e', 'o', 'u',
-  'desde', 'hasta', 'ademas', 'asimismo', 'actualmente', 'posteriormente', 'previamente',
-  'realizo', 'desempeno', 'ocupo', 'trabajo', 'fue', 'es', 'son', 'posee', 'presenta',
-  'muestra', 'acredita', 'tambien', 'forma', 'parte', 'perfil', 'profesional', 'experiencia',
-  'formacion', 'habilidades', 'conocimientos', 'certificaciones', 'cursos', 'idiomas',
-  'informacion', 'disponibilidad', 'logros', 'responsabilidades', 'actividades', 'herramientas',
-  'tecnologias', 'empresas', 'instituciones', 'estudios', 'nivel', 'areas', 'especialidades',
-  'trayectoria', 'destaca', 'incluye', 'comprende', 'abarca', 'este', 'esta', 'estos', 'estas',
-  'dicho', 'dicha', 'dichos', 'dichas', 'mediante', 'segun', 'sobre', 'tras', 'sin', 'no',
-  'persona', 'candidato', 'candidata', 'curso', 'estudio', 'obtuvo', 'acredito', 'certifico',
-  'participo', 'colaboro', 'apoyo', 'atendio', 'gestiono', 'coordino', 'superviso',
-  'desarrollo', 'implemento', 'elaboro', 'preparo', 'reviso', 'analizo', 'manejo', 'utilizo',
-  'domina', 'conoce', 'cuenta', 'tiene', 'posee', 'presenta', 'incluye', 'comprende', 'abarca',
-  'destaca', 'muestra', 'acredita', 'realiza', 'desempeno', 'ha', 'han'
-]);
+
 
 
 
@@ -370,7 +354,7 @@ const SUMMARY_CONNECTOR_TOKENS = new Set([
   'esas', 'ese', 'eso', 'esos', 'esta', 'estan', 'estas', 'este', 'esto',
   'estos', 'fue', 'fueron', 'ha', 'han', 'hasta', 'hay', 'la', 'las', 'le',
   'les', 'lo', 'los', 'mas', 'mediante', 'muy', 'ni', 'no', 'o', 'para',
-  'pero', 'por', 'que', 'se', 'segun', 'ser', 'si', 'sin', 'sobre', 'son',
+  'pero', 'por', 'que', 'como', 'se', 'segun', 'ser', 'si', 'sin', 'sobre', 'son',
   'su', 'sus', 'tambien', 'tras', 'u', 'un', 'una', 'unas', 'uno', 'unos',
   'y', 'ya', 'ademas', 'asimismo', 'actualmente',
   // Encabezados descriptivos neutrales usados por el propio servidor.
@@ -394,7 +378,7 @@ function statementHasGrounding(
   // Números, fechas, porcentajes y códigos deben existir literalmente en
   // los valores de los hechos citados.
   for (const token of statementTokens) {
-    if (/\\d/.test(token) && !corpus.tokens.has(token)) return false;
+    if (/\d/.test(token) && !corpus.tokens.has(token)) return false;
   }
 
   // Cada término con contenido debe aparecer en al menos uno de los hechos
