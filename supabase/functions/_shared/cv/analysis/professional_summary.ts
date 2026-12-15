@@ -87,22 +87,6 @@ const FORBIDDEN_STATEMENT_RE =
 const MISSING_OR_NEGATIVE_RE =
   /\b(no\s+se\s+(?:especifica|encontr[oó]|registra|menciona|identific[oó])|no\s+(?:tiene|cuenta\s+con|posee|presenta|cumple)|carece\s+de|sin\s+(?:experiencia|formaci[oó]n|estudios|conocimientos|habilidades|certificaciones|idiomas))\b/i;
 
-export class ProfessionalSummaryAuthorizationLostError extends Error {
-  constructor() {
-    super('lease_lost');
-    this.name = 'ProfessionalSummaryAuthorizationLostError';
-  }
-}
-
-export function isProfessionalSummaryAuthorizationLostError(
-  error: unknown
-): error is ProfessionalSummaryAuthorizationLostError {
-  return error instanceof ProfessionalSummaryAuthorizationLostError ||
-    (!!error && typeof error === 'object' &&
-      (error as { name?: unknown }).name === 'ProfessionalSummaryAuthorizationLostError');
-}
-
-
 export interface ProfessionalSummaryFactInput {
   id: string;
   category: FactCategory;
