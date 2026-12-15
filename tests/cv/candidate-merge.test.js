@@ -174,33 +174,19 @@ test('fusión: deduplicación del historial por id de cambio', () => {
   assert.deepEqual(CvCore.dedupeCvChanges(null), []);
 });
 
-test('fusión estática: cloud.js usa RPC, conserva expected y mapea retryable', () => {
+test('la interfaz ya no expone operaciones para fusionar fichas', () => {
   const cloud = read('assets/cloud.js');
-  assert.match(cloud, /function previewCvCandidateMerge\(/);
-  assert.match(cloud, /rpc\('preview_cv_candidate_merge'/);
-  assert.match(cloud, /function mergeCvCandidates\(/);
-  assert.match(cloud, /rpc\('merge_cv_candidates'/);
-  assert.match(cloud, /p_expected: payload\.expected/);
-  assert.match(cloud, /function getCvCandidateMerges\(/);
-  assert.match(cloud, /from\('cv_candidate_merges'\)/);
-  assert.match(cloud, /merged_into_candidate_id/);
-  assert.match(cloud, /mergedAt:/);
-  assert.match(cloud, /function getCvCandidateChangesForIds\(/);
-  assert.match(cloud, /\.in\('candidate_id', ids\)/);
-  assert.match(cloud, /seen\[row\.id\]/);
-  assert.match(cloud, /\.range\(from, from \+ pageSize - 1\)/);
-  assert.match(cloud, /profileOverrides: mappedCandidate\.currentDocumentId &&/);
-  assert.doesNotMatch(cloud, /from\('cv_candidate_merges'\)\s*\.insert/);
-  assert.doesNotMatch(cloud, /from\('hr_candidates'\)\s*\.insert/);
+  const app = read('assets/app.js');
+  const styles = read('assets/styles.css');
 
-  const retryableIndex = cloud.indexOf("message.indexOf('merge_retryable_conflict')");
-  const generic40001Index = cloud.indexOf("code === '40001'");
-  assert.ok(retryableIndex > 0 && generic40001Index > retryableIndex);
-  assert.match(cloud, /merge_preview_stale/);
-  assert.match(cloud, /merge_override_decision_missing/);
-  assert.match(cloud, /merge_invalid_replacement_chain/);
+  assert.doesNotMatch(cloud, /function previewCvCandidateMerge\(/);
+  assert.doesNotMatch(cloud, /function mergeCvCandidates\(/);
+  assert.doesNotMatch(cloud, /rpc\('merge_cv_candidates'/);
+  assert.match(cloud, /async function getCvCandidateMerges\(/);
+  assert.doesNotMatch(app, /Fusionar fichas|cv-merge-open|cv-merge-select|cv-merge-confirm|cvMergeDraft/);
+  assert.doesNotMatch(app, /DB\.previewCvCandidateMerge|DB\.mergeCvCandidates/);
+  assert.doesNotMatch(styles, /cv-merge-/);
 });
-
 test('fusión estática: el perfil vigente no depende de analysis_result', () => {
   const schema = read('supabase/schema.sql');
   assert.match(schema, /select d\.candidate_id, d\.analysis_profile[\s\S]*into v_base_candidate, v_base_profile/);
@@ -208,69 +194,17 @@ test('fusión estática: el perfil vigente no depende de analysis_result', () =>
   assert.match(schema, /'analysis_profile_sha256', case when d\.analysis_profile is null then null/);
 });
 
-test('fusión estática: app.js integra preview, conflictos, historial y bloqueos', () => {
-  const app = read('assets/app.js');
-  assert.match(app, /CvCore\.canMergeCv\(state\.user\)/);
-  assert.match(app, /data-action="cv-merge-open"/);
-  assert.match(app, /function openCvMergeModal/);
-  assert.match(app, /DB\.previewCvCandidateMerge/);
-  assert.match(app, /DB\.mergeCvCandidates/);
-  assert.match(app, /data-form="cv-merge-select"/);
-  assert.match(app, /data-form="cv-merge-confirm"/);
-  assert.match(app, /data-action="cv-merge-back"/);
-  assert.match(app, /data-cv-merge-decision/);
-  assert.match(app, /data-cv-merge-current/);
-  assert.match(app, /CvCore\.buildCvMergeDecisions/);
-  assert.match(app, /merge_preview_stale/);
-  assert.match(app, /merge_retryable/);
-  assert.match(app, /CvCore\.collectCvMergeLineage/);
-  assert.match(app, /CvCore\.dedupeCvChanges/);
-  assert.match(app, /CvCore\.hasInconsistentCvMergeChain/);
-  assert.match(app, /cv-merge-warning/);
-  assert.match(app, /blockers\.length \? ' disabled' : ''/);
-  assert.match(app, /CvCore\.cvMergeBlockerLabel\(blocker\.code\)/);
-  assert.match(app, /staleDraft\.sourceCandidateId[\s\S]*staleDraft\.targetCandidateId[\s\S]*null/);
-  assert.match(app, /refreshed === 'session_expired'/);
-  assert.match(app, /La fusión se completó correctamente, pero no se pudo actualizar la lista/);
-  assert.match(app, /CvCore\.canEditCvProfile\(state\.user, doc, docCandidate\)/);
-  assert.match(app, /CvCore\.canReplaceCv\(doc, allDocuments, docCandidate\)/);
-  assert.match(app, /CvCore\.isMergedCvCandidate|canReplaceCv\(doc, allDocuments, docCandidate\)/);
-  assert.doesNotMatch(app, /from\('cv_documents'\)/);
-  assert.doesNotMatch(app, /from\('hr_candidates'\)/);
-});
 
-test('fusión estática: cerrar el modal cancela una vista previa asíncrona', () => {
-  const app = read('assets/app.js');
-  assert.match(app, /let modalGeneration = 0;/);
-  assert.match(app, /function openModal\(html, opts\) \{\s*modalGeneration \+= 1;/);
-  assert.match(app, /function closeModal\(\) \{\s*modalGeneration \+= 1;/);
-  assert.match(app, /async function startCvMergePreview\(sourceCandidateId, targetCandidateId, currentDocumentId\) \{[\s\S]*?var requestGeneration = \+\+modalGeneration;[\s\S]*?await DB\.previewCvCandidateMerge/);
-  assert.match(app, /if \(requestGeneration !== modalGeneration\) return 'cancelled';/);
-  assert.match(app, /if \(refreshed === 'session_expired' \|\| refreshed === 'cancelled'\) return;/);
-});
 
-test('fusión estática: respuesta antigua de confirmación no reabre ni pisa otro modal', () => {
-  const app = read('assets/app.js');
-  assert.match(app, /var requestDraft = cvMergeDraft;\s*var confirmGeneration = modalGeneration;/);
-  assert.match(app, /if \(modalGeneration === confirmGeneration\) closeModal\(\);\s*if \(cvMergeDraft === requestDraft\) cvMergeDraft = null;/);
-  assert.match(app, /if \(modalGeneration !== confirmGeneration\) \{\s*if \(cvMergeDraft === requestDraft\) cvMergeDraft = null;\s*return;\s*\}/);
-  assert.match(app, /if \(modalGeneration !== confirmGeneration\) \{\s*if \(cvMergeDraft === requestDraft\) cvMergeDraft = null;\s*return;\s*\}\s*if \(info\.code === 'merge_preview_stale'/);
-  assert.doesNotMatch(app, /sourceCandidateId: cvMergeDraft\.sourceCandidateId/);
-});
 
-test('fusión estática: estilos del modal, avisos y modo oscuro', () => {
+test('el resumen de CV se presenta como narrativa y no como panel de categorías', () => {
+  const app = read('assets/app.js');
   const styles = read('assets/styles.css');
-  assert.match(styles, /\.cv-merge-grid/);
-  assert.match(styles, /\.cv-merge-card/);
-  assert.match(styles, /\.cv-merge-blockers/);
-  assert.match(styles, /\.cv-merge-conflicts/);
-  assert.match(styles, /\.cv-merge-history/);
-  assert.match(styles, /\.cv-merge-warning-banner/);
-  assert.match(styles, /@media \(max-width: 760px\)[\s\S]*\.cv-merge-grid/);
-  assert.match(styles, /\[data-theme="dark"\] \.cv-merge-blockers/);
-  assert.match(read('sw.js'), /CACHE_VERSION = 'portal-tareas-v84'/);
+  assert.match(app, /cv-summary-paragraph/);
+  assert.match(app, /Aspectos por validar/);
+  assert.doesNotMatch(app, /cv-analysis-summary-section/);
+  assert.match(styles, /cv-professional-summary \.cv-summary-paragraph/);
 });
-
 test('fusión SQL: migración y schema consolidado con invariantes de seguridad', () => {
   const migrationPath = 'supabase/migrations/20261215045613_add_cv_candidate_merge.sql';
   const migration = read(migrationPath);
