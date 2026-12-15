@@ -1,7 +1,8 @@
-/* Fase 6: contrato persistido del análisis.
-   Guarda solo lo que ya produjo el pipeline (unidades, hechos validados,
-   contradicciones, advertencias y resumen seguro). No incluye el documento
-   reconstruido completo, prompts, respuestas crudas del proveedor ni secretos. */
+/* Contrato temporal de validación del análisis.
+   Se construye en memoria para validar hechos, evidencia, contradicciones y
+   resumen. El nuevo flujo no serializa este objeto ni lo escribe en
+   cv_documents.analysis_result; la base conserva el resumen y el perfil
+   normalizado compatible con la ficha RH. */
 
 import { AiError } from '../../errors.ts';
 import { PROMPT_VERSION } from '../constants.ts';
