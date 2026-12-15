@@ -34,7 +34,7 @@ import type {
 } from './types.ts';
 import { makeWarning } from './warnings.ts';
 
-export const PROFESSIONAL_SUMMARY_PROMPT_VERSION = 'cv-summary-v1';
+export const PROFESSIONAL_SUMMARY_PROMPT_VERSION = 'cv-summary-v2';
 export const PROFESSIONAL_SUMMARY_SCHEMA_NAME = 'cv_professional_summary';
 export const PROFESSIONAL_SUMMARY_MAX_OUTPUT_TOKENS = 4096;
 export const PROFESSIONAL_SUMMARY_MAX_STATEMENTS = 12;
