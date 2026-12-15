@@ -213,6 +213,8 @@ test('el asistente de CV solo acepta comandos curriculares y reutiliza la revisi
   assert.match(app, /Este asistente está limitado a revisar currículums/);
   assert.match(app, /No se realizó una llamada adicional a la IA/);
   assert.match(app, /DB\.processCvDocument\(doc\.id\)/);
+  assert.match(app, /function cvAssistantStoredSummaryHTML/);
+  assert.match(app, /CvCore\.normalizeProfile\(doc\)/);
 });
 test('fusión SQL: migración y schema consolidado con invariantes de seguridad', () => {
   const migrationPath = 'supabase/migrations/20261215045613_add_cv_candidate_merge.sql';
