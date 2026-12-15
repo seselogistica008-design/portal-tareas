@@ -212,7 +212,7 @@ export function usableProfessionalSummaryFacts(result: CvAnalysisResult): CvFact
       fact.status !== 'explicit' ||
       blocked.has(fact.id) ||
       fact.category === 'identity' ||
-      !isUsableValue(fact.value) ||
+      !isUsableValue(fact.value)
     ) {
       continue;
     }
