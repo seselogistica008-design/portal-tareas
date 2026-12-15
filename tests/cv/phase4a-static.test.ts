@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const migration = readFileSync(
-  'supabase/migrations/20261214100000_add_cv_candidates_profiles.sql',
+  'supabase/migrations/20261215045552_add_cv_candidates_profiles.sql',
   'utf8'
 );
 const profileRpcMigration = readFileSync(
-  'supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql',
+  'supabase/migrations/20261215045600_add_cv_profile_overrides_rpc.sql',
   'utf8'
 );
 const profileAuditMigration = readFileSync(
-  'supabase/migrations/20261214130000_fix_cv_profile_audit_effective_values.sql',
+  'supabase/migrations/20261215045603_fix_cv_profile_audit_effective_values.sql',
   'utf8'
 );
 const schema = readFileSync('supabase/schema.sql', 'utf8');
