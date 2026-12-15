@@ -3780,6 +3780,29 @@ begin
       using errcode = 'P0001';
   end if;
 
+  -- Recorrido con conjunto de visitados y corte explícito ante ciclos
+  -- preexistentes en datos inconsistentes (evita UNION ALL infinito).
+  with recursive chain(id, visited, is_cycle) as (
+    select new.merged_into_candidate_id,
+           array[new.id, new.merged_into_candidate_id],
+           new.merged_into_candidate_id = new.id
+    union all
+    select c.merged_into_candidate_id,
+           ch.visited || c.merged_into_candidate_id,
+           c.merged_into_candidate_id = any(ch.visited)
+      from public.hr_candidates c
+      join chain ch on c.id = ch.id
+     where c.merged_into_candidate_id is not null
+       and not ch.is_cycle
+  )
+  select exists (
+    select 1 from chain where is_cycle or id = new.id
+  ) into v_cycle;
+  if v_cycle then
+    raise exception 'La fusión produciría un ciclo.'
+      using errcode = 'P0001';
+  end if;
+
   if not exists (
     select 1
       from public.hr_candidates t
@@ -3795,20 +3818,6 @@ begin
      where m.source_candidate_id = new.merged_into_candidate_id
   ) then
     raise exception 'El destino ya fue origen de otra fusión.'
-      using errcode = 'P0001';
-  end if;
-
-  with recursive chain(id) as (
-    select new.merged_into_candidate_id
-    union all
-    select c.merged_into_candidate_id
-      from public.hr_candidates c
-      join chain ch on c.id = ch.id
-     where c.merged_into_candidate_id is not null
-  )
-  select exists (select 1 from chain where id = new.id) into v_cycle;
-  if v_cycle then
-    raise exception 'La fusión produciría un ciclo.'
       using errcode = 'P0001';
   end if;
 
@@ -3888,7 +3897,7 @@ $$;
 
 drop trigger if exists cv_candidate_merges_no_delete on public.cv_candidate_merges;
 create trigger cv_candidate_merges_no_delete
-  before delete on public.cv_candidate_merges
+  before update or delete on public.cv_candidate_merges
   for each row execute function public.cv_guard_merge_event_delete();
 
 create or replace function public.cv_assert_candidate_merge_consistency()
@@ -4970,6 +4979,11 @@ begin
   ) then
     v_blockers := v_blockers || jsonb_build_array(jsonb_build_object('code', 'hash_reservation_processing'));
   end if;
+  if v_current is null
+     and (coalesce(v_source.profile_overrides, '{}'::jsonb) <> '{}'::jsonb
+          or coalesce(v_target.profile_overrides, '{}'::jsonb) <> '{}'::jsonb) then
+    v_blockers := v_blockers || jsonb_build_array(jsonb_build_object('code', 'merge_no_current_document'));
+  end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
     'document_id', x.id,
@@ -5602,6 +5616,7 @@ grant select on public.hr_candidate_changes to authenticated;
 revoke all on public.cv_candidate_merges from public;
 revoke all on public.cv_candidate_merges from anon;
 revoke all on public.cv_candidate_merges from authenticated;
+revoke all on public.cv_candidate_merges from service_role;
 grant select on public.cv_candidate_merges to authenticated;
 
 revoke all on function public.cv_profile_effective_value(jsonb, text, jsonb) from public;

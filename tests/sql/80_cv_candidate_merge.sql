@@ -1693,9 +1693,221 @@ begin
   end if;
 end $sec23$;
 
+-- 24. cv_candidate_merges append-only real: UPDATE/DELETE rechazados y privilegios efectivos
+do $sec24$
+declare
+  v_event_id uuid;
+  v_failed boolean;
+begin
+  select id into v_event_id
+    from public.cv_candidate_merges
+   order by merged_at
+   limit 1;
+  if v_event_id is null then
+    raise exception 'append-only: no hay evento existente para probar UPDATE';
+  end if;
+
+  v_failed := false;
+  begin
+    update public.cv_candidate_merges
+       set documents = '[]'::jsonb,
+           decisions = '{}'::jsonb
+     where id = v_event_id;
+  exception when others then
+    if sqlerrm like '%append-only%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'append-only: PostgreSQL aceptó UPDATE de snapshots/decisiones';
+  end if;
+
+  v_failed := false;
+  begin
+    update public.cv_candidate_merges
+       set source_candidate_id = target_candidate_id
+     where id = v_event_id;
+  exception when others then
+    if sqlerrm like '%append-only%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'append-only: PostgreSQL aceptó UPDATE de procedencia';
+  end if;
+
+  v_failed := false;
+  begin
+    delete from public.cv_candidate_merges where id = v_event_id;
+  exception when others then
+    if sqlerrm like '%append-only%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'append-only: PostgreSQL aceptó DELETE de evento';
+  end if;
+
+  if not exists (select 1 from public.cv_candidate_merges where id = v_event_id) then
+    raise exception 'append-only: el evento desapareció tras intentos rechazados';
+  end if;
+
+  if not has_table_privilege('authenticated', 'public.cv_candidate_merges', 'SELECT') then
+    raise exception 'permisos fusión: authenticated no conserva SELECT';
+  end if;
+  if has_table_privilege('authenticated', 'public.cv_candidate_merges', 'INSERT')
+     or has_table_privilege('authenticated', 'public.cv_candidate_merges', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.cv_candidate_merges', 'DELETE')
+     or has_table_privilege('authenticated', 'public.cv_candidate_merges', 'TRUNCATE') then
+    raise exception 'permisos fusión: authenticated conserva escritura directa';
+  end if;
+  if has_table_privilege('anon', 'public.cv_candidate_merges', 'SELECT')
+     or has_table_privilege('anon', 'public.cv_candidate_merges', 'INSERT')
+     or has_table_privilege('anon', 'public.cv_candidate_merges', 'UPDATE')
+     or has_table_privilege('anon', 'public.cv_candidate_merges', 'DELETE') then
+    raise exception 'permisos fusión: anon conserva privilegios';
+  end if;
+  if has_table_privilege('service_role', 'public.cv_candidate_merges', 'SELECT')
+     or has_table_privilege('service_role', 'public.cv_candidate_merges', 'INSERT')
+     or has_table_privilege('service_role', 'public.cv_candidate_merges', 'UPDATE')
+     or has_table_privilege('service_role', 'public.cv_candidate_merges', 'DELETE')
+     or has_table_privilege('service_role', 'public.cv_candidate_merges', 'TRUNCATE') then
+    raise exception 'permisos fusión: service_role conserva privilegios directos';
+  end if;
+  if exists (
+    select 1
+      from pg_class c,
+           lateral aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) acl
+     where c.oid = 'public.cv_candidate_merges'::regclass
+       and acl.grantee = 0
+  ) then
+    raise exception 'permisos fusión: PUBLIC conserva privilegios en cv_candidate_merges';
+  end if;
+end $sec24$;
+
+-- 25. Vista previa bloquea explícitamente cuando no hay vigente y hay overrides
+do $sec25$
+declare
+  v_preview jsonb;
+  v_failed boolean;
+begin
+  insert into public.hr_candidates (id, created_by, profile_overrides) values
+    ('d2d2d2d2-0040-4040-8040-000000000040', 'c2c2c2c2-0001-4001-8001-000000000001', '{"summary":"origen"}'::jsonb),
+    ('d2d2d2d2-0041-4041-8041-000000000041', 'c2c2c2c2-0001-4001-8001-000000000001', '{}'::jsonb),
+    ('d2d2d2d2-0042-4042-8042-000000000042', 'c2c2c2c2-0001-4001-8001-000000000001', '{}'::jsonb),
+    ('d2d2d2d2-0043-4043-8043-000000000043', 'c2c2c2c2-0001-4001-8001-000000000001', '{}'::jsonb);
+
+  v_preview := public.preview_cv_candidate_merge(
+    'd2d2d2d2-0040-4040-8040-000000000040',
+    'd2d2d2d2-0041-4041-8041-000000000041',
+    null
+  );
+  if jsonb_array_length(v_preview->'blockers') <> 1
+     or not exists (
+       select 1 from jsonb_array_elements(v_preview->'blockers') b
+        where b->>'code' = 'merge_no_current_document'
+     ) then
+    raise exception 'sin vigente: blocker inesperado %', v_preview->'blockers';
+  end if;
+
+  v_failed := false;
+  begin
+    perform public.merge_cv_candidates(
+      'd2d2d2d2-0040-4040-8040-000000000040',
+      'd2d2d2d2-0041-4041-8041-000000000041',
+      null,
+      '{}'::jsonb,
+      v_preview->'expected'
+    );
+  exception when others then
+    if sqlerrm like 'merge_no_current_document%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'sin vigente: la RPC de ejecución no rechazó overrides sin documento';
+  end if;
+
+  -- Sin overrides que reconciliar, la ausencia de vigente no bloquea.
+  v_preview := public.preview_cv_candidate_merge(
+    'd2d2d2d2-0042-4042-8042-000000000042',
+    'd2d2d2d2-0043-4043-8043-000000000043',
+    null
+  );
+  if v_preview->'blockers' <> '[]'::jsonb then
+    raise exception 'sin vigente: bloqueó una fusión sin overrides %', v_preview->'blockers';
+  end if;
+  if exists (
+    select 1 from public.hr_candidates
+     where id in (
+       'd2d2d2d2-0040-4040-8040-000000000040','d2d2d2d2-0041-4041-8041-000000000041',
+       'd2d2d2d2-0042-4042-8042-000000000042','d2d2d2d2-0043-4043-8043-000000000043'
+     )
+       and merged_into_candidate_id is not null
+  ) then
+    raise exception 'sin vigente: el rechazo dejó estado parcial';
+  end if;
+end $sec25$;
+
+-- 26. Ciclo preexistente en datos inconsistentes: el trigger lo detecta sin recursión infinita
+set local statement_timeout = '5000';
+do $sec26$
+declare
+  v_prev_role text := current_setting('session_replication_role');
+  v_failed boolean := false;
+begin
+  begin
+    perform set_config('session_replication_role', 'replica', true);
+    insert into public.hr_candidates (id, created_by) values
+      ('d2d2d2d2-0044-4044-8044-000000000044', 'c2c2c2c2-0001-4001-8001-000000000001'),
+      ('d2d2d2d2-0045-4045-8045-000000000045', 'c2c2c2c2-0001-4001-8001-000000000001'),
+      ('d2d2d2d2-0046-4046-8046-000000000046', 'c2c2c2c2-0001-4001-8001-000000000001');
+    update public.hr_candidates
+       set merged_into_candidate_id = 'd2d2d2d2-0045-4045-8045-000000000045',
+           merged_at = now()
+     where id = 'd2d2d2d2-0044-4044-8044-000000000044';
+    update public.hr_candidates
+       set merged_into_candidate_id = 'd2d2d2d2-0044-4044-8044-000000000044',
+           merged_at = now()
+     where id = 'd2d2d2d2-0045-4045-8045-000000000045';
+    perform set_config('session_replication_role', v_prev_role, true);
+
+    begin
+      update public.hr_candidates
+         set merged_into_candidate_id = 'd2d2d2d2-0044-4044-8044-000000000044',
+             merged_at = now()
+       where id = 'd2d2d2d2-0046-4046-8046-000000000046';
+    exception when others then
+      if sqlerrm like '%ciclo%' then v_failed := true; else raise; end if;
+    end;
+    if not v_failed then
+      raise exception 'ciclo preexistente: el trigger no detectó el ciclo';
+    end if;
+    if exists (
+      select 1 from public.hr_candidates
+       where id = 'd2d2d2d2-0046-4046-8046-000000000046'
+         and merged_into_candidate_id is not null
+    ) then
+      raise exception 'ciclo preexistente: el rechazo dejó estado parcial';
+    end if;
+    raise exception 'rollback-ciclo-preexistente' using errcode = 'P0001';
+  exception when others then
+    perform set_config('session_replication_role', coalesce(v_prev_role, 'origin'), true);
+    if sqlerrm not like 'rollback-ciclo-preexistente%' then
+      raise;
+    end if;
+  end;
+end $sec26$;
+reset statement_timeout;
+do $sec26_check$
+begin
+  if exists (
+    select 1 from public.hr_candidates
+     where id in (
+       'd2d2d2d2-0044-4044-8044-000000000044',
+       'd2d2d2d2-0045-4045-8045-000000000045',
+       'd2d2d2d2-0046-4046-8046-000000000046'
+     )
+  ) then
+    raise exception 'ciclo preexistente: los fixtures sintéticos no se revirtieron';
+  end if;
+end $sec26_check$;
+
 rollback;
 
--- 24. Concurrencia con dblink sobre fixtures commiteados y limpiados al final.
+-- 27. Concurrencia con dblink sobre fixtures commiteados y limpiados al final.
 do $$
 begin
   if current_database() <> 'portal_test' then

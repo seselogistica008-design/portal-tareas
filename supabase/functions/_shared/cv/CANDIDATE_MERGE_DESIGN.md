@@ -395,7 +395,7 @@ La protección es de base de datos; el frontend y `deleteOrphanCandidates` son c
 - **Consistencia diferida entre estado terminal y evento:** ningún trigger `BEFORE` exige que el evento exista antes de marcar `merged_into`. La coherencia se garantiza con `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`:
   - trigger sobre `hr_candidates` (`AFTER INSERT OR UPDATE`): al finalizar la transacción, toda ficha con `merged_into_candidate_id IS NOT NULL` debe tener exactamente un evento en `cv_candidate_merges` con `source_candidate_id = id`, `target_candidate_id = merged_into_candidate_id` y `merged_at` igual al de la ficha; toda ficha con `merged_into IS NULL` no debe tener eventos como `source_candidate_id`.
   - trigger sobre `cv_candidate_merges` (`AFTER INSERT OR UPDATE`): todo evento debe corresponder a una ficha origen con `merged_into = target` y `merged_at` coincidente.
-  - `cv_candidate_merges` es append-only: un `BEFORE DELETE` rechaza eliminaciones.
+  - `cv_candidate_merges` es append-only: un `BEFORE UPDATE OR DELETE` rechaza modificaciones y eliminaciones; `PUBLIC`, `anon`, `authenticated` y `service_role` no tienen escritura directa (solo `SELECT` para `authenticated` con RLS de RH).
   - Si falta el evento o no coincide, el trigger diferido falla en el `COMMIT` y provoca rollback completo. Nunca puede quedar una ficha terminal sin evento, ni un evento huérfano.
   - El `BEFORE UPDATE` de `hr_candidates` valida destino activo, ausencia de ciclo, ausencia de evento previo como origen y transición de estado; no exige el evento en ese instante, para permitir el orden “marcar terminal → insertar evento”.
 - Trigger `BEFORE UPDATE` en `hr_candidates`:

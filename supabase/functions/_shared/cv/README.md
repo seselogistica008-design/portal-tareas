@@ -826,10 +826,15 @@ directas. El diseño aprobado está en `CANDIDATE_MERGE_DESIGN.md`.
   los overrides solo se aplican a ese documento. La ficha origen queda persistente
   y terminal (`merged_into_candidate_id`/`merged_at`), con auditoría intacta y no
   reutilizable; se permiten cadenas `A → B → C` resolviendo la raíz en lectura.
-  `cv_candidate_merges` es append-only y `hr_candidate_changes.merge_id` identifica
-  los cambios derivados. Triggers/FKs impiden borrar fichas fusionadas, con
-  trazabilidad o auditoría, y constraint triggers diferidos garantizan al
-  `COMMIT` la correspondencia entre ficha terminal y evento.
+  `cv_candidate_merges` es append-only (trigger `BEFORE UPDATE OR DELETE` y
+  permisos revocados para `PUBLIC`, `anon`, `authenticated` y `service_role`,
+  conservando solo `SELECT` con RLS para RH) y `hr_candidate_changes.merge_id`
+  identifica los cambios derivados. Triggers/FKs impiden borrar fichas fusionadas,
+  con trazabilidad o auditoría, y constraint triggers diferidos garantizan al
+  `COMMIT` la correspondencia entre ficha terminal y evento. La vista previa
+  devuelve el blocker `merge_no_current_document` cuando no hay documento vigente
+  y existen overrides que reconciliar; la RPC de ejecución mantiene la misma
+  validación.
 - **Protección de limpieza/borrado:** `delete_cv_documents_safe(uuid[])` y
   `cleanup_cv_orphan_candidates(uuid[])` son RPC `SECURITY DEFINER` con
   `search_path=''`, `EXECUTE` solo para `service_role`; `deleteDocumentRow(s)` y

@@ -789,7 +789,8 @@
       active_replacement: 'Hay un reemplazo de CV activo en una de las fichas.',
       document_in_progress: 'Hay documentos pendientes, en procesamiento o en eliminación.',
       hash_reservation_processing: 'Hay una reserva SHA-256 en procesamiento.',
-      invalid_replacement_chain: 'La cadena de reemplazos no es consistente.'
+      invalid_replacement_chain: 'La cadena de reemplazos no es consistente.',
+      merge_no_current_document: 'La ficha necesita un documento vigente elegible para reconciliar los ajustes manuales.'
     };
     return labels[code] || 'Hay una operación incompatible en curso.';
   }

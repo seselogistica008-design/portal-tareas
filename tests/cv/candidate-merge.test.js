@@ -159,6 +159,7 @@ test('fusión: construcción estricta de decisiones de override', () => {
   assert.equal(CvCore.cvMergeManualValue(''), '');
   assert.deepEqual(CvCore.buildCvMergeDecisions([], {}), { ok: true, decisions: {} });
   assert.match(CvCore.cvMergeBlockerLabel('active_replacement'), /reemplazo/i);
+  assert.match(CvCore.cvMergeBlockerLabel('merge_no_current_document'), /documento vigente/i);
   assert.match(CvCore.cvMergeBlockerLabel('desconocido'), /operación incompatible/i);
 });
 
@@ -251,6 +252,10 @@ test('fusión SQL: migración y schema consolidado con invariantes de seguridad'
     assert.match(source, /cv_guard_document_candidate_state/);
     assert.match(source, /cv_guard_hr_candidate_delete/);
     assert.match(source, /cv_guard_merge_event_delete/);
+    assert.match(source, /create trigger cv_candidate_merges_no_delete[\s\S]*before update or delete on public\.cv_candidate_merges/);
+    assert.match(source, /revoke all on public\.cv_candidate_merges from service_role;/);
+    assert.match(source, /with recursive chain\(id, visited, is_cycle\)[\s\S]*not ch\.is_cycle/);
+    assert.match(source, /merge_no_current_document/);
     assert.match(source, /cv_assert_candidate_merge_consistency/);
     assert.match(source, /create constraint trigger cv_candidates_merge_consistency[\s\S]*deferrable initially deferred/);
     assert.match(source, /create constraint trigger cv_candidate_merges_state_consistency[\s\S]*deferrable initially deferred/);
@@ -283,6 +288,8 @@ test('fusión SQL: migración y schema consolidado con invariantes de seguridad'
   assert.match(sqlTest, /merge_retryable_conflict/);
   assert.match(sqlTest, /delete_retryable_conflict/);
   assert.match(sqlTest, /rollback intermedio/);
+  assert.match(sqlTest, /append-only: PostgreSQL aceptó UPDATE/);
+  assert.match(sqlTest, /ciclo preexistente: el trigger no detectó/);
   assert.match(sqlTest, /TESTS 80 CV CANDIDATE MERGE OK/);
 });
 

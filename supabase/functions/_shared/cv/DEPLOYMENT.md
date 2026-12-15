@@ -764,11 +764,14 @@ y las Edge Functions no se han desplegado allí.
       de `service_role` para `prepare_cv_replacement()`/`promote_cv_replacement()`.
 - [ ] Tras el preflight de solo lectura de la sección 4, aplicar y verificar la
       migración de fusión: `merged_into_candidate_id`/`merged_at`,
-      `cv_candidate_merges`, `hr_candidate_changes.merge_id`, triggers de
-      protección/diferidos, RLS y grants de `preview_cv_candidate_merge()`/
-      `merge_cv_candidates()` (solo `authenticated`) y de
-      `delete_cv_documents_safe()`/`cleanup_cv_orphan_candidates()` (solo
-      `service_role`). Confirmar que `authenticated` no tiene escritura directa.
+      `cv_candidate_merges` (append-only con trigger `BEFORE UPDATE OR DELETE`),
+      `hr_candidate_changes.merge_id`, triggers de protección/diferidos, RLS y
+      grants de `preview_cv_candidate_merge()`/`merge_cv_candidates()` (solo
+      `authenticated`) y de `delete_cv_documents_safe()`/
+      `cleanup_cv_orphan_candidates()` (solo `service_role`). Confirmar que
+      `authenticated` no tiene escritura directa y que `PUBLIC`, `anon`,
+      `authenticated` y `service_role` no tienen privilegios de escritura directa
+      sobre `cv_candidate_merges` (`authenticated` solo `SELECT`).
 - [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK en el entorno que
       se esté preparando; si ya consta verificado, no repetirlo.
 - [ ] Verificar que las filas antiguas siguen con `NULL`.
