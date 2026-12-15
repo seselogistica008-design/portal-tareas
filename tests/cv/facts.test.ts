@@ -742,7 +742,13 @@ test('el esquema es estricto, compatible con strict y expone los límites del co
 test('el pipeline usa StructuredProvider, valida y no hace red', async () => {
   const document = makeFactsDocument();
   const provider = new MockStructuredProvider([{
-    json: { facts: [validFact(document)] },
+    json: {
+      facts: [{ ...validFact(document), source_id: 'x1' }],
+      professional_summary: {
+        profile: [], experience: [{ text: 'Ficosa North America', fact_ids: ['x1'] }],
+        education: [], skills: [], certifications_languages: [], additional: []
+      }
+    },
     usage: { inputTokens: 100, outputTokens: 20 },
     model: 'mock-structured-model'
   }]);
@@ -754,6 +760,7 @@ test('el pipeline usa StructuredProvider, valida y no hace red', async () => {
   assert.equal(provider.calls[0].schemaName, 'cv_facts');
   assert.equal(provider.calls[0].maxOutputTokens, FACTS_MAX_OUTPUT_TOKENS);
   assert.equal(result.facts.length, 1);
+  assert.equal((result.professionalSummary as { experience: unknown[] }).experience.length, 1);
   assert.equal(result.usage.inputTokens, 100);
   assert.equal(result.model, 'mock-structured-model');
 });
