@@ -366,7 +366,9 @@ export async function runCvPipeline(
 
   return {
     analysis: {
-      analysis: legacy.analysis,
+      // La columna legacy `summary` debe contener el mismo resumen ejecutivo
+      // que la ficha RH, no un segundo resumen determinista divergente.
+      analysis: { ...legacy.analysis, summary: profile.summary || legacy.analysis.summary },
       usage,
       model: extraction.model
     },
