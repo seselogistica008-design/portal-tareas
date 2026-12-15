@@ -745,9 +745,6 @@ export function validateProfessionalSummaryResponse(
 
 function missingInformationSection(facts: CvFact[]): ProfessionalSummarySection | null {
   const categories = new Set(facts.map((fact) => fact.category));
-  const hasAdditional = (field: string) => facts.some((fact) =>
-    fact.category === 'additional' && fact.field === field
-  );
   const hasField = (category: FactCategory, field: string) => facts.some((fact) =>
     fact.category === category && fact.field === field
   );
@@ -757,37 +754,19 @@ function missingInformationSection(facts: CvFact[]): ProfessionalSummarySection 
   };
 
   if (!categories.has('experience')) {
-    add('No se identificó información verificable sobre experiencia laboral en el currículum.');
+    add('El currículum no aporta información verificable sobre trayectoria laboral; conviene confirmar si existe experiencia adicional no incluida en el documento.');
   } else if (!hasField('experience', 'period')) {
-    add('Las experiencias laborales identificadas no incluyen un periodo verificable.');
+    add('Los periodos de la trayectoria laboral no están documentados de forma verificable y requieren validación.');
   }
+
   if (!categories.has('education')) {
-    add('No se identificó información verificable sobre formación académica en el currículum.');
+    add('El documento no permite identificar formación académica verificable; conviene confirmar el nivel de estudios.');
   } else if (!hasField('education', 'period')) {
-    add('La formación identificada no incluye un periodo verificable.');
+    add('No se documentan periodos suficientes para confirmar la cronología o el estado de conclusión de los estudios.');
   }
-  if (!categories.has('skill')) {
-    add('No se identificaron habilidades, herramientas o conocimientos técnicos verificables en el currículum.');
-  }
-  if (!categories.has('certification') && !categories.has('course')) {
-    add('No se identificaron certificaciones ni cursos verificables en el currículum.');
-  }
-  if (!categories.has('language')) {
-    add('No se identificaron idiomas verificables en el currículum.');
-  } else if (!hasField('language', 'level')) {
-    add('Los idiomas identificados no incluyen un nivel verificable.');
-  }
-  if (!hasAdditional('availability')) {
-    add('No se identificó información verificable sobre disponibilidad laboral en el currículum.');
-  }
-  if (!hasAdditional('salary_expectation')) {
-    add('No se identificó información verificable sobre expectativa salarial en el currículum.');
-  }
-  if (!hasAdditional('driver_license')) {
-    add('No se identificó información verificable sobre licencia de conducir en el currículum.');
-  }
-  if (!hasAdditional('mobility')) {
-    add('No se identificó información verificable sobre movilidad en el currículum.');
+
+  if (categories.has('language') && !hasField('language', 'level')) {
+    add('Se mencionan idiomas, pero el currículum no especifica niveles de dominio.');
   }
 
   if (!statements.length) return null;
