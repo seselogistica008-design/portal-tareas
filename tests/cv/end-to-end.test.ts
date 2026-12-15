@@ -186,35 +186,14 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
   assert.ok(payload);
   assert.equal(payload.status, 'completed');
   assert.equal(payload.analysis_status, 'ok');
-  assert.equal(payload.prompt_version, 'cv-facts-v2');
+  assert.equal(payload.prompt_version, 'cv-facts-v3');
   assert.equal(payload.error_code, null);
   assert.equal((payload.analysis_profile as { schema_version?: string }).schema_version, 'cv-profile-v2');
   assert.match(String(payload.file_sha256 || ''), /^[0-9a-f]{64}$/);
 
-  const analysis = payload.analysis_result;
-  assert.equal(analysis.schema_version, 'cv-analysis-v1');
-  const blockIds = new Set(document.blocks.map((block) => block.id));
-  const unitIds = new Set(document.units.map((unit) => unit.id));
-  assert.ok(analysis.units.every((unit) => unitIds.has(unit.id)));
-  assert.ok(analysis.facts.length > 0);
-  for (const entry of analysis.facts) {
-    assert.ok(entry.fact.blockIds.every((id: string) => blockIds.has(id)));
-    assert.ok(entry.fact.evidence.every((evidence: { blockId: string }) => blockIds.has(evidence.blockId)));
-  }
-  assert.ok(analysis.summary.factIds.length > 0);
-
-  const recovered = CvCore.normalizeAnalysis({
-    status: 'completed',
-    analysisStatus: payload.analysis_status,
-    analysisResult: payload.analysis_result
-  });
-  assert.equal(recovered.available, true);
-  assert.equal(recovered.status, 'ok');
-  assert.equal(recovered.counts.facts, analysis.facts.length);
-  assert.ok(recovered.counts.valid > 0);
-  assert.equal(recovered.categories.length >= 5, true);
-  assert.ok(recovered.summary.factRefs.length > 0);
-  assert.ok(recovered.units.length > 0);
+  assert.equal(payload.analysis_result, undefined);
+  assert.equal(typeof (payload.analysis_profile as { summary?: unknown }).summary, 'string');
+  assert.ok(String(payload.summary).length > 0);
 });
 
 test('MockStructuredProvider recorre el pipeline sin red ni tokens', async () => {
@@ -257,7 +236,7 @@ test('MockStructuredProvider recorre el pipeline sin red ni tokens', async () =>
     { status: pipeline.status === 'insufficient' ? 'partial' : pipeline.status, result: pipeline.persistedAnalysis }
   );
   assert.equal(payload.analysis_status, 'ok');
-  assert.equal(payload.analysis_result.schema_version, 'cv-analysis-v1');
+  assert.equal(payload.analysis_result, undefined);
 });
 
 test('flujo integral parcial: no se convierte en ok y conserva la vista segura', async () => {
@@ -281,19 +260,7 @@ test('flujo integral parcial: no se convierte en ok y conserva la vista segura',
   assert.ok(payload);
   assert.equal(payload.analysis_status, 'partial');
 
-  const recovered = CvCore.normalizeAnalysis({
-    status: 'completed',
-    analysisStatus: payload.analysis_status,
-    analysisResult: payload.analysis_result
-  });
-  assert.equal(recovered.status, 'partial');
-  assert.ok(recovered.counts.ambiguous > 0);
-  const skillCategory = recovered.categories.find((category) => category.id === 'skill');
-  assert.ok(skillCategory);
-  const sqlFact = skillCategory.facts.find((fact) => fact.value === 'SQL');
-  assert.ok(sqlFact);
-  assert.equal(sqlFact.validity, 'ambiguous');
-  assert.equal(payload.analysis_result.summary.factIds.includes(sqlFact.id), false);
+  assert.equal(payload.analysis_result, undefined);
   assert.doesNotMatch(String(payload.summary), /SQL/);
 });
 
@@ -339,12 +306,13 @@ test('error del proveedor dentro del flujo no guarda ni marca completado', async
   assert.equal(saves, 0);
 });
 
-test('el contrato persistido no incluye documento completo ni claves ajenas', async () => {
+test('la extracción estructurada se conserva solo en memoria y no se guarda en el documento', async () => {
   const document = makeDocument();
   const pipeline = await runCvPipeline(document, new FakeProvider(successFacts(document)));
   const serialized = JSON.stringify(pipeline.persistedAnalysis);
 
   assert.doesNotMatch(serialized, /documentToPromptText|storage_path|service_role/);
+  assert.equal(pipeline.persistedAnalysis.facts.length > 0, true);
   assert.deepEqual(Object.keys(pipeline.persistedAnalysis).sort(), [
     'contradictions', 'facts', 'schema_version', 'summary', 'units', 'warnings'
   ]);
