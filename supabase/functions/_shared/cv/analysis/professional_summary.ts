@@ -21,7 +21,7 @@
  */
 
 import { AiError } from '../../errors.ts';
-import type { AiUsage, StructuredProvider, StructuredResponse } from '../ai/types.ts';
+import type { AiUsage } from '../ai/types.ts';
 import { factDisplayValue } from '../facts/types.ts';
 import type { CvFact, FactCategory } from '../facts/types.ts';
 import type {
@@ -144,9 +144,7 @@ export interface ProfessionalSummaryInputPreparation {
 }
 
 export interface ProfessionalSummaryOptions {
-  /** Comprobación opcional inmediatamente anterior a la segunda llamada. */
-  authorizeProviderCall?: () => Promise<boolean>;
-}
+  }
 
 export interface ProfessionalSummaryOutcome {
   summary: ProfessionalSummary;
@@ -1129,102 +1127,3 @@ export function buildProfessionalSummaryFromResponse(
   };
 }
 
-export async function generateProfessionalSummary(
-  result: CvAnalysisResult,
-  provider: StructuredProvider,
-  options: ProfessionalSummaryOptions = {}
-): Promise<ProfessionalSummaryOutcome> {
-  const facts = usableProfessionalSummaryFacts(result);
-  if (!facts.length || result.summary.status === 'insufficient') {
-    return {
-      summary: deterministicSummary(result, facts, 'insufficient'),
-      usage: { inputTokens: 0, outputTokens: 0 },
-      model: null,
-      warnings: []
-    };
-  }
-
-  const prepared = prepareProfessionalSummaryInput(result, facts);
-  if (
-    !prepared.includedFacts.length ||
-    prepared.inputChars > PROFESSIONAL_SUMMARY_MAX_INPUT_CHARS
-  ) {
-    return fallbackOutcome(result, facts, { inputTokens: 0, outputTokens: 0 }, null, [
-      makeWarning('professional_summary_fallback')
-    ]);
-  }
-
-  if (options.authorizeProviderCall) {
-    let allowed = false;
-    try {
-      allowed = await options.authorizeProviderCall();
-    } catch {
-      allowed = false;
-    }
-    if (!allowed) throw new ProfessionalSummaryAuthorizationLostError();
-  }
-
-  let response: StructuredResponse;
-  try {
-    response = await provider.generate({
-      operation: 'summary',
-      system: PROFESSIONAL_SUMMARY_SYSTEM_PROMPT,
-      user: buildProfessionalSummaryUserPrompt(prepared.input),
-      schema: CV_PROFESSIONAL_SUMMARY_SCHEMA,
-      schemaName: PROFESSIONAL_SUMMARY_SCHEMA_NAME,
-      maxOutputTokens: PROFESSIONAL_SUMMARY_MAX_OUTPUT_TOKENS
-    });
-  } catch {
-    return fallbackOutcome(result, facts, { inputTokens: 0, outputTokens: 0 }, null, [
-      makeWarning('professional_summary_fallback')
-    ]);
-  }
-
-  let validation: ProfessionalSummaryValidationResult;
-  try {
-    validation = validateProfessionalSummaryResponse(response.json, prepared.includedFacts);
-  } catch {
-    return fallbackOutcome(result, facts, response.usage, response.model || null, [
-      makeWarning('professional_summary_fallback')
-    ]);
-  }
-
-  if (!validation.sections.length) {
-    return fallbackOutcome(result, facts, response.usage, response.model || null, [
-      makeWarning('professional_summary_fallback')
-    ]);
-  }
-
-  const missing = missingInformationSection(facts);
-  const allSections = orderSections([
-    ...validation.sections,
-    ...(missing ? [missing] : [])
-  ]);
-  const factIds = summaryFactIds(allSections);
-  const unused = facts.filter((fact) => !factIds.includes(fact.id));
-  const status: SummaryStatus =
-    result.summary.status === 'partial' ||
-    validation.droppedCount > 0 ||
-    unused.length > 0
-      ? 'partial'
-      : 'ok';
-  const warnings: ReturnType<typeof makeWarning>[] = [];
-  if (validation.droppedCount > 0 || unused.length > 0) {
-    warnings.push(makeWarning('professional_summary_partial'));
-  }
-  const summary: ProfessionalSummary = {
-    status,
-    source: 'ai',
-    promptVersion: PROFESSIONAL_SUMMARY_PROMPT_VERSION,
-    model: response.model || provider.model || undefined,
-    sections: allSections,
-    factIds,
-    excludedFactIds: buildKnownExcluded(result, factIds)
-  };
-  return {
-    summary,
-    usage: response.usage,
-    model: response.model || null,
-    warnings
-  };
-}
