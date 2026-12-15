@@ -193,6 +193,22 @@ function singleEntryHeaderIndexes(section: DocumentSection): number[] | null {
   return pairs.length === 1 ? pairs[0] : null;
 }
 
+/** Una única fecha no debe hacer que una segunda entrada sin fecha quede
+ *  absorbida en la misma unidad. Para marcarla fiable, la pareja próxima al
+ *  periodo debe ser también la única pareja complementaria de toda la sección. */
+function hasSingleAnchoredEntry(
+  section: DocumentSection,
+  periodIndex: number
+): boolean {
+  const anchored = validEntryHeaderIndexes(section, periodIndex);
+  const unique = singleEntryHeaderIndexes(section);
+  return Boolean(
+    anchored && unique &&
+    anchored[0] === unique[0] &&
+    anchored[1] === unique[1]
+  );
+}
+
 function blockIds(blocks: DocumentBlock[]): string[] {
   return blocks
     .map((block) => block.id)
@@ -245,7 +261,7 @@ function segmentEntrySection(
       return [{ blockIds: [], reliability: 'unreliable' }];
     }
     const anchored = periods.length === 1
-      ? validEntryHeaders(section, periods[0])
+      ? hasSingleAnchoredEntry(section, periods[0])
       : singleEntryHeaderIndexes(section) !== null;
     return [{
       blockIds: blockIds(section.blocks),
