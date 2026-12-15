@@ -304,9 +304,14 @@ export function validateFactsAndSummaryResponse(
   const sourceToFact = new Map<string, string>();
   const seen = new Set<string>();
 
-  for (const raw of value.facts) {
+  const hasSummary = Object.prototype.hasOwnProperty.call(value, 'professional_summary');
+  for (let index = 0; index < value.facts.length; index += 1) {
+    const original = value.facts[index];
     try {
-      if (!isRecord(raw)) continue;
+      if (!isRecord(original)) continue;
+      const raw = !hasSummary && typeof original.source_id !== 'string'
+        ? { ...original, source_id: `x${index + 1}` }
+        : original;
       const sourceId = readString(raw.source_id, 40);
       if (!/^x[1-9][0-9]*$/.test(sourceId) || sourceToFact.has(sourceId)) continue;
       const validated = validateFactsResponse({ facts: [raw] }, document)[0];
