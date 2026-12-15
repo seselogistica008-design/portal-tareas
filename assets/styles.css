@@ -4347,6 +4347,9 @@ select {
 .cv-analysis-item p { margin: 4px 0 0; color: var(--text-2); font-size: 11.5px; line-height: 1.55; }
 .cv-analysis-meta { color: var(--muted) !important; font-size: 11px !important; }
 .cv-analysis-ref { display: inline-flex; align-items: center; max-width: 100%; margin: 1px 3px 1px 0; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-analysis-summary-section + .cv-analysis-summary-section { margin-top: 10px; }
+.cv-analysis-summary-section h4 { margin: 0 0 4px; color: var(--text-2); font-size: 11px; }
+.cv-analysis-summary-section p { margin: 0 0 5px; color: var(--text); font-size: 12px; line-height: 1.6; }
 .cv-professional-summary .cv-summary-paragraph { margin: 0 0 10px; color: var(--text); font-size: 13px; line-height: 1.75; }
 .cv-professional-summary .cv-summary-paragraph:last-child { margin-bottom: 0; }
 .cv-summary-validation { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-soft); color: var(--text-2); font-size: 12px; line-height: 1.65; }
