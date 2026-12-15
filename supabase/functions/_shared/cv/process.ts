@@ -75,6 +75,7 @@ export interface ProcessDeps {
     result: AiResult,
     attemptId: string,
     promptVersion: string,
+    analysisStatus: 'ok' | 'partial',
     profile: CvProfileV2,
     sha256: string
   ): Promise<void>;
@@ -291,6 +292,7 @@ export async function processCvDocument(
         pipeline.analysis,
         attemptId,
         pipeline.extraction.promptVersion,
+        persistenceStatus,
         profile,
         sha256
       );
