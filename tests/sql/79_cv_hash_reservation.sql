@@ -997,6 +997,7 @@ begin
   end if;
 
   for i in 1..100 loop
+    perform pg_stat_clear_snapshot();
     select count(*) into v_waiting
     from pg_stat_activity
     where datname = current_database()
@@ -1073,6 +1074,7 @@ begin
 
   v_waiting := 0;
   for i in 1..100 loop
+    perform pg_stat_clear_snapshot();
     select count(*) into v_waiting
     from pg_stat_activity
     where datname = current_database()
