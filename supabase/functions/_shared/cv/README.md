@@ -901,8 +901,8 @@ corregidas.
   autenticar y autorizar, antes de reclamar o modificar un documento:
   `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
   permiso recibe 401/403 y no puede inferir el estado de la compuerta. Durante la
-  preparación actual debe permanecer en `true`; retirar la pausa exige
-  autorización expresa, migración aplicada y validación previa. El merge no
+  una activación requiere autorización expresa, migración aplicada y validación
+  previa. El merge no
   cambia este valor.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
@@ -927,13 +927,14 @@ corregidas.
 
 ## Variables de entorno
 
-Configuración segura actual del módulo: `CV_AI_ENABLED=false` y
-`CV_PROCESSING_PAUSED=true`. El merge no activa la IA ni retira la pausa; ambos
-cambios requieren autorización expresa y validación previa.
+Configuración segura recomendada para mantener el módulo inactivo:
+`CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`. El estado remoto actual no
+se ha comprobado desde esta rama. El merge no activa la IA ni retira la pausa;
+ambos cambios requieren autorización expresa y validación previa.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` como configuración segura documentada. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere aprobación empresarial, privacidad y autorización expresa y separada |
+| `CV_AI_ENABLED` | `false` es la configuración segura recomendada. Sin `true`, `cv-process` responde 503 y no modifica el documento. El estado remoto debe comprobarse en Supabase; no se afirma que actualmente esté deshabilitada. La activación requiere aprobación empresarial, privacidad y autorización expresa y separada |
 | `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Es fail-closed: ausente, vacía o inválida también pausa. Retirarla requiere autorización expresa, migración aplicada y validación previa |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
