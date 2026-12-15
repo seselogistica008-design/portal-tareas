@@ -30,8 +30,10 @@ export async function extractCvFacts(
     maxOutputTokens: options.maxOutputTokens || FACTS_MAX_OUTPUT_TOKENS
   });
 
+  const validated = validateFactsResponseSafely(response.json, document);
   return {
-    facts: validateFactsResponseSafely(response.json, document),
+    facts: validated.facts,
+    professionalSummary: validated.professionalSummary,
     usage: response.usage,
     model: response.model,
     promptVersion: FACTS_PROMPT_VERSION
