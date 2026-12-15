@@ -122,7 +122,7 @@ class FakeProvider implements StructuredProvider {
       .filter(({ fact }) => fact.category === category)
       .map(({ fact, index }) => ({ text: String(fact.value), fact_ids: [`x${index + 1}`] }));
     const professional_summary = {
-      profile: section('identity'),
+      profile: [],
       experience: section('experience'),
       education: section('education'),
       skills: section('skill'),
@@ -212,6 +212,7 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
 
   assert.equal(payload.analysis_result, undefined);
   assert.equal(typeof (payload.analysis_profile as { summary?: unknown }).summary, 'string');
+  assert.match(String((payload.analysis_profile as { summary: string }).summary), /Ficosa North America/);
   assert.ok(String(payload.summary).length > 0);
 });
 
