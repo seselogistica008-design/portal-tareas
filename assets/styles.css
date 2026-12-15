@@ -4588,3 +4588,26 @@ select {
 
 @media (max-width: 760px) {
 }
+
+
+/* Asistente especializado de revisión de CVs */
+.cv-agent-modal .modal-body { display: flex; flex-direction: column; gap: 12px; }
+.cv-agent-body { min-height: 420px; }
+.cv-agent-messages { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 220px; max-height: 48vh; overflow-y: auto; padding: 4px; }
+.cv-agent-message { display: flex; max-width: 92%; }
+.cv-agent-message-assistant { align-self: flex-start; }
+.cv-agent-message-user { align-self: flex-end; }
+.cv-agent-message-body { padding: 11px 13px; border: 1px solid var(--line-soft); border-radius: 13px; background: var(--surface-soft); color: var(--text); font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.cv-agent-message-user .cv-agent-message-body { background: var(--surface-2); }
+.cv-agent-message-body p { margin: 0 0 8px; }
+.cv-agent-message-body p:last-child { margin-bottom: 0; }
+.cv-agent-message-body .cv-summary { margin: 0; }
+.cv-agent-hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.cv-agent-suggestions { display: flex; flex-wrap: wrap; gap: 7px; }
+.cv-agent-form { display: flex; gap: 8px; align-items: center; }
+.cv-agent-form input { flex: 1; min-width: 0; }
+@media (max-width: 560px) {
+  .cv-agent-body { min-height: 360px; }
+  .cv-agent-form { align-items: stretch; }
+}
+[data-theme="dark"] .cv-agent-message-body { background: var(--surface-2); }
