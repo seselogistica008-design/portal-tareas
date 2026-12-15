@@ -19,6 +19,7 @@ import type {
   CvDocumentState
 } from './process.ts';
 import type { AiResult } from './ai/types.ts';
+import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCompletedUpdatePayload } from './analysis/persistence.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
 import type { CvDocumentInsert, CvReplacementDraft } from './validation.ts';
@@ -587,7 +588,7 @@ export async function saveCompleted(
   result: AiResult,
   attemptId: string,
   promptVersion: string,
-  analysisStatus: 'ok' | 'partial',
+  analysis: CvAnalysisPersistence,
   profile: CvProfileV2,
   fileSha256: string
 ): Promise<void> {
@@ -597,7 +598,7 @@ export async function saveCompleted(
   const payload = buildCompletedUpdatePayload(
     result,
     promptVersion,
-    analysisStatus,
+    analysis,
     profile,
     fileSha256
   );
