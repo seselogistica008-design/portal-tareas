@@ -356,7 +356,7 @@ export function serializeAnalysisResult(value: PersistedCvAnalysis): {
 }
 
 /** Payload único de finalización: legacy, trazabilidad y perfil se escriben
- *  juntos. No se permite completar sin `analysis` válido. */
+ *  juntos. El JSON detallado de extracción no se escribe en analysis_result. */
 export function buildCompletedUpdatePayload(
   result: AiResult,
   promptVersion: string | undefined,
@@ -368,7 +368,6 @@ export function buildCompletedUpdatePayload(
   if (analysisStatus !== 'ok' && analysisStatus !== 'partial') {
     throw new AiError('analysis_invalid');
   }
-  if (profile) assertCvProfile(profile);
   if (profile) assertCvProfile(profile);
   if (fileSha256 !== undefined && !/^[0-9a-f]{64}$/.test(fileSha256)) {
     throw new AiError('analysis_invalid', 'file_sha256');
