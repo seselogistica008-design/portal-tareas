@@ -251,6 +251,76 @@ test('un resumen insuficiente no se guarda como completado', async () => {
   assert.equal(calls.errors.length, 1);
 });
 
+test('un CV sin hechos profesionales utilizables se completa con resumen determinista insuficiente', async () => {
+  const base = pipelineResult();
+  const professionalSummary = {
+    status: 'insufficient' as const,
+    source: 'deterministic' as const,
+    promptVersion: 'cv-summary-v1',
+    sections: [{
+      kind: 'missing_information' as const,
+      heading: 'Información faltante o por verificar',
+      statements: [{
+        text: 'No se identificó información verificable sobre experiencia laboral en el currículum.',
+        factIds: []
+      }]
+    }],
+    factIds: [],
+    excludedFactIds: []
+  };
+  const persistedSummary = {
+    status: 'insufficient' as const,
+    sections: professionalSummary.sections,
+    factIds: [],
+    excludedFactIds: []
+  };
+  const insufficient = pipelineResult('Candidata Ficticia', {
+    status: 'insufficient',
+    analysis: {
+      ...base.analysis,
+      analysis: { ...base.analysis.analysis, summary: '' }
+    },
+    result: {
+      ...base.result,
+      summary: {
+        status: 'insufficient',
+        sections: [],
+        factIds: [],
+        excludedFactIds: []
+      }
+    },
+    professionalSummary,
+    persistedAnalysis: {
+      ...base.persistedAnalysis,
+      summary: persistedSummary,
+      professionalSummary
+    }
+  });
+
+  let savedAnalysis: { status: string; result: { summary: { status: string }; professionalSummary?: { status: string; sections: Array<{ kind: string }> } } } | null = null;
+  const { deps, calls } = makeDeps({
+    analyzeDocument: async () => insufficient,
+    saveCompleted: async (_id, _result, _attemptId, _promptVersion, analysis) => {
+      savedAnalysis = analysis || null;
+      calls.saves.push({ id: _id, model: _result.model, attemptId: _attemptId });
+    }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'completed');
+  if (outcome.status !== 'completed') return;
+  assert.equal(outcome.analysisStatus, 'partial');
+  assert.equal(calls.saves.length, 1);
+  assert.equal(calls.errors.length, 0);
+  assert.equal(savedAnalysis?.status, 'partial');
+  assert.equal(savedAnalysis?.result.summary.status, 'insufficient');
+  assert.equal(savedAnalysis?.result.professionalSummary?.status, 'insufficient');
+  assert.deepEqual(
+    savedAnalysis?.result.professionalSummary?.sections.map((section) => section.kind),
+    ['missing_information']
+  );
+});
+
 test('un resultado parcial se guarda y se informa como parcial, no como ok', async () => {
   const base = pipelineResult();
   const partial = pipelineResult('Candidata Ficticia', {
