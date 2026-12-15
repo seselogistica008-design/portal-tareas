@@ -1,23 +1,17 @@
-/* Etapa de redacción profesional del CV.
+/* Validación del resumen profesional incluido en la respuesta de extracción.
  *
- * La IA recibe exclusivamente hechos ya validados (value y displayValue
- * validado), referencias de evidencia sin texto, advertencias y contradicciones
- * relevantes. No recibe el documento completo ni texto de evidencia, de modo
- * que no se reenvían bloques que puedan contener datos personales.
+ * La misma respuesta del proveedor contiene hechos y un borrador de resumen.
+ * Esta etapa no llama al proveedor ni recibe texto de evidencia: contrasta cada
+ * afirmación con los hechos que el servidor ya validó contra el documento.
  *
- * El servidor comprueba IDs, categorías, límites y un grounding por secuencias
- * de contenido: las afirmaciones deben contener los valores completos de los
- * hechos citados (en su forma original o en su displayValue validado), sin
- * recombinar fragmentos de hechos distintos. Las asociaciones de unidad se
- * exigen también a certificaciones, cursos e idiomas. Si no hay información
- * suficiente, la respuesta no es utilizable o se supera el presupuesto de
- * entrada, se conserva el resumen determinista de respaldo.
+ * La comprobación de grounding exige valores completos de los hechos citados,
+ * evita recombinar fragmentos y verifica asociaciones documentales. Es
+ * conservadora y léxica; no constituye una prueba semántica completa.
  *
- * Limitación de privacidad: la primera etapa de extracción ya envía el CV
- * completo al proveedor. Esta etapa elimina el texto de evidencia y los hechos
- * de identidad/contacto, pero no es un DLP completo: un valor de un hecho no
- * identitario podría contener incidentalmente un dato personal si la extracción
- * lo clasificó mal. No se afirma eliminación total de PII.
+ * Si no hay información suficiente, la respuesta no supera la validación o se
+ * exceden los límites internos, se conserva el resumen determinista seguro.
+ * La llamada inicial de extracción sí recibe el texto extraído del CV; esta
+ * etapa no afirma que el envío inicial esté libre de datos personales.
  */
 
 import { AiError } from '../../errors.ts';
