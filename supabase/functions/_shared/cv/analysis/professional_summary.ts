@@ -607,25 +607,50 @@ function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySectio
     educationGroups.set(key, current);
   }
   for (const group of educationGroups.values()) {
-    const program = group.find((fact) => fact.field === 'program');
-    const level = group.find((fact) => fact.field === 'level');
-    const institution = group.find((fact) => fact.field === 'institution');
-    if (!program && !level && !institution) continue;
-    const base = program
-      ? `Formación académica en ${cleanText(program.value)}`
-      : level
-        ? `Formación académica: ${cleanText(level.value)}`
-        : `Formación académica en ${cleanText((institution as CvFact).value)}`;
-    let text = base;
-    if (program && level) text += ` (${cleanText(level.value)})`;
-    if (institution) text += ` en ${cleanText(institution.value)}`;
-    text += '.';
-    if (text.length <= PROFESSIONAL_SUMMARY_MAX_STATEMENT_CHARS) {
-      statements.push({
+    const programs = uniqueValues(group.filter((fact) => fact.field === 'program').map((fact) => cleanText(fact.value)));
+    const levels = uniqueValues(group.filter((fact) => fact.field === 'level').map((fact) => cleanText(fact.value)));
+    const institutions = uniqueValues(group.filter((fact) => fact.field === 'institution').map((fact) => cleanText(fact.value)));
+    if (!programs.length && !levels.length && !institutions.length) continue;
+
+    const programFacts = group.filter((fact) => fact.field === 'program');
+    const levelFacts = group.filter((fact) => fact.field === 'level');
+    const institutionFacts = group.filter((fact) => fact.field === 'institution');
+    const canAssociate = programs.length === 1 && institutions.length === 1 && levels.length <= 1;
+    const statementsForUnit: ProfessionalSummaryStatement[] = [];
+
+    if (canAssociate) {
+      let text = `Formación académica en ${programs[0]}`;
+      if (levels.length === 1) text += ` (${levels[0]})`;
+      text += ` en ${institutions[0]}.`;
+      statementsForUnit.push({
         text,
-        factIds: [program?.id, level?.id, institution?.id]
-          .filter((id): id is string => Boolean(id))
+        factIds: [...programFacts, ...levelFacts, ...institutionFacts].map((fact) => fact.id)
       });
+    } else {
+      if (programs.length) {
+        statementsForUnit.push({
+          text: `Programas documentados: ${programs.join(', ')}.`,
+          factIds: programFacts.map((fact) => fact.id)
+        });
+      }
+      if (levels.length) {
+        statementsForUnit.push({
+          text: `Niveles académicos documentados: ${levels.join(', ')}.`,
+          factIds: levelFacts.map((fact) => fact.id)
+        });
+      }
+      if (institutions.length) {
+        statementsForUnit.push({
+          text: `Instituciones documentadas: ${institutions.join(', ')}.`,
+          factIds: institutionFacts.map((fact) => fact.id)
+        });
+      }
+    }
+
+    for (const statement of statementsForUnit) {
+      if (statement.text.length <= PROFESSIONAL_SUMMARY_MAX_STATEMENT_CHARS) {
+        statements.push(statement);
+      }
     }
   }
 
