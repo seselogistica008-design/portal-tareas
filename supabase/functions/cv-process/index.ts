@@ -117,12 +117,12 @@ Deno.serve(async (request) => {
       extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
-      analyzeDocument: (document, options) => runCvPipeline(document, provider, options),
+      analyzeDocument: (document) => runCvPipeline(document, provider),
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
-      saveCompleted: (id, result, attemptId, promptVersion, analysis, profile, sha256) =>
-        saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256),
+      saveCompleted: (id, result, attemptId, promptVersion, analysisStatus, profile, sha256) =>
+        saveCompleted(env, id, result, attemptId, promptVersion, analysisStatus, profile, sha256),
       markError: (id, code, attemptId, sha256) =>
         markError(env, id, code, attemptId, sha256),
       now: () => Date.now()
