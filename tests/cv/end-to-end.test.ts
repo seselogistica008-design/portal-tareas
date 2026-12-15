@@ -116,8 +116,27 @@ class FakeProvider implements StructuredProvider {
   async generate(request: StructuredRequest): Promise<StructuredResponse> {
     this.calls += 1;
     assert.equal(request.operation, 'facts');
+    const facts = this.facts.map((fact, index) => ({ ...fact, source_id: `x${index + 1}` }));
+    const section = (category: string) => facts
+      .map((fact, index) => ({ fact, index }))
+      .filter(({ fact }) => fact.category === category)
+      .map(({ fact, index }) => ({ text: String(fact.value), fact_ids: [`x${index + 1}`] }));
+    const professional_summary = {
+      profile: section('identity'),
+      experience: section('experience'),
+      education: section('education'),
+      skills: section('skill'),
+      certifications_languages: [
+        ...section('certification'),
+        ...section('course'),
+        ...section('language')
+      ],
+      additional: section('additional')
+    };
     return {
-      json: this.invalid ? { facts: 'no-es-un-arreglo' } : { facts: this.facts },
+      json: this.invalid
+        ? { facts: 'no-es-un-arreglo', professional_summary }
+        : { facts, professional_summary },
       usage: { inputTokens: 10, outputTokens: 5 },
       model: this.model
     };
