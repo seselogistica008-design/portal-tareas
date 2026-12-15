@@ -14,7 +14,7 @@ import {
   FACTS_SYSTEM_PROMPT,
   buildFactsUserPrompt
 } from '../../supabase/functions/_shared/cv/facts/prompt.ts';
-import { validateFactsAndSummaryResponse, validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
+import { validateFactsResponse, validateFactsResponseSafely } from '../../supabase/functions/_shared/cv/facts/validate.ts';
 import { extractCvFacts } from '../../supabase/functions/_shared/cv/facts/pipeline.ts';
 import { runCvAnalysis } from '../../supabase/functions/_shared/cv/analysis/pipeline.ts';
 import { buildPersistedAnalysis } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
