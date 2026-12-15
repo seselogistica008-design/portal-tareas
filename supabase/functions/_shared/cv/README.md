@@ -299,10 +299,10 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   Las entradas con solo periodo o herramientas no crean registros fantasma.
 - Errores: extracción inválida conserva `extract_failed`/`text_too_large`;
   respuesta de hechos inválida lanza `schema_invalid`; fallo desconocido del
-  proveedor se sanea como `ai_request_failed`; un resumen seguro sin contenido
-  narrativo ni un resumen profesional determinista insuficiente se rechaza con
-  `summary_length`, salvo la excepción documentada de CV sin hechos profesionales
-  utilizables; un fallo de persistencia es `save_failed`.
+  proveedor se sanea como `ai_request_failed`; un resumen legacy insuficiente o
+  vacío se rechaza con `summary_length`, salvo la excepción documentada de CV
+  sin hechos profesionales utilizables y con resumen determinista de información
+  faltante; un fallo de persistencia es `save_failed`.
 - Resultado parcial: si el resumen es `partial` o la persistencia recorta el
   resumen, se guarda la vista segura y el resultado de `cv-process` expone
   `analysisStatus: 'partial'` y `warningCount`. La columna `status` sigue siendo
