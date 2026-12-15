@@ -4912,7 +4912,9 @@
 
   function cvProfileSectionsHTML(doc, profile, analysis) {
     const contact = cvProfileContactHTML(profile);
-    const professionalSummary = analysis && analysis.available && analysis.professionalSummary
+    const hasManualSummary = !!(doc && doc.profileOverrides &&
+      Object.prototype.hasOwnProperty.call(doc.profileOverrides, 'summary'));
+    const professionalSummary = !hasManualSummary && analysis && analysis.available && analysis.professionalSummary
       ? cvProfessionalSummaryHTML(analysis)
       : '';
     const summary = professionalSummary || (profile.summary

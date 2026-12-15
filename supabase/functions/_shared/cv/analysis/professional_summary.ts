@@ -351,10 +351,10 @@ const SUMMARY_CONNECTOR_TOKENS = new Set([
   'e', 'el', 'ella', 'ellas', 'ello', 'ellos', 'en', 'entre', 'es', 'esa',
   'esas', 'ese', 'eso', 'esos', 'esta', 'estan', 'estas', 'este', 'esto',
   'estos', 'fue', 'fueron', 'ha', 'han', 'hasta', 'hay', 'la', 'las', 'le',
-  'les', 'lo', 'los', 'mas', 'mediante', 'muy', 'ni', 'no', 'o', 'para',
-  'pero', 'por', 'que', 'como', 'se', 'segun', 'ser', 'si', 'sin', 'sobre', 'son',
+  'les', 'lo', 'los', 'mediante', 'ni', 'o', 'para',
+  'pero', 'por', 'que', 'como', 'se', 'segun', 'ser', 'si', 'sobre', 'son',
   'su', 'sus', 'tambien', 'tras', 'u', 'un', 'una', 'unas', 'uno', 'unos',
-  'y', 'ya', 'ademas', 'asimismo', 'actualmente',
+  'y', 'ya', 'ademas', 'asimismo',
   // Encabezados descriptivos neutrales usados por el propio servidor.
   'perfil', 'profesional', 'experiencia', 'experiencias', 'laboral',
   'laborales', 'formacion', 'academica', 'academico', 'habilidades',
@@ -418,10 +418,11 @@ function validateStatement(
   // Una afirmación de experiencia (incluido el perfil) no puede combinar
   // hechos de distintas experiencias laborales. Sin una unidad identificada,
   // no es seguro atribuir puestos, empresas o responsabilidades entre sí.
-  const referencedExperience = referencedFacts.filter((fact) => fact.category === 'experience');
-  if (referencedExperience.length) {
-    const experienceUnits = new Set(referencedExperience.map((fact) => fact.unitId));
-    if (experienceUnits.size !== 1 || experienceUnits.has(null)) return null;
+  for (const category of ['experience', 'education'] as const) {
+    const relatedFacts = referencedFacts.filter((fact) => fact.category === category);
+    if (!relatedFacts.length) continue;
+    const units = new Set(relatedFacts.map((fact) => fact.unitId));
+    if (units.size !== 1 || units.has(null)) return null;
   }
   const allowedCategories = SECTION_CATEGORIES[kind];
   if (allowedCategories && referencedFacts.some((fact) => !allowedCategories.includes(fact.category))) {
@@ -490,37 +491,37 @@ function missingInformationSection(facts: CvFact[]): ProfessionalSummarySection 
   };
 
   if (!categories.has('experience')) {
-    add('No se encontró información sobre experiencia laboral en el currículum.');
+    add('No se identificó información verificable sobre experiencia laboral en el currículum.');
   } else if (!hasField('experience', 'period')) {
-    add('Las experiencias documentadas no especifican periodos laborales.');
+    add('Las experiencias laborales identificadas no incluyen un periodo verificable.');
   }
   if (!categories.has('education')) {
-    add('No se encontró información sobre formación académica en el currículum.');
+    add('No se identificó información verificable sobre formación académica en el currículum.');
   } else if (!hasField('education', 'period')) {
-    add('La formación documentada no especifica periodos.');
+    add('La formación identificada no incluye un periodo verificable.');
   }
   if (!categories.has('skill')) {
-    add('No se especifican habilidades, herramientas o conocimientos técnicos en el currículum.');
+    add('No se identificaron habilidades, herramientas o conocimientos técnicos verificables en el currículum.');
   }
   if (!categories.has('certification') && !categories.has('course')) {
-    add('No se especifican certificaciones ni cursos en el currículum.');
+    add('No se identificaron certificaciones ni cursos verificables en el currículum.');
   }
   if (!categories.has('language')) {
-    add('No se especifican idiomas en el currículum.');
+    add('No se identificaron idiomas verificables en el currículum.');
   } else if (!hasField('language', 'level')) {
-    add('Los idiomas documentados no especifican nivel.');
+    add('Los idiomas identificados no incluyen un nivel verificable.');
   }
   if (!hasAdditional('availability')) {
-    add('No se especifica disponibilidad laboral en el currículum.');
+    add('No se identificó información verificable sobre disponibilidad laboral en el currículum.');
   }
   if (!hasAdditional('salary_expectation')) {
-    add('No se especifica expectativa salarial en el currículum.');
+    add('No se identificó información verificable sobre expectativa salarial en el currículum.');
   }
   if (!hasAdditional('driver_license')) {
-    add('No se especifica licencia de conducir en el currículum.');
+    add('No se identificó información verificable sobre licencia de conducir en el currículum.');
   }
   if (!hasAdditional('mobility')) {
-    add('No se especifica movilidad en el currículum.');
+    add('No se identificó información verificable sobre movilidad en el currículum.');
   }
 
   if (!statements.length) return null;
@@ -568,12 +569,21 @@ function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySectio
     const positionValues = uniqueValues(positions.map((fact) => cleanText(fact.value)));
     const companyValues = uniqueValues(companies.map((fact) => cleanText(fact.value)));
     let text = 'Experiencia profesional documentada';
-    if (positionValues.length && companyValues.length) {
-      text += ` como ${positionValues.join(', ')} en ${companyValues.join(', ')}.`;
-    } else if (positionValues.length) {
-      text += ` como ${positionValues.join(', ')}.`;
+    if (positionValues.length === 1 && companyValues.length === 1) {
+      text += ` como ${positionValues[0]} en ${companyValues[0]}.`;
     } else {
-      text += ` en ${companyValues.join(', ')}.`;
+      // Si una unidad contiene varios puestos o empresas, no se presupone
+      // una relación uno-a-uno entre sus valores.
+      if (positionValues.length === 1) {
+        text += ` como ${positionValues[0]}.`;
+      } else if (positionValues.length > 1) {
+        text += ` con puestos documentados: ${positionValues.join(', ')}.`;
+      }
+      if (companyValues.length === 1) {
+        text += ` Empresa documentada: ${companyValues[0]}.`;
+      } else if (companyValues.length > 1) {
+        text += ` Empresas documentadas: ${companyValues.join(', ')}.`;
+      }
     }
     if (text.length <= PROFESSIONAL_SUMMARY_MAX_STATEMENT_CHARS) {
       statements.push({
