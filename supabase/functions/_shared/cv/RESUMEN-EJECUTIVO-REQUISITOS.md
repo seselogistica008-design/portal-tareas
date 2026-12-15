@@ -73,3 +73,20 @@ La interfaz antigua de análisis debe retirarse gradualmente, sin borrar tablas,
 6. Una regeneración requiere acción manual explícita.
 7. Los errores de IA o validación no dejan un resumen presentado como correcto.
 8. La interfaz no muestra JSON, puntuaciones, rankings ni el análisis técnico anterior.
+
+
+## Nota de compatibilidad de la implementación
+
+- El JSON temporal de extracción y el contrato detallado `cv-analysis-v1` no se
+  escriben en `analysis_result` para documentos nuevos. Las filas históricas no
+  se reescriben.
+- Se conserva por ahora `analysis_profile` (`cv-profile-v2`) y la proyección de
+  campos legacy porque la ficha RH, las correcciones manuales y la fusión de
+  candidatos dependen de ellos. Es una estructura normalizada sin textos de
+  evidencia ni el objeto crudo devuelto por la extracción; aun así contiene
+  datos curriculares estructurados adicionales al resumen.
+- Por tanto, la persistencia actual cumple “no guardar el JSON de extracción”,
+  pero todavía no cumple la interpretación más estricta de “guardar únicamente
+  resumen y metadatos”. Retirar también el perfil normalizado requiere rediseñar
+  y probar los flujos de edición/fusión antes de hacerlo; no se elimina en esta
+  etapa para no romperlos silenciosamente.
