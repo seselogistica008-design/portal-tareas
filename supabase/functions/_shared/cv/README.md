@@ -562,7 +562,10 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   nuevos del perfil (combinando `analysis_profile` con `profile_overrides`:
   restaurar el original muestra el valor original y limpiar muestra vacío).
   `20261214130000_fix_cv_profile_audit_effective_values.sql` reemplaza la RPC
-  para aplicar esa semántica de auditoría. La RPC es `security definer` con
+  para aplicar esa semántica de auditoría, y
+  `20261215100000_add_cv_candidate_merge.sql` la redefine para priorizar el
+  perfil del documento vigente y rechazar claves indexadas fuera de rango o con
+  índices no canónicos respecto al perfil base. La RPC es `security definer` con
   `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
   `profile_overrides` para que no exista una vía sin auditoría. Un miembro RH
   viewer solo consulta el perfil y su historial, y descarga el original.

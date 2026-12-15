@@ -121,6 +121,7 @@
   let cvNoticeDeadline = 0;
   let cvNoticeSequence = 0;
   let cvMergeDraft = null;
+  let modalGeneration = 0;
 
   const appEl = document.getElementById('app');
   const modalRoot = document.getElementById('modal-root');
@@ -5184,8 +5185,10 @@
       toast('Solo un administrador de RH puede fusionar fichas.', 'error');
       return;
     }
+    var requestGeneration = ++modalGeneration;
     try {
       var preview = await DB.previewCvCandidateMerge(sourceCandidateId, targetCandidateId, currentDocumentId || null);
+      if (requestGeneration !== modalGeneration) return 'cancelled';
       var baseId = preview && preview.expected && preview.expected.base ? preview.expected.base.document_id : null;
       cvMergeDraft = {
         sourceCandidateId: sourceCandidateId,
@@ -5194,15 +5197,18 @@
         preview: preview
       };
       openModal(cvMergePreviewModalHTML(cvMergeDraft), { wide: true, className: 'cv-merge-modal' });
+      return true;
     } catch (error) {
       var info = CvCore.normalizeCvError(error);
       if (info.code === 'session_expired') {
         handleCvSessionExpired();
-        return;
+        return 'session_expired';
       }
-      var form = document.querySelector('form[data-form="cv-merge-select"]');
+      if (requestGeneration !== modalGeneration) return 'cancelled';
+      var form = document.querySelector('form[data-form="cv-merge-select"], form[data-form="cv-merge-confirm"]');
       if (form) showFormError(form, info.message);
       else toast(info.message, 'error');
+      return false;
     }
   }
 
@@ -5330,23 +5336,42 @@
     }
     var decisions = built.decisions;
     var button = form.querySelector('button[type="submit"]');
+    var requestDraft = cvMergeDraft;
+    var confirmGeneration = modalGeneration;
     setBusy(button, true, 'Fusionando…');
     try {
       var result = await DB.mergeCvCandidates({
-        sourceCandidateId: cvMergeDraft.sourceCandidateId,
-        targetCandidateId: cvMergeDraft.targetCandidateId,
-        currentDocumentId: cvMergeDraft.currentDocumentId,
+        sourceCandidateId: requestDraft.sourceCandidateId,
+        targetCandidateId: requestDraft.targetCandidateId,
+        currentDocumentId: requestDraft.currentDocumentId,
         overrideDecisions: decisions,
         expected: preview.expected
       });
-      closeModal();
-      cvMergeDraft = null;
+      if (modalGeneration === confirmGeneration) closeModal();
+      if (cvMergeDraft === requestDraft) cvMergeDraft = null;
       state.cv.loaded = false;
       state.cv.loading = false;
-      var loaded = await Promise.all([
-        DB.loadCvDocuments(true),
-        DB.getCvCandidateMerges().catch(function () { return []; })
-      ]);
+      var loaded;
+      try {
+        loaded = await Promise.all([
+          DB.loadCvDocuments(true),
+          DB.getCvCandidateMerges().catch(function () { return []; })
+        ]);
+      } catch (reloadError) {
+        var reloadInfo = CvCore.normalizeCvError(reloadError);
+        if (reloadInfo.code === 'session_expired') {
+          handleCvSessionExpired();
+          return;
+        }
+        state.cv.loaded = true;
+        state.cv.loading = false;
+        state.cv.tab = 'results';
+        state.cv.highlight = result && result.resulting_current_document_id ? result.resulting_current_document_id : '';
+        setCvNotice('La fusión se completó correctamente, pero no se pudo actualizar la lista. Pulsa Actualizar para recargar.', 'error');
+        toast('Fusión completada; actualiza la lista', 'info');
+        render();
+        return;
+      }
       state.cv.merges = Array.isArray(loaded && loaded[1]) ? loaded[1] : [];
       state.cv.loaded = true;
       state.cv.loading = false;
@@ -5364,14 +5389,26 @@
         handleCvSessionExpired();
         return;
       }
+      if (modalGeneration !== confirmGeneration) {
+        if (cvMergeDraft === requestDraft) cvMergeDraft = null;
+        return;
+      }
       if (info.code === 'merge_preview_stale' || info.code === 'merge_retryable') {
+        var staleDraft = requestDraft;
         setBusy(button, false);
         toast(info.message, 'info');
-        await startCvMergePreview(
-          cvMergeDraft.sourceCandidateId,
-          cvMergeDraft.targetCandidateId,
-          cvMergeDraft.currentDocumentId
+        var refreshed = await startCvMergePreview(
+          staleDraft.sourceCandidateId,
+          staleDraft.targetCandidateId,
+          null
         );
+        if (refreshed === 'session_expired' || refreshed === 'cancelled') return;
+        if (!refreshed) {
+          if (cvMergeDraft === staleDraft) cvMergeDraft = null;
+          closeModal();
+          setCvNotice('La vista previa cambió y no se pudo actualizar. Vuelve a intentar la fusión.', 'error');
+          render();
+        }
         return;
       }
       setBusy(button, false);
@@ -6449,6 +6486,7 @@
   }
 
   function openModal(html, opts) {
+    modalGeneration += 1;
     const wide = opts && opts.wide;
     const extraClass = opts && opts.className ? ' ' + String(opts.className) : '';
     modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal' + (wide ? ' modal-wide' : '') + extraClass + '" role="dialog" aria-modal="true">' + html + '</div></div>';
@@ -6466,6 +6504,7 @@
   }
 
   function closeModal() {
+    modalGeneration += 1;
     modalRoot.innerHTML = '';
     imageGallery = null;
     imageGalleryRequest++;

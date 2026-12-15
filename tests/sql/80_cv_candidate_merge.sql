@@ -1821,6 +1821,46 @@ begin
     raise exception 'FK merged_by: el evento perdió la identidad de merged_by';
   end if;
 
+  -- Edición de perfil: rechaza claves indexadas fuera de rango o no canónicas.
+  v_failed := false;
+  begin
+    perform public.update_cv_candidate_profile(
+      'd2d2d2d2-0023-4023-8023-000000000023',
+      '{"experience.9.company":"Fuera de rango"}'::jsonb
+    );
+  exception when others then
+    if sqlerrm like 'Campo de perfil fuera de rango%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'perfil: permitió guardar un override indexado fuera de rango';
+  end if;
+
+  v_failed := false;
+  begin
+    perform public.update_cv_candidate_profile(
+      'd2d2d2d2-0023-4023-8023-000000000023',
+      '{"experience.01.company":"Alias"}'::jsonb
+    );
+  exception when others then
+    if sqlerrm like 'Campo de perfil no permitido%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'perfil: permitió guardar un índice con ceros a la izquierda';
+  end if;
+
+  v_failed := false;
+  begin
+    perform public.cv_validate_merge_overrides(
+      '{"experience.01.company":"Alias"}'::jsonb,
+      '{"schema_version":"cv-profile-v2","experience":[{"company":"A"}]}'::jsonb
+    );
+  exception when others then
+    if sqlerrm like 'merge_profile_invalid%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'merge: cv_validate_merge_overrides aceptó un índice no canónico';
+  end if;
+
   if not has_table_privilege('authenticated', 'public.cv_candidate_merges', 'SELECT') then
     raise exception 'permisos fusión: authenticated no conserva SELECT';
   end if;
@@ -1853,6 +1893,119 @@ begin
     raise exception 'permisos fusión: PUBLIC conserva privilegios en cv_candidate_merges';
   end if;
 end $sec24$;
+
+-- 24b. Claves indexadas: propiedad ausente, JSON null, tipo no-array,
+-- índice válido y fuera de rango en las funciones de perfil y fusión.
+do $sec24b$
+declare
+  v_case record;
+  v_failed boolean;
+  v_result jsonb;
+  v_candidate uuid := 'd2d2d2d2-0070-4070-8070-000000000070';
+  v_document uuid := 'e2e2e2e2-0070-4070-8070-000000000070';
+  v_admin uuid := 'c2c2c2c2-0001-4001-8001-000000000001';
+begin
+  -- cv_validate_merge_overrides: perfiles sin la sección, con null JSON,
+  -- con tipos distintos de array y con índice fuera de rango.
+  for v_case in
+    select * from (values
+      ('experience ausente', '{"schema_version":"cv-profile-v2"}'::jsonb, '{"experience.0.company":"X"}'::jsonb),
+      ('experience null', '{"schema_version":"cv-profile-v2","experience":null}'::jsonb, '{"experience.0.company":"X"}'::jsonb),
+      ('education ausente', '{"schema_version":"cv-profile-v2"}'::jsonb, '{"education.0.institution":"X"}'::jsonb),
+      ('languages objeto', '{"schema_version":"cv-profile-v2","languages":{"0":{"name":"Ingles"}}}'::jsonb, '{"languages.0.name":"Ingles"}'::jsonb),
+      ('certifications texto', '{"schema_version":"cv-profile-v2","certifications":"Cert"}'::jsonb, '{"certifications.0.name":"Cert"}'::jsonb),
+      ('courses numero', '{"schema_version":"cv-profile-v2","courses":1}'::jsonb, '{"courses.0.name":"Curso"}'::jsonb),
+      ('courses null', '{"schema_version":"cv-profile-v2","courses":null}'::jsonb, '{"courses.0.name":"Curso"}'::jsonb),
+      ('experience fuera de rango', '{"schema_version":"cv-profile-v2","experience":[{"company":"A"}]}'::jsonb, '{"experience.1.company":"X"}'::jsonb)
+    ) as cases(label, profile, overrides)
+  loop
+    v_failed := false;
+    begin
+      perform public.cv_validate_merge_overrides(v_case.overrides, v_case.profile);
+    exception when others then
+      if sqlerrm like 'merge_profile_invalid%' then v_failed := true; else raise; end if;
+    end;
+    if not v_failed then
+      raise exception 'merge: % no fue rechazado', v_case.label;
+    end if;
+  end loop;
+
+  -- Índice 0 válido en secciones con arreglo real.
+  perform public.cv_validate_merge_overrides(
+    '{"experience.0.company":"A","education.0.institution":"U"}'::jsonb,
+    '{"schema_version":"cv-profile-v2","experience":[{"company":"A"}],"education":[{"institution":"U"}]}'::jsonb
+  );
+
+  -- Fixture aislado para update_cv_candidate_profile.
+  insert into public.hr_candidates (id, created_by)
+  values (v_candidate, v_admin);
+  insert into public.cv_documents (
+    id, uploaded_by, candidate_id, original_file_name, storage_path,
+    mime_type, size_bytes, status, attempts, attempt_id, analysis_status, analysis_profile
+  ) values (
+    v_document, v_admin, v_candidate, 'edge-profile.pdf',
+    'e2e2e2e2-0070-4070-8070-000000000070/f2f2f2f2-0070-4070-8070-000000000070.pdf',
+    'application/pdf', 1024, 'completed', 1,
+    'a2a2a2a2-0070-4070-8070-000000000070', 'ok',
+    '{"schema_version":"cv-profile-v2","experience":[]}'::jsonb
+  );
+  update public.hr_candidates set current_document_id = v_document where id = v_candidate;
+
+  -- Perfiles sin sección, con null JSON y con tipos no-array: rechazo seguro.
+  for v_case in
+    select * from (values
+      ('perfil experience ausente', '{"schema_version":"cv-profile-v2"}'::jsonb, 'experience.0.company'),
+      ('perfil experience null', '{"schema_version":"cv-profile-v2","experience":null}'::jsonb, 'experience.0.company'),
+      ('perfil education ausente', '{"schema_version":"cv-profile-v2"}'::jsonb, 'education.0.institution'),
+      ('perfil languages objeto', '{"schema_version":"cv-profile-v2","languages":{"0":{"name":"Ingles"}}}'::jsonb, 'languages.0.name'),
+      ('perfil certifications texto', '{"schema_version":"cv-profile-v2","certifications":"Cert"}'::jsonb, 'certifications.0.name'),
+      ('perfil courses null', '{"schema_version":"cv-profile-v2","courses":null}'::jsonb, 'courses.0.name'),
+      ('perfil courses numero', '{"schema_version":"cv-profile-v2","courses":1}'::jsonb, 'courses.0.name')
+    ) as cases(label, profile, field_path)
+  loop
+    update public.cv_documents set analysis_profile = v_case.profile where id = v_document;
+    v_failed := false;
+    begin
+      perform public.update_cv_candidate_profile(
+        v_candidate,
+        jsonb_build_object(v_case.field_path, 'Valor')
+      );
+    exception when others then
+      if sqlerrm like 'Campo de perfil fuera de rango%' then v_failed := true; else raise; end if;
+    end;
+    if not v_failed then
+      raise exception 'perfil: % no fue rechazado', v_case.label;
+    end if;
+  end loop;
+
+  -- Índices válidos en un perfil con arreglos reales.
+  update public.cv_documents
+     set analysis_profile = '{"schema_version":"cv-profile-v2","experience":[{"company":"A"}],"education":[{"institution":"U"}],"languages":[],"certifications":[],"courses":[]}'::jsonb
+   where id = v_document;
+  v_result := public.update_cv_candidate_profile(
+    v_candidate,
+    '{"experience.0.company":"A","education.0.institution":"U"}'::jsonb
+  );
+  if coalesce((v_result->>'ok')::boolean, false) is not true
+     or v_result->'profile_overrides' is distinct from
+        '{"experience.0.company":"A","education.0.institution":"U"}'::jsonb then
+    raise exception 'perfil: el índice válido no se guardó correctamente: %', v_result;
+  end if;
+
+  -- Índice fuera de rango incluso junto a una clave válida.
+  v_failed := false;
+  begin
+    perform public.update_cv_candidate_profile(
+      v_candidate,
+      '{"experience.0.company":"A","experience.1.company":"Fuera"}'::jsonb
+    );
+  exception when others then
+    if sqlerrm like 'Campo de perfil fuera de rango%' then v_failed := true; else raise; end if;
+  end;
+  if not v_failed then
+    raise exception 'perfil: el índice fuera de rango no fue rechazado';
+  end if;
+end $sec24b$;
 
 -- 25. Vista previa bloquea explícitamente cuando no hay vigente y hay overrides
 do $sec25$

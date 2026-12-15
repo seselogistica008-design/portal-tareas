@@ -919,6 +919,39 @@ En la fase de fusión de fichas duplicadas (Bloque 4), sobre Node 24 y PostgreSQ
 - No se ejecutaron Deno, navegador ni pruebas HTTP contra Supabase/producción.
 - `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` permanecen sin cambios.
 
+En la auditoría técnica posterior sobre la rama `opencode/cv-post-merge-docs`,
+con Node 24 y PostgreSQL 17 local (`127.0.0.1:55432`), sin conexión remota:
+
+- Suite Node CV completa: **514/514** pruebas aprobadas, incluidas las pruebas
+  estáticas, de contrato y de fusión.
+- Pruebas SQL locales: `75_cv_additional_migration.sql` y
+  `76_cv_analysis_persistence.sql` **OK** en bases desechables
+  `portal_cv_migration_test*` y `portal_cv_analysis_test*` (creadas y eliminadas
+  para la prueba); `74_resumir_cvs.sql`, `77_cv_candidates_profile.sql`,
+  `78_cv_replacement.sql`, `79_cv_hash_reservation.sql` y
+  `80_cv_candidate_merge.sql` **OK** en `portal_test`. Se comprobó que no quedan
+  fixtures persistentes en `hr_candidates`, `cv_documents`,
+  `cv_hash_reservations`, `cv_candidate_merges` ni `hr_candidate_changes`.
+- Se corrigió `tests/sql/79_cv_hash_reservation.sql` para consumir el resultado
+  vacío adicional de `dblink_get_result` tras `dblink_send_query`.
+- Se amplió `tests/sql/80_cv_candidate_merge.sql` y la migración de fusión (y su
+  espejo en `schema.sql`) para rechazar overrides indexados fuera de rango o con
+  índices no canónicos; `update_cv_candidate_profile` valida la aplicabilidad
+  contra el perfil base con `IS DISTINCT FROM 'array'`, incluyendo propiedades
+  ausentes, `null` JSON y tipos no-array.
+- Se corrigió el error de sintaxis de `facts/prompt.ts` (backticks escapados) y
+  el resumen seguro de `analysis/summary.ts` (solo hechos `validity === 'valid'`).
+- En interfaz se ajustaron el reintento de vista previa ante
+  `merge_preview_stale`/`merge_retryable` (cancelado si se cierra el modal), el
+  manejo de fallo de recarga tras una fusión completada y la paginación del
+  historial combinado en `cloud.js`.
+  `CACHE_VERSION` de `sw.js` subió a `portal-tareas-v84`.
+- `node --check` de los JavaScript de interfaz y `sw.js`: correcto.
+  `git diff --check`: correcto.
+- Deno no está instalado: `deno check`, `deno lint` y `deno fmt --check` siguen
+  sin ejecutarse. No se validó en navegador real ni contra Supabase remoto.
+  `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` permanecen sin cambios.
+
 Las pruebas Node y SQL locales se conservan como herramientas de regresión y no
 se eliminan al desaparecer QA.
 
@@ -935,11 +968,11 @@ se eliminan al desaparecer QA.
 3. `deno check`, `deno lint` y `deno fmt --check` siguen pendientes de validación
    real; Deno no está disponible en este equipo. No afirmar que las Edge Functions
    están verificadas o recién desplegadas.
-4. Las pruebas SQL locales `75`–`80` están versionadas; según la evidencia
-   registrada, `tests/sql/80_cv_candidate_merge.sql` se ejecutó con éxito en
-   `portal_test` y `76`–`79` no constan ejecutadas en la revisión histórica. No
+4. Las pruebas SQL locales `75`–`80` están versionadas y se ejecutaron en local
+   durante la auditoría técnica (`75` y `76` en bases desechables; `74` y `77`–`80`
+   en `portal_test`), sin aplicar migraciones ni ejecutar SQL contra Supabase. No
    se ejecutan contra Supabase. Las pruebas locales se conservan y deben
-   ejecutarse en una tarea autorizada cuando haya cambios que lo justifiquen.
+   ejecutarse en local cuando haya cambios que lo justifiquen.
 5. No se han validado en navegador real la interfaz, responsive, modo oscuro,
    teclado ni flujos HTTP integrales. Las pruebas Node de UI son puras/estáticas.
 6. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` deben permanecer así.

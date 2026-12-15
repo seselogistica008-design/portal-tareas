@@ -168,6 +168,7 @@ declare
   v_state text;
   v_n int;
   v_overrides text;
+  v_extra int;
   i int;
 begin
   begin perform dblink_disconnect('cvhash_c1'); exception when others then null; end;
@@ -200,6 +201,13 @@ begin
   );
   select payload::jsonb into v_res1
     from dblink_get_result('cvhash_c1') as t(payload jsonb);
+  -- Consumir el resultado vacío adicional antes de reutilizar o cerrar la
+  -- conexión asíncrona (PostgreSQL lo exige tras dblink_send_query).
+  select count(*) into v_extra
+    from dblink_get_result('cvhash_c1') as t(payload jsonb);
+  if v_extra <> 0 then
+    raise exception 'CVHASH-02: cvhash_c1 devolvió filas adicionales inesperadas';
+  end if;
   if v_res1->>'status' is distinct from 'acquired' then
     raise exception 'CVHASH-02: la primera transacción no adquirió la reserva: %', v_res1;
   end if;
@@ -232,6 +240,11 @@ begin
   perform dblink_exec('cvhash_c1', 'commit');
   select payload::jsonb into v_res2
     from dblink_get_result('cvhash_c2') as t(payload jsonb);
+  select count(*) into v_extra
+    from dblink_get_result('cvhash_c2') as t(payload jsonb);
+  if v_extra <> 0 then
+    raise exception 'CVHASH-02: cvhash_c2 devolvió filas adicionales inesperadas';
+  end if;
   perform dblink_exec('cvhash_c2', 'commit');
 
   if v_res2->>'status' is distinct from 'duplicate' then

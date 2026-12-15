@@ -3997,6 +3997,7 @@ declare
   v_old_effective jsonb;
   v_new_effective jsonb;
   v_parts text[];
+  v_idx int;
   v_changed int := 0;
   v_updated_at timestamptz;
 begin
@@ -4113,6 +4114,21 @@ begin
       end loop;
     else
       raise exception 'Campo de perfil no permitido: %', v_key using errcode = '22023';
+    end if;
+
+    if v_key ~ '^(experience|education|languages|certifications|courses)\.[0-9]{1,2}\.' then
+      v_parts := string_to_array(v_key, '.');
+      v_idx := v_parts[2]::int;
+      if v_parts[2] <> v_idx::text then
+        raise exception 'Campo de perfil no permitido: %', v_key using errcode = '22023';
+      end if;
+      if v_profile is null
+         or jsonb_typeof(v_profile -> v_parts[1]) is distinct from 'array' then
+        raise exception 'Campo de perfil fuera de rango: %', v_key using errcode = '22023';
+      end if;
+      if v_idx >= jsonb_array_length(v_profile -> v_parts[1]) then
+        raise exception 'Campo de perfil fuera de rango: %', v_key using errcode = '22023';
+      end if;
     end if;
   end loop;
 
@@ -4750,9 +4766,14 @@ begin
     if v_key ~ '^(experience|education|languages|certifications|courses)\.[0-9]{1,2}\.' then
       v_parts := string_to_array(v_key, '.');
       v_idx := v_parts[2]::int;
+      if v_parts[2] <> v_idx::text then
+        raise exception 'merge_profile_invalid' using errcode = '22023';
+      end if;
       if p_profile is null
-         or jsonb_typeof(p_profile -> v_parts[1]) <> 'array'
-         or v_idx >= jsonb_array_length(p_profile -> v_parts[1]) then
+         or jsonb_typeof(p_profile -> v_parts[1]) is distinct from 'array' then
+        raise exception 'merge_profile_invalid' using errcode = '22023';
+      end if;
+      if v_idx >= jsonb_array_length(p_profile -> v_parts[1]) then
         raise exception 'merge_profile_invalid' using errcode = '22023';
       end if;
     end if;
