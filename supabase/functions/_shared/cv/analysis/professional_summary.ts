@@ -11,7 +11,6 @@
 import { AiError } from '../../errors.ts';
 import type { AiUsage, StructuredProvider, StructuredResponse } from '../ai/types.ts';
 import type { CvFact, CvFactEvidence, FactCategory } from '../facts/types.ts';
-import { factDisplayValue } from '../facts/types.ts';
 import type {
   CvAnalysisResult,
   ProfessionalSummary,
@@ -155,7 +154,7 @@ Reglas obligatorias:
 - Los logros solo pueden mencionarse si existe un hecho explícito de logro; no los infieras.
 - No menciones información ausente ni afirmes que la persona carece de algo. El servidor construirá la sección de información faltante.
 - Ten en cuenta las advertencias y contradicciones para no presentar como confirmado lo dudoso; no las conviertas en afirmaciones nuevas.
-- Conserva el valor original de empresas, instituciones, certificaciones, cursos, herramientas, tecnologías, fechas, periodos, nombres propios y denominaciones oficiales. No los traduzcas ni los sustituyas. Para campos genéricos puedes usar \`displayValue\` solo como apoyo en español; nunca cambies jerarquía, seniority, números, negaciones ni significado. Si un hecho no tiene \`displayValue\` o es dudoso, usa \`value\`.
+- Conserva literalmente los valores factuales recibidos en \`value\` y \`displayValue\`; no traduzcas, sustituyas ni parafrasees puestos, responsabilidades, actividades, habilidades, instituciones, empresas, fechas, periodos, herramientas, tecnologías ni denominaciones oficiales. Redacta en español usando conectores gramaticales, pero mantén los términos factuales tal como aparecen en los hechos. Si hay duda, omite la afirmación.
 - No incluyas datos de contacto, identidad, edad, estado civil, nacionalidad, salud, religión, apariencia ni características personales sensibles.
 - No asignes puntuaciones, rankings ni clasificaciones; no recomiendes contratar o rechazar; no tomes decisiones automatizadas sobre personas.
 - Estructura el resultado en las secciones del esquema:
@@ -214,7 +213,6 @@ export function usableProfessionalSummaryFacts(result: CvAnalysisResult): CvFact
       blocked.has(fact.id) ||
       fact.category === 'identity' ||
       !isUsableValue(fact.value) ||
-      !isUsableValue(factDisplayValue(fact))
     ) {
       continue;
     }
@@ -293,7 +291,7 @@ export function buildProfessionalSummaryInput(
       category: fact.category,
       field: fact.field,
       value: cleanText(fact.value),
-      displayValue: cleanText(factDisplayValue(fact)),
+      displayValue: cleanText(fact.value),
       unitId: fact.unitId,
       evidence: fact.evidence.map(evidenceInput)
     })),
@@ -337,7 +335,7 @@ function sectionHeading(kind: ProfessionalSummarySectionKind): string {
 
 function factCorpus(facts: CvFact[]): { tokens: Set<string>; text: string } {
   const text = facts
-    .map((fact) => `${fact.value} ${factDisplayValue(fact)}`)
+    .map((fact) => fact.value)
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -567,8 +565,8 @@ function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySectio
     const companies = group.filter((fact) => fact.field === 'company');
     if (!positions.length && !companies.length) continue;
 
-    const positionValues = uniqueValues(positions.map(factDisplayValue));
-    const companyValues = uniqueValues(companies.map(factDisplayValue));
+    const positionValues = uniqueValues(positions.map((fact) => cleanText(fact.value)));
+    const companyValues = uniqueValues(companies.map((fact) => cleanText(fact.value)));
     let text = 'Experiencia profesional documentada';
     if (positionValues.length && companyValues.length) {
       text += ` como ${positionValues.join(', ')} en ${companyValues.join(', ')}.`;
@@ -599,13 +597,13 @@ function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySectio
     const institution = group.find((fact) => fact.field === 'institution');
     if (!program && !level && !institution) continue;
     const base = program
-      ? `Formación académica en ${factDisplayValue(program)}`
+      ? `Formación académica en ${cleanText(program.value)}`
       : level
-        ? `Formación académica: ${factDisplayValue(level)}`
-        : `Formación académica en ${factDisplayValue(institution as CvFact)}`;
+        ? `Formación académica: ${cleanText(level.value)}`
+        : `Formación académica en ${cleanText((institution as CvFact).value)}`;
     let text = base;
-    if (program && level) text += ` (${factDisplayValue(level)})`;
-    if (institution) text += ` en ${factDisplayValue(institution)}`;
+    if (program && level) text += ` (${cleanText(level.value)})`;
+    if (institution) text += ` en ${cleanText(institution.value)}`;
     text += '.';
     if (text.length <= PROFESSIONAL_SUMMARY_MAX_STATEMENT_CHARS) {
       statements.push({
@@ -618,7 +616,7 @@ function deterministicProfileSection(facts: CvFact[]): ProfessionalSummarySectio
 
   const skillFacts = facts.filter((fact) => fact.category === 'skill').slice(0, 6);
   if (skillFacts.length) {
-    const text = `Habilidades y conocimientos identificados: ${uniqueValues(skillFacts.map(factDisplayValue)).join(', ')}.`;
+    const text = `Habilidades y conocimientos identificados: ${uniqueValues(skillFacts.map((fact) => cleanText(fact.value))).join(', ')}.`;
     if (text.length <= PROFESSIONAL_SUMMARY_MAX_STATEMENT_CHARS) {
       statements.push({ text, factIds: skillFacts.map((fact) => fact.id) });
     }

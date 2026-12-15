@@ -184,7 +184,11 @@ export function isSafeProfileValue(
  *  semántica fiable de traducciones. Las comprobaciones léxicas de jerarquía,
  *  números y negaciones no bastan para demostrar equivalencia de significado. */
 export function factDisplayValue(fact: CvFact): string {
-  return fact.value;
+  if (!usesProfileValue(fact.category, fact.field)) return fact.value;
+  const profileValue = typeof fact.profileValue === 'string' ? fact.profileValue.trim() : '';
+  return profileValue && isSafeProfileValue(fact.category, fact.field, fact.value, profileValue)
+    ? profileValue
+    : fact.value;
 }
 
 export const CATEGORIES_WITH_REQUIRED_UNIT: readonly FactCategory[] = [
