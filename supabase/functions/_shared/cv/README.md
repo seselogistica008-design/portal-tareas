@@ -299,8 +299,10 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   Las entradas con solo periodo o herramientas no crean registros fantasma.
 - Errores: extracción inválida conserva `extract_failed`/`text_too_large`;
   respuesta de hechos inválida lanza `schema_invalid`; fallo desconocido del
-  proveedor se sanea como `ai_request_failed`; un resumen `insufficient` no se
-  guarda y se marca `summary_length`; un fallo de persistencia es `save_failed`.
+  proveedor se sanea como `ai_request_failed`; un resumen legacy insuficiente o
+  vacío se rechaza con `summary_length`, salvo la excepción documentada de CV
+  sin hechos profesionales utilizables y con resumen determinista de información
+  faltante; un fallo de persistencia es `save_failed`.
 - Resultado parcial: si el resumen es `partial` o la persistencia recorta el
   resumen, se guarda la vista segura y el resultado de `cv-process` expone
   `analysisStatus: 'partial'` y `warningCount`. La columna `status` sigue siendo
@@ -1277,14 +1279,17 @@ validación del resumen seguro, que sigue aceptando únicamente hechos `valid`.
   ventana de carrera tras la primera llamada, pero no es una garantía absoluta
   frente a una eliminación concurrente posterior a la comprobación; el guardado
   condicional por `attempt_id`/estado sigue siendo la última barrera.
-- **Documentos `insufficient` (pendiente de decisión funcional):** no se cambió
-  el comportamiento. Un documento con resumen seguro `insufficient`, resumen
-  profesional determinista `insufficient` y resumen persistido `insufficient`
-  puede guardarse como `completed` con `analysis_status='partial'`; ocurre, por
-  ejemplo, con cero hechos utilizables o solo identidad/contacto, y el resumen
-  profesional contiene únicamente la sección de información faltante. El
-  propietario debe decidir si se mantiene, si se exige al menos una afirmación
-  narrativa o si se devuelve error.
+- **CV sin información profesional suficiente (decisión funcional aprobada):**
+  se conserva como procesamiento terminado, no como error técnico. Si el resumen
+  seguro y el resumen profesional determinista tienen estado `insufficient`, el
+  resumen legacy no contiene texto narrativo y el resumen profesional contiene
+  únicamente `missing_information`, el documento se guarda con estado operativo
+  `completed` y `analysis_status='partial'`. La vista explica qué información
+  verificable no se identificó, sin afirmar que la persona carezca de ella ni
+  inventar experiencia, estudios o habilidades. La excepción solo aplica cuando
+  el resumen profesional persistido también está validado como `insufficient`;
+  un resumen vacío o una trazabilidad incompleta fuera de ese caso sigue siendo
+  error `summary_length`/validación y no se marca como completado.
 - **Pruebas:** las regresiones específicas están en
   `tests/cv/professional-summary-audit.test.ts`; fueron preparadas y no se
   ejecutaron en este entorno.
