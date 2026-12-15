@@ -191,47 +191,64 @@ function candidate(result: CvAnalysisResult, facts: CvFact[]): CvProfileCandidat
 }
 
 function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSummary): string {
-  const lines: string[] = [];
   const professionalSections = professionalSummary && Array.isArray(professionalSummary.sections)
     ? professionalSummary.sections
     : [];
-  for (const section of professionalSections) {
-    if (section.kind === 'missing_information') continue;
-    for (const statement of section.statements) {
-      const text = clean(statement.text);
-      if (!text) continue;
-      if (!lines.includes(text)) lines.push(text);
-      if (lines.length >= 8) break;
-    }
-    if (lines.length >= 8) break;
+  const byKind = new Map(professionalSections.map((section) => [section.kind, section]));
+  const paragraphs: string[] = [];
+  const paragraphGroups = [
+    ['profile', 'experience'],
+    ['education', 'skills'],
+    ['certifications_languages', 'additional']
+  ];
+
+  // Agrupa afirmaciones por tema para que RH lea párrafos naturales, no una
+  // lista de frases sueltas. La salida queda limitada a cuatro párrafos.
+  for (const kinds of paragraphGroups) {
+    const statements = kinds.flatMap((kind) => byKind.get(kind)?.statements || [])
+      .map((statement) => clean(statement.text))
+      .filter((text) => text && !paragraphs.includes(text));
+    if (statements.length) paragraphs.push(statements.join(' '));
   }
-  const pending = professionalSections.find((section) => section.kind === 'missing_information');
-  if (pending && pending.statements.length) {
-    const notes = pending.statements.slice(0, 2).map((statement) => clean(statement.text)).filter(Boolean);
-    if (notes.length) lines.push('Aspectos por validar: ' + notes.join(' '));
-  }
-  if (!lines.length) {
+
+  const pending = byKind.get('missing_information');
+  const pendingNotes = pending?.statements
+    .slice(0, 2)
+    .map((statement) => clean(statement.text))
+    .filter(Boolean) || [];
+  const pendingParagraph = pendingNotes.length
+    ? 'Aspectos por validar: ' + pendingNotes.join(' ')
+    : '';
+
+  if (!paragraphs.length) {
+    const fallback: string[] = [];
     for (const section of result.summary.sections) {
       for (const statement of section.statements) {
-        const parts = String(statement.text || '').split(/\r?\n/);
-        for (const part of parts) {
-          const text = clean(part);
-          if (!text) continue;
-          if (!lines.includes(text)) lines.push(text);
-          if (lines.length >= 5) break;
-        }
-        if (lines.length >= 5) break;
+        const text = clean(String(statement.text || '').replace(/\r?\n/g, ' '));
+        if (text && !fallback.includes(text)) fallback.push(text);
+        if (fallback.length >= 5) break;
       }
-      if (lines.length >= 5) break;
+      if (fallback.length >= 5) break;
     }
+    if (fallback.length) paragraphs.push(fallback.join(' '));
   }
-  let joined = '';
-  for (const line of lines) {
-    const next = joined ? joined + '\n' + line : line;
-    if (next.length > 5000) break;
-    joined = next;
-  }
-  return joined;
+
+  // El prompt apunta a 150–250 palabras cuando hay información suficiente.
+  // Se impone un máximo local de 250 para evitar que una respuesta extensa
+  // termine convertida en un informe largo dentro de la ficha RH.
+  const mainText = paragraphs.join('\n');
+  const mainLimit = pendingParagraph ? 220 : 250;
+  const mainWords = mainText.split(/\s+/).filter(Boolean);
+  const boundedMain = mainWords.length > mainLimit
+    ? mainWords.slice(0, mainLimit).join(' ').replace(/[.,;:]?$/, '') + '…'
+    : mainText;
+  const usedWords = boundedMain.split(/\s+/).filter(Boolean).length;
+  const remaining = Math.max(0, 250 - usedWords);
+  const pendingWords = pendingParagraph.split(/\s+/).filter(Boolean);
+  const boundedPending = pendingWords.length > remaining
+    ? pendingWords.slice(0, remaining).join(' ').replace(/[.,;:]?$/, '') + (remaining ? '…' : '')
+    : pendingParagraph;
+  return [boundedMain, boundedPending].filter(Boolean).join('\n').slice(0, 5000);
 }
 
 function experience(facts: CvFact[]): CvProfileExperience[] {
