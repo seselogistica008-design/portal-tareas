@@ -4925,19 +4925,11 @@
     const summaryContent = professionalSummary
       ? summary
       : '<div class="cv-summary">' + summary + '</div>';
-    const experience = profile.experience.map(cvProfileExperienceHTML).join('') ||
-      '<p class="cv-empty-line">Sin experiencia identificada.</p>';
-    const education = profile.education.map(cvProfileEducationHTML).join('') ||
-      '<p class="cv-empty-line">Sin formación identificada.</p>';
-
-    return (contact ? '<section class="cv-section"><h3>Datos de contacto</h3>' + contact + '</section>' : '') +
-      '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' + summaryContent + '</section>' +
-      '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
-      '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
-      '<section class="cv-section"><h3>Habilidades</h3>' + cvProfileSkillsHTML(profile) + '</section>' +
-      '<section class="cv-section"><h3>Certificaciones y cursos</h3>' + cvProfileCertificationsHTML(profile) + '</section>' +
-      '<section class="cv-section"><h3>Idiomas</h3>' + cvProfileLanguagesHTML(profile) + '</section>' +
-      '<section class="cv-section"><h3>Información laboral adicional</h3>' + cvProfileAdditionalHTML(profile) + '</section>';
+    // La ficha nueva prioriza exclusivamente el resumen ejecutivo.
+    // El perfil estructurado se conserva para edición, historial y compatibilidad,
+    // pero no se presenta como un informe curricular de secciones vacías.
+    return '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' +
+      summaryContent + '</section>';
   }
 
   function cvEditTextFieldHTML(label, name, value) {
@@ -5756,15 +5748,9 @@
     const summaryContent = professionalSummary
       ? summary
       : '<div class="cv-summary">' + summary + '</div>';
-    const experience = (doc.experience || []).map(cvExperienceHTML).join('') ||
-      '<p class="cv-empty-line">Sin experiencia identificada.</p>';
-    const education = (doc.education || []).map(cvEducationHTML).join('') ||
-      '<p class="cv-empty-line">Sin formación identificada.</p>';
-    return '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' + summaryContent + '</section>' +
-      '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
-      '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
-      '<section class="cv-section"><h3>Habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
-      '<section class="cv-section"><h3>Información adicional</h3>' + cvAdditionalHTML(doc) + '</section>';
+    // Los documentos sin perfil normalizado también muestran solo el resumen.
+    return '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' +
+      summaryContent + '</section>';
   }
 
   function cvResultCard(doc) {

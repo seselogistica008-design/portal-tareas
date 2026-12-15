@@ -42,19 +42,6 @@ function isPeriodAnchor(block: DocumentBlock): boolean {
   return years.length === 1 && /^(?:desde|de|hasta|año|ano)?\s*(19|20)\d{2}$/i.test(text);
 }
 
-/** Cabeceras inmediatamente anteriores al periodo, sin atravesar listas,
- *  tablas ni otro periodo. Se recogen hasta tres para detectar cabeceras
- *  ambiguas; solo dos se consideran una entrada independiente. */
-function headersBefore(blocks: DocumentBlock[], periodIndex: number): number[] {
-  const headers: number[] = [];
-  for (let index = periodIndex - 1; index >= 0 && headers.length < 3; index -= 1) {
-    const block = blocks[index];
-    if (block.kind === 'list' || block.kind === 'table') break;
-    if (isPeriodAnchor(block)) break;
-    headers.unshift(index);
-  }
-  return headers;
-}
 
 function isHeaderText(block: DocumentBlock): boolean {
   if (block.kind === 'list' || block.kind === 'table') return false;
@@ -111,48 +98,108 @@ function headerSignal(kind: DocumentSection['kind'], text: string): HeaderSignal
   return null;
 }
 
-/** Dos líneas contiguas solo son una cabecera si además de parecer cabecera
- *  tienen señales complementarias y distintas: organización+puesto,
- *  institución+grado o certificación+emisor. Si solo una línea tiene señal, o
- *  ambas tienen la misma, no hay evidencia suficiente para declararla
- *  `reliable`. */
-function validEntryHeaders(
+/** Busca señales complementarias cerca del periodo. En PDFs es común que
+ *  la empresa/institución y la fecha compartan la misma línea visual, o que
+ *  existan líneas descriptivas entre la cabecera y el periodo. La unidad solo
+ *  se considera fiable cuando hay dos señales distintas del tipo esperado. */
+function validEntryHeaderIndexes(
+  section: DocumentSection,
+  periodIndex: number
+): number[] | null {
+  const candidates: Array<{ index: number; signal: HeaderSignal }> = [];
+  for (let index = periodIndex; index >= 0 && candidates.length < 8; index -= 1) {
+    const block = section.blocks[index];
+    if (block.kind === 'list' || block.kind === 'table') break;
+    if (index !== periodIndex && isPeriodAnchor(block)) break;
+    if (!isHeaderText(block)) continue;
+    if (
+      section.kind === 'experience' || section.kind === 'education'
+    ) {
+      if (DESCRIPTION_MARKERS.test(block.text)) continue;
+    } else if (CERTIFICATION_DESCRIPTION.test(block.text)) {
+      continue;
+    }
+    const signal = headerSignal(section.kind, block.text);
+    if (signal) candidates.push({ index, signal });
+  }
+
+  const expected = section.kind === 'experience'
+    ? new Set<HeaderSignal>(['organization', 'role'])
+    : section.kind === 'education'
+      ? new Set<HeaderSignal>(['institution', 'degree'])
+      : section.kind === 'certifications'
+        ? new Set<HeaderSignal>(['certification', 'issuer'])
+        : new Set<HeaderSignal>();
+  const pairs: Array<{ indexes: number[]; distance: number }> = [];
+  for (let left = 0; left < candidates.length; left += 1) {
+    for (let right = left + 1; right < candidates.length; right += 1) {
+      const a = candidates[left];
+      const b = candidates[right];
+      if (a.signal === b.signal || !expected.has(a.signal) || !expected.has(b.signal)) continue;
+      pairs.push({
+        indexes: [a.index, b.index].sort((x, y) => x - y),
+        distance: Math.abs(a.index - b.index)
+      });
+    }
+  }
+  if (!pairs.length) return null;
+  pairs.sort((a, b) => a.distance - b.distance);
+  if (pairs.length > 1 && pairs[0].distance === pairs[1].distance) return null;
+  return pairs[0].indexes;
+}
+
+/** Una sección sin fechas puede seguir representar una única entrada si hay
+ *  exactamente una pareja de señales complementarias cercanas. Varias parejas
+ *  posibles dejan la relación ambigua y no se agrupan. */
+function singleEntryHeaderIndexes(section: DocumentSection): number[] | null {
+  const expected = section.kind === 'experience'
+    ? new Set<HeaderSignal>(['organization', 'role'])
+    : section.kind === 'education'
+      ? new Set<HeaderSignal>(['institution', 'degree'])
+      : section.kind === 'certifications'
+        ? new Set<HeaderSignal>(['certification', 'issuer'])
+        : new Set<HeaderSignal>();
+  const candidates: Array<{ index: number; signal: HeaderSignal }> = [];
+  section.blocks.forEach((block, index) => {
+    if (!isHeaderText(block)) return;
+    if (
+      section.kind === 'experience' || section.kind === 'education'
+    ) {
+      if (DESCRIPTION_MARKERS.test(block.text)) return;
+    } else if (CERTIFICATION_DESCRIPTION.test(block.text)) {
+      return;
+    }
+    const signal = headerSignal(section.kind, block.text);
+    if (signal) candidates.push({ index, signal });
+  });
+
+  const pairs: number[][] = [];
+  for (let left = 0; left < candidates.length; left += 1) {
+    for (let right = left + 1; right < candidates.length; right += 1) {
+      const a = candidates[left];
+      const b = candidates[right];
+      if (a.signal === b.signal || !expected.has(a.signal) || !expected.has(b.signal)) continue;
+      if (Math.abs(a.index - b.index) > 4) continue;
+      pairs.push([a.index, b.index].sort((x, y) => x - y));
+    }
+  }
+  return pairs.length === 1 ? pairs[0] : null;
+}
+
+/** Una única fecha no debe hacer que una segunda entrada sin fecha quede
+ *  absorbida en la misma unidad. Para marcarla fiable, la pareja próxima al
+ *  periodo debe ser también la única pareja complementaria de toda la sección. */
+function hasSingleAnchoredEntry(
   section: DocumentSection,
   periodIndex: number
 ): boolean {
-  const headers = headersBefore(section.blocks, periodIndex);
-  if (headers.length !== 2) return false;
-  const pair = headers.map((index) => section.blocks[index]);
-  if (!pair.every(isHeaderText)) return false;
-
-  if (section.kind === 'experience' && pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) {
-    return false;
-  }
-  if (section.kind === 'education' && pair.some((block) => DESCRIPTION_MARKERS.test(block.text))) {
-    return false;
-  }
-  if (
-    section.kind === 'certifications' &&
-    pair.some((block) => CERTIFICATION_DESCRIPTION.test(block.text))
-  ) {
-    return false;
-  }
-
-  const signals = pair.map((block) => headerSignal(section.kind, block.text));
-  if (signals.some((signal) => signal === null)) return false;
-  const distinct = new Set(signals);
-  if (distinct.size !== 2) return false;
-
-  if (section.kind === 'experience') {
-    return distinct.has('organization') && distinct.has('role');
-  }
-  if (section.kind === 'education') {
-    return distinct.has('institution') && distinct.has('degree');
-  }
-  if (section.kind === 'certifications') {
-    return distinct.has('certification') && distinct.has('issuer');
-  }
-  return false;
+  const anchored = validEntryHeaderIndexes(section, periodIndex);
+  const unique = singleEntryHeaderIndexes(section);
+  return Boolean(
+    anchored && unique &&
+    anchored[0] === unique[0] &&
+    anchored[1] === unique[1]
+  );
 }
 
 function blockIds(blocks: DocumentBlock[]): string[] {
@@ -206,7 +253,9 @@ function segmentEntrySection(
     if (!section.blocks.length) {
       return [{ blockIds: [], reliability: 'unreliable' }];
     }
-    const anchored = periods.length === 1 && validEntryHeaders(section, periods[0]);
+    const anchored = periods.length === 1
+      ? hasSingleAnchoredEntry(section, periods[0])
+      : singleEntryHeaderIndexes(section) !== null;
     return [{
       blockIds: blockIds(section.blocks),
       reliability: exact && anchored ? 'reliable' : 'heuristic'
@@ -215,10 +264,10 @@ function segmentEntrySection(
 
   const starts: number[] = [];
   for (const periodIndex of periods) {
-    const headers = headersBefore(section.blocks, periodIndex);
-    // Una entrada independiente necesita exactamente dos cabeceras válidas.
-    // No basta con dos líneas contiguas ni con un periodo suelto.
-    if (headers.length !== 2 || !validEntryHeaders(section, periodIndex)) {
+    const headers = validEntryHeaderIndexes(section, periodIndex);
+    // Una entrada independiente necesita señales complementarias de cabecera.
+    // La empresa/fecha pueden compartir línea y puede haber texto descriptivo.
+    if (!headers) {
       return [{
         blockIds: blockIds(section.blocks),
         reliability: 'heuristic'
