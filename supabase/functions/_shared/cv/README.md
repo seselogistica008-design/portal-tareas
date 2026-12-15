@@ -1307,7 +1307,7 @@ validación del resumen seguro, que sigue aceptando únicamente hechos `valid`.
   Si el resumen no supera la validación, se usa el resumen determinista seguro;
   no se consume una segunda llamada IA.
 - El objeto de extracción y `PersistedCvAnalysis` solo existen en memoria para
-  validación, trazabilidad y límites. Para documentos procesados con este flujo,
+  validación y compatibilidad interna; no se serializan ni se escriben en DB. Para documentos procesados con este flujo,
   `analysis_result` no se escribe en `cv_documents`; permanece `NULL`.
   Las filas históricas con datos previos no se modifican.
 - Se conserva `analysis_status` como metadato de estado. El resumen final se
