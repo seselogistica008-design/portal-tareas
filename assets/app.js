@@ -4688,6 +4688,31 @@
     '</details>';
   }
 
+  function cvProfessionalSummaryHTML(analysis) {
+    const professional = analysis && analysis.professionalSummary;
+    if (!professional) return '';
+    const sections = professional.sections.length
+      ? professional.sections.map(function (section) {
+          return '<div class="cv-analysis-summary-section">' +
+            '<h4>' + esc(section.heading || section.label) + '</h4>' +
+            section.statements.map(function (statement) {
+              return '<p>' + esc(statement.text) +
+                (statement.factRefs && statement.factRefs.length
+                  ? ' ' + cvAnalysisRefs(statement.factRefs)
+                  : '') +
+              '</p>';
+            }).join('') +
+          '</div>';
+        }).join('')
+      : '<p class="cv-analysis-muted">Sin información suficiente para generar un resumen profesional.</p>';
+    return '<div class="cv-summary cv-professional-summary">' +
+      '<p class="cv-analysis-meta">' + esc(professional.sourceLabel || 'Resumen profesional') +
+        (professional.statusLabel ? ' · ' + esc(professional.statusLabel) : '') +
+      '</p>' +
+      sections +
+    '</div>';
+  }
+
   function cvAnalysisSummaryHTML(analysis) {
     const summary = analysis.summary;
     if (!summary) {
@@ -4885,25 +4910,33 @@
       : '<p class="cv-empty-line">Sin información laboral adicional.</p>';
   }
 
-  function cvProfileSectionsHTML(doc, profile) {
+  function cvProfileSectionsHTML(doc, profile, analysis) {
     const contact = cvProfileContactHTML(profile);
-    const summary = profile.summary
+    const hasManualSummary = !!(doc && doc.profileOverrides &&
+      Object.prototype.hasOwnProperty.call(doc.profileOverrides, 'summary'));
+    const professionalSummary = !hasManualSummary && analysis && analysis.available && analysis.professionalSummary
+      ? cvProfessionalSummaryHTML(analysis)
+      : '';
+    const summary = professionalSummary || (profile.summary
       ? CvCore.summaryParagraphs(profile.summary).map(function (paragraph) {
           return '<p>' + esc(paragraph) + '</p>';
         }).join('')
-      : '<p class="cv-empty-line">Sin resumen disponible.</p>';
+      : '<p class="cv-empty-line">Sin resumen disponible.</p>');
+    const summaryContent = professionalSummary
+      ? summary
+      : '<div class="cv-summary">' + summary + '</div>';
     const experience = profile.experience.map(cvProfileExperienceHTML).join('') ||
       '<p class="cv-empty-line">Sin experiencia identificada.</p>';
     const education = profile.education.map(cvProfileEducationHTML).join('') ||
       '<p class="cv-empty-line">Sin formación identificada.</p>';
 
     return (contact ? '<section class="cv-section"><h3>Datos de contacto</h3>' + contact + '</section>' : '') +
-      '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
+      '<section class="cv-section"><h3>Resumen profesional</h3>' + summaryContent + '</section>' +
       '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
       '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
       '<section class="cv-section"><h3>Habilidades</h3>' + cvProfileSkillsHTML(profile) + '</section>' +
-      '<section class="cv-section"><h3>Idiomas</h3>' + cvProfileLanguagesHTML(profile) + '</section>' +
       '<section class="cv-section"><h3>Certificaciones y cursos</h3>' + cvProfileCertificationsHTML(profile) + '</section>' +
+      '<section class="cv-section"><h3>Idiomas</h3>' + cvProfileLanguagesHTML(profile) + '</section>' +
       '<section class="cv-section"><h3>Información laboral adicional</h3>' + cvProfileAdditionalHTML(profile) + '</section>';
   }
 
@@ -5756,9 +5789,13 @@
     const editedNote = profile.available && hasProfileOverrides
       ? '<p class="cv-profile-edited-note">' + icon('info', 14) + ' Esta ficha incluye ajustes manuales de Recursos Humanos. El análisis original se conserva.</p>'
       : '';
+    const legacyProfessionalSummary = !profile.available && analysis.available && analysis.professionalSummary
+      ? '<section class="cv-section"><h3>Resumen profesional</h3>' + cvProfessionalSummaryHTML(analysis) + '</section>'
+      : '';
     const sections = profile.available
-      ? editedNote + cvProfileSectionsHTML(doc, profile)
-      : cvLegacySectionsHTML(doc);
+      ? editedNote + cvProfileSectionsHTML(doc, profile, analysis)
+      : legacyProfessionalSummary + cvLegacySectionsHTML(doc);
+    const analysisDetails = analysis.available ? cvAnalysisHTML(doc, analysis) : '';
 
     return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
       '<div class="cv-result-head">' +
@@ -5776,7 +5813,7 @@
         '</div>' +
       '</div>' +
       '<div class="cv-result-body" id="' + esc(bodyId) + '"' + (expanded ? '' : ' hidden') + '>' +
-        sections +
+        sections + analysisDetails +
       '</div>' +
       '<div class="cv-result-foot">' +
         chainWarning +

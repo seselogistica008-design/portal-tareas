@@ -11,6 +11,7 @@ import {
   FACT_COMPATIBLE_UNIT_KINDS,
   MAX_FACT_BLOCK_REFS,
   MAX_FACT_VALUE_CHARS,
+  isSafeProfileValue,
   usesProfileValue
 } from '../facts/types.ts';
 import type { CvFact, FactCategory } from '../facts/types.ts';
@@ -106,7 +107,8 @@ export function projectFact(
   if (
     usesProfileValue(projected.category, field) &&
     typeof profileValue === 'string' &&
-    profileValue.trim()
+    profileValue.trim() &&
+    isSafeProfileValue(projected.category, field, value, profileValue.trim())
   ) {
     projected.profileValue = profileValue.trim().slice(0, MAX_FACT_VALUE_CHARS);
   }
@@ -214,7 +216,10 @@ export function validateFacts(
       if (!profileValue) add('empty_value');
       else if (profileValue.length > MAX_FACT_VALUE_CHARS) add('value_too_long');
     }
-    const safeProfileValue = allowsProfileValue && profileValue && profileValue.length <= MAX_FACT_VALUE_CHARS
+    const safeProfileValue = allowsProfileValue &&
+      profileValue &&
+      profileValue.length <= MAX_FACT_VALUE_CHARS &&
+      isSafeProfileValue(category, field, value, profileValue)
       ? profileValue
       : '';
 

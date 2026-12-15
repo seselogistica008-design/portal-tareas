@@ -156,6 +156,9 @@ export function buildSafeSummary(
     for (const fact of all(group, 'tool')) {
       addStatement(experienceSection, `Herramientas: ${factDisplayValue(fact)}.`, [fact.id]);
     }
+    for (const fact of all(group, 'achievement')) {
+      addStatement(experienceSection, `Logro: ${factDisplayValue(fact)}.`, [fact.id]);
+    }
   }
   pushSection(sections, experienceSection);
 
@@ -291,9 +294,16 @@ export function buildSafeSummary(
 
   const additionalFacts = usable.filter((fact) => fact.category === 'additional');
   const additionalSection = makeSection('additional', 'Información adicional');
+  const additionalLabels: Record<string, string> = {
+    availability: 'Disponibilidad',
+    mobility: 'Movilidad',
+    driver_license: 'Licencia de conducir',
+    salary_expectation: 'Expectativa salarial'
+  };
   for (const fact of additionalFacts) {
-    if (fact.field === 'availability') {
-      addStatement(additionalSection, `Disponibilidad: ${factDisplayValue(fact)}.`, [fact.id]);
+    const label = additionalLabels[fact.field];
+    if (label) {
+      addStatement(additionalSection, `${label}: ${factDisplayValue(fact)}.`, [fact.id]);
     } else {
       addStatement(additionalSection, `Nota: ${factDisplayValue(fact)}.`, [fact.id]);
     }

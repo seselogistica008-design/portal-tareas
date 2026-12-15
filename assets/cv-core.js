@@ -459,6 +459,24 @@
     languages: 'Idiomas',
     additional: 'Información adicional'
   };
+  var PROFESSIONAL_SUMMARY_SECTION_LABELS = {
+    profile: 'Perfil profesional',
+    experience: 'Experiencia laboral',
+    education: 'Formación académica',
+    skills: 'Habilidades',
+    certifications_languages: 'Certificaciones e idiomas',
+    additional: 'Información adicional',
+    missing_information: 'Información faltante o por verificar'
+  };
+  var PROFESSIONAL_SUMMARY_SECTION_ORDER = [
+    'profile',
+    'experience',
+    'education',
+    'skills',
+    'certifications_languages',
+    'additional',
+    'missing_information'
+  ];
   var FACT_CATEGORY_LABELS = {
     identity: 'Identidad',
     experience: 'Experiencia laboral',
@@ -481,6 +499,7 @@
     responsibility: 'Responsabilidad',
     activity: 'Actividad',
     tool: 'Herramienta',
+    achievement: 'Logro',
     institution: 'Institución',
     program: 'Programa',
     level: 'Nivel',
@@ -491,6 +510,9 @@
     operational: 'Conocimiento operativo',
     other: 'Otro',
     availability: 'Disponibilidad',
+    mobility: 'Movilidad',
+    driver_license: 'Licencia de conducir',
+    salary_expectation: 'Expectativa salarial',
     note: 'Nota'
   };
   var FACT_STATUS_LABELS = { explicit: 'Explícito', ambiguous: 'Ambiguo' };
@@ -558,6 +580,8 @@
     not_summarizable: 'No resumible',
     summary_unavailable: 'Resumen no disponible',
     summary_insufficient: 'Resumen insuficiente',
+    professional_summary_fallback: 'Resumen profesional de respaldo',
+    professional_summary_partial: 'Resumen profesional parcial',
     validation_failed: 'Validación fallida'
   };
 
@@ -624,7 +648,8 @@
       units: [],
       warnings: [],
       contradictions: [],
-      summary: null
+      summary: null,
+      professionalSummary: null
     };
   }
 
@@ -1382,6 +1407,15 @@
       !Array.isArray(raw.summary)
       ? raw.summary
       : null;
+    var rawProfessionalSummary = raw.professionalSummary &&
+      typeof raw.professionalSummary === 'object' &&
+      !Array.isArray(raw.professionalSummary)
+      ? raw.professionalSummary
+      : (raw.professional_summary &&
+        typeof raw.professional_summary === 'object' &&
+        !Array.isArray(raw.professional_summary)
+        ? raw.professional_summary
+        : null);
 
     var units = [];
     var unitById = Object.create(null);
@@ -1545,6 +1579,44 @@
       excludedRefs: factRefs(rawSummary.excludedFactIds)
     } : null;
 
+    var professionalSummary = rawProfessionalSummary ? {
+      status: analysisString(rawProfessionalSummary.status),
+      statusLabel: mapValue(ANALYSIS_SUMMARY_STATUS_LABELS, rawProfessionalSummary.status, 'Resumen no disponible'),
+      source: analysisString(rawProfessionalSummary.source),
+      sourceLabel: rawProfessionalSummary.source === 'ai'
+        ? 'Resumen profesional redactado con IA a partir de hechos validados'
+        : 'Resumen profesional determinista de respaldo',
+      promptVersion: analysisString(rawProfessionalSummary.promptVersion),
+      sections: analysisArray(rawProfessionalSummary.sections).filter(function (section) {
+        return section && typeof section === 'object' && Array.isArray(section.statements);
+      }).map(function (section) {
+        var kind = analysisString(section.kind);
+        var label = mapValue(PROFESSIONAL_SUMMARY_SECTION_LABELS, kind, kind || 'Resumen');
+        return {
+          kind: kind,
+          label: label,
+          heading: analysisString(section.heading) || label,
+          statements: section.statements.filter(function (statement) {
+            return statement && typeof statement === 'object' && typeof statement.text === 'string';
+          }).map(function (statement) {
+            return {
+              text: statement.text,
+              factRefs: factRefs(statement.factIds)
+            };
+          })
+        };
+      }).filter(function (section) { return section.statements.length > 0; }).sort(function (left, right) {
+        var leftIndex = PROFESSIONAL_SUMMARY_SECTION_ORDER.indexOf(left.kind);
+        var rightIndex = PROFESSIONAL_SUMMARY_SECTION_ORDER.indexOf(right.kind);
+        if (leftIndex === -1 && rightIndex === -1) return 0;
+        if (leftIndex === -1) return 1;
+        if (rightIndex === -1) return -1;
+        return leftIndex - rightIndex;
+      }),
+      factRefs: factRefs(rawProfessionalSummary.factIds),
+      excludedRefs: factRefs(rawProfessionalSummary.excludedFactIds)
+    } : null;
+
     var counts = {
       facts: facts.length,
       valid: facts.filter(function (fact) { return fact.validity === 'valid'; }).length,
@@ -1567,7 +1639,8 @@
       units: units,
       warnings: warnings,
       contradictions: contradictions,
-      summary: summary
+      summary: summary,
+      professionalSummary: professionalSummary
     };
   }
 
@@ -1580,6 +1653,8 @@
     MIME_DOCX: MIME_DOCX,
     FALLBACK: FALLBACK,
     ANALYSIS_SCHEMA_VERSION: ANALYSIS_SCHEMA_VERSION,
+    PROFESSIONAL_SUMMARY_SECTION_LABELS: PROFESSIONAL_SUMMARY_SECTION_LABELS,
+    PROFESSIONAL_SUMMARY_SECTION_ORDER: PROFESSIONAL_SUMMARY_SECTION_ORDER,
     PROFILE_SCHEMA_VERSION: PROFILE_SCHEMA_VERSION,
     PROFILE_FIELD_MAX_CHARS: PROFILE_FIELD_MAX_CHARS,
     PROFILE_SUMMARY_MAX_CHARS: PROFILE_SUMMARY_MAX_CHARS,
