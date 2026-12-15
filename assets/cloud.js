@@ -57,6 +57,7 @@
   let libraryDocuments = [];
   let libraryVersions = [];
   let cvDocuments = [];
+  let cvCandidates = [];
   let cvLoaded = false;
   let cvLoading = null;
   let ready = false;
@@ -68,7 +69,7 @@
   const LIBRARY_BUCKET = 'library-documents';
   const CV_BUCKET = 'hr-cvs';
   const CV_COLUMNS = 'id,uploaded_by,candidate_id,replaces_document_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
-  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at';
+  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at,created_at,merged_into_candidate_id,merged_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -542,6 +543,7 @@
     libraryDocuments = [];
     libraryVersions = [];
     cvDocuments = [];
+    cvCandidates = [];
     cvLoaded = false;
     cvLoading = null;
     ready = false;
@@ -2610,7 +2612,12 @@
       currentDocumentId: candidate && typeof candidate.current_document_id === 'string'
         ? candidate.current_document_id
         : null,
-      updatedAt: candidate && candidate.updated_at ? candidate.updated_at : null
+      updatedAt: candidate && candidate.updated_at ? candidate.updated_at : null,
+      createdAt: candidate && candidate.created_at ? candidate.created_at : null,
+      mergedIntoId: candidate && typeof candidate.merged_into_candidate_id === 'string'
+        ? candidate.merged_into_candidate_id
+        : null,
+      mergedAt: candidate && candidate.merged_at ? candidate.merged_at : null
     };
   }
 
@@ -2662,7 +2669,9 @@
       analysisStatus: analysisStatus,
       analysisResult: analysisResult,
       analysisProfile: analysisProfile,
-      profileOverrides: mappedCandidate.profileOverrides,
+      profileOverrides: mappedCandidate.currentDocumentId && mappedCandidate.currentDocumentId === row.id
+        ? mappedCandidate.profileOverrides
+        : {},
       profileUpdatedAt: mappedCandidate.updatedAt,
       processedAt: row.processed_at || null,
       createdAt: row.created_at || null,
@@ -2802,6 +2811,11 @@
           candidates = Array.isArray(candidatesResult.data) ? candidatesResult.data : [];
         }
         const candidateById = {};
+        cvCandidates = candidates.map(function (candidate) {
+          return mapCvCandidate(candidate);
+        }).filter(function (candidate) {
+          return !!candidate.id;
+        });
         candidates.forEach(function (candidate) {
           if (candidate && typeof candidate.id === 'string') {
             candidateById[candidate.id] = candidate;
@@ -2828,6 +2842,10 @@
 
   function getCvDocument(id) {
     return cvDocuments.find(function (document) { return document.id === id; }) || null;
+  }
+
+  function getCvCandidates() {
+    return cvCandidates.slice();
   }
 
   function mapCreatedCvDocument(document) {
@@ -2918,9 +2936,14 @@
     const candidate = await loadCvCandidateRow(result.data.candidate_id || null);
     if (candidate && candidate.id) {
       const mappedCandidate = mapCvCandidate(candidate);
+      const candidateIndex = cvCandidates.findIndex(function (item) { return item.id === candidate.id; });
+      if (candidateIndex === -1) cvCandidates.push(mappedCandidate);
+      else cvCandidates[candidateIndex] = mappedCandidate;
       cvDocuments.forEach(function (document) {
         if (document.candidateId !== candidate.id) return;
-        document.profileOverrides = mappedCandidate.profileOverrides;
+        document.profileOverrides = mappedCandidate.currentDocumentId === document.id
+          ? mappedCandidate.profileOverrides
+          : {};
         document.profileUpdatedAt = mappedCandidate.updatedAt;
         document.isCurrent = mappedCandidate.currentDocumentId === document.id;
       });
@@ -2967,14 +2990,30 @@
     return body;
   }
 
-  async function getCvCandidateChanges(candidateId) {
-    if (!candidateId) return [];
+  function mapCvChangeRow(row) {
+    return {
+      id: row.id,
+      candidateId: row.candidate_id,
+      changedBy: row.changed_by || null,
+      fieldPath: row.field_path || '',
+      oldValue: row.old_value,
+      newValue: row.new_value,
+      createdAt: row.created_at || null,
+      mergeId: row.merge_id || null
+    };
+  }
+
+  async function getCvCandidateChangesForIds(candidateIds) {
+    const ids = Array.from(new Set((candidateIds || []).filter(function (id) {
+      return typeof id === 'string' && id.length > 0;
+    })));
+    if (!ids.length) return [];
     const result = await client
       .from('hr_candidate_changes')
-      .select('id,candidate_id,changed_by,field_path,old_value,new_value,created_at')
-      .eq('candidate_id', candidateId)
+      .select('id,candidate_id,changed_by,field_path,old_value,new_value,created_at,merge_id')
+      .in('candidate_id', ids)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(200);
     if (result.error) {
       if (isMissingCvTableError(result.error)) return [];
       if (result.status === 401 || result.error.code === 'PGRST301') {
@@ -2983,15 +3022,130 @@
       if (result.status === 403) throw cvError('forbidden', 403);
       throw cvError('request_failed', result.status || 0);
     }
-    return (result.data || []).map(function (row) {
+    const seen = {};
+    return (result.data || []).map(mapCvChangeRow).filter(function (row) {
+      if (!row.id || seen[row.id]) return false;
+      seen[row.id] = true;
+      return true;
+    });
+  }
+
+  async function getCvCandidateChanges(candidateId) {
+    if (!candidateId) return [];
+    return getCvCandidateChangesForIds([candidateId]);
+  }
+
+  function mapCvMergeError(result, fallback) {
+    const error = result && result.error ? result.error : null;
+    const status = result && typeof result.status === 'number' ? result.status : 0;
+    const code = error && error.code ? String(error.code) : '';
+    const message = error && error.message ? String(error.message) : '';
+    if (status === 401 || code === 'PGRST301' || code === 'PGRST303') {
+      return cvError('session_expired', 401);
+    }
+    if (status === 403 || code === '42501') return cvError('merge_forbidden', 403);
+    if (code === 'PGRST202' || code === '42883') return cvError('merge_unavailable', 503);
+    if (message.indexOf('merge_retryable_conflict') !== -1) {
+      return cvError('merge_retryable', 409);
+    }
+    if (code === '40001' || message.indexOf('merge_preview_stale') !== -1) {
+      return cvError('merge_preview_stale', 409);
+    }
+    if (message.indexOf('merge_override_decision_missing') !== -1) {
+      return cvError('merge_override_decision_missing', 422);
+    }
+    if (message.indexOf('merge_override_decision_') !== -1) {
+      return cvError('merge_override_decision_invalid', 422);
+    }
+    if (message.indexOf('merge_no_current_document') !== -1) {
+      return cvError('merge_no_current_document', 409);
+    }
+    if (message.indexOf('merge_invalid_replacement_chain') !== -1) {
+      return cvError('merge_invalid_replacement_chain', 409);
+    }
+    if (message.indexOf('merge_expected_invalid') !== -1 || message.indexOf('merge_profile_invalid') !== -1) {
+      return cvError('merge_invalid_request', 422);
+    }
+    if (code === 'P0002' || status === 404) return cvError('merge_not_found', 404);
+    if (code === 'P0001' || message.indexOf('bloqueada') !== -1 || message.indexOf('fusionada') !== -1) {
+      return cvError('merge_conflict', 409);
+    }
+    return cvError(fallback || 'merge_failed', status >= 400 ? status : 500);
+  }
+
+  async function previewCvCandidateMerge(sourceCandidateId, targetCandidateId, currentDocumentId) {
+    if (!sourceCandidateId || !targetCandidateId) throw cvError('merge_invalid_request', 422);
+    const params = {
+      p_source_candidate_id: sourceCandidateId,
+      p_target_candidate_id: targetCandidateId
+    };
+    if (currentDocumentId) params.p_current_document_id = currentDocumentId;
+    let result;
+    try {
+      result = await client.rpc('preview_cv_candidate_merge', params);
+    } catch (error) {
+      throw mapCvMergeError({ error: error, status: 0 }, 'merge_preview_failed');
+    }
+    if (result.error) throw mapCvMergeError(result);
+    if (!result.data || typeof result.data !== 'object') throw cvError('invalid_response');
+    return result.data;
+  }
+
+  async function mergeCvCandidates(payload) {
+    if (!payload || typeof payload !== 'object' ||
+        !payload.sourceCandidateId || !payload.targetCandidateId ||
+        !payload.expected || typeof payload.expected !== 'object' ||
+        !payload.overrideDecisions || typeof payload.overrideDecisions !== 'object' ||
+        Array.isArray(payload.overrideDecisions)) {
+      throw cvError('merge_invalid_request', 422);
+    }
+    let result;
+    try {
+      result = await client.rpc('merge_cv_candidates', {
+        p_source_candidate_id: payload.sourceCandidateId,
+        p_target_candidate_id: payload.targetCandidateId,
+        p_current_document_id: payload.currentDocumentId || null,
+        p_override_decisions: payload.overrideDecisions,
+        p_expected: payload.expected
+      });
+    } catch (error) {
+      throw mapCvMergeError({ error: error, status: 0 }, 'merge_failed');
+    }
+    if (result.error) throw mapCvMergeError(result);
+    if (!result.data || typeof result.data !== 'object' || result.data.ok !== true) {
+      throw cvError('invalid_response');
+    }
+    return result.data;
+  }
+
+  async function getCvCandidateMerges() {
+    const result = await client
+      .from('cv_candidate_merges')
+      .select('id,source_candidate_id,target_candidate_id,merged_by,merged_at,source_current_document_id,target_current_document_id,resulting_current_document_id,documents,decisions,source_profile_overrides,target_profile_overrides,resulting_profile_overrides')
+      .order('merged_at', { ascending: true });
+    if (result.error) {
+      if (isMissingCvTableError(result.error)) return [];
+      if (result.status === 401 || result.error.code === 'PGRST301') {
+        throw cvError('session_expired', 401);
+      }
+      if (result.status === 403) throw cvError('forbidden', 403);
+      throw cvError('request_failed', result.status || 0);
+    }
+    return (Array.isArray(result.data) ? result.data : []).map(function (row) {
       return {
         id: row.id,
-        candidateId: row.candidate_id,
-        changedBy: row.changed_by || null,
-        fieldPath: row.field_path || '',
-        oldValue: row.old_value,
-        newValue: row.new_value,
-        createdAt: row.created_at || null
+        sourceCandidateId: row.source_candidate_id,
+        targetCandidateId: row.target_candidate_id,
+        mergedBy: row.merged_by || null,
+        mergedAt: row.merged_at || null,
+        sourceCurrentDocumentId: row.source_current_document_id || null,
+        targetCurrentDocumentId: row.target_current_document_id || null,
+        resultingCurrentDocumentId: row.resulting_current_document_id || null,
+        documents: Array.isArray(row.documents) ? row.documents : [],
+        decisions: row.decisions && typeof row.decisions === 'object' ? row.decisions : {},
+        sourceProfileOverrides: row.source_profile_overrides || {},
+        targetProfileOverrides: row.target_profile_overrides || {},
+        resultingProfileOverrides: row.resulting_profile_overrides || {}
       };
     });
   }
@@ -3169,6 +3323,7 @@
 
     getCvDocuments: getCvDocuments,
     getCvDocument: getCvDocument,
+    getCvCandidates: getCvCandidates,
     loadCvDocuments: loadCvDocuments,
     createCvBatch: createCvBatch,
     createCvReplacement: createCvReplacement,
@@ -3179,6 +3334,10 @@
     getCvDownloadUrl: getCvDownloadUrl,
     saveCvProfileOverrides: saveCvProfileOverrides,
     getCvCandidateChanges: getCvCandidateChanges,
+    getCvCandidateChangesForIds: getCvCandidateChangesForIds,
+    previewCvCandidateMerge: previewCvCandidateMerge,
+    mergeCvCandidates: mergeCvCandidates,
+    getCvCandidateMerges: getCvCandidateMerges,
 
     uploadAttachment: uploadAttachment,
     deleteAttachment: deleteAttachment,

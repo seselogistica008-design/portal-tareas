@@ -113,5 +113,5 @@ test('reemplazo: UI solo admin, acción explícita y aviso honesto de limpieza p
   assert.match(app, /doc\.status === 'completed' && doc\.isCurrent === true/);
   assert.match(app, /CvCore\.cvDocumentLabel\(doc\)/);
   assert.doesNotMatch(app, /from\('cv_documents'\)/);
-  assert.match(sw, /CACHE_VERSION = 'portal-tareas-v82'/);
+  assert.match(sw, /CACHE_VERSION = 'portal-tareas-v83'/);
 });

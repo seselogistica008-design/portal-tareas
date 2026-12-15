@@ -146,6 +146,91 @@ existente y el orden de la sección siguiente es obligatorio.
    `sync_cv_document_hash_reservation()`). Debe aplicarse antes de desplegar
    `cv-process` actualizado; sin las RPC el procesamiento falla cerrado. Queda
    pendiente de aplicar en remoto.
+10. `20261215100000_add_cv_candidate_merge.sql` (Bloque 4: fusión manual de
+    fichas duplicadas). Añade `hr_candidates.merged_into_candidate_id/merged_at`,
+    `cv_candidate_merges`, `hr_candidate_changes.merge_id`, triggers/FKs de
+    protección, `cv_merge_sha256()`, las RPC `preview_cv_candidate_merge()` y
+    `merge_cv_candidates()`, `delete_cv_documents_safe()` y
+    `cleanup_cv_orphan_candidates()`, y adapta las RPC existentes. Debe aplicarse
+    solo después de ejecutar y revisar el preflight de solo lectura siguiente, y
+    antes de desplegar el frontend con el modal de fusión. Queda pendiente de
+    aplicar en remoto.
+
+### Preflight de solo lectura para fusión de fichas (Bloque 4)
+
+Ejecutar **solo** con autorización explícita y únicamente sentencias `SELECT`
+sobre una copia/sesión de lectura; no modifica datos ni debe ejecutarse en este
+entorno sin acceso autorizado a producción. Si cualquier consulta devuelve filas
+que impidan la migración, detenerse y revisar antes de aplicarla.
+
+```sql
+-- 1) Documentos vigentes duplicados entre fichas.
+select current_document_id, count(*) as fichas
+  from public.hr_candidates
+ where current_document_id is not null
+ group by current_document_id
+having count(*) > 1;
+
+-- 2) Punteros current_document_id que no pertenecen a su ficha.
+select c.id as candidate_id, c.current_document_id
+  from public.hr_candidates c
+  left join public.cv_documents d
+    on d.id = c.current_document_id
+   and d.candidate_id = c.id
+ where c.current_document_id is not null
+   and d.id is null;
+
+-- 3) Fichas con documentos pero sin vigente (informativo; no bloquea por sí solo).
+select c.id as candidate_id
+  from public.hr_candidates c
+ where c.current_document_id is null
+   and exists (
+     select 1 from public.cv_documents d where d.candidate_id = c.id
+   );
+
+-- 4) Referencias de reemplazo fuera de la ficha.
+select d.id, d.candidate_id, d.replaces_document_id
+  from public.cv_documents d
+  join public.cv_documents r on r.id = d.replaces_document_id
+ where d.candidate_id is distinct from r.candidate_id;
+
+-- 5) Ciclos en la cadena de reemplazos.
+with recursive walk(id, current_id, path, cycle) as (
+  select d.id, d.replaces_document_id, array[d.id], false
+    from public.cv_documents d
+   where d.replaces_document_id is not null
+  union all
+  select w.id, r.replaces_document_id, w.path || r.id, r.id = any(w.path)
+    from walk w
+    join public.cv_documents r on r.id = w.current_id
+   where not w.cycle and w.current_id is not null
+)
+select distinct id from walk where cycle;
+
+-- 6) Reservas SHA-256 en processing con lease vencido (informativo; la fusión
+--    las bloquea por estado aunque expires_at haya pasado).
+select file_sha256, document_id, expires_at
+  from public.cv_hash_reservations
+ where state = 'processing' and expires_at < now();
+
+-- 7) Comprobar si la migración ya está parcialmente aplicada.
+select column_name
+  from information_schema.columns
+ where table_schema = 'public'
+   and table_name = 'hr_candidates'
+   and column_name in ('merged_into_candidate_id', 'merged_at');
+select to_regclass('public.cv_candidate_merges') as merge_table;
+```
+
+La migración es aditiva, con preflight interno propio que aborta si hay
+`current_document_id` duplicados o punteros que no pertenecen a su ficha, y no
+elimina documentos ni archivos de Storage. Tras aplicarla, verificar en el
+entorno autorizado: columnas/tabla/índice único parcial, triggers diferidos y de
+protección, RLS/policy de `cv_candidate_merges`, `EXECUTE` de
+`preview_cv_candidate_merge`/`merge_cv_candidates` solo para `authenticated`,
+`delete_cv_documents_safe`/`cleanup_cv_orphan_candidates` solo para
+`service_role`, y ausencia de escritura directa para `authenticated`. No se
+ejecutó este preflight ni la migración contra Supabase en esta fase.
 
 No ejecutar `schema.sql` sobre una base existente como sustituto de migraciones.
 
@@ -166,6 +251,8 @@ frontend usa estas columnas de `public.cv_documents` y de `public.hr_candidates`
 | `replaces_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `cv-create` crea reemplazos con este campo; `cv-process`/`data.ts` lo lee para activar; `cloud.js` lo selecciona | El listado del frontend y `findVisibleDocument` fallan si falta la columna; no se puede distinguir un reemplazo |
 | `hr_candidates.current_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `insertDocuments` lo fija en cargas iniciales; `prepare_cv_replacement()` lo conserva; `promote_cv_replacement()` lo mueve; `cloud.js` lo selecciona | El listado de candidatos falla si falta; no se puede determinar el documento vigente |
 | `cv_hash_reservations` | tabla independiente con PK `file_sha256`, `document_id`, `attempt_id`, `state`, `expires_at`; RLS y sin privilegios directos | `acquire_cv_hash_reservation()` la adquiere; `authorize_cv_ai_processing()` valida en una transacción que la reserva pertenece al documento e intento justo antes de la IA; el trigger de `cv_documents` la finaliza/libera; `cv-process` la usa antes de extraer/IA | Si falta la tabla o alguna RPC, `cv-process` falla cerrado y no procesa documentos nuevos; no se debe desplegar el backend sin esta migración |
+| `hr_candidates.merged_into_candidate_id/merged_at` | columnas nullables con FK `ON DELETE RESTRICT`, CHECK de estado y triggers de fusión | `cloud.js` las selecciona/mapea; `preview_cv_candidate_merge()`/`merge_cv_candidates()` leen y escriben; triggers impiden reutilizar o borrar fichas terminales; `update_cv_candidate_profile`/reemplazos rechazan fichas fusionadas | El listado de candidatos falla si faltan; sin triggers/constraint triggers la fusión no es atómica ni trazable, por lo que el frontend de fusión no debe desplegarse sin la migración |
+| `cv_candidate_merges` y `hr_candidate_changes.merge_id` | tabla append-only de eventos y FK opcional en la auditoría; RLS de solo lectura para RH | `merge_cv_candidates()` inserta el evento y las filas de auditoría con `merge_id`; `cloud.js` consulta eventos/cambios y el frontend reconstruye la cadena e historial | Si faltan, el modal de fusión y el historial combinado fallan; la fusión debe fallar cerrada sin insertar estado parcial |
 
 Columnas base como `id`, `storage_path`, `status`, `attempts`, `error_code`,
 `created_at` y `updated_at` forman parte del esquema inicial y se asumen
@@ -631,12 +718,15 @@ No usar producción como entorno de pruebas.
    `20261214100000_add_cv_candidates_profiles.sql`,
    `20261214120000_add_cv_profile_overrides_rpc.sql`,
    `20261214130000_fix_cv_profile_audit_effective_values.sql`,
-   `20261214140000_add_cv_replacement.sql` y
-   `20261214150000_add_cv_hash_reservations.sql`, solo tras reconciliar el
+   `20261214140000_add_cv_replacement.sql`,
+   `20261214150000_add_cv_hash_reservations.sql` y
+   `20261215100000_add_cv_candidate_merge.sql`, solo tras reconciliar el
    historial y con respaldo/autorización. En `pruebas` ya están registradas las
    dos primeras: no reaplicarlas; las de edición de perfiles, auditoría efectiva,
-   reemplazo y reserva de hash quedan pendientes. El reemplazo y la reserva de
-   hash deben aplicarse antes de desplegar las funciones actualizadas.
+   reemplazo, reserva de hash y fusión de fichas quedan pendientes. El reemplazo,
+   la reserva de hash y la fusión deben aplicarse antes de desplegar las
+   funciones/frontend actualizados; la fusión requiere además el preflight de
+   solo lectura de la sección 4.
 4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
 5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
 6. Verificar sus variables y secretos sin revelar valores.
@@ -672,6 +762,17 @@ y las Edge Functions no se han desplegado allí.
 - [ ] Verificar `current_document_id`, `replaces_document_id`, el índice único
       de reemplazo activo, el trigger de protección y los `EXECUTE` exclusivos
       de `service_role` para `prepare_cv_replacement()`/`promote_cv_replacement()`.
+- [ ] Tras el preflight de solo lectura de la sección 4, aplicar y verificar la
+      migración de fusión: `merged_into_candidate_id`/`merged_at`,
+      `cv_candidate_merges` (append-only con trigger `BEFORE UPDATE OR DELETE` y
+      FK `merged_by` con `ON DELETE RESTRICT`),
+      `hr_candidate_changes.merge_id`, triggers de protección/diferidos, RLS y
+      grants de `preview_cv_candidate_merge()`/`merge_cv_candidates()` (solo
+      `authenticated`) y de `delete_cv_documents_safe()`/
+      `cleanup_cv_orphan_candidates()` (solo `service_role`). Confirmar que
+      `authenticated` no tiene escritura directa y que `PUBLIC`, `anon`,
+      `authenticated` y `service_role` no tienen privilegios de escritura directa
+      sobre `cv_candidate_merges` (`authenticated` solo `SELECT`).
 - [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK en el entorno que
       se esté preparando; si ya consta verificado, no repetirlo.
 - [ ] Verificar que las filas antiguas siguen con `NULL`.
@@ -695,6 +796,10 @@ y las Edge Functions no se han desplegado allí.
 - [ ] Verificar evidencias, unidades, advertencias, contradicciones y resumen.
 - [ ] Confirmar que un fallo de análisis no rompe la tarjeta ni el resto de CVs.
 - [ ] Confirmar que no hay escrituras ni almacenamiento de evidencias.
+- [ ] Con datos sintéticos: previsualizar sin escribir, resolver conflictos,
+      confirmar fusión, refrescar ante `merge_preview_stale`, comprobar cadena
+      `A → B → C`, historial combinado sin duplicados y bloqueo de acciones en
+      fichas fusionadas o cadenas inconsistentes.
 
 ### Etapa E · Aceptación
 
@@ -737,6 +842,27 @@ y las Edge Functions no se han desplegado allí.
 - Auditoría estática de columnas, constraints e índices que usa el código
   (sección 4). No se ejecutó SQL ni se consultó producción.
 - No se ejecutaron Deno, PostgreSQL ni navegador: no disponibles en este equipo.
+
+En la fase de fusión de fichas duplicadas (Bloque 4), sobre Node 24 y PostgreSQL
+17 local en `127.0.0.1:55432` (`portal_test`), sin acceso a Supabase remoto:
+
+- `tests/sql/80_cv_candidate_merge.sql`: **OK** en `portal_test` (incluye
+  preflight local, determinismo/SHA-256, decisiones, cadena `A → B → C`, bloqueos,
+  rollback, consistencia diferida, permisos/RLS y concurrencia real con `dblink`);
+  no deja fixtures persistentes.
+- Pruebas Node ejecutadas y aprobadas: `tests/cv/candidate-merge.test.js`,
+  `tests/cv/security-static.test.ts`, `tests/cv/contracts.test.ts`,
+  `tests/cv/phase4a-static.test.ts`, `tests/cv/replacement-static.test.ts`,
+  `tests/cv/hash-reservation-static.test.ts`, `tests/cv/test-frontend.test.js`,
+  `tests/cv/ui-core.test.js`, `tests/cv/delete-download.test.ts`,
+  `tests/cv/create.test.ts`, `tests/cv/replacement.test.ts`,
+  `tests/cv/hash-reservation.test.ts` y `tests/cv/process.test.ts`.
+- `node --check` de `assets/cloud.js`, `assets/cv-core.js`, `assets/app.js` y
+  `sw.js`: correcto.
+- `supabase/schema.sql` se validó en una base local vacía desechable (instalación
+  limpia correcta); no se ejecutó en Supabase ni se aplicó la migración remota.
+- No se ejecutaron Deno, navegador ni pruebas HTTP contra Supabase/producción.
+- `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` permanecen sin cambios.
 
 ## 11. Observaciones pendientes
 
@@ -814,10 +940,21 @@ y las Edge Functions no se han desplegado allí.
     errores y filas borradas de Supabase, registra
     `candidate_cleanup_failed`/`document_cleanup_failed` con etapa, conteos y
     código, y no informa éxito si queda alguna ficha huérfana o sin verificar.
+12. El Bloque 4 implementa en local la fusión manual de fichas duplicadas
+    (`20261215100000_add_cv_candidate_merge.sql`, frontend/modal, pruebas y
+    documentación). La migración **no se ha aplicado** en `pruebas` ni en
+    producción; antes de hacerlo debe ejecutarse el preflight de solo lectura de
+    la sección 4 con autorización expresa, y no debe desplegarse el frontend de
+    fusión hasta que el esquema y las RPC estén aplicados. La prueba SQL
+    `tests/sql/80_cv_candidate_merge.sql` requiere PostgreSQL local y `dblink` y no
+    se ejecuta contra Supabase. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`
+    siguen vigentes.
 
 ## 12. Decisión
 
 **Listo para revisión y Pull Request; no listo para uso con CV reales.** El
 backend de producción está desplegado con la IA desactivada y la pausa activa; el
 frontend sigue pendiente de publicación y las validaciones de la sección 11 no se
-han completado. No se autoriza activar IA, retirar la pausa ni procesar CV reales.
+han completado. La fusión de fichas del Bloque 4 queda implementada y probada
+solo en local; su migración y preflight remotos siguen pendientes de autorización.
+No se autoriza activar IA, retirar la pausa ni procesar CV reales.

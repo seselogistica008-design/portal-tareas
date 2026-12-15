@@ -529,7 +529,7 @@ test('estático: el detalle integra el análisis sin sustituir el resumen anteri
   assert.match(app, /Resumen profesional/);
   assert.match(app, /Experiencia laboral/);
   assert.match(app, /Formación académica/);
-  assert.match(app, /Conocimientos y habilidades/);
+  assert.match(app, /<h3>Habilidades<\/h3>/);
   assert.match(app, /Información adicional/);
   assert.match(styles, /\.cv-analysis-counts/);
   assert.match(styles, /\.cv-analysis-fact/);

@@ -73,6 +73,19 @@
     replacement_conflict: 'El CV ya no está disponible para reemplazo o hay otro reemplazo en curso.',
     replacement_failed: 'No se pudo confirmar el reemplazo del CV. Revisa el estado de los documentos antes de reintentar.',
     replacement_unavailable: 'El reemplazo de CVs no está disponible. Falta aplicar la migración correspondiente.',
+    merge_forbidden: 'Solo un administrador de RH puede fusionar fichas.',
+    merge_unavailable: 'La fusión de fichas no está disponible. Falta aplicar la migración correspondiente.',
+    merge_preview_stale: 'La vista previa cambió. Actualiza la información antes de fusionar.',
+    merge_retryable: 'La fusión coincidió con otra operación. Actualiza la vista previa e inténtalo de nuevo.',
+    merge_override_decision_missing: 'Falta resolver un conflicto del perfil antes de fusionar.',
+    merge_override_decision_invalid: 'La resolución de un conflicto del perfil no es válida.',
+    merge_no_current_document: 'La ficha necesita un documento vigente elegible para reconciliar el perfil.',
+    merge_invalid_replacement_chain: 'La cadena de reemplazos de las fichas es inconsistente.',
+    merge_invalid_request: 'La solicitud de fusión no es válida.',
+    merge_not_found: 'Una de las fichas ya no existe.',
+    merge_conflict: 'La fusión no se puede completar en el estado actual de las fichas.',
+    merge_failed: 'No se pudo completar la fusión de fichas.',
+    merge_preview_failed: 'No se pudo preparar la vista previa de la fusión.',
     internal: 'Ocurrió un error interno. Intenta de nuevo.',
     unknown: 'Ocurrió un error inesperado.'
   };
@@ -230,7 +243,8 @@
     });
   }
 
-  function canReplaceCv(doc, documents) {
+  function canReplaceCv(doc, documents, candidate) {
+    if (isMergedCvCandidate(candidate)) return false;
     if (!doc || !doc.candidateId || doc.isCurrent !== true) return false;
     if (doc.status !== 'completed' && doc.status !== 'error') return false;
     if (isDeletePending(doc.errorCode)) return false;
@@ -700,6 +714,196 @@
 
   function canManageCv(user) {
     return canAccessCv(user) && user.role === 'admin' && user.isSuperAdmin !== true;
+  }
+
+  function canMergeCv(user) {
+    return canManageCv(user);
+  }
+
+  function canEditCvProfile(user, doc, candidate) {
+    return canManageCv(user) && !!doc && !!doc.candidateId &&
+      doc.isCurrent === true && !isMergedCvCandidate(candidate);
+  }
+
+  function activeCvCandidates(candidates) {
+    return (Array.isArray(candidates) ? candidates : []).filter(function (candidate) {
+      return !!candidate && !!candidate.id && !candidate.mergedIntoId;
+    });
+  }
+
+  function isMergedCvCandidate(candidate) {
+    return !!(candidate && candidate.mergedIntoId);
+  }
+
+  function cvCandidateState(candidate, merges) {
+    if (!candidate || !candidate.id) return 'unknown';
+    if (isMergedCvCandidate(candidate)) return 'terminal';
+    var events = Array.isArray(merges) ? merges : [];
+    for (var i = 0; i < events.length; i += 1) {
+      if (events[i] && events[i].targetCandidateId === candidate.id) return 'absorbing';
+    }
+    return 'original';
+  }
+
+  function candidateMapById(candidates) {
+    var map = {};
+    (Array.isArray(candidates) ? candidates : []).forEach(function (candidate) {
+      if (candidate && candidate.id) map[candidate.id] = candidate;
+    });
+    return map;
+  }
+
+  function mergeEventForSource(merges, sourceId) {
+    var events = Array.isArray(merges) ? merges : [];
+    for (var i = 0; i < events.length; i += 1) {
+      if (events[i] && events[i].sourceCandidateId === sourceId) return events[i];
+    }
+    return null;
+  }
+
+  function resolveCvMergeRoot(candidateId, candidates, merges) {
+    var map = candidateMapById(candidates);
+    var current = candidateId;
+    var path = [];
+    var seen = {};
+    while (current) {
+      if (!map[current]) return { ok: false, code: 'missing', path: path };
+      if (seen[current]) return { ok: false, code: 'cycle', path: path.concat([current]) };
+      seen[current] = true;
+      path.push(current);
+      var candidate = map[current];
+      if (!candidate.mergedIntoId) {
+        return { ok: true, rootId: current, path: path };
+      }
+      var event = mergeEventForSource(merges, current);
+      if (!event || event.targetCandidateId !== candidate.mergedIntoId) {
+        return { ok: false, code: 'missing_event', path: path };
+      }
+      current = candidate.mergedIntoId;
+    }
+    return { ok: false, code: 'missing', path: path };
+  }
+
+  function cvMergeBlockerLabel(code) {
+    var labels = {
+      active_replacement: 'Hay un reemplazo de CV activo en una de las fichas.',
+      document_in_progress: 'Hay documentos pendientes, en procesamiento o en eliminación.',
+      hash_reservation_processing: 'Hay una reserva SHA-256 en procesamiento.',
+      invalid_replacement_chain: 'La cadena de reemplazos no es consistente.',
+      merge_no_current_document: 'La ficha necesita un documento vigente elegible para reconciliar los ajustes manuales.'
+    };
+    return labels[code] || 'Hay una operación incompatible en curso.';
+  }
+
+  function cvMergeManualValue(raw) {
+    var text = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (!text) return '';
+    try {
+      return JSON.parse(text);
+    } catch (error) {
+      return text;
+    }
+  }
+
+  function buildCvMergeDecisions(conflicts, selections) {
+    var list = Array.isArray(conflicts) ? conflicts : [];
+    var map = selections && typeof selections === 'object' ? selections : {};
+    var decisions = {};
+    for (var i = 0; i < list.length; i += 1) {
+      var conflict = list[i];
+      var fieldPath = conflict && conflict.field_path ? conflict.field_path : '';
+      if (!fieldPath) return { ok: false, code: 'invalid_conflict', decisions: {} };
+      var picked = map[fieldPath];
+      var choice = typeof picked === 'string' ? picked : (picked && picked.choice ? picked.choice : '');
+      if (!choice) {
+        return { ok: false, code: 'missing', fieldPath: fieldPath, decisions: {} };
+      }
+      if (choice === 'target') {
+        if (!conflict.target_present) {
+          return { ok: false, code: 'invalid', fieldPath: fieldPath, decisions: {} };
+        }
+        decisions[fieldPath] = 'target';
+      } else if (choice === 'source') {
+        if (!conflict.source_present) {
+          return { ok: false, code: 'invalid', fieldPath: fieldPath, decisions: {} };
+        }
+        decisions[fieldPath] = 'source';
+      } else if (choice === 'remove') {
+        decisions[fieldPath] = 'remove';
+      } else if (choice === 'value') {
+        var raw = picked && typeof picked === 'object'
+          ? picked.rawValue !== undefined ? picked.rawValue : picked.value
+          : '';
+        decisions[fieldPath] = { value: cvMergeManualValue(raw) };
+      } else {
+        return { ok: false, code: 'invalid', fieldPath: fieldPath, decisions: {} };
+      }
+    }
+    return { ok: true, decisions: decisions };
+  }
+
+  function hasInconsistentCvMergeChain(candidates, merges) {
+    var list = Array.isArray(candidates) ? candidates : [];
+    for (var i = 0; i < list.length; i += 1) {
+      if (!list[i] || !list[i].id) continue;
+      if (!resolveCvMergeRoot(list[i].id, list, merges).ok) return true;
+    }
+    return false;
+  }
+
+  function dedupeCvChanges(changes) {
+    var seen = {};
+    return (Array.isArray(changes) ? changes : []).filter(function (change) {
+      if (!change || !change.id) return false;
+      if (seen[change.id]) return false;
+      seen[change.id] = true;
+      return true;
+    });
+  }
+
+  function collectCvMergeLineage(candidateId, candidates, merges) {
+    var map = candidateMapById(candidates);
+    var resolved = resolveCvMergeRoot(candidateId, candidates, merges);
+    if (!resolved.ok) return resolved;
+    var rootId = resolved.rootId;
+    var events = Array.isArray(merges) ? merges : [];
+    var usedEvents = {};
+    var usedCandidates = {};
+    var candidateIds = [];
+    var queue = [rootId];
+    var lineageEvents = [];
+    while (queue.length) {
+      var targetId = queue.shift();
+      if (!usedCandidates[targetId]) {
+        usedCandidates[targetId] = true;
+        candidateIds.push(targetId);
+      }
+      for (var i = 0; i < events.length; i += 1) {
+        var event = events[i];
+        if (!event || !event.id || event.targetCandidateId !== targetId) continue;
+        if (usedEvents[event.id]) continue;
+        var source = map[event.sourceCandidateId];
+        if (!source || source.mergedIntoId !== targetId) {
+          return { ok: false, code: 'inconsistent_event', path: resolved.path };
+        }
+        var sourceRoot = resolveCvMergeRoot(source.id, candidates, merges);
+        if (!sourceRoot.ok || sourceRoot.rootId !== rootId) {
+          return { ok: false, code: 'inconsistent_chain', path: resolved.path };
+        }
+        usedEvents[event.id] = true;
+        lineageEvents.push(event);
+        if (!usedCandidates[source.id]) queue.push(source.id);
+      }
+    }
+    lineageEvents.sort(function (a, b) {
+      return String(a.mergedAt || '').localeCompare(String(b.mergedAt || ''));
+    });
+    return {
+      ok: true,
+      rootId: rootId,
+      candidateIds: candidateIds,
+      events: lineageEvents
+    };
   }
 
   function profileString(value) {
@@ -1383,6 +1587,18 @@
     PROFILE_EXPERIENCE_TYPES: PROFILE_EXPERIENCE_TYPES,
     canAccessCv: canAccessCv,
     canManageCv: canManageCv,
+    canMergeCv: canMergeCv,
+    canEditCvProfile: canEditCvProfile,
+    activeCvCandidates: activeCvCandidates,
+    isMergedCvCandidate: isMergedCvCandidate,
+    cvCandidateState: cvCandidateState,
+    cvMergeBlockerLabel: cvMergeBlockerLabel,
+    cvMergeManualValue: cvMergeManualValue,
+    buildCvMergeDecisions: buildCvMergeDecisions,
+    hasInconsistentCvMergeChain: hasInconsistentCvMergeChain,
+    dedupeCvChanges: dedupeCvChanges,
+    resolveCvMergeRoot: resolveCvMergeRoot,
+    collectCvMergeLineage: collectCvMergeLineage,
     normalizeOriginalProfile: normalizeOriginalProfile,
     normalizeProfile: normalizeProfile,
     applyProfileOverrides: applyProfileOverrides,

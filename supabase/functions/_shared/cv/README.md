@@ -799,7 +799,70 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   históricos con hash duplicado siguen existiendo; la política solo impide
   nuevos procesamientos con IA.
 
+## Bloque 4 — fusión manual de fichas duplicadas
 
+La fusión de fichas es **manual, exclusiva de un administrador de RH activo**
+(`auth.uid()` + `is_cv_hr_admin()`) y no se hace desde el navegador con escrituras
+directas. El diseño aprobado está en `CANDIDATE_MERGE_DESIGN.md`.
+
+- **RPC:** `preview_cv_candidate_merge(source, target, current_document)` es de
+  solo lectura y devuelve fichas, documentos, opciones de vigente, bloqueos,
+  conflictos de `profile_overrides` y `expected`. `merge_cv_candidates(...)`
+  bloquea en orden global `hr_candidates (id) → cv_documents (id) →
+  cv_hash_reservations (file_sha256)`, revalida todo tras los bloqueos y exige
+  `p_expected` completo. `40P01`, `55P03` y `57014` se traducen a
+  `merge_retryable_conflict` sin reintentar dentro de la transacción.
+- **Snapshot e invariantes:** `p_expected` y el evento guardan hashes SHA-256
+  mediante `cv_merge_sha256` (`pgcrypto.digest`) con timestamps UTC y orden
+  determinista; no hay fallback MD5. Las decisiones de override (`target`,
+  `source`, `remove`, `{value: ...}`) deben ser explícitas para cada conflicto y
+  se validan contra el `analysis_profile` del documento vigente elegido.
+- **Bloqueos:** se rechazan reemplazos activos, documentos `pending`/`processing`,
+  tumbas `delete_pending`/`delete_pending_upload` y reservas SHA-256 en
+  `processing` (también con `expires_at` vencido), además de cadenas de
+  reemplazo inconsistentes o cíclicas. La fusión no borra documentos ni objetos
+  de Storage.
+- **Origen y cadenas:** `current_document_id` es la fuente del perfil vigente y
+  los overrides solo se aplican a ese documento. La ficha origen queda persistente
+  y terminal (`merged_into_candidate_id`/`merged_at`), con auditoría intacta y no
+  reutilizable; se permiten cadenas `A → B → C` resolviendo la raíz en lectura.
+  `cv_candidate_merges` es append-only (trigger `BEFORE UPDATE OR DELETE` y
+  permisos revocados para `PUBLIC`, `anon`, `authenticated` y `service_role`,
+  conservando solo `SELECT` con RLS para RH) y `hr_candidate_changes.merge_id`
+  identifica los cambios derivados. Triggers/FKs impiden borrar fichas fusionadas,
+  con trazabilidad o auditoría, y constraint triggers diferidos garantizan al
+  `COMMIT` la correspondencia entre ficha terminal y evento. La FK `merged_by`
+  usa `ON DELETE RESTRICT` para preservar la identidad histórica del evento. La
+  vista previa devuelve los blockers `merge_no_current_document` (sin documento
+  vigente con overrides que reconciliar) e `invalid_replacement_chain`
+  (referencias inexistentes, fuera de la unión o ciclos de reemplazo); la RPC de
+  ejecución mantiene sus validaciones independientes.
+- **Protección de limpieza/borrado:** `delete_cv_documents_safe(uuid[])` y
+  `cleanup_cv_orphan_candidates(uuid[])` son RPC `SECURITY DEFINER` con
+  `search_path=''`, `EXECUTE` solo para `service_role`; `deleteDocumentRow(s)` y
+  `deleteOrphanCandidates` en `data.ts` las usan y registran fallos/retryable.
+  `update_cv_candidate_profile`, `prepare_cv_replacement` y
+  `promote_cv_replacement` rechazan fichas fusionadas y mantienen el orden de
+  bloqueo ficha → documentos.
+- **Interfaz:** botón “Fusionar fichas” solo para admin RH, modal de selección y
+  vista previa con bloqueos/conflictos, resolución obligatoria antes de confirmar,
+  actualización de vista previa ante `merge_preview_stale`/retryable, historial
+  combinado deduplicado por `hr_candidate_changes.id` con línea de tiempo de
+  eventos, y bloqueo/aviso ante cadenas inconsistentes o fichas terminales.
+- **Migración y pruebas:** `supabase/migrations/20261215100000_add_cv_candidate_merge.sql`
+  (y `supabase/schema.sql` consolidado) debe aplicarse solo tras el preflight de
+  solo lectura documentado en `DEPLOYMENT.md` y con autorización separada.
+  `tests/sql/80_cv_candidate_merge.sql` cubre en `portal_test` fusión simple,
+  elección de vigente, conflictos/decisiones, cadena `A→B→C`, determinismo y
+  manipulaciones de `p_expected`, bloqueos, rollback intermedio, seguridad y
+  concurrencia con `dblink`; requiere `dblink` local y nunca se ejecuta contra
+  Supabase. `tests/cv/candidate-merge.test.js` cubre lógica pura de estados,
+  raíz/cadena, decisiones y contratos estáticos de frontend/SQL/backend.
+- **Estado local:** esta fase se implementó solo en local. No se aplicó la
+  migración ni se desplegaron funciones/frontend en Supabase; `CV_AI_ENABLED=false`
+  y `CV_PROCESSING_PAUSED=true` se mantienen. La prueba SQL 80 y las pruebas Node
+  relacionadas se ejecutaron contra el PostgreSQL local `portal_test` y Node 24,
+  sin usar producción ni CV reales.
 
 - Todas las funciones validan el JWT contra Supabase Auth y consultan
   `public.is_cv_hr_viewer()` o `public.is_cv_hr_admin()` **con el JWT del
@@ -1014,7 +1077,7 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts tests/cv/hash-reservation.test.ts tests/cv/hash-reservation-static.test.ts
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts tests/cv/hash-reservation.test.ts tests/cv/hash-reservation-static.test.ts tests/cv/candidate-merge.test.js
 ```
 
 Las pruebas de backend e interfaz cubren autorización con JWT simulado, validación del lote, firmas
@@ -1075,8 +1138,20 @@ en PostgreSQL y recibe `duplicate` tras confirmar la otra), duplicado completado
 finalización atómica, liberación por error, reserva caducada, protección por
 `attempt_id`, documentos históricos sin hash y completados históricos con hash.
 Requiere la extensión local `dblink` y no debe correrse contra Supabase.
-**Ninguna de las pruebas SQL se ejecutó en este entorno** porque no hay
-`psql` ni PostgreSQL local.
+
+`tests/sql/80_cv_candidate_merge.sql` prueba la fusión manual en `portal_test`:
+SHA-256 y determinismo de `p_expected` (incluido cambio de `TimeZone`/`DateStyle`),
+rechazo de snapshot parcial/alterado, fusión simple y con históricos, elección de
+vigente, conflictos y decisiones inválidas de overrides, conservación de
+auditoría/Storage/análisis, cadena `A → B → C`, origen no reutilizable, bloqueos
+por reemplazos/documentos/tumbas/reservas vencidas, protecciones de borrado y
+limpieza, consistencia diferida al `COMMIT`, permisos/RLS y concurrencia real con
+`dblink` para misma fuente, direcciones cruzadas, borrado seguro y limpieza con
+error retryable. Se ejecutó correctamente en el PostgreSQL 17 local
+(`portal_test`); no debe correrse contra Supabase.
+
+Las pruebas SQL locales de este bloque se ejecutaron únicamente sobre
+`portal_test` en `127.0.0.1`; ninguna se ejecutó contra Supabase ni producción.
 
 No se ejecutaron contra Supabase Storage real, proveedores de IA reales ni el
 runtime Deno: esas comprobaciones quedan para el despliegue controlado. Tampoco
