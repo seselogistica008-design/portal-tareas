@@ -167,7 +167,7 @@ test('convierte hechos válidos a cv-profile-v2 sin inventar campos', () => {
 });
 
 test('el resumen ejecutivo se agrupa en párrafos naturales y no supera 250 palabras', () => {
-  const long = 'Experiencia profesional documentada con responsabilidades y herramientas verificables. ';
+  const long = 'Experiencia profesional documentada con responsabilidades técnicas y herramientas empresariales. '.repeat(4);
   const professionalSummary: ProfessionalSummary = {
     status: 'partial',
     source: 'ai',
