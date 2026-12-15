@@ -360,15 +360,15 @@ export function serializeAnalysisResult(value: PersistedCvAnalysis): {
 export function buildCompletedUpdatePayload(
   result: AiResult,
   promptVersion: string | undefined,
-  analysis: CvAnalysisPersistence | undefined,
+  analysisStatus: 'ok' | 'partial',
   profile?: CvProfileV2,
   fileSha256?: string,
   processedAt: string = new Date().toISOString()
 ): Record<string, unknown> {
-  if (!analysis || (analysis.status !== 'ok' && analysis.status !== 'partial')) {
+  if (analysisStatus !== 'ok' && analysisStatus !== 'partial') {
     throw new AiError('analysis_invalid');
   }
-  serializeAnalysisResult(analysis.result);
+  if (profile) assertCvProfile(profile);
   if (profile) assertCvProfile(profile);
   if (fileSha256 !== undefined && !/^[0-9a-f]{64}$/.test(fileSha256)) {
     throw new AiError('analysis_invalid', 'file_sha256');
@@ -390,8 +390,7 @@ export function buildCompletedUpdatePayload(
     prompt_version: version,
     tokens_in: result.usage.inputTokens,
     tokens_out: result.usage.outputTokens,
-    analysis_status: analysis.status,
-    analysis_result: analysis.result,
+    analysis_status: analysisStatus,
     processed_at: processedAt,
     error_code: null
   };
