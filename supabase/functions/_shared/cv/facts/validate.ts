@@ -19,8 +19,8 @@ import {
 import type { CvFact, CvFactEvidence, FactCategory, FactStatus } from './types.ts';
 
 const TOP_LEVEL_KEYS = ['facts', 'professional_summary'];
-const REQUIRED_FACT_KEYS = ['source_id', 'category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
-const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value'];
+const REQUIRED_FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
+const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value', 'source_id'];
 
 function fail(): never {
   throw new AiError('schema_invalid');
@@ -130,8 +130,10 @@ export function validateFactsResponse(
   for (const raw of value.facts) {
     if (!isRecord(raw) || !hasFactKeys(raw)) fail();
 
-    const sourceId = readString(raw.source_id, 40);
-    if (!/^x[1-9][0-9]*$/.test(sourceId)) fail();
+    if (raw.source_id !== undefined) {
+      const sourceId = readString(raw.source_id, 40);
+      if (!/^x[1-9][0-9]*$/.test(sourceId)) fail();
+    }
     const category = raw.category;
     if (typeof category !== 'string' || !FACT_CATEGORIES.includes(category as FactCategory)) {
       fail();
@@ -289,11 +291,11 @@ function remapSummaryFactIds(value: unknown, sourceToFact: Map<string, string>):
  * proveedor a IDs internos fN. El resumen permanece temporal: solo se devuelve
  * para validarlo en memoria contra los hechos que sobrevivieron.
  */
-export function validateFactsResponseSafely(
+export function validateFactsAndSummaryResponse(
   value: unknown,
   document: ReconstructedDocument
 ): ValidatedFactsResponse {
-  if (!isRecord(value) || !hasExactKeys(value, TOP_LEVEL_KEYS)) fail();
+  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS))) fail();
   if (!Array.isArray(value.facts) || value.facts.length > MAX_FACTS) fail();
 
   validateFactsResponse({ facts: [] }, document);
@@ -332,6 +334,26 @@ export function validateFactsResponseSafely(
 
   return {
     facts,
-    professionalSummary: remapSummaryFactIds(value.professional_summary, sourceToFact)
+    professionalSummary: Object.prototype.hasOwnProperty.call(value, 'professional_summary')
+      ? remapSummaryFactIds(value.professional_summary, sourceToFact)
+      : null
   };
+}
+
+/** Compatibilidad de la API interna anterior: devuelve solo hechos validados. */
+export function validateFactsResponseSafely(
+  value: unknown,
+  document: ReconstructedDocument
+): CvFact[] {
+  if (!isRecord(value)) fail();
+  const normalized = hasExactKeys(value, ['facts']) && Array.isArray(value.facts)
+    ? {
+        facts: value.facts.map((fact, index) =>
+          isRecord(fact) && typeof fact.source_id !== 'string'
+            ? { ...fact, source_id: `x${index + 1}` }
+            : fact
+        )
+      }
+    : value;
+  return validateFactsAndSummaryResponse(normalized, document).facts;
 }
