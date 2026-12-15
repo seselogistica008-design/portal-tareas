@@ -265,7 +265,7 @@ test('fusión estática: estilos del modal, avisos y modo oscuro', () => {
 });
 
 test('fusión SQL: migración y schema consolidado con invariantes de seguridad', () => {
-  const migrationPath = 'supabase/migrations/20261215100000_add_cv_candidate_merge.sql';
+  const migrationPath = 'supabase/migrations/20261215045613_add_cv_candidate_merge.sql';
   const migration = read(migrationPath);
   const schema = read('supabase/schema.sql');
   const sqlTest = read('tests/sql/80_cv_candidate_merge.sql');
