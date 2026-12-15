@@ -49,9 +49,9 @@ ni procesamiento de CV reales.
   habilitación operativa son estados distintos.
 - Producción no es un entorno de pruebas y no debe utilizarse para validar
   migraciones, RLS, Storage ni Edge Functions.
-- Configuración segura documentada: `CV_AI_ENABLED=false` y
-  `CV_PROCESSING_PAUSED=true`. La IA permanece deshabilitada y no deben
-  procesarse CV reales.
+- Configuración segura recomendada: `CV_AI_ENABLED=false` y
+  `CV_PROCESSING_PAUSED=true`. El estado remoto actual no se ha verificado desde
+  esta rama; no se afirma que la IA esté deshabilitada ni pausada.
 - El estado de despliegue y verificación actual de las Edge Functions y del
   frontend no está confirmado; no afirmar despliegues recientes ni validaciones
   remotas.
