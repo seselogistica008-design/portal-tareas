@@ -148,13 +148,6 @@ function validEntryHeaderIndexes(
   return pairs[0].indexes;
 }
 
-function validEntryHeaders(
-  section: DocumentSection,
-  periodIndex: number
-): boolean {
-  return validEntryHeaderIndexes(section, periodIndex) !== null;
-}
-
 /** Una sección sin fechas puede seguir representar una única entrada si hay
  *  exactamente una pareja de señales complementarias cercanas. Varias parejas
  *  posibles dejan la relación ambigua y no se agrupan. */
