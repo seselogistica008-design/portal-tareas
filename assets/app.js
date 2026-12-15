@@ -4931,7 +4931,7 @@
       '<p class="cv-empty-line">Sin formación identificada.</p>';
 
     return (contact ? '<section class="cv-section"><h3>Datos de contacto</h3>' + contact + '</section>' : '') +
-      '<section class="cv-section"><h3>Resumen profesional</h3>' + summaryContent + '</section>' +
+      '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' + summaryContent + '</section>' +
       '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
       '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
       '<section class="cv-section"><h3>Habilidades</h3>' + cvProfileSkillsHTML(profile) + '</section>' +
@@ -5760,7 +5760,7 @@
       '<p class="cv-empty-line">Sin experiencia identificada.</p>';
     const education = (doc.education || []).map(cvEducationHTML).join('') ||
       '<p class="cv-empty-line">Sin formación identificada.</p>';
-    return '<section class="cv-section"><h3>Resumen profesional</h3>' + summaryContent + '</section>' +
+    return '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' + summaryContent + '</section>' +
       '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
       '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
       '<section class="cv-section"><h3>Habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
@@ -5809,7 +5809,7 @@
         '</div>' +
         '<div class="cv-result-head-actions">' +
           cvStatusChip(doc.status) +
-          cvAnalysisStatusBadge(analysis) +
+          (analysis.available ? cvAnalysisStatusBadge(analysis) : '') +
           '<button type="button" class="btn btn-ghost btn-sm cv-result-toggle" data-action="cv-result-toggle" data-id="' + esc(doc.id) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="' + esc(bodyId) + '">' +
             icon(expanded ? 'eyeOff' : 'eye', 15) + (expanded ? ' Ocultar ficha' : ' Ver ficha') +
           '</button>' +
