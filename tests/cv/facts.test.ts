@@ -674,6 +674,9 @@ test('el prompt marca el CV como no confiable y usa IDs reales', () => {
   assert.match(FACTS_SYSTEM_PROMPT, /No inventes identificadores/i);
   assert.match(FACTS_SYSTEM_PROMPT, /status: "ambiguous"/);
   assert.match(FACTS_SYSTEM_PROMPT, /No incluyas puntuaciones/i);
+  assert.match(FACTS_SYSTEM_PROMPT, /síntesis narrativa de 3–4 párrafos breves/i);
+  assert.match(FACTS_SYSTEM_PROMPT, /no como una ficha de campos/i);
+  assert.match(FACTS_SYSTEM_PROMPT, /evita duplicar herramientas o conocimientos/i);
   assert.match(FACTS_SYSTEM_PROMPT, /Usa `profile_value` con la traducción al español únicamente cuando el campo sea genérico y realmente necesite traducción/);
   assert.match(FACTS_SYSTEM_PROMPT, /Usa `profile_value: null` cuando el campo esté protegido/);
   assert.match(FACTS_SYSTEM_PROMPT, /usa `value` como respaldo si `profile_value` es `null`/);
