@@ -1,3 +1,28 @@
+> **ACTUALIZACIÓN OPERATIVA — 2026-12-15, posterior al PR #47**
+>
+> Esta actualización **prevalece sobre los estados previos de preparación** descritos más abajo. Se integró el PR #47 en `main` (commit `8448519c70a40aabccaf3b8a8c775786db91e14e`), y después se aplicaron las migraciones CV pendientes al proyecto Supabase `tareas-sese` (`njuezoxdsiwweqcaurzy`). El proyecto QA eliminado no se recreó.
+>
+> **Estado remoto confirmado:**
+>
+> - Migraciones equivalentes para `additional`, `attempt_id` y persistencia del análisis ya constaban en el historial remoto bajo las versiones `20261212054220`, `20261212213256` y `20261214060926`; sus columnas y CHECK se verificaron.
+> - Se aplicaron las fases de candidatos, edición auditada, reemplazo, reserva SHA-256 y fusión. Supabase registró respectivamente `20261215045552`, `20261215045600`, `20261215045603`, `20261215045608`, `20261215045611` y `20261215045613`.
+> - Se aplicó `20261215045749_revoke_cv_trigger_helper_exec` para retirar EXECUTE a cinco funciones auxiliares de trigger. La migración correspondiente está en el PR #48.
+> - Las cuatro Edge Functions CV están activas y desplegadas desde el commit `8448519`: `cv-create` v18, `cv-process` v22, `cv-delete` v18 y `cv-download` v18. Todas conservan `verify_jwt=true`. `notify-teams` no se modificó.
+> - GitHub Pages completó correctamente el despliegue del commit `8448519` (run 93).
+> - El bucket `hr-cvs` existe, es privado y acepta PDF/DOCX con límite de 10 MiB.
+> - Tras las migraciones: `hr_candidates=0`, `cv_documents=0`, `cv_hash_reservations=0`, `cv_candidate_merges=0` y `hr_candidate_changes=0`. No se cargaron ni procesaron CV reales.
+> - Se revocó EXECUTE de `PUBLIC`, `anon`, `authenticated` y `service_role` en los cinco helpers trigger. La comprobación de privilegios confirmó que ninguno de esos roles puede invocarlos directamente.
+>
+> **Límites pendientes antes de considerar el módulo operativo:**
+>
+> - No se inspeccionaron ni modificaron secretos del proyecto. Por ello, el valor remoto de `PORTAL_URL`, `CV_AI_ENABLED` y `CV_PROCESSING_PAUSED` no está verificado. El código falla cerrado: si `PORTAL_URL` falta, CORS no permite el portal; si `CV_AI_ENABLED` no es explícitamente `true`, no se crea proveedor de IA; si `CV_PROCESSING_PAUSED` no es explícitamente `false`, el procesamiento permanece pausado.
+> - La IA no se habilitó, no se configuró proveedor ni se procesaron CV reales. Activarla requiere aprobación empresarial/privacidad, configuración de clave y modelo, y autorización explícita.
+> - No se ejecutó una prueba de navegador autenticada de extremo a extremo. El despliegue de las funciones confirma que Supabase aceptó sus bundles, no que el flujo de usuario ya haya sido validado.
+> - El Security Advisor ya no reporta los cinco helpers trigger como ejecutables por anon/authenticated. Permanecen advertencias genéricas sobre RPC `SECURITY DEFINER` que sí están diseñadas para usuarios autenticados y realizan comprobaciones internas de sesión/rol; `cv_hash_reservations` tiene RLS sin políticas y sin privilegios directos, intencionalmente.
+>
+> Las secciones siguientes conservan el análisis y procedimiento previo al despliegue como referencia histórica; cuando contradigan esta actualización, prevalece este bloque.
+>
+> ---
 # Resumir CVs · operación posterior a la integración (post-PR #46)
 
 Documento operativo del módulo CV Analyzer tras integrar la fusión manual de
