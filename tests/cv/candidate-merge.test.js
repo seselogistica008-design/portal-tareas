@@ -201,6 +201,13 @@ test('fusión estática: cloud.js usa RPC, conserva expected y mapea retryable',
   assert.match(cloud, /merge_invalid_replacement_chain/);
 });
 
+test('fusión estática: el perfil vigente no depende de analysis_result', () => {
+  const schema = read('supabase/schema.sql');
+  assert.match(schema, /select d\.candidate_id, d\.analysis_profile[\s\S]*into v_base_candidate, v_base_profile/);
+  assert.match(schema, /'analysis_result_sha256', case when d\.analysis_result is null then null/);
+  assert.match(schema, /'analysis_profile_sha256', case when d\.analysis_profile is null then null/);
+});
+
 test('fusión estática: app.js integra preview, conflictos, historial y bloqueos', () => {
   const app = read('assets/app.js');
   assert.match(app, /CvCore\.canMergeCv\(state\.user\)/);
