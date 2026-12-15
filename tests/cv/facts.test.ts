@@ -708,13 +708,17 @@ test('el esquema es estricto, compatible con strict y expone los límites del co
           properties: Record<string, { type?: unknown; minItems?: number; maxItems?: number; maxLength?: number }>;
         };
       };
+      professional_summary: {
+        required: string[];
+        properties: Record<string, { type?: unknown; maxItems?: number }>;
+      };
     };
   };
   const items = schema.properties.facts.items;
 
   assert.equal(CV_FACTS_SCHEMA_NAME, 'cv_facts');
   assert.equal(schema.additionalProperties, false);
-  assert.deepEqual(schema.required, ['facts']);
+  assert.deepEqual(schema.required, ['facts', 'professional_summary']);
   assert.equal(schema.properties.facts.maxItems, MAX_FACTS);
   assert.equal(items.additionalProperties, false);
   assert.equal(items.properties.block_ids.minItems, 1);
@@ -729,12 +733,22 @@ test('el esquema es estricto, compatible con strict y expone los límites del co
   assert.deepEqual([...items.required].sort(), Object.keys(items.properties).sort());
   assert.ok(items.required.includes('profile_value'));
   assert.ok(items.required.includes('value'));
+  assert.ok(items.required.includes('source_id'));
+  assert.deepEqual(schema.properties.professional_summary.required.sort(), [
+    'additional', 'certifications_languages', 'education', 'experience', 'profile', 'skills'
+  ]);
 });
 
 test('el pipeline usa StructuredProvider, valida y no hace red', async () => {
   const document = makeFactsDocument();
   const provider = new MockStructuredProvider([{
-    json: { facts: [validFact(document)] },
+    json: {
+      facts: [{ ...validFact(document), profile_value: null, source_id: 'x1' }],
+      professional_summary: {
+        profile: [], experience: [{ text: 'Ficosa North America', fact_ids: ['x1'] }],
+        education: [], skills: [], certifications_languages: [], additional: []
+      }
+    },
     usage: { inputTokens: 100, outputTokens: 20 },
     model: 'mock-structured-model'
   }]);
@@ -746,8 +760,38 @@ test('el pipeline usa StructuredProvider, valida y no hace red', async () => {
   assert.equal(provider.calls[0].schemaName, 'cv_facts');
   assert.equal(provider.calls[0].maxOutputTokens, FACTS_MAX_OUTPUT_TOKENS);
   assert.equal(result.facts.length, 1);
+  assert.equal((result.professionalSummary as { experience: unknown[] }).experience.length, 1);
   assert.equal(result.usage.inputTokens, 100);
   assert.equal(result.model, 'mock-structured-model');
+});
+
+test('una sola respuesta contiene hechos y resumen; las referencias se remapean a IDs internos', async () => {
+  const document = makeFactsDocument();
+  const provider = new MockStructuredProvider([{
+    json: {
+      facts: [{ ...validFact(document), source_id: 'x1' }],
+      professional_summary: {
+        profile: [],
+        experience: [{ text: 'Ficosa North America', fact_ids: ['x1'] }],
+        education: [],
+        skills: [],
+        certifications_languages: [],
+        additional: []
+      }
+    },
+    usage: { inputTokens: 100, outputTokens: 80 },
+    model: 'mock-structured-model'
+  }]);
+
+  const result = await extractCvFacts(document, provider);
+  const summary = result.professionalSummary as {
+    experience: Array<{ fact_ids: string[] }>;
+  };
+
+  assert.equal(provider.calls.length, 1);
+  assert.equal(provider.calls[0].operation, 'facts');
+  assert.equal(result.facts[0].id, 'f1');
+  assert.deepEqual(summary.experience[0].fact_ids, ['f1']);
 });
 
 test('el pipeline propaga errores del proveedor sin red', async () => {

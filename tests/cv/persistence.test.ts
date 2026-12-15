@@ -169,7 +169,7 @@ test('rechaza un JSON que supera 1 MiB sin truncarlo', () => {
   );
 });
 
-test('el payload de finalización guarda legacy y análisis juntos', () => {
+test('el payload de finalización guarda resumen y estado, no la extracción detallada', () => {
   const document = makeDoc();
   const persisted = buildPersistedAnalysis(document, makeResult(document));
   const payload = buildCompletedUpdatePayload(
@@ -184,13 +184,13 @@ test('el payload de finalización guarda legacy y análisis juntos', () => {
 
   assert.equal(payload.status, 'completed');
   assert.equal(payload.analysis_status, 'partial');
-  assert.deepEqual(payload.analysis_result, persisted);
+  assert.equal(payload.analysis_result, undefined);
   assert.equal(payload.prompt_version, 'cv-facts-v2');
   assert.equal(payload.summary, validAnalysis().summary);
   assert.equal(payload.error_code, null);
 });
 
-test('no se puede completar sin análisis persistido', () => {
+test('no se puede completar sin un estado de análisis válido', () => {
   assert.throws(
     () => buildCompletedUpdatePayload(
       { analysis: validAnalysis(), usage: { inputTokens: 1, outputTokens: 1 }, model: 'x' },

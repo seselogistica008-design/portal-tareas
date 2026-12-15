@@ -18,9 +18,9 @@ import {
 } from './types.ts';
 import type { CvFact, CvFactEvidence, FactCategory, FactStatus } from './types.ts';
 
-const TOP_LEVEL_KEYS = ['facts'];
+const TOP_LEVEL_KEYS = ['facts', 'professional_summary'];
 const REQUIRED_FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
-const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value'];
+const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value', 'source_id'];
 
 function fail(): never {
   throw new AiError('schema_invalid');
@@ -119,7 +119,7 @@ export function validateFactsResponse(
   value: unknown,
   document: ReconstructedDocument
 ): CvFact[] {
-  if (!isRecord(value) || !hasExactKeys(value, TOP_LEVEL_KEYS)) fail();
+  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS))) fail();
   if (!Array.isArray(value.facts)) fail();
   if (value.facts.length > MAX_FACTS) fail();
 
@@ -130,6 +130,10 @@ export function validateFactsResponse(
   for (const raw of value.facts) {
     if (!isRecord(raw) || !hasFactKeys(raw)) fail();
 
+    if (raw.source_id !== undefined) {
+      const sourceId = readString(raw.source_id, 40);
+      if (!/^x[1-9][0-9]*$/.test(sourceId)) fail();
+    }
     const category = raw.category;
     if (typeof category !== 'string' || !FACT_CATEGORIES.includes(category as FactCategory)) {
       fail();
@@ -251,22 +255,65 @@ export function validateFactsResponse(
  * del CV. La evidencia de cada hecho aceptado sigue pasando por el validador
  * estricto original; los hechos inválidos se excluyen, nunca se "corrigen".
  */
-export function validateFactsResponseSafely(
+export interface ValidatedFactsResponse {
+  facts: CvFact[];
+  professionalSummary: unknown;
+}
+
+const SUMMARY_SECTION_KEYS = [
+  'profile', 'experience', 'education', 'skills', 'certifications_languages', 'additional'
+] as const;
+
+function remapSummaryFactIds(value: unknown, sourceToFact: Map<string, string>): unknown {
+  if (!isRecord(value) || !hasExactKeys(value, [...SUMMARY_SECTION_KEYS])) return value;
+  const mapped: Record<string, unknown> = {};
+  for (const section of SUMMARY_SECTION_KEYS) {
+    const entries = value[section];
+    if (!Array.isArray(entries) || entries.length > 12) {
+      mapped[section] = entries;
+      continue;
+    }
+    mapped[section] = entries.map((entry) => {
+      if (!isRecord(entry) || !Array.isArray(entry.fact_ids)) return entry;
+      return {
+        ...entry,
+        fact_ids: entry.fact_ids.map((id) =>
+          typeof id === 'string' ? (sourceToFact.get(id) || id) : id
+        )
+      };
+    });
+  }
+  return mapped;
+}
+
+/**
+ * Valida cada hecho de forma independiente y remapea las referencias xN del
+ * proveedor a IDs internos fN. El resumen permanece temporal: solo se devuelve
+ * para validarlo en memoria contra los hechos que sobrevivieron.
+ */
+export function validateFactsAndSummaryResponse(
   value: unknown,
   document: ReconstructedDocument
-): CvFact[] {
-  if (!isRecord(value) || !hasExactKeys(value, TOP_LEVEL_KEYS)) fail();
-  if (!Array.isArray(value.facts)) fail();
-  if (value.facts.length > MAX_FACTS) fail();
+): ValidatedFactsResponse {
+  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS))) fail();
+  if (!Array.isArray(value.facts) || value.facts.length > MAX_FACTS) fail();
 
-  // Valida el índice documental incluso si el proveedor devolvió cero hechos.
   validateFactsResponse({ facts: [] }, document);
 
   const facts: CvFact[] = [];
+  const sourceToFact = new Map<string, string>();
   const seen = new Set<string>();
 
-  for (const raw of value.facts) {
+  const hasSummary = Object.prototype.hasOwnProperty.call(value, 'professional_summary');
+  for (let index = 0; index < value.facts.length; index += 1) {
+    const original = value.facts[index];
     try {
+      if (!isRecord(original)) continue;
+      const raw = !hasSummary && typeof original.source_id !== 'string'
+        ? { ...original, source_id: `x${index + 1}` }
+        : original;
+      const sourceId = readString(raw.source_id, 40);
+      if (!/^x[1-9][0-9]*$/.test(sourceId) || sourceToFact.has(sourceId)) continue;
       const validated = validateFactsResponse({ facts: [raw] }, document)[0];
       if (!validated) continue;
 
@@ -281,15 +328,37 @@ export function validateFactsResponseSafely(
       if (seen.has(duplicateKey)) continue;
       seen.add(duplicateKey);
 
-      facts.push({ ...validated, id: `f${facts.length + 1}` });
+      const fact = { ...validated, id: `f${facts.length + 1}` };
+      facts.push(fact);
+      sourceToFact.set(sourceId, fact.id);
     } catch (error) {
-      if (error instanceof AiError && error.code === 'schema_invalid') {
-        // Se omite únicamente el hecho que no supera la validación local.
-        continue;
-      }
+      if (error instanceof AiError && error.code === 'schema_invalid') continue;
       throw error;
     }
   }
 
-  return facts;
+  return {
+    facts,
+    professionalSummary: Object.prototype.hasOwnProperty.call(value, 'professional_summary')
+      ? remapSummaryFactIds(value.professional_summary, sourceToFact)
+      : null
+  };
+}
+
+/** Compatibilidad de la API interna anterior: devuelve solo hechos validados. */
+export function validateFactsResponseSafely(
+  value: unknown,
+  document: ReconstructedDocument
+): CvFact[] {
+  if (!isRecord(value)) fail();
+  const normalized = hasExactKeys(value, ['facts']) && Array.isArray(value.facts)
+    ? {
+        facts: value.facts.map((fact, index) =>
+          isRecord(fact) && typeof fact.source_id !== 'string'
+            ? { ...fact, source_id: `x${index + 1}` }
+            : fact
+        )
+      }
+    : value;
+  return validateFactsAndSummaryResponse(normalized, document).facts;
 }

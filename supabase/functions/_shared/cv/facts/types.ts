@@ -1,5 +1,4 @@
-/* Contrato interno de hechos de la fase 3. No se persiste todavía ni se conecta
-   al flujo legacy de cv-process. */
+/* Contrato interno de hechos y extracción temporal usado por cv-process. */
 
 import type { AiUsage } from '../ai/types.ts';
 import type { SectionKind } from '../document.ts';
@@ -40,6 +39,8 @@ export interface CvFact {
 
 export interface CvFactsExtraction {
   facts: CvFact[];
+  /** Resumen IA temporal; sus referencias xN se remapean a hechos validados. */
+  professionalSummary?: unknown;
   usage: AiUsage;
   model: string;
   promptVersion: string;
@@ -51,7 +52,7 @@ export const MAX_FACT_BLOCK_REFS = 3;
 export const MAX_FACT_BLOCK_ID_CHARS = 40;
 export const MAX_FACT_UNIT_ID_CHARS = 40;
 export const FACTS_MAX_OUTPUT_TOKENS = 8192;
-export const FACTS_PROMPT_VERSION = 'cv-facts-v2';
+export const FACTS_PROMPT_VERSION = 'cv-facts-v3';
 
 export const FACT_CATEGORY_FIELDS: Record<FactCategory, readonly string[]> = {
   identity: ['full_name', 'email', 'phone', 'location'],

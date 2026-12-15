@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y, si hay hechos suficientes y la IA está habilitada, redacta un resumen profesional con una segunda llamada estructurada; guarda `cv-analysis-v1` + `cv-profile-v2`. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos y borrador de resumen ejecutivo en una sola llamada estructurada, valida localmente las referencias y guarda el resumen final con el perfil normalizado compatible con la ficha RH. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -51,12 +51,12 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
   intercalados y las fechas en líneas propias se conservan en su posición. En
   caso contrario se mantiene el orden de lectura disponible.
-- `cv-process` hace como máximo **dos llamadas estructuradas** al proveedor por
-  CV: extracción de hechos y redacción del resumen profesional. La segunda solo
-  se realiza si la IA está habilitada, el procesamiento no está pausado y hay
-  hechos explícitos, válidos y suficientes. La extracción recibe secciones,
-  páginas y tablas; la segunda llamada recibe únicamente hechos validados,
-  evidencias asociadas y advertencias/contradicciones relevantes.
+- `cv-process` realiza **una sola llamada estructurada** al proveedor por CV.
+  Esa respuesta contiene hechos con `source_id` y el resumen ejecutivo con
+  referencias a esos IDs. El servidor remapea las referencias a IDs internos y
+  valida cada afirmación contra hechos aceptados, evidencia documental y unidad;
+  una afirmación sin respaldo se descarta. No hay una segunda llamada para
+  redactar ni chat conversacional.
 - Las etapas 3–5 (hechos con evidencia, relaciones y validación final) y la
   redacción profesional están integradas en `cv-process`. Sigue sin haber OCR
   ni visión artificial; los PDF escaneados sin texto seleccionable no se leen.
@@ -75,12 +75,12 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   metadatos, nunca texto.
 - `documentToEvidencePromptText` serializa los IDs para la extracción de hechos;
   lo usa `extractCvFacts`, no el serializador legacy.
-- `StructuredProvider.generate` es la interfaz común para las operaciones de
-  hechos y resumen. OpenAI y DeepSeek la implementan; solo hay pruebas con mocks,
-  sin llamadas reales. `MockStructuredProvider` no usa red.
+- `StructuredProvider.generate` usa la operación `facts`; el esquema `cv_facts`
+  devuelve tanto `facts` como `professional_summary`. OpenAI y DeepSeek
+  implementan la operación; las pruebas usan mocks, sin llamadas reales.
 - `attempt_id` y `CV_PROCESSING_PAUSED` son la infraestructura de concurrencia y
-  ventana operativa. El motor de hechos está integrado, pero la IA sigue
-  deshabilitada (`CV_AI_ENABLED=false`) hasta autorización expresa.
+  ventana operativa. El estado actual de las variables remotas no se verifica
+  desde esta rama; no se asume que la IA esté habilitada ni pausada.
 
 ## Fase 3 · extracción de hechos
 
@@ -126,7 +126,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   traducción al español, usando `null` en campos protegidos o sin traducción.
   El servidor aplica la política de `PROFILE_VALUE_FIELDS` y usa `value` como
   respaldo si `profile_value` es `null` o falta. `CV_FACTS_SCHEMA` es
-  `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
+  `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v3` e identifica el contrato combinado.
 - Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
   tokens de salida.
 - `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
@@ -310,144 +310,90 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   se aceptaran. Desde la fase 6 el estado del análisis también se persiste en
   `analysis_status`. `cv-process` registra los códigos únicos de advertencia y
   contradicción en el log (sin texto del CV).
-- Persistencia y compatibilidad: no hay cambios de esquema, migraciones, SQL ni
-  RLS. Solo se guardan `candidate_name`, `summary`, `experience`, `education`,
-  `skills`, `additional`, `model`, `prompt_version`, tokens y fechas. Se persiste
-  `FACTS_PROMPT_VERSION` como `prompt_version`. Hasta la fase 5C no cabían en el
-  esquema los hechos completos, unidades, evidencia, contradicciones ni
-  advertencias; la fase 6 los persiste en `analysis_result` (JSONB versionado) y
-  el estado en `analysis_status`. La vista legacy admite un puesto por unidad:
+- Persistencia y compatibilidad: el flujo nuevo guarda el resumen ejecutivo y el
+  perfil normalizado en `analysis_profile`, además de los campos legacy y
+  metadatos. El objeto detallado `cv-analysis-v1` se mantiene en memoria para
+  validación, pero no se escribe en `analysis_result`. La columna queda para
+  lectura de documentos históricos. La vista legacy admite un puesto por unidad:
   puestos adicionales quedan en el resumen, no en `experience`.
   `additional.languages` contiene solo nombres de idioma únicos; el nivel
   permanece en el resumen.
-- Duplicación: una sola llamada estructurada de hechos, un solo pipeline y un
-  solo `saveCompleted`; no se llama al análisis legacy en paralelo. El reclamo y
-  el estado `completed` existentes siguen impidiendo reprocesar.
+- Duplicación: una sola llamada estructurada devuelve hechos y resumen; un solo
+  pipeline y un solo `saveCompleted`. No se llama a `generateProfessionalSummary`
+  ni al análisis legacy en paralelo. El reclamo y el estado `completed` existentes
+  siguen impidiendo reprocesar.
 
-## Fase 6 · persistencia y trazabilidad
+## Fase 6 · persistencia mínima y compatibilidad
 
-- Columnas nuevas en `public.cv_documents`, ambas nullable y sin backfill:
-  - `analysis_status`: `ok`, `partial` o `NULL` (documento antiguo o sin traza).
-  - `analysis_result`: objeto JSONB con contrato `cv-analysis-v1` o `NULL`.
-- `analysis_status` no sustituye a `status`: `status` sigue siendo el estado
-  operativo (`pending`, `processing`, `completed`, `error`).
-- Contrato `cv-analysis-v1` (`analysis/persistence.ts`):
-  - `schema_version`: `"cv-analysis-v1"`.
-  - `units`: `DocumentUnit[]` con IDs, tipo, páginas, `blockIds` y
-    `reliability`; nunca texto del CV.
-  - `facts`: `ValidatedFact[]` con el hecho, su validez y sus códigos; la
-    evidencia conserva el texto exacto del bloque ya citado por el hecho (no se
-    recorta ni se reconstruye), nunca el documento completo.
-  - `contradictions`, `warnings`: estructuras ya producidas por la fase 5A.
-  - `summary`: `SafeSummary` completo con secciones, afirmaciones, `factIds` y
-    `excludedFactIds`.
-- El objeto se construye desde `document.units` y `result` del mismo pipeline;
-  no se vuelve a llamar a la IA, no se reconstruye evidencia desde la vista
-  legacy y no se guardan respuestas crudas ni prompts.
-- Límite: **1 MiB** serializado en UTF-8. Se mide el JSON real; si lo supera se
-  lanza `analysis_too_large` y no se marca el documento como completado. No se
-  truncan unidades, hechos, evidencias ni advertencias. El tamaño medido no
-  incluye la normalización interna de `jsonb` en PostgreSQL; es una cota de
-  aplicación, no un CHECK de base.
-- Guardado atómico: `saveCompleted` valida forma y tamaño y envía en una sola
-  actualización `status`, `analysis_status`, `analysis_result`, campos legacy,
-  modelo, prompt, tokens y fechas. Un fallo no deja un `completed` parcial.
-- El reclamo (`claimDocument`) limpia `analysis_status` y `analysis_result` de
-  forma condicional a `status`/`attempts`, y el guardado sigue exigiendo
-  `attempt_id`, por lo que un worker antiguo no puede sobrescribir la traza.
-- Documentos antiguos: `NULL` en ambas columnas; la capa de datos los expone
-  como `analysisStatus: null` y `analysisResult: null`. No se asume `ok`.
-- Acceso: las evidencias incluyen fragmentos literales del CV y quedan
-  protegidas por la misma policy `cv_documents_select_hr` que el documento
-  original: solo `is_cv_hr()` puede leer la fila. No se añaden INSERT/UPDATE/
-  DELETE para `authenticated` ni se cambia RLS, Storage o `is_cv_hr()`.
-- Privacidad: `analysis_result` puede contener datos personales en las
-  evidencias. No debe aparecer en logs, errores, URLs, telemetría ni diagnóstico.
-  La retención/eliminación requiere aprobación antes de procesar CV reales;
-  mientras tanto solo se usan datos sintéticos. No se autoriza todavía el uso con
-  CV reales ni se ha decidido conservar esos fragmentos en producción.
-- La base no impone la invariante “`completed` siempre con traza”: las filas
-  antiguas y las restauraciones pueden tener `NULL`. La aplicación exige
-  `analysis` en `saveCompleted`; no se añade un CHECK que rompería filas previas
-  o rollbacks. `analysis_status` no admite `insufficient` a propósito: ese
-  estado no se persiste como completado.
-- Orden de despliegue obligatorio: **primero** aplicar y verificar la migración
-  (columnas y constraints), **después** desplegar `cv-process`. El reclamo limpia
-  `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
-  falla y el procesamiento existente se bloquea. La migración local
-  `20261214060926_add_cv_analysis_persistence.sql` está versionada; no hay
-  aplicación remota confirmada ni un proyecto QA activo (el proyecto QA fue
-  eliminado). No asumir que está aplicada en producción ni en otro Supabase.
-- Migración:
-  `supabase/migrations/20261214060926_add_cv_analysis_persistence.sql` añade
-  columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
-  El `ADD CHECK` valida la tabla bajo lock; con el tamaño actual de
-  `cv_documents` es aceptable. Cualquier aplicación en un entorno autorizado
-  debe hacerse en una ventana controlada; esta documentación no la ejecutó.
-- Validación posterior en un entorno autorizado: aplicar la migración y verificar
-  las columnas/constraints; procesar un CV sintético, comprobar
-  `analysis_status`/`analysis_result` y consultar de nuevo la fila desde la capa
-  de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la migración en una
-  base local desechable, no en producción.
+- `analysis_status` conserva `ok` o `partial` como metadato de estado.
+- `analysis_result` se conserva en el esquema por compatibilidad histórica, pero
+  el flujo nuevo no lo escribe: queda `NULL` en documentos nuevos. Los registros
+  históricos que ya contienen `cv-analysis-v1` no se modifican.
+- `PersistedCvAnalysis` es un objeto temporal de validación. Contiene hechos
+  aceptados, evidencia, unidades, contradicciones y resúmenes; se mantiene solo
+  en memoria durante el procesamiento y no se serializa ni se envía a Supabase.
+- La fila completada conserva el CV original privado y los metadatos operativos
+  (estado, candidato, modelo, versión del prompt, tokens, hash y fechas). También
+  conserva `summary` y `analysis_profile` para la experiencia RH actual.
+- **Límite de compatibilidad conocido:** `analysis_profile` y las columnas
+  normalizadas legacy guardan más información curricular que el resumen. Se
+  mantienen porque la ficha, las correcciones manuales, el historial y la fusión
+  de candidatos dependen de ellas. No son el JSON crudo de extracción ni
+  contienen los fragmentos de evidencia. Retirarlas requiere un rediseño aparte.
+- El reclamo de un intento nuevo limpia `analysis_status`, `analysis_result`,
+  `analysis_profile` y el hash anterior de forma condicional a estado/intentos.
+  El guardado exige el mismo `attempt_id`; un worker antiguo no puede sobrescribir
+  el resultado de un intento posterior.
+- La actualización final es atómica: estado, resumen, perfil normalizado,
+  metadatos y hash se guardan juntos. Un fallo no deja un documento
+  `completed` parcialmente actualizado.
+- Los documentos antiguos siguen siendo compatibles: si tienen `analysis_result`,
+  la interfaz puede leer su traza histórica; si tienen NULL, la ficha usa el
+  resumen y perfil disponibles.
+- La columna `analysis_result`, su migración y sus constraints no se eliminan
+  en esta etapa. No hay cambio de RLS, Storage ni permisos.
+- No se ha realizado una prueba remota con CV reales. La validación de despliegue
+  requiere autorización separada y un entorno aprobado; no asumir que las
+  migraciones o el código de esta rama están aplicados en producción.
 
-## Fase 7 · interfaz de análisis y trazabilidad
+## Fase 7 · interfaz RH del resumen ejecutivo
 
-- El detalle de cada resultado de CV incluye una sección **“Análisis del CV”**
-  dentro de la tarjeta existente, sin sustituir el resumen profesional ni las
-  secciones legacy.
-- La lectura se realiza con `CvCore.normalizeAnalysis(doc)` (`assets/cv-core.js`);
-  consume `analysisStatus` y `analysisResult` ya expuestos por la capa de datos.
-  No hay escrituras nuevas ni consultas directas a Supabase desde `app.js`.
-- La interfaz muestra:
-  - Estado del análisis: `ok`, `partial` o sin análisis disponible, separado del
-    estado operativo `status`.
-  - Conteos de hechos totales, válidos, ambiguos, rechazados/excluidos,
-    advertencias y contradicciones.
-  - Hechos agrupados por categoría, con campo, valor, estado, validez, unidad,
-    incidencias y evidencias desplegables (texto literal, página y sección).
-  - Unidades documentales con tipo, rango de páginas, confiabilidad, sección,
-    número de bloques y hechos asociados.
-  - Advertencias y contradicciones con etiquetas comprensibles, severidad,
-    bloqueo, hechos/unidades relacionados y explicación estática del código.
-  - Resumen seguro con estado, secciones, afirmaciones y referencias a
-    `factIds`/`excludedFactIds`, mostrando por separado los hechos incluidos y
-    los excluidos.
-- Los valores técnicos se traducen a etiquetas en español; los identificadores
-  internos solo aparecen como referencias secundarias.
-- Contrato compatible: solo se interpreta `schema_version === "cv-analysis-v1"`.
-  Un resultado ausente, inválido o con versión desconocida muestra “Sin análisis
-  disponible” y no bloquea el resto del detalle. Las filas antiguas con `NULL`
-  siguen funcionando.
-- Todo el contenido se escapa como texto; no se guarda en `localStorage` ni
-  `sessionStorage`, no se registra en consola y no se añaden descargas o
-  ediciones de evidencias.
-- Limitaciones: no hay pruebas de navegador automatizado ni capturas; la
-  verificación es de lógica pura y estática. La vista no modifica el análisis ni
-  presenta el resumen como evaluación definitiva. Las unidades persistidas no
-  conservan el título de sección: se muestra el tipo y el `sectionId` como
-  referencia. Si un análisis parcial no incluye `summary`, la interfaz muestra
-  “Sin resumen seguro disponible” sin ocultar los hechos disponibles.
+- La ficha presenta **“Resumen ejecutivo del perfil profesional”** como contenido
+  principal, agrupado en 2–4 párrafos naturales y limitado localmente a 250
+  palabras; incluye aspectos pendientes de validación cuando están documentados.
+- La ficha conserva por compatibilidad secciones estructuradas de contacto,
+  experiencia, formación, habilidades, certificaciones, idiomas e información
+  adicional, además de edición e historial de cambios.
+- Los documentos nuevos no muestran el panel técnico de hechos, evidencias,
+  unidades, advertencias ni conteos, porque `analysis_result` no se persiste.
+  Los documentos históricos con traza compatible pueden seguir mostrando ese
+  panel.
+- El resumen se lee desde el perfil normalizado ya guardado. Abrir, recargar o
+  consultar la ficha no llama al proveedor de IA. Esta rama no añade una acción
+  de regeneración manual: los documentos `completed` siguen sin poder procesarse
+  otra vez. Si se incorpora después, deberá ser una acción explícita de admin RH
+  con aviso de consumo de API y control de concurrencia.
+- La lectura se mantiene dentro de la capa de datos autorizada; no hay
+  escrituras directas desde `app.js` ni se expone el JSON de extracción.
 
-## Fase 8 · pruebas integrales y límites de validación
+## Fase 8 · pruebas y límites de validación
 
-- `tests/cv/end-to-end.test.ts` recorre con datos sintéticos:
-  `buildDocument → proveedor simulado → extractCvFacts → runCvAnalysis →
-  buildPersistedAnalysis → payload atómico de saveCompleted → recuperación →
-  CvCore.normalizeAnalysis`. Cubre `ok`, `partial`, documento antiguo, error de
-  proveedor y contrato de trazabilidad sin documento completo.
-- `tests/cv/security-static.test.ts` comprueba la clave pública `anon`, ausencia
-  de `service_role`/secretos en frontend, ausencia de escrituras o almacenamiento
-  de evidencias en el navegador, RLS exclusiva de RH, grants de solo lectura,
-  migración sin cambios de RLS/grants y logs sin contenido del CV.
-- `tests/cv/contracts.test.ts` contrasta `schema.sql` con la migración, la
-  versión `cv-analysis-v1`, el límite de 1 MiB y los campos consumidos por la
-  capa de datos y la interfaz.
-- La suite local incluye pruebas backend e interfaz; las nuevas pruebas de la
-  fase 4A cubren `cv-profile-v2`, hash, permisos y persistencia conjunta.
-- Limitaciones de entorno: Deno, PostgreSQL/`psql` y navegador no están
-  disponibles; `deno check`, `tests/sql/**` y la validación visual/DOM quedan
-  pendientes. La extracción real de PDF/DOCX y la persistencia contra Supabase
-  tampoco se ejecutan en estas pruebas.
+- Las pruebas de pipeline cubren el contrato combinado `facts +
+  professional_summary`, la remap de `source_id` a IDs internos, la validación
+  de afirmaciones y el uso de una sola llamada al proveedor.
+- Las pruebas de persistencia comprueban que `analysis_result` no aparece en el
+  payload de documentos nuevos, mientras `summary`, `analysis_status`,
+  `analysis_profile` y hash siguen el contrato esperado.
+- Las pruebas de reemplazo y fusión conservan las reglas existentes de
+  titularidad, estado vigente, cadena de reemplazos, snapshots de concurrencia,
+  overrides e historial. La fusión reconstruye el perfil desde
+  `analysis_profile`; el hash de `analysis_result` puede ser NULL y se incluye
+  como tal en el snapshot.
+- Las pruebas usan documentos sintéticos y proveedores simulados. No se ejecutan
+  llamadas reales a IA ni se consumen tokens.
+- No se afirma que la suite haya sido ejecutada en esta revisión. La ejecución
+  local, Deno, PostgreSQL/SQL, pruebas de navegador y validación visual quedan
+  pendientes en un entorno autorizado.
 
 ## Fase 9 · preparación de despliegue
 
@@ -526,7 +472,8 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 ## Fase 4A — MVP funcional de CV Analyzer
 
 - `cv-profile-v2` se construye de forma determinista desde los hechos validados
-  de `cv-analysis-v1` (`analysis/profile.ts`). No hay una segunda llamada a IA.
+  y el resumen profesional validado (`analysis/profile.ts`). El objeto temporal
+  `cv-analysis-v1` solo existe en memoria; no hay una segunda llamada a IA.
 - El perfil usa solo hechos `valid`, `explicit` y no bloqueados. Los campos que
   el contrato de hechos todavía no extrae de forma segura quedan en `null` o
   `[]`: edad, tipo de experiencia, estado de formación, movilidad, licencia de
@@ -547,7 +494,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   de la política, se descarta. La ficha y el resumen seguro usan
   `factDisplayValue()`; si `profile_value` es `null` o falta (incluidos los
   análisis antiguos) se usa `value` como fallback y la evidencia conserva
-  siempre el texto literal. `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
+  siempre el texto literal. `FACTS_PROMPT_VERSION` es `cv-facts-v3`.
 - Certificaciones y cursos de `cv-profile-v2` usan `name`, `institution` y
   `date`; el adaptador mapea los hechos `name`, `issuer` y `period` a esos
   campos.
@@ -588,8 +535,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   automáticamente; la fusión manual de fichas está implementada en el Bloque 4.
   Ya no existe la comprobación best-effort `findCompletedHash()`.
 - `cv_documents.analysis_profile` se persiste en la misma actualización que
-  `analysis_result`. Un fallo de persistencia no marca el documento como
-  completado.
+  el resumen ejecutivo y los metadatos. `analysis_result` queda NULL para los
+  documentos procesados con el flujo nuevo; no se serializa el JSON de hechos ni
+  las evidencias. Un fallo de persistencia no marca el documento como completado.
 - `cv-delete` elimina el documento y el objeto de Storage; la ficha
   `hr_candidates` se conserva salvo la limpieza protegida de huérfanas. El
   reemplazo de CV del Bloque 2 conserva la misma ficha y no crea otro candidato;
@@ -956,8 +904,8 @@ corregidas.
   autenticar y autorizar, antes de reclamar o modificar un documento:
   `cv-process` responde 503 `processing_paused`. Un usuario sin sesión o sin
   permiso recibe 401/403 y no puede inferir el estado de la compuerta. Durante la
-  preparación actual debe permanecer en `true`; retirar la pausa exige
-  autorización expresa, migración aplicada y validación previa. El merge no
+  una activación requiere autorización expresa, migración aplicada y validación
+  previa. El merge no
   cambia este valor.
 - Hay dos tumbas: `delete_pending` para un documento que estuvo `processing` y
   `delete_pending_upload` para uno que estuvo `pending`. La primera espera
@@ -982,13 +930,14 @@ corregidas.
 
 ## Variables de entorno
 
-Configuración segura actual del módulo: `CV_AI_ENABLED=false` y
-`CV_PROCESSING_PAUSED=true`. El merge no activa la IA ni retira la pausa; ambos
-cambios requieren autorización expresa y validación previa.
+Configuración segura recomendada para mantener el módulo inactivo:
+`CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`. El estado remoto actual no
+se ha comprobado desde esta rama. El merge no activa la IA ni retira la pausa;
+ambos cambios requieren autorización expresa y validación previa.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` como configuración segura documentada. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere aprobación empresarial, privacidad y autorización expresa y separada |
+| `CV_AI_ENABLED` | `false` es la configuración segura recomendada. Sin `true`, `cv-process` responde 503 y no modifica el documento. El estado remoto debe comprobarse en Supabase; no se afirma que actualmente esté deshabilitada. La activación requiere aprobación empresarial, privacidad y autorización expresa y separada |
 | `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Es fail-closed: ausente, vacía o inválida también pausa. Retirarla requiere autorización expresa, migración aplicada y validación previa |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
@@ -1060,9 +1009,10 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. La IA permanece deshabilitada con la configuración segura documentada
-(`CV_AI_ENABLED=false`); no se deben procesar CV reales. `CV_PROCESSING_PAUSED`
-es una compuerta operativa independiente y no habilita la IA. La activación de
+proveedor. La configuración segura recomendada es `CV_AI_ENABLED=false`; el
+estado remoto debe verificarse en Supabase y no se debe inferir desde este
+documento. `CV_PROCESSING_PAUSED` es una compuerta operativa independiente y no
+habilita la IA. La activación de
 IA requiere autorización expresa y separada, además de la revisión de privacidad,
 protección de datos y las condiciones del proveedor. Los valores concretos de secretos,
 modelo y cuota no se versionan: se configuran en Supabase y deben verificarse
@@ -1088,7 +1038,7 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts tests/cv/hash-reservation.test.ts tests/cv/hash-reservation-static.test.ts tests/cv/candidate-merge.test.js
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/professional-summary-audit.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts tests/cv/hash-reservation.test.ts tests/cv/hash-reservation-static.test.ts tests/cv/candidate-merge.test.js
 ```
 
 Las pruebas de backend e interfaz cubren autorización con JWT simulado, validación del lote, firmas
@@ -1203,93 +1153,57 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
   objeto; RH puede eliminarla con `cv-delete`.
 - La interfaz debe escapar todo el texto generado; el backend no sanea HTML.
 
-## Resumen profesional con evidencia
+## Redacción profesional y validación de evidencia
 
-- `analysis/professional_summary.ts` añade una etapa de redacción posterior a la
-  extracción y validación de hechos. No recibe el CV completo: recibe hechos
-  explícitos y válidos, sus referencias de evidencia, y advertencias y
-  contradicciones relacionadas. Se excluyen hechos de identidad/contacto y
-  hechos afectados por contradicciones bloqueantes.
-- La segunda llamada estructurada solo se ejecuta cuando la IA está habilitada,
-  el procesamiento no está pausado y el análisis determinista no es
-  `insufficient`. Si no hay hechos utilizables, no se llama al proveedor.
-- Cada afirmación debe incluir `fact_ids` existentes y respetar categorías,
-  límites de longitud y cantidad. Para experiencia y formación, los hechos
-  citados deben pertenecer a una sola unidad documental. La validación exige
-  que todos los términos de contenido aparezcan en los valores de los hechos
-  citados; esta comprobación léxica conservadora no constituye una prueba
-  semántica completa de las relaciones entre conceptos.
-- La sección `missing_information` la genera el servidor, no la IA. Describe
-  información que no pudo identificarse como verificable; no afirma que la
-  persona carezca de una característica.
-- Si la respuesta falla o ninguna afirmación supera la validación, se conserva
-  el resumen determinista de respaldo. Las afirmaciones rechazadas no se
-  persisten.
-- El resultado se guarda como `professionalSummary` opcional dentro de
-  `analysis_result` (`cv-analysis-v1`); no requiere una migración SQL. Las
-  filas antiguas sin este campo siguen siendo compatibles.
-- El perfil normalizado conserva la posibilidad de edición manual: cuando
-  Recursos Humanos sobrescribe el campo `summary`, la interfaz muestra ese
-  valor y no sustituye el texto editado por la redacción original de IA.
-- Esta etapa no ejecutó pruebas ni procesó CV reales. La IA continúa
-  deshabilitada y el procesamiento pausado según la configuración operativa
-  vigente; la integración de código no habilita por sí misma el módulo.
+El resumen ejecutivo se genera en la misma respuesta estructurada que los
+hechos. Cada afirmación referencia `source_id`; el servidor remapea esos IDs y
+valida categorías, evidencia, valores y asociaciones documentales antes de
+aceptarla. La identidad/contacto no se incluye en el texto profesional. La
+sección de información pendiente la genera el servidor y no afirma que la
+persona carezca de una característica. Si una afirmación no supera la
+validación, se descarta y se utiliza el resumen determinista seguro cuando
+corresponde. No hay una segunda llamada al proveedor.
 
-## Correcciones de auditoría del resumen profesional
+La validación es léxica y conservadora: exige que los valores citados estén
+respaldados por los hechos aceptados, pero no constituye una prueba semántica
+completa de todas las relaciones. El CV sigue siendo información no confiable y
+el proveedor recibe el texto extraído para realizar la extracción. No se afirma
+que el envío inicial esté libre de datos personales incidentales.
 
-Esta sección complementa la documentación del PR #50; no modifica las reglas de
-validación del resumen seguro, que sigue aceptando únicamente hechos `valid`.
+La decisión aprobada para CV con información insuficiente es conservar el
+procesamiento como `completed` y `analysis_status='partial'` cuando existe un
+resumen determinista que explica qué información verificable no se identificó.
+No se inventan experiencia, estudios ni habilidades. La interfaz permite editar
+el resumen guardado; una edición manual tiene prioridad y no se sobrescribe al
+consultar la ficha.
 
-- **Entrada mínima:** la segunda llamada recibe únicamente hechos válidos,
-  explícitos, no bloqueados y ajenos a identidad/contacto. Las evidencias se
-  envían solo como metadatos de ubicación (`blockId`, página y sección); nunca
-  se envía `evidence.text` ni bloques completos. Se excluyen además valores con
-  correo electrónico evidente. Esta estrategia no es un DLP completo: un hecho
-  no identitario podría contener incidentalmente PII si la extracción lo
-  clasificó mal; la primera etapa ya envía el CV completo al proveedor. No se
-  afirma eliminación total de PII.
-- **Grounding:** cada afirmación debe contener los valores completos de los
-  hechos que cita, en su forma `value` o en el `displayValue` validado, como
-  secuencias contiguas; no se aceptan recombinaciones de fragmentos de hechos
-  distintos. Con una sola fuente se admite un fragmento contiguo verificable.
-  Los números independientes no pueden asociarse a unidades de otro hecho. Si
-  una afirmación no se puede validar se descarta sin invalidar el resto del
-  análisis.
-- **Asociaciones por unidad:** experiencia y formación exigen una unidad común
-  no nula; certificaciones y cursos exigen unidad común y no mezclan nombre,
-  emisor o periodo ambiguos; los idiomas exigen unidad común y bloque de
-  evidencia compartido entre nombre y nivel, con un único nombre y nivel en la
-  unidad.
-- **Límites explícitos de aplicación:** máximo 60 hechos, 2 evidencias por hecho
-  (deduplicadas globalmente por metadatos), 20 advertencias y 20 contradicciones,
-  y 32 000 caracteres para el JSON de entrada. No se truncan valores: si un hecho
-  no cabe, se omite completo; si no cabe ninguno, se usa el respaldo determinista
-  sin llamar al proveedor. Estos límites son cotas de aplicación, no una
-  capacidad de tokens de un proveedor concreto.
-- **`value` y `profileValue`:** se usa `factDisplayValue()` (que solo acepta
-  `profileValue` validado por `isSafeProfileValue` y nunca en campos protegidos)
-  para `displayValue`, el resumen determinista, el perfil, la vista legacy y
-  `doc.summary`. El grounding reconoce tanto `value` como el `displayValue`
-  validado. Las traducciones no validadas se ignoran y no se usan como fuente.
-- **Revalidación antes de la segunda llamada:** `cv-process` pasa una función que
-  vuelve a ejecutar la autorización atómica (`attempt_id`, estado `processing`,
-  ausencia de error/tumba y reserva SHA-256 propia) justo antes de llamar al
-  proveedor por segunda vez. Si se revoca, no se realiza la llamada, no se guarda
-  el resultado y el proceso devuelve conflicto `lease_lost`. Esto reduce la
-  ventana de carrera tras la primera llamada, pero no es una garantía absoluta
-  frente a una eliminación concurrente posterior a la comprobación; el guardado
-  condicional por `attempt_id`/estado sigue siendo la última barrera.
-- **CV sin información profesional suficiente (decisión funcional aprobada):**
-  se conserva como procesamiento terminado, no como error técnico. Si el resumen
-  seguro y el resumen profesional determinista tienen estado `insufficient`, el
-  resumen legacy no contiene texto narrativo y el resumen profesional contiene
-  únicamente `missing_information`, el documento se guarda con estado operativo
-  `completed` y `analysis_status='partial'`. La vista explica qué información
-  verificable no se identificó, sin afirmar que la persona carezca de ella ni
-  inventar experiencia, estudios o habilidades. La excepción solo aplica cuando
-  el resumen profesional persistido también está validado como `insufficient`;
-  un resumen vacío o una trazabilidad incompleta fuera de ese caso sigue siendo
-  error `summary_length`/validación y no se marca como completado.
-- **Pruebas:** las regresiones específicas están en
-  `tests/cv/professional-summary-audit.test.ts`; fueron preparadas y no se
-  ejecutaron en este entorno.
+Las pruebas de esta etapa usan datos sintéticos y proveedores simulados; no se
+han ejecutado en este entorno ni se han procesado CV reales.
+
+
+## Nuevo flujo ejecutivo · rama `opencode/cv-assistant`
+
+- La respuesta de `extractCvFacts` incluye `facts` y `professional_summary`
+  en la misma llamada al proveedor. Cada hecho recibe un `source_id` temporal
+  (`x1`, `x2`, etc.); el servidor valida evidencia y remapea las referencias
+  del resumen a IDs internos `fN`.
+- `buildProfessionalSummaryFromResponse` valida las afirmaciones con el mismo
+  control de grounding y asociaciones por unidad usado por la etapa anterior.
+  Si el resumen no supera la validación, se usa el resumen determinista seguro;
+  no se consume una segunda llamada IA.
+- El objeto de extracción y `PersistedCvAnalysis` solo existen en memoria para
+  validación y compatibilidad interna; no se serializan ni se escriben en DB. Para documentos procesados con este flujo,
+  `analysis_result` no se escribe en `cv_documents`; permanece `NULL`.
+  Las filas históricas con datos previos no se modifican.
+- Se conserva `analysis_status` como metadato de estado. El resumen final se
+  guarda en `summary`; `candidate_name`, modelo, versión del prompt, uso de
+  tokens, fechas, hash del archivo y estado del documento siguen su flujo actual.
+- **Compatibilidad pendiente:** `analysis_profile` y las columnas legacy de
+  experiencia, formación, habilidades e información adicional siguen
+  generándose para conservar la ficha estructurada, sus correcciones manuales y
+  las fusiones de candidatos existentes. No contienen el JSON crudo de extracción
+  ni los textos de evidencia; sí representan información curricular normalizada.
+  Su eventual retirada requiere rediseñar y probar esas dependencias por separado.
+- La interfaz ya no muestra el panel técnico de hechos/advertencias para los
+  documentos nuevos sin `analysis_result`; conserva compatibilidad para
+  documentos históricos que sí tienen esa traza.

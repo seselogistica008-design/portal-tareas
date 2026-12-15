@@ -7,7 +7,7 @@ import {
   assertCvProfile,
   buildCvProfile
 } from '../../supabase/functions/_shared/cv/analysis/profile.ts';
-import type { CvAnalysisResult, ValidatedFact } from '../../supabase/functions/_shared/cv/analysis/types.ts';
+import type { CvAnalysisResult, ProfessionalSummary, ValidatedFact } from '../../supabase/functions/_shared/cv/analysis/types.ts';
 import type { CvFact, FactCategory } from '../../supabase/functions/_shared/cv/facts/types.ts';
 import { FACT_CATEGORY_FIELDS } from '../../supabase/functions/_shared/cv/facts/types.ts';
 import { buildCompletedUpdatePayload } from '../../supabase/functions/_shared/cv/analysis/persistence.ts';
@@ -164,6 +164,29 @@ test('convierte hechos válidos a cv-profile-v2 sin inventar campos', () => {
   assert.equal(profile.additional.salary_expectation, null);
   assert.deepEqual(profile.additional.achievements, []);
   assert.doesNotMatch(JSON.stringify(profile), /evidence|factIds|blockId|prompt|token|score|ranking/i);
+});
+
+test('el resumen ejecutivo se agrupa en párrafos naturales y no supera 250 palabras', () => {
+  const long = 'Experiencia profesional documentada con responsabilidades técnicas y herramientas empresariales. '.repeat(4);
+  const professionalSummary: ProfessionalSummary = {
+    status: 'partial',
+    source: 'ai',
+    promptVersion: 'cv-summary-v2',
+    sections: [
+      { kind: 'experience', heading: 'Experiencia', statements: Array.from({ length: 12 }, (_, index) => ({ text: long + index, factIds: ['f1'] })) },
+      { kind: 'education', heading: 'Formación', statements: [{ text: 'Formación académica documentada en Administración.', factIds: ['f2'] }] },
+      { kind: 'skills', heading: 'Competencias', statements: [{ text: 'Competencias declaradas: SQL y Power BI.', factIds: ['f3'] }] },
+      { kind: 'missing_information', heading: 'Aspectos por validar', statements: [{ text: 'No se identificó un periodo verificable para una de las experiencias.', factIds: [] }] }
+    ],
+    factIds: ['f1', 'f2', 'f3'],
+    excludedFactIds: []
+  };
+
+  const profile = buildCvProfile(fullResult(), professionalSummary);
+  const words = profile.summary.trim().split(/\s+/).filter(Boolean);
+  assert.ok(words.length <= 250);
+  assert.ok(profile.summary.split('\n').length <= 4);
+  assert.match(profile.summary, /Aspectos por validar:/);
 });
 
 test('experiencias traslapadas se conservan por separado', () => {
@@ -466,7 +489,7 @@ test('el payload de finalización persiste perfil y hash junto al análisis', ()
   assert.equal(payload.status, 'completed');
   assert.deepEqual(payload.analysis_profile, profile);
   assert.equal(payload.file_sha256, hash);
-  assert.deepEqual(payload.analysis_result, persisted);
+  assert.equal(payload.analysis_result, undefined);
   assert.equal(payload.error_code, null);
 });
 

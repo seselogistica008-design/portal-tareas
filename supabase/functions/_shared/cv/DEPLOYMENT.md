@@ -49,9 +49,9 @@ ni procesamiento de CV reales.
   habilitación operativa son estados distintos.
 - Producción no es un entorno de pruebas y no debe utilizarse para validar
   migraciones, RLS, Storage ni Edge Functions.
-- Configuración segura documentada: `CV_AI_ENABLED=false` y
-  `CV_PROCESSING_PAUSED=true`. La IA permanece deshabilitada y no deben
-  procesarse CV reales.
+- Configuración segura recomendada: `CV_AI_ENABLED=false` y
+  `CV_PROCESSING_PAUSED=true`. El estado remoto actual no se ha verificado desde
+  esta rama; no se afirma que la IA esté deshabilitada ni pausada.
 - El estado de despliegue y verificación actual de las Edge Functions y del
   frontend no está confirmado; no afirmar despliegues recientes ni validaciones
   remotas.
@@ -67,9 +67,9 @@ La implementación de código del CV Analyzer incluye:
 
 - Extracción estructurada de CV (PDF/DOCX).
 - Validación de hechos y evidencias.
-- Resumen seguro determinista y resumen profesional redactado con IA a partir
-  de hechos validados, con trazabilidad por afirmación y sección de información
-  faltante generada por el servidor; perfil normalizado `cv-profile-v2`.
+- Resumen ejecutivo generado en la misma respuesta estructurada que los hechos,
+  con validación de referencias/evidencia y sección de información faltante
+  generada por el servidor; perfil normalizado `cv-profile-v2`.
 - Perfiles de candidatos y correcciones manuales auditadas.
 - Reemplazo seguro de documentos con documento vigente por candidato.
 - Reserva atómica de duplicados por SHA-256 y recuperación de procesos
@@ -94,12 +94,13 @@ desplegadas ni que el módulo esté habilitado operativamente.
 
 `cv-process` ejecuta `extractCvDocument → extractCvFacts → runCvAnalysis →
 `generateProfessionalSummary → buildLegacyView → buildPersistedAnalysis →
-`buildCvProfile → saveCompleted` con `createStructuredProvider`. La redacción
-profesional es una segunda llamada estructurada, condicionada a que la IA esté
-habilitada, el procesamiento no esté pausado y existan hechos válidos suficientes.
-La salida se valida contra hechos citados y se guarda como campo opcional
-`analysis_result.professionalSummary` dentro de `cv-analysis-v1`; no requiere
-migración SQL. Ante una respuesta inválida se conserva el respaldo determinista.
+`buildCvProfile → saveCompleted` con `createStructuredProvider`. La extracción de hechos y el borrador de resumen ejecutivo se reciben en una
+sola llamada estructurada. Cada afirmación cita `source_id`, que el servidor
+remapea y valida contra los hechos/evidencias aceptados. El resumen final se
+guarda en `summary` y `analysis_profile.summary`; el objeto detallado de
+validación existe solo en memoria y no se escribe en `analysis_result` para los
+documentos nuevos. Las filas históricas no se modifican. Ante una respuesta
+inválida se conserva el respaldo determinista.
 La autorización se resuelve antes de comprobar `CV_PROCESSING_PAUSED`; el reclamo
 es atómico y el guardado exige `attempt_id`.
 
@@ -337,7 +338,7 @@ frontend usa estas columnas de `public.cv_documents` y de `public.hr_candidates`
 | `analysis_result` | `jsonb` nullable; objeto JSONB o `NULL` | Igual que `analysis_status` | Igual que `analysis_status` |
 | `candidate_id` | `uuid` nullable, FK a `hr_candidates` | `cv-create` la escribe al crear la ficha; el listado del frontend la selecciona | El listado falla si la columna no existe; la creación de documentos falla al insertar |
 | `file_sha256` | `text` nullable, 64 hex minúsculas | `cv-process` la calcula sobre los bytes y la guarda al completar o marcar error; no se envía desde el navegador | El guardado y la detección de duplicados fallan |
-| `analysis_profile` | `jsonb` nullable, objeto con `schema_version = 'cv-profile-v2'` | `cv-process` la guarda junto a `analysis_result`; `assets/cloud.js` la selecciona y la ficha la usa si existe | El guardado falla si el CHECK no existe o no coincide; el frontend cae a la vista legacy si es nula |
+| `analysis_profile` | `jsonb` nullable, objeto con `schema_version = 'cv-profile-v2'` | `cv-process` la guarda junto al resumen ejecutivo y metadatos; `assets/cloud.js` la selecciona y la ficha la usa si existe | El guardado falla si el CHECK no existe o no coincide; el frontend cae a la vista legacy si es nula |
 | `additional` | `jsonb NOT NULL DEFAULT '{}'` con `jsonb_typeof = 'object'` | `cv-create` no la envía y usa el default; `saveCompleted` escribe un objeto; el frontend normaliza a `{}` si no es objeto | Si conserva el CHECK de array, la subida puede funcionar pero el guardado final falla; si el default o el tipo no admiten objeto, puede fallar la subida. Las filas antiguas con array se muestran como `{}` |
 | `replaces_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `cv-create` crea reemplazos con este campo; `cv-process`/`data.ts` lo lee para activar; `cloud.js` lo selecciona | El listado del frontend y `findVisibleDocument` fallan si falta la columna; no se puede distinguir un reemplazo |
 | `hr_candidates.current_document_id` | `uuid` nullable, FK a `cv_documents` con `ON DELETE SET NULL` | `insertDocuments` lo fija en cargas iniciales; `prepare_cv_replacement()` lo conserva; `promote_cv_replacement()` lo mueve; `cloud.js` lo selecciona | El listado de candidatos falla si falta; no se puede determinar el documento vigente |
@@ -371,9 +372,10 @@ Los índices de las migraciones son necesarios para las restricciones de
 unicidad de documento vigente, reemplazo activo y fusión; no asumir su
 existencia en remoto sin verificarlos.
 
-El límite de 1 MiB de `analysis_result` y la coherencia entre `status='completed'`
-y la traza se validan en la aplicación; no hay un CHECK de tamaño ni una
-restricción cruzada en la base. `attempt_id` tampoco es único: identifica el
+`analysis_result` conserva su CHECK de tipo JSONB para trazas históricas, pero el
+flujo nuevo no lo escribe. La coherencia entre `status='completed'` y
+`analysis_status` se valida en la aplicación; no hay una restricción cruzada en
+la base. `attempt_id` tampoco es único: identifica el
 intento y se compara junto con `id` y `status`. `cv-download` solo necesita
 `id`, `storage_path` y `error_code`; hoy usa el selector compartido y por eso
 también depende de `attempt_id`. Separar ese selector reduciría el acoplamiento,
@@ -515,23 +517,20 @@ recuperación de datos.
   anteriores como historial.
 - Un fallo de Storage deja la fila en estado de error/tumba, no completada.
 
-### Privacidad de `analysis_result`
+### Privacidad de la extracción y `analysis_result`
 
-- `analysis_result` puede contener fragmentos literales de texto extraídos de CV
-  reales y, por tanto, datos personales.
-- El acceso queda restringido a los perfiles autorizados de RH mediante
-  `cv_documents_select_hr`, `is_cv_hr_viewer()`/`is_cv_hr_admin()` y las
-  funciones del módulo.
-- Esos fragmentos no deben aparecer en logs, mensajes de error, URLs, telemetría
-  ni herramientas de diagnóstico.
-- Antes de procesar CV reales debe aprobarse una política de retención y
-  eliminación de `analysis_result` y de los documentos originales.
-- La eliminación del documento borra la fila de `cv_documents` y, con ella,
-  `analysis_result`; el objeto de Storage se elimina antes que la fila.
-- Mientras esa decisión siga pendiente, no se autoriza el uso con CV reales; las
-  pruebas deben usar datos sintéticos.
-- No se elimina ni altera la evidencia textual en esta fase; cualquier cambio de
-  esquema o persistencia requiere aprobación separada.
+- Los documentos históricos pueden conservar en `analysis_result` fragmentos
+  literales de evidencia que contienen datos personales; su acceso sigue
+  restringido a RH mediante `cv_documents_select_hr`.
+- El flujo nuevo no escribe el objeto detallado en `analysis_result`; la
+  extracción validada permanece en memoria. `analysis_profile` sigue guardando
+  información curricular normalizada y el CV original continúa en Storage privado.
+- No deben aparecer datos del CV en logs, mensajes de error, URLs, telemetría ni
+  herramientas de diagnóstico.
+- La política de retención/eliminación debe cubrir tanto documentos originales
+  como trazas históricas y perfiles normalizados.
+- La eliminación del documento borra la fila y, con ella, las trazas/perfiles
+  asociados; Storage se elimina antes que la fila.
 
 Comprobaciones pendientes en un entorno autorizado (no existe QA activo):
 
@@ -1040,8 +1039,9 @@ se eliminan al desaparecer QA.
 `main`, sin entorno QA activo y no lista para uso operativo ni con CV reales.**
 El proyecto QA fue eliminado y no debe recrearse ni tratarse como requisito. No
 hay aplicación remota confirmada de las migraciones, ni despliegue/verificación
-actual de Edge Functions o frontend. Se mantiene `CV_AI_ENABLED=false` y
-`CV_PROCESSING_PAUSED=true`. No se autoriza aplicar SQL/migraciones en un Supabase
+actual de Edge Functions o frontend. La configuración segura recomendada es
+`CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`, pero el estado remoto actual
+no está verificado. No se autoriza aplicar SQL/migraciones en un Supabase
 remoto, desplegar Edge Functions, publicar frontend, activar IA, retirar la pausa
 ni procesar CV reales sin autorización expresa y verificación previa.
 
@@ -1063,45 +1063,18 @@ ni procesar CV reales sin autorización expresa y verificación previa.
 7. No procesar CV reales ni usar datos personales mientras no exista habilitación
    operativa aprobada.
 
-### Resumen profesional con evidencia (cambio de código pendiente de habilitación)
+### Resumen ejecutivo de una llamada · PR #54
 
-La etapa `analysis/professional_summary.ts` recibe únicamente hechos explícitos,
-válidos y no bloqueados, junto con sus evidencias y advertencias relacionadas.
-Las afirmaciones narrativas incluyen IDs de hechos existentes; la sección de
-información faltante la construye el servidor. La comprobación de grounding es
-léxica y conservadora, no una demostración semántica completa. Cuando la
-respuesta del proveedor no supera la validación se utiliza el resumen
-determinista. El campo `professionalSummary` es opcional en `cv-analysis-v1` y
-no requiere migración SQL.
+La rama `opencode/cv-assistant` combina la extracción y el resumen ejecutivo en
+una sola respuesta estructurada. El servidor remapea `source_id`, valida las
+afirmaciones por evidencia y unidad, y recurre al resumen determinista si la
+redacción no supera los controles. No hay una segunda llamada ni chat.
 
-Esta integración de código no modifica secretos, configuración remota, Edge
-Functions ni el estado operativo. No se procesaron CV reales ni se ejecutaron
-pruebas en esta fase. Mantener la IA deshabilitada y el procesamiento pausado
-hasta autorización y validación independientes.
+El objeto detallado de extracción se construye solo en memoria. Los documentos
+nuevos conservan `summary`, `analysis_profile`, `analysis_status` y metadatos;
+`analysis_result` queda NULL. Los registros históricos no se reescriben.
 
-### Correcciones de auditoría del resumen profesional (documentación adicional)
-
-- La segunda llamada al proveedor recibe hechos validados y metadatos de
-  evidencia sin texto; no recibe `evidence.text` ni hechos de identidad/contacto.
-  La minimización no es un DLP completo y no garantiza eliminar PII incidental en
-  valores no identitarios mal clasificados.
-- El grounding exige secuencias contiguas completas por hecho citado, evita
-  recombinaciones y cruces de números/unidades, y extiende las asociaciones por
-  unidad a certificaciones, cursos e idiomas. El resumen seguro del PR #50 sigue
-  aceptando únicamente hechos `valid`.
-- La entrada se limita en aplicación a 60 hechos, 2 evidencias por hecho
-  (deduplicadas globalmente por metadatos), 20 advertencias, 20 contradicciones y
-  32 000 caracteres; no se truncan valores y, si no cabe ningún hecho, se usa el
-  respaldo determinista.
-- `value`/`profileValue` se unifican con `factDisplayValue()` en resumen
-  profesional, resumen determinista, perfil, vista legacy y `doc.summary`.
-- Antes de la segunda llamada se revalida la autorización atómica existente
-  (estado, intento, tumba y reserva SHA-256). Si falla, no se llama al proveedor
-  ni se guarda el resultado; no se modificaron RPC, triggers ni SQL. La
-  comprobación reduce la ventana de carrera, no la elimina absolutamente antes
-  del guardado condicional.
-- El comportamiento de documentos `insufficient` marcados como `completed`
-  parciales no se modificó: queda pendiente de decisión funcional documentada en
-  `README.md`.
-- No se ejecutaron pruebas, lint, Deno ni PostgreSQL en este entorno. Las
-  regresiones preparadas están en `tests/cv/professional-summary-audit.test.ts`.
+Esta rama no modifica secretos, configuración remota, Edge Functions ni el
+estado operativo. No se procesaron CV reales y no se ejecutaron pruebas en esta
+revisión. El estado remoto de las variables debe verificarse por separado antes
+de cualquier prueba o despliegue.

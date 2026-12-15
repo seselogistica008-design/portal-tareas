@@ -952,7 +952,7 @@ test('un worker antiguo no puede marcar error sobre un intento posterior', async
   assert.equal(store.doc.errorCode, '');
 });
 
-test('procesa con SHA-256 del servidor y persiste perfil y análisis juntos', async () => {
+test('procesa con SHA-256 y pasa perfil más análisis temporal al guardado', async () => {
   const store = new FakeCvStore(makeDoc());
   const hash = 'b'.repeat(64);
   let savedProfile: unknown = null;

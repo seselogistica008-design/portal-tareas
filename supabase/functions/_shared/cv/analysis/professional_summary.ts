@@ -1,27 +1,21 @@
-/* Etapa de redacción profesional del CV.
+/* Validación del resumen profesional incluido en la respuesta de extracción.
  *
- * La IA recibe exclusivamente hechos ya validados (value y displayValue
- * validado), referencias de evidencia sin texto, advertencias y contradicciones
- * relevantes. No recibe el documento completo ni texto de evidencia, de modo
- * que no se reenvían bloques que puedan contener datos personales.
+ * La misma respuesta del proveedor contiene hechos y un borrador de resumen.
+ * Esta etapa no llama al proveedor ni recibe texto de evidencia: contrasta cada
+ * afirmación con los hechos que el servidor ya validó contra el documento.
  *
- * El servidor comprueba IDs, categorías, límites y un grounding por secuencias
- * de contenido: las afirmaciones deben contener los valores completos de los
- * hechos citados (en su forma original o en su displayValue validado), sin
- * recombinar fragmentos de hechos distintos. Las asociaciones de unidad se
- * exigen también a certificaciones, cursos e idiomas. Si no hay información
- * suficiente, la respuesta no es utilizable o se supera el presupuesto de
- * entrada, se conserva el resumen determinista de respaldo.
+ * La comprobación de grounding exige valores completos de los hechos citados,
+ * evita recombinar fragmentos y verifica asociaciones documentales. Es
+ * conservadora y léxica; no constituye una prueba semántica completa.
  *
- * Limitación de privacidad: la primera etapa de extracción ya envía el CV
- * completo al proveedor. Esta etapa elimina el texto de evidencia y los hechos
- * de identidad/contacto, pero no es un DLP completo: un valor de un hecho no
- * identitario podría contener incidentalmente un dato personal si la extracción
- * lo clasificó mal. No se afirma eliminación total de PII.
+ * Si no hay información suficiente, la respuesta no supera la validación o se
+ * exceden los límites internos, se conserva el resumen determinista seguro.
+ * La llamada inicial de extracción sí recibe el texto extraído del CV; esta
+ * etapa no afirma que el envío inicial esté libre de datos personales.
  */
 
 import { AiError } from '../../errors.ts';
-import type { AiUsage, StructuredProvider, StructuredResponse } from '../ai/types.ts';
+import type { AiUsage } from '../ai/types.ts';
 import { factDisplayValue } from '../facts/types.ts';
 import type { CvFact, FactCategory } from '../facts/types.ts';
 import type {
@@ -34,7 +28,7 @@ import type {
 } from './types.ts';
 import { makeWarning } from './warnings.ts';
 
-export const PROFESSIONAL_SUMMARY_PROMPT_VERSION = 'cv-summary-v1';
+export const PROFESSIONAL_SUMMARY_PROMPT_VERSION = 'cv-summary-v2';
 export const PROFESSIONAL_SUMMARY_SCHEMA_NAME = 'cv_professional_summary';
 export const PROFESSIONAL_SUMMARY_MAX_OUTPUT_TOKENS = 4096;
 export const PROFESSIONAL_SUMMARY_MAX_STATEMENTS = 12;
@@ -87,22 +81,6 @@ const FORBIDDEN_STATEMENT_RE =
 const MISSING_OR_NEGATIVE_RE =
   /\b(no\s+se\s+(?:especifica|encontr[oó]|registra|menciona|identific[oó])|no\s+(?:tiene|cuenta\s+con|posee|presenta|cumple)|carece\s+de|sin\s+(?:experiencia|formaci[oó]n|estudios|conocimientos|habilidades|certificaciones|idiomas))\b/i;
 
-export class ProfessionalSummaryAuthorizationLostError extends Error {
-  constructor() {
-    super('lease_lost');
-    this.name = 'ProfessionalSummaryAuthorizationLostError';
-  }
-}
-
-export function isProfessionalSummaryAuthorizationLostError(
-  error: unknown
-): error is ProfessionalSummaryAuthorizationLostError {
-  return error instanceof ProfessionalSummaryAuthorizationLostError ||
-    (!!error && typeof error === 'object' &&
-      (error as { name?: unknown }).name === 'ProfessionalSummaryAuthorizationLostError');
-}
-
-
 export interface ProfessionalSummaryFactInput {
   id: string;
   category: FactCategory;
@@ -144,9 +122,7 @@ export interface ProfessionalSummaryInputPreparation {
 }
 
 export interface ProfessionalSummaryOptions {
-  /** Comprobación opcional inmediatamente anterior a la segunda llamada. */
-  authorizeProviderCall?: () => Promise<boolean>;
-}
+  }
 
 export interface ProfessionalSummaryOutcome {
   summary: ProfessionalSummary;
@@ -1054,68 +1030,44 @@ function fallbackOutcome(
   };
 }
 
-export async function generateProfessionalSummary(
+/** Valida el resumen incluido en la misma respuesta que la extracción.
+ *  No realiza llamadas al proveedor: todas las afirmaciones se contrastan
+ *  contra los hechos que superaron la validación documental. */
+export function buildProfessionalSummaryFromResponse(
   result: CvAnalysisResult,
-  provider: StructuredProvider,
-  options: ProfessionalSummaryOptions = {}
-): Promise<ProfessionalSummaryOutcome> {
+  rawSummary: unknown,
+  model: string | null,
+  usage: AiUsage
+): ProfessionalSummaryOutcome {
   const facts = usableProfessionalSummaryFacts(result);
   if (!facts.length || result.summary.status === 'insufficient') {
     return {
       summary: deterministicSummary(result, facts, 'insufficient'),
-      usage: { inputTokens: 0, outputTokens: 0 },
-      model: null,
+      usage,
+      model,
       warnings: []
     };
   }
 
   const prepared = prepareProfessionalSummaryInput(result, facts);
-  if (
-    !prepared.includedFacts.length ||
-    prepared.inputChars > PROFESSIONAL_SUMMARY_MAX_INPUT_CHARS
-  ) {
-    return fallbackOutcome(result, facts, { inputTokens: 0, outputTokens: 0 }, null, [
-      makeWarning('professional_summary_fallback')
-    ]);
-  }
-
-  if (options.authorizeProviderCall) {
-    let allowed = false;
-    try {
-      allowed = await options.authorizeProviderCall();
-    } catch {
-      allowed = false;
-    }
-    if (!allowed) throw new ProfessionalSummaryAuthorizationLostError();
-  }
-
-  let response: StructuredResponse;
-  try {
-    response = await provider.generate({
-      operation: 'summary',
-      system: PROFESSIONAL_SUMMARY_SYSTEM_PROMPT,
-      user: buildProfessionalSummaryUserPrompt(prepared.input),
-      schema: CV_PROFESSIONAL_SUMMARY_SCHEMA,
-      schemaName: PROFESSIONAL_SUMMARY_SCHEMA_NAME,
-      maxOutputTokens: PROFESSIONAL_SUMMARY_MAX_OUTPUT_TOKENS
-    });
-  } catch {
-    return fallbackOutcome(result, facts, { inputTokens: 0, outputTokens: 0 }, null, [
+  if (!prepared.includedFacts.length ||
+      prepared.inputChars > PROFESSIONAL_SUMMARY_MAX_INPUT_CHARS) {
+    return fallbackOutcome(result, facts, usage, model, [
       makeWarning('professional_summary_fallback')
     ]);
   }
 
   let validation: ProfessionalSummaryValidationResult;
   try {
-    validation = validateProfessionalSummaryResponse(response.json, prepared.includedFacts);
+    validation = validateProfessionalSummaryResponse(rawSummary, prepared.includedFacts);
   } catch {
-    return fallbackOutcome(result, facts, response.usage, response.model || null, [
+    return fallbackOutcome(result, facts, usage, model, [
       makeWarning('professional_summary_fallback')
     ]);
   }
 
   if (!validation.sections.length) {
-    return fallbackOutcome(result, facts, response.usage, response.model || null, [
+    return fallbackOutcome(result, facts, usage, model, [
       makeWarning('professional_summary_fallback')
     ]);
   }
@@ -1137,19 +1089,19 @@ export async function generateProfessionalSummary(
   if (validation.droppedCount > 0 || unused.length > 0) {
     warnings.push(makeWarning('professional_summary_partial'));
   }
-  const summary: ProfessionalSummary = {
-    status,
-    source: 'ai',
-    promptVersion: PROFESSIONAL_SUMMARY_PROMPT_VERSION,
-    model: response.model || provider.model || undefined,
-    sections: allSections,
-    factIds,
-    excludedFactIds: buildKnownExcluded(result, factIds)
-  };
   return {
-    summary,
-    usage: response.usage,
-    model: response.model || null,
+    summary: {
+      status,
+      source: 'ai',
+      promptVersion: PROFESSIONAL_SUMMARY_PROMPT_VERSION,
+      ...(model ? { model } : {}),
+      sections: allSections,
+      factIds,
+      excludedFactIds: buildKnownExcluded(result, factIds)
+    },
+    usage,
+    model,
     warnings
   };
 }
+

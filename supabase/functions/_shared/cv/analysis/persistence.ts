@@ -1,7 +1,8 @@
-/* Fase 6: contrato persistido del análisis.
-   Guarda solo lo que ya produjo el pipeline (unidades, hechos validados,
-   contradicciones, advertencias y resumen seguro). No incluye el documento
-   reconstruido completo, prompts, respuestas crudas del proveedor ni secretos. */
+/* Contrato temporal de validación del análisis.
+   Se construye en memoria para validar hechos, evidencia, contradicciones y
+   resumen. El nuevo flujo no serializa este objeto ni lo escribe en
+   cv_documents.analysis_result; la base conserva el resumen y el perfil
+   normalizado compatible con la ficha RH. */
 
 import { AiError } from '../../errors.ts';
 import { PROMPT_VERSION } from '../constants.ts';
@@ -356,19 +357,21 @@ export function serializeAnalysisResult(value: PersistedCvAnalysis): {
 }
 
 /** Payload único de finalización: legacy, trazabilidad y perfil se escriben
- *  juntos. No se permite completar sin `analysis` válido. */
+ *  juntos. El JSON detallado de extracción no se escribe en analysis_result. */
 export function buildCompletedUpdatePayload(
   result: AiResult,
   promptVersion: string | undefined,
-  analysis: CvAnalysisPersistence | undefined,
+  analysisStatusOrLegacy: 'ok' | 'partial' | CvAnalysisPersistence | undefined,
   profile?: CvProfileV2,
   fileSha256?: string,
   processedAt: string = new Date().toISOString()
 ): Record<string, unknown> {
-  if (!analysis || (analysis.status !== 'ok' && analysis.status !== 'partial')) {
+  const analysisStatus = typeof analysisStatusOrLegacy === 'string'
+    ? analysisStatusOrLegacy
+    : analysisStatusOrLegacy?.status;
+  if (analysisStatus !== 'ok' && analysisStatus !== 'partial') {
     throw new AiError('analysis_invalid');
   }
-  serializeAnalysisResult(analysis.result);
   if (profile) assertCvProfile(profile);
   if (fileSha256 !== undefined && !/^[0-9a-f]{64}$/.test(fileSha256)) {
     throw new AiError('analysis_invalid', 'file_sha256');
@@ -390,8 +393,7 @@ export function buildCompletedUpdatePayload(
     prompt_version: version,
     tokens_in: result.usage.inputTokens,
     tokens_out: result.usage.outputTokens,
-    analysis_status: analysis.status,
-    analysis_result: analysis.result,
+    analysis_status: analysisStatus,
     processed_at: processedAt,
     error_code: null
   };
