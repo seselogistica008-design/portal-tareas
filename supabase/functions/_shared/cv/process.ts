@@ -260,12 +260,10 @@ export async function processCvDocument(
       throw new AiError('ai_request_failed');
     }
 
-    // Un documento sin resumen seguro no se marca como completado: sería un
-    // éxito engañoso. Se conserva el código existente de resumen no válido.
-    // Excepción explícita (pendiente de decisión funcional): la nueva etapa de
-    // resumen profesional puede declarar `insufficient` con una sección
-    // determinista de información faltante; en ese caso se guarda como análisis
-    // parcial sin resumen inventado.
+    // Un documento sin resumen seguro no se marca como completado. Si la
+    // información es insuficiente, se conserva el estado operativo completed
+    // con analysis_status=partial y un resumen determinista que declara los
+    // datos faltantes, sin inventar experiencia ni formación.
     if (
       !pipeline ||
       !pipeline.analysis ||
