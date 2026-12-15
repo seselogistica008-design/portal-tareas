@@ -41,7 +41,7 @@ export interface CvFact {
 export interface CvFactsExtraction {
   facts: CvFact[];
   /** Resumen IA temporal; sus referencias xN se remapean a hechos validados. */
-  professionalSummary: unknown;
+  professionalSummary?: unknown;
   usage: AiUsage;
   model: string;
   promptVersion: string;
