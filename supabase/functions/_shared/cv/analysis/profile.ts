@@ -231,7 +231,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
       }
       if (fallback.length >= 5) break;
     }
-    if (fallback.length) paragraphs.push(fallback.join(' '));
+    if (fallback.length) paragraphs.push(...fallback);
   }
 
   // El prompt apunta a 150–250 palabras cuando hay información suficiente.
