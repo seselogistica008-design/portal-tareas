@@ -78,7 +78,7 @@ La interfaz antigua de análisis debe retirarse gradualmente, sin borrar tablas,
 ## Nota de compatibilidad de la implementación
 
 - El JSON temporal de extracción y el contrato detallado `cv-analysis-v1` no se
-  escriben en `analysis_result` para documentos nuevos. Las filas históricas no
+  serializan ni se escriben en `analysis_result` para documentos nuevos. Las filas históricas no
   se reescriben.
 - Se conserva por ahora `analysis_profile` (`cv-profile-v2`) y la proyección de
   campos legacy porque la ficha RH, las correcciones manuales y la fusión de
