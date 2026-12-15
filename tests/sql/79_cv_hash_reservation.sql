@@ -9,8 +9,8 @@
 --   históricos sin hash y completados históricos con hash.
 --
 -- Requiere la base local portal_test con el esquema y las migraciones
--- 20261214100000, 20261214120000, 20261214130000, 20261214140000 y
--- 20261214150000 aplicadas, además de la extensión local dblink.
+-- 20261215045552, 20261215045600, 20261215045603, 20261215045608 y
+-- 20261215045611 aplicadas, además de la extensión local dblink.
 -- Solo PostgreSQL local; no ejecutar contra Supabase ni producción.
 -- ============================================================
 
@@ -1166,7 +1166,7 @@ end $$;
 
 \echo 'CVHASH-09: la migración es idempotente al reejecutarse'
 begin;
-\ir ../../supabase/migrations/20261214150000_add_cv_hash_reservations.sql
+\ir ../../supabase/migrations/20261215045611_add_cv_hash_reservations.sql
 rollback;
 
 \echo 'TESTS 79 OK'
