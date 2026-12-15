@@ -102,6 +102,29 @@ function successFacts(document: ReconstructedDocument): Array<Record<string, unk
   ];
 }
 
+function combinedResponse(inputFacts: Array<Record<string, unknown>>): Record<string, unknown> {
+  const facts = inputFacts.map((fact, index) => ({ ...fact, source_id: `x${index + 1}` }));
+  const section = (category: string) => facts
+    .map((fact, index) => ({ fact, index }))
+    .filter(({ fact }) => fact.category === category)
+    .map(({ fact, index }) => ({ text: String(fact.value), fact_ids: [`x${index + 1}`] }));
+  return {
+    facts,
+    professional_summary: {
+      profile: [],
+      experience: section('experience'),
+      education: section('education'),
+      skills: section('skill'),
+      certifications_languages: [
+        ...section('certification'),
+        ...section('course'),
+        ...section('language')
+      ],
+      additional: section('additional')
+    }
+  };
+}
+
 class FakeProvider implements StructuredProvider {
   id = 'fake-e2e';
   model = 'modelo-ficticio-8';
@@ -116,27 +139,12 @@ class FakeProvider implements StructuredProvider {
   async generate(request: StructuredRequest): Promise<StructuredResponse> {
     this.calls += 1;
     assert.equal(request.operation, 'facts');
-    const facts = this.facts.map((fact, index) => ({ ...fact, source_id: `x${index + 1}` }));
-    const section = (category: string) => facts
-      .map((fact, index) => ({ fact, index }))
-      .filter(({ fact }) => fact.category === category)
-      .map(({ fact, index }) => ({ text: String(fact.value), fact_ids: [`x${index + 1}`] }));
-    const professional_summary = {
-      profile: [],
-      experience: section('experience'),
-      education: section('education'),
-      skills: section('skill'),
-      certifications_languages: [
-        ...section('certification'),
-        ...section('course'),
-        ...section('language')
-      ],
-      additional: section('additional')
-    };
+    const combined = combinedResponse(this.facts);
+    const returnValue = combined as { facts: unknown; professional_summary: unknown };
     return {
       json: this.invalid
-        ? { facts: 'no-es-un-arreglo', professional_summary }
-        : { facts, professional_summary },
+        ? { facts: 'no-es-un-arreglo', professional_summary: returnValue.professional_summary }
+        : combined,
       usage: { inputTokens: 10, outputTokens: 5 },
       model: this.model
     };
@@ -222,7 +230,7 @@ test('MockStructuredProvider recorre el pipeline sin red ni tokens', async () =>
   // Valores simulados: no representan consumo real de ningún proveedor.
   const simulatedUsage = { inputTokens: 11, outputTokens: 7 };
   const provider = new MockStructuredProvider([{
-    json: { facts: successFacts(document) },
+    json: combinedResponse(successFacts(document)),
     usage: simulatedUsage,
     model: 'mock-structured-model'
   }]);
