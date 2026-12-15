@@ -117,7 +117,7 @@ Deno.serve(async (request) => {
       extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
-      analyzeDocument: (document) => runCvPipeline(document, provider),
+      analyzeDocument: (document, options) => runCvPipeline(document, provider, options),
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),

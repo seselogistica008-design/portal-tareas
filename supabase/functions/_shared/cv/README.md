@@ -1232,3 +1232,59 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 - Esta etapa no ejecutó pruebas ni procesó CV reales. La IA continúa
   deshabilitada y el procesamiento pausado según la configuración operativa
   vigente; la integración de código no habilita por sí misma el módulo.
+
+## Correcciones de auditoría del resumen profesional
+
+Esta sección complementa la documentación del PR #50; no modifica las reglas de
+validación del resumen seguro, que sigue aceptando únicamente hechos `valid`.
+
+- **Entrada mínima:** la segunda llamada recibe únicamente hechos válidos,
+  explícitos, no bloqueados y ajenos a identidad/contacto. Las evidencias se
+  envían solo como metadatos de ubicación (`blockId`, página y sección); nunca
+  se envía `evidence.text` ni bloques completos. Se excluyen además valores con
+  correo electrónico evidente. Esta estrategia no es un DLP completo: un hecho
+  no identitario podría contener incidentalmente PII si la extracción lo
+  clasificó mal; la primera etapa ya envía el CV completo al proveedor. No se
+  afirma eliminación total de PII.
+- **Grounding:** cada afirmación debe contener los valores completos de los
+  hechos que cita, en su forma `value` o en el `displayValue` validado, como
+  secuencias contiguas; no se aceptan recombinaciones de fragmentos de hechos
+  distintos. Con una sola fuente se admite un fragmento contiguo verificable.
+  Los números independientes no pueden asociarse a unidades de otro hecho. Si
+  una afirmación no se puede validar se descarta sin invalidar el resto del
+  análisis.
+- **Asociaciones por unidad:** experiencia y formación exigen una unidad común
+  no nula; certificaciones y cursos exigen unidad común y no mezclan nombre,
+  emisor o periodo ambiguos; los idiomas exigen unidad común y bloque de
+  evidencia compartido entre nombre y nivel, con un único nombre y nivel en la
+  unidad.
+- **Límites explícitos de aplicación:** máximo 60 hechos, 2 evidencias por hecho
+  (deduplicadas globalmente por metadatos), 20 advertencias y 20 contradicciones,
+  y 32 000 caracteres para el JSON de entrada. No se truncan valores: si un hecho
+  no cabe, se omite completo; si no cabe ninguno, se usa el respaldo determinista
+  sin llamar al proveedor. Estos límites son cotas de aplicación, no una
+  capacidad de tokens de un proveedor concreto.
+- **`value` y `profileValue`:** se usa `factDisplayValue()` (que solo acepta
+  `profileValue` validado por `isSafeProfileValue` y nunca en campos protegidos)
+  para `displayValue`, el resumen determinista, el perfil, la vista legacy y
+  `doc.summary`. El grounding reconoce tanto `value` como el `displayValue`
+  validado. Las traducciones no validadas se ignoran y no se usan como fuente.
+- **Revalidación antes de la segunda llamada:** `cv-process` pasa una función que
+  vuelve a ejecutar la autorización atómica (`attempt_id`, estado `processing`,
+  ausencia de error/tumba y reserva SHA-256 propia) justo antes de llamar al
+  proveedor por segunda vez. Si se revoca, no se realiza la llamada, no se guarda
+  el resultado y el proceso devuelve conflicto `lease_lost`. Esto reduce la
+  ventana de carrera tras la primera llamada, pero no es una garantía absoluta
+  frente a una eliminación concurrente posterior a la comprobación; el guardado
+  condicional por `attempt_id`/estado sigue siendo la última barrera.
+- **Documentos `insufficient` (pendiente de decisión funcional):** no se cambió
+  el comportamiento. Un documento con resumen seguro `insufficient`, resumen
+  profesional determinista `insufficient` y resumen persistido `insufficient`
+  puede guardarse como `completed` con `analysis_status='partial'`; ocurre, por
+  ejemplo, con cero hechos utilizables o solo identidad/contacto, y el resumen
+  profesional contiene únicamente la sección de información faltante. El
+  propietario debe decidir si se mantiene, si se exige al menos una afirmación
+  narrativa o si se devuelve error.
+- **Pruebas:** las regresiones específicas están en
+  `tests/cv/professional-summary-audit.test.ts`; fueron preparadas y no se
+  ejecutaron en este entorno.

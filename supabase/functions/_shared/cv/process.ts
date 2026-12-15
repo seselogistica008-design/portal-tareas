@@ -13,10 +13,11 @@ import { AiError, ExtractError, isAiError, isExtractError } from '../errors.ts';
 import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
 import type { ReconstructedDocument } from './document.ts';
-import type { CvPipelineResult } from './integration.ts';
+import type { CvPipelineOptions, CvPipelineResult } from './integration.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
+import { isProfessionalSummaryAuthorizationLostError } from './analysis/professional_summary.ts';
 import { sha256Hex } from './hash.ts';
 
 export interface CvDocumentState {
@@ -62,7 +63,10 @@ export interface ProcessDeps {
   ): Promise<ReconstructedDocument>;
   authorizeAi(id: string, attemptId: string, sha256: string): Promise<boolean>;
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
-  analyzeDocument(document: ReconstructedDocument): Promise<CvPipelineResult>;
+  analyzeDocument(
+    document: ReconstructedDocument,
+    options?: CvPipelineOptions
+  ): Promise<CvPipelineResult>;
   sha256?(bytes: Uint8Array): Promise<string>;
   acquireHashReservation(
     documentId: string,
@@ -252,17 +256,27 @@ export async function processCvDocument(
 
     let pipeline: CvPipelineResult;
     try {
-      pipeline = await deps.analyzeDocument(document);
+      pipeline = await deps.analyzeDocument(document, {
+        authorizeSummary: async () => {
+          try {
+            return await deps.authorizeAi(doc.id, attemptId, sha256);
+          } catch {
+            return false;
+          }
+        }
+      });
     } catch (error) {
+      if (isProfessionalSummaryAuthorizationLostError(error)) throw error;
       if (isAiError(error)) throw error;
       throw new AiError('ai_request_failed');
     }
 
     // Un documento sin resumen seguro no se marca como completado: sería un
     // éxito engañoso. Se conserva el código existente de resumen no válido.
-    // Excepción explícita: la nueva etapa de resumen profesional puede declarar
-    // `insufficient` con una sección determinista de información faltante; en
-    // ese caso se guarda como análisis parcial sin resumen inventado.
+    // Excepción explícita (pendiente de decisión funcional): la nueva etapa de
+    // resumen profesional puede declarar `insufficient` con una sección
+    // determinista de información faltante; en ese caso se guarda como análisis
+    // parcial sin resumen inventado.
     if (
       !pipeline ||
       !pipeline.analysis ||
@@ -320,6 +334,9 @@ export async function processCvDocument(
       replacement
     };
   } catch (error) {
+    if (isProfessionalSummaryAuthorizationLostError(error)) {
+      return { status: 'conflict', reason: 'lease_lost' };
+    }
     const code: CvErrorCode = isExtractError(error) || isAiError(error)
       ? error.code
       : 'internal';
