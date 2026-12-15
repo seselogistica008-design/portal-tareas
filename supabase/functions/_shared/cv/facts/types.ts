@@ -1,5 +1,4 @@
-/* Contrato interno de hechos de la fase 3. No se persiste todavía ni se conecta
-   al flujo legacy de cv-process. */
+/* Contrato interno de hechos y extracción temporal usado por cv-process. */
 
 import type { AiUsage } from '../ai/types.ts';
 import type { SectionKind } from '../document.ts';
