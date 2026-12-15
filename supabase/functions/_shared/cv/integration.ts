@@ -1,9 +1,6 @@
-/* Fase 5C: integración del pipeline de hechos y análisis con cv-process.
-   Este adaptador no reimplementa reglas: compone los módulos de las fases 3,
-   4, 5A y 5B y construye una vista legacy compatible con cv_documents.
-   La persistencia completa del análisis se realiza en `analysis/persistence.ts`
-   y se guarda en `analysis_status`/`analysis_result`; la vista legacy se mantiene
-   por compatibilidad con la interfaz existente. */
+/* Integración del pipeline CV: una llamada IA devuelve hechos y borrador de
+   resumen; el servidor valida ambos y persiste el resumen y el perfil mínimo
+   requerido por las fichas RH. La extracción detallada permanece en memoria. */
 
 import { AiError } from '../errors.ts';
 import { runCvAnalysis } from './analysis/pipeline.ts';
@@ -310,7 +307,7 @@ function countFacts(result: CvAnalysisResult): CvPipelineCounts {
 
 export async function runCvPipeline(
   document: ReconstructedDocument,
-  provider: StructuredProvider,
+  provider: StructuredProvider
 ): Promise<CvPipelineResult> {
   if (!document || typeof document !== 'object' || !Array.isArray(document.blocks)) {
     throw new AiError('extract_failed');
