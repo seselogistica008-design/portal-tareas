@@ -1078,3 +1078,30 @@ Esta integración de código no modifica secretos, configuración remota, Edge
 Functions ni el estado operativo. No se procesaron CV reales ni se ejecutaron
 pruebas en esta fase. Mantener la IA deshabilitada y el procesamiento pausado
 hasta autorización y validación independientes.
+
+### Correcciones de auditoría del resumen profesional (documentación adicional)
+
+- La segunda llamada al proveedor recibe hechos validados y metadatos de
+  evidencia sin texto; no recibe `evidence.text` ni hechos de identidad/contacto.
+  La minimización no es un DLP completo y no garantiza eliminar PII incidental en
+  valores no identitarios mal clasificados.
+- El grounding exige secuencias contiguas completas por hecho citado, evita
+  recombinaciones y cruces de números/unidades, y extiende las asociaciones por
+  unidad a certificaciones, cursos e idiomas. El resumen seguro del PR #50 sigue
+  aceptando únicamente hechos `valid`.
+- La entrada se limita en aplicación a 60 hechos, 2 evidencias por hecho
+  (deduplicadas globalmente por metadatos), 20 advertencias, 20 contradicciones y
+  32 000 caracteres; no se truncan valores y, si no cabe ningún hecho, se usa el
+  respaldo determinista.
+- `value`/`profileValue` se unifican con `factDisplayValue()` en resumen
+  profesional, resumen determinista, perfil, vista legacy y `doc.summary`.
+- Antes de la segunda llamada se revalida la autorización atómica existente
+  (estado, intento, tumba y reserva SHA-256). Si falla, no se llama al proveedor
+  ni se guarda el resultado; no se modificaron RPC, triggers ni SQL. La
+  comprobación reduce la ventana de carrera, no la elimina absolutamente antes
+  del guardado condicional.
+- El comportamiento de documentos `insufficient` marcados como `completed`
+  parciales no se modificó: queda pendiente de decisión funcional documentada en
+  `README.md`.
+- No se ejecutaron pruebas, lint, Deno ni PostgreSQL en este entorno. Las
+  regresiones preparadas están en `tests/cv/professional-summary-audit.test.ts`.

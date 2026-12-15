@@ -127,7 +127,7 @@ test('reserva hash: cv-process pasa el SHA-256 a la autorización previa a la IA
   assert.match(processSource, /authorizeAi\(id: string, attemptId: string, sha256: string\): Promise<boolean>/);
   assert.match(processSource, /deps\.authorizeAi\(doc\.id, attemptId, sha256\)/);
   const authIndex = processSource.indexOf('deps.authorizeAi(doc.id, attemptId, sha256)');
-  const analyzeIndex = processSource.indexOf('deps.analyzeDocument(document)');
+  const analyzeIndex = processSource.indexOf('deps.analyzeDocument(document,');
   assert.ok(authIndex > 0 && analyzeIndex > authIndex);
   const dataAuth = data.slice(
     data.indexOf('export async function authorizeAi'),

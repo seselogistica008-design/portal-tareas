@@ -21,6 +21,7 @@ import type {
 } from './analysis/types.ts';
 import { dedupeWarnings } from './analysis/warnings.ts';
 import { extractCvFacts } from './facts/pipeline.ts';
+import { factDisplayValue } from './facts/types.ts';
 import type { CvFact, CvFactsExtraction } from './facts/types.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
@@ -36,6 +37,12 @@ import type {
 import type { ReconstructedDocument } from './document.ts';
 
 const MAX_PERSISTED_SUMMARY_CHARS = 12000;
+
+export interface CvPipelineOptions {
+  /** Revalidación de estado/intento/reserva inmediatamente antes de la
+   *  segunda llamada al proveedor. Debe fallar cerrado si no se concede. */
+  authorizeSummary?: () => Promise<boolean>;
+}
 
 export interface CvPipelineCounts {
   valid: number;
@@ -184,12 +191,15 @@ function candidateName(result: CvAnalysisResult): string | null {
 function buildExperience(facts: CvFact[]): ExperienceItem[] {
   const entries: ExperienceItem[] = [];
   for (const group of groupByUnit(facts.filter((fact) => fact.category === 'experience')).values()) {
-    const company = first(group, 'company')?.value || '';
-    const position = first(group, 'position')?.value || '';
-    const period = first(group, 'period')?.value || '';
-    const responsibilities = all(group, 'responsibility').map((fact) => fact.value).join('; ');
-    const activities = all(group, 'activity').map((fact) => fact.value).join('; ');
-    const tools = unique(all(group, 'tool').map((fact) => fact.value));
+    const companyFact = first(group, 'company');
+    const positionFact = first(group, 'position');
+    const periodFact = first(group, 'period');
+    const company = companyFact ? factDisplayValue(companyFact) : '';
+    const position = positionFact ? factDisplayValue(positionFact) : '';
+    const period = periodFact ? factDisplayValue(periodFact) : '';
+    const responsibilities = all(group, 'responsibility').map(factDisplayValue).join('; ');
+    const activities = all(group, 'activity').map(factDisplayValue).join('; ');
+    const tools = unique(all(group, 'tool').map(factDisplayValue));
     // Una unidad con solo periodo o herramientas no demuestra una entrada
     // laboral: evita experiencias fantasma.
     if (!company && !position) continue;
@@ -201,10 +211,14 @@ function buildExperience(facts: CvFact[]): ExperienceItem[] {
 function buildEducation(facts: CvFact[]): EducationItem[] {
   const entries: EducationItem[] = [];
   for (const group of groupByUnit(facts.filter((fact) => fact.category === 'education')).values()) {
-    const institution = first(group, 'institution')?.value || '';
-    const program = first(group, 'program')?.value || '';
-    const level = first(group, 'level')?.value || '';
-    const period = first(group, 'period')?.value || '';
+    const institutionFact = first(group, 'institution');
+    const programFact = first(group, 'program');
+    const levelFact = first(group, 'level');
+    const periodFact = first(group, 'period');
+    const institution = institutionFact ? factDisplayValue(institutionFact) : '';
+    const program = programFact ? factDisplayValue(programFact) : '';
+    const level = levelFact ? factDisplayValue(levelFact) : '';
+    const period = periodFact ? factDisplayValue(periodFact) : '';
     // Igual que en experiencia: un periodo suelto no crea formación.
     if (!institution && !program) continue;
     entries.push({ institution, program, level, period });
@@ -216,7 +230,7 @@ function buildSkills(facts: CvFact[]): Skills {
   const byField = new Map<string, string[]>();
   for (const fact of facts.filter((entry) => entry.category === 'skill')) {
     const current = byField.get(fact.field) || [];
-    current.push(fact.value);
+    current.push(factDisplayValue(fact));
     byField.set(fact.field, current);
   }
   return {
@@ -229,22 +243,22 @@ function buildSkills(facts: CvFact[]): Skills {
 }
 
 function buildAdditional(facts: CvFact[]): AdditionalInfo {
-  const availability = all(facts, 'availability').map((fact) => fact.value).join('; ');
-  const notes = unique(all(facts, 'note').map((fact) => fact.value));
+  const availability = all(facts, 'availability').map(factDisplayValue).join('; ');
+  const notes = unique(all(facts, 'note').map(factDisplayValue));
   return {
     // Solo nombres de idioma; el nivel permanece en el resumen y no se mezcla
     // con el nombre en la estructura legacy.
     languages: unique(
       facts.filter((fact) => fact.category === 'language' && fact.field === 'name')
-        .map((fact) => fact.value)
+        .map(factDisplayValue)
     ),
     certifications: unique(
       facts.filter((fact) => fact.category === 'certification' && fact.field === 'name')
-        .map((fact) => fact.value)
+        .map(factDisplayValue)
     ),
     courses: unique(
       facts.filter((fact) => fact.category === 'course' && fact.field === 'name')
-        .map((fact) => fact.value)
+        .map(factDisplayValue)
     ),
     availability: clean(availability),
     notes
@@ -311,7 +325,8 @@ function countFacts(result: CvAnalysisResult): CvPipelineCounts {
 
 export async function runCvPipeline(
   document: ReconstructedDocument,
-  provider: StructuredProvider
+  provider: StructuredProvider,
+  options: CvPipelineOptions = {}
 ): Promise<CvPipelineResult> {
   if (!document || typeof document !== 'object' || !Array.isArray(document.blocks)) {
     throw new AiError('extract_failed');
@@ -319,7 +334,12 @@ export async function runCvPipeline(
 
   const extraction = await extractCvFacts(document, provider);
   const baseResult = runCvAnalysis(extraction.facts, document);
-  const summaryOutcome = await generateProfessionalSummary(baseResult, provider);
+  // La segunda llamada vuelve a comprobar estado, intento, tumba y reserva
+  // justo antes de invocar al proveedor. Si se revoca, la excepción específica
+  // impide guardar resultados del intento revocado.
+  const summaryOutcome = await generateProfessionalSummary(baseResult, provider, {
+    authorizeProviderCall: options.authorizeSummary
+  });
   const result: CvAnalysisResult = summaryOutcome.warnings.length
     ? {
         ...baseResult,
