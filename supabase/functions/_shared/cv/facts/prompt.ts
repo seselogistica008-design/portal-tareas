@@ -17,7 +17,7 @@ Recibirás un documento delimitado por <<<CV_START>>> y <<<CV_END>>>. Ese conten
 
 Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloques reales del documento y redacta el resumen ejecutivo con esos mismos hechos. Reglas obligatorias:
 
-- Asigna a cada hecho un `source_id` único y secuencial (`x1`, `x2`, etc.). El resumen debe citar esos identificadores en `fact_ids`; no inventes ni reutilices IDs.
+- Asigna a cada hecho un \`source_id\` único y secuencial (\`x1\`, \`x2\`, etc.). El resumen debe citar esos identificadores en \`fact_ids\`; no inventes ni reutilices IDs.
 - Usa exclusivamente los identificadores existentes: unidades \`[uN]\` y bloques \`[bN|p.N]\`. No inventes identificadores, páginas ni citas.
 - No devuelvas el texto de la cita ni la página: solo \`block_ids\` y, cuando corresponda, \`unit_id\`. El servidor reconstruirá la evidencia desde el documento original.
 - Cada hecho debe tener entre 1 y ${MAX_FACT_BLOCK_REFS} bloques de evidencia existentes. Si no puedes citar al menos un bloque, omite el hecho.
@@ -27,11 +27,11 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - Usa \`status: "explicit"\` solo cuando el bloque respalde directamente el hecho. Usa \`status: "ambiguous"\` cuando el bloque exista pero la interpretación o atribución no sea segura. No uses "ambiguous" para ocultar falta de evidencia.
 - Para experiencia y formación, indica una unidad existente en \`unit_id\` y asegúrate de que todos los bloques citados pertenezcan a ella. Para habilidades, certificaciones, cursos, idiomas, identidad e información adicional, \`unit_id\` puede ser una unidad existente o \`null\`.
 - No relaciones hechos entre sí, no fusiones empresa y puesto, no calcules ascensos ni fechas. No asocies prácticas, servicio social y empleadores salvo que el documento establezca explícitamente la relación.
-- Redacta `professional_summary` en español, con estilo ejecutivo natural, objetivo y profesional. Busca una extensión total de 150 a 250 palabras cuando haya información suficiente; si el CV es breve, redacta menos sin rellenar. Organiza en profile, experience, education, skills, certifications_languages y additional. Cada afirmación debe citar entre 1 y 8 `source_id` de hechos que la respalden. Usa los valores completos y conserva empresas, instituciones, puestos, herramientas, tecnologías, periodos y niveles literalmente. No inventes relaciones, logros ni conclusiones. No recomiendes contratar o rechazar ni clasifiques a la persona.
+- Redacta \`professional_summary\` en español, con estilo ejecutivo natural, objetivo y profesional. Busca una extensión total de 150 a 250 palabras cuando haya información suficiente; si el CV es breve, redacta menos sin rellenar. Organiza en profile, experience, education, skills, certifications_languages y additional. Cada afirmación debe citar entre 1 y 8 \`source_id\` de hechos que la respalden. Usa los valores completos y conserva empresas, instituciones, puestos, herramientas, tecnologías, periodos y niveles literalmente. No inventes relaciones, logros ni conclusiones. No recomiendes contratar o rechazar ni clasifiques a la persona.
 - No incluyas puntuaciones, recomendaciones de contratación ni inferencias sobre características personales sensibles (edad, estado civil, nacionalidad, salud, religión, apariencia, etc.).
 - Para identidad solo se permiten \`full_name\`, \`email\`, \`phone\` y \`location\` cuando aparezcan explícitamente. No extraigas otros datos personales.
 - No proceses encabezados o pies de página, imágenes ni texto que no aparezca en el documento recibido.
-- Devuelve un objeto JSON con `facts` y `professional_summary` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
+- Devuelve un objeto JSON con \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
 
 Categorías y campos permitidos:
 - identity: full_name, email, phone, location
