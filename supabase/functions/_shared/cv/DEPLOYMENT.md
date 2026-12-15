@@ -67,9 +67,9 @@ La implementación de código del CV Analyzer incluye:
 
 - Extracción estructurada de CV (PDF/DOCX).
 - Validación de hechos y evidencias.
-- Resumen seguro determinista y resumen profesional redactado con IA a partir
-  de hechos validados, con trazabilidad por afirmación y sección de información
-  faltante generada por el servidor; perfil normalizado `cv-profile-v2`.
+- Resumen ejecutivo generado en la misma respuesta estructurada que los hechos,
+  con validación de referencias/evidencia y sección de información faltante
+  generada por el servidor; perfil normalizado `cv-profile-v2`.
 - Perfiles de candidatos y correcciones manuales auditadas.
 - Reemplazo seguro de documentos con documento vigente por candidato.
 - Reserva atómica de duplicados por SHA-256 y recuperación de procesos
@@ -1039,8 +1039,9 @@ se eliminan al desaparecer QA.
 `main`, sin entorno QA activo y no lista para uso operativo ni con CV reales.**
 El proyecto QA fue eliminado y no debe recrearse ni tratarse como requisito. No
 hay aplicación remota confirmada de las migraciones, ni despliegue/verificación
-actual de Edge Functions o frontend. Se mantiene `CV_AI_ENABLED=false` y
-`CV_PROCESSING_PAUSED=true`. No se autoriza aplicar SQL/migraciones en un Supabase
+actual de Edge Functions o frontend. La configuración segura recomendada es
+`CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`, pero el estado remoto actual
+no está verificado. No se autoriza aplicar SQL/migraciones en un Supabase
 remoto, desplegar Edge Functions, publicar frontend, activar IA, retirar la pausa
 ni procesar CV reales sin autorización expresa y verificación previa.
 
