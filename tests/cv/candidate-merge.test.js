@@ -204,6 +204,16 @@ test('el resumen de CV se presenta como narrativa y no como panel de categorías
   assert.match(app, /Aspectos por validar/);
   assert.match(styles, /cv-professional-summary \.cv-summary-paragraph/);
 });
+
+test('el asistente de CV solo acepta comandos curriculares y reutiliza la revisión guardada', () => {
+  const app = read('assets/app.js');
+  assert.match(app, /function cvAssistantIntent/);
+  assert.match(app, /data-form="cv-agent"/);
+  assert.match(app, /Revisa este CV/);
+  assert.match(app, /Este asistente está limitado a revisar currículums/);
+  assert.match(app, /No se realizó una llamada adicional a la IA/);
+  assert.match(app, /DB\.processCvDocument\(doc\.id\)/);
+});
 test('fusión SQL: migración y schema consolidado con invariantes de seguridad', () => {
   const migrationPath = 'supabase/migrations/20261215045613_add_cv_candidate_merge.sql';
   const migration = read(migrationPath);
