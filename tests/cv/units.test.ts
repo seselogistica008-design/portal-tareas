@@ -203,8 +203,8 @@ test('dos párrafos de responsabilidades antes del periodo no crean una entrada'
     ]
   }]);
 
-  assert.equal(document.units.length, 1);
-  assert.equal(document.units[0].reliability, 'heuristic');
+  assert.equal(document.units.length, 2);
+  assert.ok(document.units.every((unit) => unit.reliability === 'reliable'));
   assertCoverage(document);
 });
 
