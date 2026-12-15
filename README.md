@@ -44,7 +44,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 9. `20261215045611_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA).
 10. `20261215045613_add_cv_candidate_merge.sql` (fusión manual de candidatos con vista previa, decisiones explícitas, snapshots SHA-256, bloqueos y trazabilidad; requiere el preflight de solo lectura de `DEPLOYMENT.md`).
 
-Las migraciones están versionadas en el repositorio, pero no hay aplicación remota confirmada de las pendientes. El proyecto QA fue eliminado y no debe asumirse que existe un entorno de pruebas activo; consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo y la secuencia de verificación.
+Las migraciones CV están versionadas en el repositorio y sus versiones coinciden con el historial aplicado al proyecto Supabase autorizado al 2026-12-15. Las Edge Functions CV están desplegadas y GitHub Pages publicó el frontend. La IA permanece sin habilitar y no se han procesado CV reales. Consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo, los límites pendientes y la secuencia de verificación. El proyecto QA fue eliminado y no debe recrearse.
 
 ## Uso local
 
