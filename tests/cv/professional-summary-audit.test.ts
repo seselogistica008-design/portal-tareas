@@ -16,9 +16,6 @@ import {
   validateProfessionalSummaryResponse
 } from '../../supabase/functions/_shared/cv/analysis/professional_summary.ts';
 import { buildLegacyView } from '../../supabase/functions/_shared/cv/integration.ts';
-import { processCvDocument } from '../../supabase/functions/_shared/cv/process.ts';
-import type { ProcessDeps } from '../../supabase/functions/_shared/cv/process.ts';
-import { makeDoc, makePipelineDocument, pdfBytes } from './helpers.ts';
 
 function makeFact(
   overrides: Partial<CvFact> & Pick<CvFact, 'id' | 'category' | 'field' | 'value'>
