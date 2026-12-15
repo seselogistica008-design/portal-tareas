@@ -103,7 +103,7 @@ function successFacts(document: ReconstructedDocument): Array<Record<string, unk
 }
 
 function combinedResponse(inputFacts: Array<Record<string, unknown>>): Record<string, unknown> {
-  const facts = inputFacts.map((fact, index) => ({ ...fact, source_id: `x${index + 1}` }));
+  const facts = inputFacts.map((fact, index) => ({ ...fact, profile_value: null, source_id: `x${index + 1}` }));
   const section = (category: string) => facts
     .map((fact, index) => ({ fact, index }))
     .filter(({ fact }) => fact.category === category)
