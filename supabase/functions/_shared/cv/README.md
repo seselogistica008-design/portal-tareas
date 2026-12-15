@@ -369,21 +369,20 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   (columnas y constraints), **después** desplegar `cv-process`. El reclamo limpia
   `analysis_status`/`analysis_result`; si las columnas no existen, el `claim`
   falla y el procesamiento existente se bloquea. La migración local
-  `20261213100000_add_cv_analysis_persistence.sql` está registrada como aplicada
-  en `pruebas` bajo la versión remota `20261214050227` y también fue aplicada en
-  producción; el historial local y remoto de `pruebas` sigue pendiente de
-  reconciliación.
+  `20261213100000_add_cv_analysis_persistence.sql` está versionada; no hay
+  aplicación remota confirmada ni un proyecto QA activo (el proyecto QA fue
+  eliminado). No asumir que está aplicada en producción ni en otro Supabase.
 - Migración:
   `supabase/migrations/20261213100000_add_cv_analysis_persistence.sql` añade
   columnas y restricciones de estado y objeto JSONB, sin tocar datos existentes.
   El `ADD CHECK` valida la tabla bajo lock; con el tamaño actual de
-  `cv_documents` es aceptable. En `pruebas` se aplicó externamente; esta rama no
-  la ejecutó.
-- Validación posterior en un entorno nuevo: aplicar la migración en una ventana
-  autorizada, verificar las columnas/constraints, procesar un CV sintético,
-  comprobar `analysis_status`/`analysis_result` y consultar de nuevo la fila
-  desde la capa de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la
-  migración en una base desechable, no en producción.
+  `cv_documents` es aceptable. Cualquier aplicación en un entorno autorizado
+  debe hacerse en una ventana controlada; esta documentación no la ejecutó.
+- Validación posterior en un entorno autorizado: aplicar la migración y verificar
+  las columnas/constraints; procesar un CV sintético, comprobar
+  `analysis_status`/`analysis_result` y consultar de nuevo la fila desde la capa
+  de datos. `tests/sql/76_cv_analysis_persistence.sql` prueba la migración en una
+  base local desechable, no en producción.
 
 ## Fase 7 · interfaz de análisis y trazabilidad
 
@@ -449,17 +448,20 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 - La auditoría, requisitos de variables, Storage, migración, procedimiento por
   etapas, criterios de aceptación y reversión están en
   [`DEPLOYMENT.md`](./DEPLOYMENT.md).
-- Decisión: **listo para revisión y Pull Request**, no para activar IA ni
-  procesar CV reales. En producción ya están aplicadas
-  `add_cv_analysis_persistence` y desplegadas las cuatro funciones, con
-  `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`; el frontend sigue
-  pendiente de publicación y las pruebas HTTP integrales no se han ejecutado.
-- El estado efectivo de `attempt_id`, `additional` y los CHECK/índices de
-  `analysis_*` en producción no está confirmado; la auditoría de dependencias,
-  el impacto y la comprobación de solo lectura están en `DEPLOYMENT.md` §4.
-- En esta rama no se ejecutaron SQL, migraciones, despliegues ni cambios en
-  Supabase; las migraciones de `pruebas` fueron aplicadas externamente y su
-  historial se documenta en `DEPLOYMENT.md`.
+- Decisión: implementación integrada en `main` tras el PR #46, **no lista para
+  uso operativo ni para procesar CV reales**. El módulo no está actualmente en
+  uso operativo en producción; producción no es un entorno de pruebas. No hay un
+  proyecto QA activo (fue eliminado), no hay aplicación remota de migraciones
+  confirmada y no debe asumirse despliegue ni verificación actual de Edge
+  Functions o frontend. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` se
+  mantienen.
+- El estado efectivo de `attempt_id`, `additional`, los CHECK/índices de
+  `analysis_*` y el resto del esquema remoto no está confirmado; la auditoría de
+  dependencias, el impacto y la comprobación de solo lectura están en
+  `DEPLOYMENT.md` §4.
+- Esta documentación no ejecuta SQL, migraciones, despliegues ni cambios en
+  Supabase. Las pruebas locales Node/SQL se conservan; no sustituyen una
+  verificación en un entorno autorizado.
 
 ## Correcciones posteriores a la auditoría
 
@@ -471,49 +473,47 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   persistido quedan ambos en `partial`; no se truncan hechos ni evidencias.
 - `MockStructuredProvider` se usa en pruebas Node para recorrer el pipeline sin
   red ni tokens. No se añadió una ruta de proveedor mock al runtime.
-- `DEPLOYMENT.md` incluye la auditoría de `additional` y el aprovisionamiento
-  completo de un Supabase de pruebas.
+- `DEPLOYMENT.md` incluye la auditoría de `additional`, el preflight de fusión y
+  los requisitos para un entorno autorizado. El proyecto QA
+  `qaipllwgoocfesloivgj` fue eliminado y no se recrea como requisito.
 
-## Fase 10 · entorno aislado de pruebas
+## Fase 10 · herramientas locales de pruebas tras eliminar QA
 
-- `index.test.html` es el punto de entrada local de pruebas. No carga
+- El proyecto Supabase de QA `qaipllwgoocfesloivgj` fue eliminado
+  intencionalmente por el propietario. No hay QA activo, usuarios sintéticos
+  existentes, bucket disponible, Edge Functions desplegadas en QA ni historial
+  remoto vigente que reconciliar. No se debe conectar con el proyecto eliminado
+  ni recrear QA como requisito de esta etapa.
+- `index.test.html` es el punto de entrada local aislado. No carga
   `assets/config.js`, no registra Service Worker y no reutiliza cachés de
-  producción.
+  producción. Sigue siendo útil para revisar la interfaz con configuración local,
+  pero sin un Supabase autorizado no permite validar RLS, Storage ni Edge
+  Functions reales.
 - `assets/config.test.example.js` es la plantilla versionada;
-  `assets/config.test.local.js` está ignorado por Git y debe completarse solo con
-  la URL y la publishable key del proyecto `pruebas`
-  (`qaipllwgoocfesloivgj`).
+  `assets/config.test.local.js` está ignorado por Git y no existe en el
+  repositorio. La plantilla y la guarda todavía referencian el `project-ref` del
+  proyecto QA eliminado; no son un destino válido actual y no deben usarse para
+  intentar conexión.
 - `assets/test-config-guard.js` rechaza configuración ausente, otro proyecto,
   claves arbitrarias, `service_role` o JWT de otro `ref`. `validateTestConfig`
-  acepta el JWT `anon` con `ref` del proyecto de pruebas y el formato
-  `sb_publishable_...`; en ambos casos es solo una validación previa.
-- `verifyTestProject` confirma la pertenencia real con una petición de solo
-  lectura al endpoint REST fijo del proyecto `qaipllwgoocfesloivgj`: exige
-  respuesta HTTP 200 y contenido JSON, no sigue redirecciones y nunca usa la URL
-  de `assets/config.js`.
-  Para `sb_publishable_` envía la clave solo en `apikey`; el JWT clásico viaja
-  también en `Authorization`. Si no hay red, la clave no es aceptada, la
-  respuesta no es JSON o se supera el límite de 10 s, devuelve error.
+  acepta el formato de publishable key/JWT anon y `verifyTestProject` realiza una
+  petición de solo lectura al endpoint REST fijo del proyecto configurado, con
+  límite de tiempo y sin seguir redirecciones. La lógica se conserva como
+  herramienta local; su referencia al QA eliminado deberá revisarse en una tarea
+  separada si se autoriza un entorno nuevo.
 - `assets/test-bootstrap.js` no carga el portal hasta que `verifyTestProject`
   devuelve `ok: true`; si falla, muestra el mensaje y detiene el arranque.
   Cuando no se puede comprobar el proyecto, no hay arranque ni alternativa con
   configuración productiva.
 - `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
-  `127.0.0.1`, usando módulos nativos de Node.
-- `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV.
-- En el proyecto `pruebas` el esquema base y las migraciones CV ya están
-  aplicados, incluida `add_cv_analysis_persistence` bajo la versión remota
-  `20261214050227`; el archivo local conserva el prefijo `20261213100000` y la
-  reconciliación del historial sigue pendiente. Hay dos perfiles sintéticos
-  activos (RH y general) y las funciones siguen sin desplegar en `pruebas`. En
-  producción, la migración `add_cv_analysis_persistence` ya está aplicada y las
-  cuatro funciones están desplegadas y ACTIVE con `verify_jwt=true`. El estado
-  efectivo de `attempt_id`, `additional` y los CHECK/índices de `analysis_*` en
-  producción sigue pendiente de una comprobación de solo lectura; las
-  dependencias y el riesgo de habilitar el procesamiento están en
-  [`DEPLOYMENT.md`](./DEPLOYMENT.md), sección 4.
-- El historial remoto usa versiones distintas de los prefijos locales; la
-  reconciliación está documentada en `DEPLOYMENT.md` y no se ejecutó.
+  `127.0.0.1`, usando módulos nativos de Node. Se conserva como utilidad local
+  sin requerir una instancia Supabase.
+- `supabase/config.toml` fija `verify_jwt=true` para las cuatro funciones CV;
+  ello no implica que estén desplegadas ni verificadas actualmente.
+- No hay aplicación remota confirmada de las migraciones CV, incluidas
+  `add_cv_analysis_persistence` ni la fusión `20261215100000`; no asumir esquema
+  ni funciones desplegadas en producción u otro entorno. El estado remoto es
+  **no verificado**.
 - No se modificó producción ni se activó IA. `CV_AI_ENABLED=false` y
   `CV_PROCESSING_PAUSED=true` siguen vigentes.
 
@@ -562,7 +562,10 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   nuevos del perfil (combinando `analysis_profile` con `profile_overrides`:
   restaurar el original muestra el valor original y limpiar muestra vacío).
   `20261214130000_fix_cv_profile_audit_effective_values.sql` reemplaza la RPC
-  para aplicar esa semántica de auditoría. La RPC es `security definer` con
+  para aplicar esa semántica de auditoría, y
+  `20261215100000_add_cv_candidate_merge.sql` la redefine para priorizar el
+  perfil del documento vigente y rechazar claves indexadas fuera de rango o con
+  índices no canónicos respecto al perfil base. La RPC es `security definer` con
   `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
   `profile_overrides` para que no exista una vía sin auditoría. Un miembro RH
   viewer solo consulta el perfil y su historial, y descarga el original.
@@ -575,22 +578,23 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   La reserva atómica de duplicados se implementa en el Bloque 3
   (`acquire_cv_hash_reservation()` + `cv_hash_reservations`): un hash ya
   completado o con un propietario activo evita una segunda llamada a IA y marca
-  el nuevo documento como `duplicate_file`; la reutilización/fusión de
-  candidatos sigue fuera de alcance. Ya no existe la comprobación best-effort
-  `findCompletedHash()`.
+  el nuevo documento como `duplicate_file`. La reserva no fusiona candidatos
+  automáticamente; la fusión manual de fichas está implementada en el Bloque 4.
+  Ya no existe la comprobación best-effort `findCompletedHash()`.
 - `cv_documents.analysis_profile` se persiste en la misma actualización que
   `analysis_result`. Un fallo de persistencia no marca el documento como
   completado.
-- `cv-delete` elimina el documento y el objeto de Storage, pero conserva la
-  ficha `hr_candidates`; la eliminación integral y la fusión de candidatos se
-  implementarán en una entrega posterior. El reemplazo de CV del Bloque 2 sí
-  conserva la misma ficha y no crea otro candidato. En el rollback de `cv-create`,
-  `insertDocuments()` y `deleteDocumentRows()` usan `deleteOrphanCandidates()`:
-  comprueban errores de Supabase, borran solo fichas sin documentos asociados
-  (nunca las referenciadas por otro documento válido) y verifican las filas
-  borradas. Si falla la comprobación o la limpieza, registran
-  `candidate_cleanup_failed` o `document_cleanup_failed` con etapa, conteos y
-  código; `deleteDocumentRows()` devuelve `ok: false` y no se informa éxito.
+- `cv-delete` elimina el documento y el objeto de Storage; la ficha
+  `hr_candidates` se conserva salvo la limpieza protegida de huérfanas. El
+  reemplazo de CV del Bloque 2 conserva la misma ficha y no crea otro candidato;
+  la fusión manual de fichas está integrada en el Bloque 4. En el rollback de
+  `cv-create`, `insertDocuments()` y `deleteDocumentRows()` usan
+  `delete_cv_documents_safe()` y `cleanup_cv_orphan_candidates()` mediante
+  `deleteOrphanCandidates()`: la RPC de limpieza nunca elimina fichas fusionadas,
+  referenciadas por eventos o con auditoría histórica. Si falla la limpieza,
+  registran `candidate_cleanup_failed` o `document_cleanup_failed` con etapa,
+  conteos y código; `deleteDocumentRows()` devuelve `ok: false` y no se informa
+  éxito.
 - Permisos: `is_cv_hr_viewer()` permite consultar y descargar a RH admin o
   miembro activo, nunca al superadmin. `is_cv_hr_admin()` exige RH admin activo.
   `cv-create`, `cv-process` y `cv-delete` usan admin; `cv-download` usa viewer.
@@ -657,12 +661,13 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   de reemplazo y la limpieza pendiente del archivo anterior o de una subida
   fallida. `CvCore.canReplaceCv()` exige admin, documento vigente en
   `completed`/`error`, sin eliminación pendiente y sin otro reemplazo activo.
-- Despliegue: aplicar `20261214140000_add_cv_replacement.sql` antes de desplegar
-  las Edge Functions y el frontend actualizados, porque `cv-create`/`cv-process`
-  usan las RPC nuevas y el navegador selecciona `current_document_id` y
-  `replaces_document_id`. La migración queda pendiente de revisión y aplicación
-  externa; no se ejecutó desde este repositorio. `tests/sql/78_cv_replacement.sql`
-  prueba localmente estructura, permisos, protección y transición feliz.
+- Despliegue: `20261214140000_add_cv_replacement.sql` debe aplicarse antes de
+  desplegar las Edge Functions y el frontend actualizados, porque
+  `cv-create`/`cv-process` usan las RPC nuevas y el navegador selecciona
+  `current_document_id` y `replaces_document_id`. La migración está versionada,
+  pero no hay aplicación remota confirmada; no se ejecutó desde este repositorio
+  y el proyecto QA fue eliminado. `tests/sql/78_cv_replacement.sql` es una prueba
+  local de estructura, permisos, protección y transición feliz.
 
 ## Bloque 3 · reserva atómica de CV duplicados por SHA-256
 
@@ -748,11 +753,12 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   si la autorización obtiene antes el bloqueo, renueva `updated_at` y la
   recuperación posterior ve al propietario vigente y recibe `duplicate`. Un
   worker que perdió la reserva nunca obtiene autorización para llamar a IA.
-- **Duplicados y candidatos:** la política es global por hash: un CV idéntico a
-  un documento `completed` o en `processing` activo se rechaza con
-  `duplicate_file`; no se fusionan candidatos, no se sobrescriben fichas ni
-  `profile_overrides` y no se toca el historial de auditoría del candidato
-  existente. En reemplazos, la reserva se adquiere antes de extraer y activar:
+- **Duplicados y candidatos:** la política de detección por hash es global: un CV
+  idéntico a un documento `completed` o en `processing` activo se rechaza con
+  `duplicate_file`; la detección automática no fusiona candidatos ni sobrescribe
+  fichas, `profile_overrides` o auditoría. La fusión de fichas es una operación
+  manual y explícita del Bloque 4 (con vista previa, conflictos y trazabilidad),
+  no una consecuencia automática de un duplicado de hash. En reemplazos, la reserva se adquiere antes de extraer y activar:
   un archivo con el mismo hash que el CV vigente termina en `error` en la fila
   de reemplazo sin activar ni eliminar el documento anterior. Un documento
   `error` reintentable (incluido `duplicate_file`) no bloquea el hash: al
@@ -792,12 +798,13 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   históricos y documentos sin hash. La prueba SQL requiere `dblink` local y no
   se ejecutó en este entorno.
 - **Limitaciones conocidas:** la detección de duplicados es global y no fusiona
-  candidatos; un `duplicate_file` concurrente queda como error reintentable y
-  no como copia del resultado. Si alguna RPC no está aplicada, `cv-process` falla
-  cerrado al intentar reservar o autorizar. La reserva no bloquea una consulta
-  de solo lectura ni la descarga de documentos existentes. Los documentos
-  históricos con hash duplicado siguen existiendo; la política solo impide
-  nuevos procesamientos con IA.
+  automáticamente candidatos; la fusión de fichas es manual (Bloque 4). Un
+  `duplicate_file` concurrente queda como error reintentable y no como copia del
+  resultado. Si alguna RPC no está aplicada, `cv-process` falla cerrado al
+  intentar reservar o autorizar. La reserva no bloquea una consulta de solo
+  lectura ni la descarga de documentos existentes. Los documentos históricos con
+  hash duplicado siguen existiendo; la política solo impide nuevos procesamientos
+  con IA.
 
 ## Bloque 4 — fusión manual de fichas duplicadas
 
@@ -903,24 +910,22 @@ capa adicional y no la única.
 
 `attempt_id` lo genera `claimDocument` en la misma actualización atómica. Las
 filas anteriores a la fase 0.1 conservan `NULL` y siguen siendo legibles y
-borrables. En el proyecto de pruebas `qaipllwgoocfesloivgj` la migración
-`20261212020000_add_cv_attempt_id.sql` (versión remota
-`20261214050222`) **ya está aplicada y verificada**: `public.cv_documents.attempt_id`
-es `uuid`, nullable y sin valor por defecto; no se realizó backfill.
-`supabase/schema.sql` refleja el estado final. La fase 10 no verificó el estado
-de esta migración en producción; debe confirmarse antes de procesar CV reales.
+borrables. La migración `20261212020000_add_cv_attempt_id.sql` está versionada;
+`public.cv_documents.attempt_id` es `uuid` nullable y sin valor por defecto en
+`supabase/schema.sql`, sin backfill. No hay aplicación remota confirmada (el
+proyecto QA fue eliminado) y no debe asumirse su estado en producción ni en otro
+entorno; debe confirmarse antes de procesar CV reales.
 
 `additional` debe ser un objeto con `languages`, `certifications`, `courses`,
 `availability` y `notes`. El default correcto es `{}` y el CHECK exige
-`jsonb_typeof(additional) = 'object'`. En el proyecto de pruebas
-`qaipllwgoocfesloivgj` la migración
-`20261212013000_fix_cv_documents_additional_object.sql` (versión remota
-`20261214050219`) **ya está aplicada y verificada**; convierte arrays, escalares
-y SQL `NULL` a `{}` y conserva los objetos existentes. `supabase/schema.sql`
-refleja el estado final. La fase 10 no verificó el estado de esta migración en
-producción; debe confirmarse antes de procesar CV reales. En un entorno nuevo, la
-migración debe ejecutarse sin procesamientos activos porque el trigger
-`updated_at` puede refrescar las filas corregidas.
+`jsonb_typeof(additional) = 'object'`. La migración
+`20261212013000_fix_cv_documents_additional_object.sql` está versionada;
+convierte arrays, escalares y SQL `NULL` a `{}` y conserva los objetos
+existentes. `supabase/schema.sql` refleja el estado final deseado, pero no hay
+aplicación remota confirmada y no debe asumirse su estado en producción ni en
+otro entorno. En un entorno autorizado, la migración debe ejecutarse sin
+procesamientos activos porque el trigger `updated_at` puede refrescar las filas
+corregidas.
 
 ## Eliminación y concurrencia
 
@@ -977,7 +982,7 @@ cambios requieren autorización expresa y validación previa.
 
 | Variable | Uso |
 |---|---|
-| `CV_AI_ENABLED` | `false` en producción. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere autorización expresa y separada |
+| `CV_AI_ENABLED` | `false` como configuración segura documentada. Sin `true`, `cv-process` responde 503 y no modifica el documento. La IA permanece deshabilitada; no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta independiente. La activación de IA requiere aprobación empresarial, privacidad y autorización expresa y separada |
 | `CV_PROCESSING_PAUSED` | Compuerta operativa; en la preparación actual debe permanecer en `true` y bloquea nuevas reclamaciones con 503 después de autenticar/autorizar y antes de reclamar. Es fail-closed: ausente, vacía o inválida también pausa. Retirarla requiere autorización expresa, migración aplicada y validación previa |
 | `CV_AI_PROVIDER` | `openai` o `deepseek`; por defecto `openai` |
 | `OPENAI_API_KEY` | Secreto de Supabase; nunca en el repositorio |
@@ -1049,11 +1054,11 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. La IA permanece deshabilitada en producción (`CV_AI_ENABLED=false`);
-no se deben procesar CV reales. `CV_PROCESSING_PAUSED` es una compuerta
-operativa independiente y no habilita la IA. La activación de IA requiere
-autorización expresa y separada, además de la revisión de privacidad, protección
-de datos y las condiciones del proveedor. Los valores concretos de secretos,
+proveedor. La IA permanece deshabilitada con la configuración segura documentada
+(`CV_AI_ENABLED=false`); no se deben procesar CV reales. `CV_PROCESSING_PAUSED`
+es una compuerta operativa independiente y no habilita la IA. La activación de
+IA requiere autorización expresa y separada, además de la revisión de privacidad,
+protección de datos y las condiciones del proveedor. Los valores concretos de secretos,
 modelo y cuota no se versionan: se configuran en Supabase y deben verificarse
 allí antes de cualquier operación.
 

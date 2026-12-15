@@ -884,6 +884,7 @@ test('el resumen usa profile_value en campos genéricos y conserva literales los
     field: 'position',
     profileValue: 'Analista de datos'
   });
+  unitForBlock(document, 'Acme Corp').reliability = 'reliable';
   const result = runCvAnalysis([company, position], document);
 
   assert.deepEqual(summaryTexts(result.summary), ['Analista de datos en Acme Corp.']);
@@ -907,6 +908,7 @@ test('profile_value null se acepta como ausencia y el resumen usa value', () => 
     field: 'position',
     profileValue: null
   });
+  unitForBlock(document, 'Data Analyst').reliability = 'reliable';
   const result = runCvAnalysis([fact], document);
 
   assert.deepEqual(summaryTexts(result.summary), ['Puesto: Data Analyst.']);

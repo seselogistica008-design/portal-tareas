@@ -107,7 +107,7 @@ export function buildSafeSummary(
   for (const entry of facts) {
     const fact = entry.fact;
     if (
-      (entry.validity !== 'valid' && entry.validity !== 'ambiguous') ||
+      entry.validity !== 'valid' ||
       fact.status !== 'explicit' ||
       blocked.has(fact.id) ||
       !isUsableValue(fact.value) ||

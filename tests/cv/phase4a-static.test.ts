@@ -179,8 +179,8 @@ test('el perfil usa profile_value en español y el contrato name/institution/dat
   assert.match(factsSchema, /required: \['category', 'field', 'value', 'profile_value', 'status', 'unit_id', 'block_ids'\]/);
   assert.match(factsSchema, /profile_value: \{[\s\S]*type: \['string', 'null'\]/);
   assert.match(factsPrompt, /profile_value/);
-  assert.match(factsPrompt, /Usa `profile_value` con la traducción al español únicamente cuando el campo sea genérico y realmente necesite traducción/);
-  assert.match(factsPrompt, /Usa `profile_value: null` cuando el campo esté protegido/);
+  assert.match(factsPrompt, /Usa \\`profile_value\\` con la traducción al español únicamente cuando el campo sea genérico y realmente necesite traducción/);
+  assert.match(factsPrompt, /Usa \\`profile_value: null\\` cuando el campo esté protegido/);
   assert.match(factsValidate, /raw\.profile_value !== null/);
   assert.match(factsValidate, /usesProfileValue\(factCategory, field\)/);
   assert.match(analysisValidate, /usesProfileValue\(projected\.category, field\)/);

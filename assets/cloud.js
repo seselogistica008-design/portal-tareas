@@ -3008,22 +3008,31 @@
       return typeof id === 'string' && id.length > 0;
     })));
     if (!ids.length) return [];
-    const result = await client
-      .from('hr_candidate_changes')
-      .select('id,candidate_id,changed_by,field_path,old_value,new_value,created_at,merge_id')
-      .in('candidate_id', ids)
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (result.error) {
-      if (isMissingCvTableError(result.error)) return [];
-      if (result.status === 401 || result.error.code === 'PGRST301') {
-        throw cvError('session_expired', 401);
+    const pageSize = 200;
+    const rows = [];
+    for (let page = 0; page < 200; page += 1) {
+      const from = page * pageSize;
+      const result = await client
+        .from('hr_candidate_changes')
+        .select('id,candidate_id,changed_by,field_path,old_value,new_value,created_at,merge_id')
+        .in('candidate_id', ids)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, from + pageSize - 1);
+      if (result.error) {
+        if (isMissingCvTableError(result.error)) return rows.map(mapCvChangeRow);
+        if (result.status === 401 || result.error.code === 'PGRST301') {
+          throw cvError('session_expired', 401);
+        }
+        if (result.status === 403) throw cvError('forbidden', 403);
+        throw cvError('request_failed', result.status || 0);
       }
-      if (result.status === 403) throw cvError('forbidden', 403);
-      throw cvError('request_failed', result.status || 0);
+      const batch = Array.isArray(result.data) ? result.data : [];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
     }
     const seen = {};
-    return (result.data || []).map(mapCvChangeRow).filter(function (row) {
+    return rows.map(mapCvChangeRow).filter(function (row) {
       if (!row.id || seen[row.id]) return false;
       seen[row.id] = true;
       return true;

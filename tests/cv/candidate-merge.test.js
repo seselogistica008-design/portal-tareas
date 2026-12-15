@@ -188,6 +188,7 @@ test('fusión estática: cloud.js usa RPC, conserva expected y mapea retryable',
   assert.match(cloud, /function getCvCandidateChangesForIds\(/);
   assert.match(cloud, /\.in\('candidate_id', ids\)/);
   assert.match(cloud, /seen\[row\.id\]/);
+  assert.match(cloud, /\.range\(from, from \+ pageSize - 1\)/);
   assert.match(cloud, /profileOverrides: mappedCandidate\.currentDocumentId &&/);
   assert.doesNotMatch(cloud, /from\('cv_candidate_merges'\)\s*\.insert/);
   assert.doesNotMatch(cloud, /from\('hr_candidates'\)\s*\.insert/);
@@ -221,11 +222,33 @@ test('fusión estática: app.js integra preview, conflictos, historial y bloqueo
   assert.match(app, /cv-merge-warning/);
   assert.match(app, /blockers\.length \? ' disabled' : ''/);
   assert.match(app, /CvCore\.cvMergeBlockerLabel\(blocker\.code\)/);
+  assert.match(app, /staleDraft\.sourceCandidateId[\s\S]*staleDraft\.targetCandidateId[\s\S]*null/);
+  assert.match(app, /refreshed === 'session_expired'/);
+  assert.match(app, /La fusión se completó correctamente, pero no se pudo actualizar la lista/);
   assert.match(app, /CvCore\.canEditCvProfile\(state\.user, doc, docCandidate\)/);
   assert.match(app, /CvCore\.canReplaceCv\(doc, allDocuments, docCandidate\)/);
   assert.match(app, /CvCore\.isMergedCvCandidate|canReplaceCv\(doc, allDocuments, docCandidate\)/);
   assert.doesNotMatch(app, /from\('cv_documents'\)/);
   assert.doesNotMatch(app, /from\('hr_candidates'\)/);
+});
+
+test('fusión estática: cerrar el modal cancela una vista previa asíncrona', () => {
+  const app = read('assets/app.js');
+  assert.match(app, /let modalGeneration = 0;/);
+  assert.match(app, /function openModal\(html, opts\) \{\s*modalGeneration \+= 1;/);
+  assert.match(app, /function closeModal\(\) \{\s*modalGeneration \+= 1;/);
+  assert.match(app, /async function startCvMergePreview\(sourceCandidateId, targetCandidateId, currentDocumentId\) \{[\s\S]*?var requestGeneration = \+\+modalGeneration;[\s\S]*?await DB\.previewCvCandidateMerge/);
+  assert.match(app, /if \(requestGeneration !== modalGeneration\) return 'cancelled';/);
+  assert.match(app, /if \(refreshed === 'session_expired' \|\| refreshed === 'cancelled'\) return;/);
+});
+
+test('fusión estática: respuesta antigua de confirmación no reabre ni pisa otro modal', () => {
+  const app = read('assets/app.js');
+  assert.match(app, /var requestDraft = cvMergeDraft;\s*var confirmGeneration = modalGeneration;/);
+  assert.match(app, /if \(modalGeneration === confirmGeneration\) closeModal\(\);\s*if \(cvMergeDraft === requestDraft\) cvMergeDraft = null;/);
+  assert.match(app, /if \(modalGeneration !== confirmGeneration\) \{\s*if \(cvMergeDraft === requestDraft\) cvMergeDraft = null;\s*return;\s*\}/);
+  assert.match(app, /if \(modalGeneration !== confirmGeneration\) \{\s*if \(cvMergeDraft === requestDraft\) cvMergeDraft = null;\s*return;\s*\}\s*if \(info\.code === 'merge_preview_stale'/);
+  assert.doesNotMatch(app, /sourceCandidateId: cvMergeDraft\.sourceCandidateId/);
 });
 
 test('fusión estática: estilos del modal, avisos y modo oscuro', () => {
@@ -238,7 +261,7 @@ test('fusión estática: estilos del modal, avisos y modo oscuro', () => {
   assert.match(styles, /\.cv-merge-warning-banner/);
   assert.match(styles, /@media \(max-width: 760px\)[\s\S]*\.cv-merge-grid/);
   assert.match(styles, /\[data-theme="dark"\] \.cv-merge-blockers/);
-  assert.match(read('sw.js'), /CACHE_VERSION = 'portal-tareas-v83'/);
+  assert.match(read('sw.js'), /CACHE_VERSION = 'portal-tareas-v84'/);
 });
 
 test('fusión SQL: migración y schema consolidado con invariantes de seguridad', () => {
@@ -261,6 +284,10 @@ test('fusión SQL: migración y schema consolidado con invariantes de seguridad'
     assert.match(source, /merge_no_current_document/);
     assert.match(source, /merged_by uuid references public\.profiles\(id\) on delete restrict/);
     assert.match(source, /jsonb_build_object\('code', 'invalid_replacement_chain'\)/);
+    assert.match(source, /Campo de perfil fuera de rango/);
+    assert.match(source, /v_parts\[2\] <> v_idx::text/);
+    assert.match(source, /jsonb_typeof\(p_profile -> v_parts\[1\]\) is distinct from 'array'/);
+    assert.match(source, /jsonb_typeof\(v_profile -> v_parts\[1\]\) is distinct from 'array'/);
     assert.match(source, /cv_assert_candidate_merge_consistency/);
     assert.match(source, /create constraint trigger cv_candidates_merge_consistency[\s\S]*deferrable initially deferred/);
     assert.match(source, /create constraint trigger cv_candidate_merges_state_consistency[\s\S]*deferrable initially deferred/);

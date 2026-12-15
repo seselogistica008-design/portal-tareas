@@ -1,31 +1,59 @@
-# Resumir CVs · despliegue y operación (fase 10)
+# Resumir CVs · operación posterior a la integración (post-PR #46)
 
-Documento operativo del módulo CV para el **entorno de pruebas** y la
-operación controlada en producción. No autoriza por sí mismo cambios en
-Supabase, producción ni despliegues.
+Documento operativo del módulo CV Analyzer tras integrar la fusión manual de
+candidatos en `main`. No autoriza por sí mismo cambios en Supabase, despliegues
+ni procesamiento de CV reales.
 
 ## 1. Estado y decisión
 
-- Base de código: rama de correcciones de auditoría; commit de referencia
-  `e1ea207f626a62a927a10ebf08e9054e034a1fcd` (fase 10).
-- Proyecto de pruebas: `pruebas` (`qaipllwgoocfesloivgj`), PostgreSQL 17,
-  ACTIVE_HEALTHY.
-- En `pruebas`: esquema base y las migraciones CV versionadas registradas como
-  aplicadas; dos perfiles sintéticos activos (RH y general); Edge Functions no
-  desplegadas; secretos no verificados.
-- En producción: la migración `add_cv_analysis_persistence` ya fue aplicada y las
-  cuatro Edge Functions (`cv-create`, `cv-download`, `cv-delete`, `cv-process`)
-  están desplegadas y ACTIVE con `verify_jwt=true`.
-- En producción sigue pendiente de comprobar el estado efectivo de `attempt_id`,
-  el contrato de `additional` y los CHECK/índices de `analysis_*` (sección 4).
-- Producción mantiene `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
-- El frontend productivo sigue pendiente de integración/publicación. No se han
-  completado pruebas HTTP integrales contra producción.
-- Deno, Supabase CLI, PostgreSQL/`psql` y navegador automatizado: no disponibles
-  en el equipo usado para esta revisión.
-- Decisión: **listo para Pull Request con observaciones**; no autoriza activar
-  IA, retirar la pausa ni publicar el frontend productivo. Las observaciones
-  restantes están en la sección 11.
+- Base de código: `main` en `73def869475554b45b2da17df1bd5dc556974ba5`,
+  integración del PR #46 (`feat(cv): implementa fusión manual y segura de
+  candidatos`).
+- El proyecto Supabase de QA `qaipllwgoocfesloivgj` fue eliminado
+  intencionalmente por el propietario. **No existe un entorno Supabase de
+  pruebas activo**, no debe recrearse ese proyecto ni aprovisionarse otro como
+  requisito de esta etapa y no se ejecutaron conexiones hacia el proyecto
+  eliminado.
+- La migración de fusión
+  `supabase/migrations/20261215100000_add_cv_candidate_merge.sql` está
+  versionada, implementada y probada en PostgreSQL local. **No hay aplicación
+  remota confirmada** de esta ni de las demás migraciones pendientes; no debe
+  asumirse que el esquema remoto coincida con `supabase/schema.sql`.
+- El módulo CV Analyzer tiene la implementación de código integrada en `main`,
+  pero **no está en uso operativo en producción**. Implementación de código y
+  habilitación operativa son estados distintos.
+- Producción no es un entorno de pruebas y no debe utilizarse para validar
+  migraciones, RLS, Storage ni Edge Functions.
+- Configuración segura documentada: `CV_AI_ENABLED=false` y
+  `CV_PROCESSING_PAUSED=true`. La IA permanece deshabilitada y no deben
+  procesarse CV reales.
+- El estado de despliegue y verificación actual de las Edge Functions y del
+  frontend no está confirmado; no afirmar despliegues recientes ni validaciones
+  remotas.
+- Deno, Supabase CLI, PostgreSQL/`psql` y navegador automatizado no están
+  disponibles en el equipo de esta actualización documental.
+- Decisión: **documentación operativa actualizada para revisión; no listo para
+  uso con CV reales ni para aplicar cambios en Supabase sin autorización y
+  verificación previas**. Las observaciones restantes están en la sección 11.
+
+### Implementación integrada en `main`
+
+La implementación de código del CV Analyzer incluye:
+
+- Extracción estructurada de CV (PDF/DOCX).
+- Validación de hechos y evidencias.
+- Resumen seguro y perfil normalizado `cv-profile-v2`.
+- Perfiles de candidatos y correcciones manuales auditadas.
+- Reemplazo seguro de documentos con documento vigente por candidato.
+- Reserva atómica de duplicados por SHA-256 y recuperación de procesos
+  obsoletos.
+- Fusión manual de candidatos con vista previa, decisiones explícitas,
+  snapshots SHA-256, bloqueos y eventos append-only.
+- Historial combinado y trazabilidad por ficha/evento de fusión.
+
+Esta lista describe código integrado en el repositorio; no implica que las
+migraciones estén aplicadas en un Supabase remoto, que las Edge Functions estén
+desplegadas ni que el módulo esté habilitado operativamente.
 
 ## 2. Funciones y responsabilidades
 
@@ -106,6 +134,30 @@ Política de repositorio: las migraciones del módulo CV se versionan en
 aplican automáticamente, no se usa `schema.sql` como sustituto sobre una base
 existente y el orden de la sección siguiente es obligatorio.
 
+### Matriz de migraciones CV
+
+Estados separados: **Git** indica que el archivo está versionado en
+`supabase/migrations/`; **local** indica si existe prueba local o se documenta
+ejecución en PostgreSQL local; **remoto** indica si hay aplicación confirmada en
+un Supabase remoto. El proyecto QA fue eliminado y no se consultó ningún remoto:
+ninguna migración tiene estado remoto verificado actualmente.
+
+| Migración | Funcionalidad que incorpora | Estado en Git | Estado local conocido | Estado remoto conocido | Dependencias antes de desplegar |
+|---|---|---|---|---|---|
+| `20261212013000_fix_cv_documents_additional_object.sql` | Normaliza `cv_documents.additional` a objeto JSONB; CHECK, default `{}` y `NOT NULL`; protege contra restricciones ajenas. | Versionada | Prueba local disponible: `tests/sql/75_cv_additional_migration.sql`; no se reejecutó en esta actualización. | **No verificado.** Documentación histórica la asociaba a una versión remota del QA eliminado; no usar como estado actual. | Esquema base existente con `cv_documents.additional`; ejecutar antes del resto. |
+| `20261212020000_add_cv_attempt_id.sql` | Añade `cv_documents.attempt_id uuid` nullable para propiedad del intento. | Versionada | Migración aditiva simple; forma parte de bases locales usadas por pruebas SQL. | **No verificado.** Documentación histórica la daba por aplicada en QA eliminado; no confirmado. | Esquema base de `cv_documents`. |
+| `20261213100000_add_cv_analysis_persistence.sql` | Añade `cv_documents.analysis_status` y `analysis_result` con CHECK de estados y objeto JSONB, más comentarios. | Versionada | Prueba local disponible: `tests/sql/76_cv_analysis_persistence.sql`; no se reejecutó en esta actualización. | **No verificado.** La documentación histórica la citaba como aplicada en QA eliminado y producción; no comprobado aquí ni asumir aplicada. | Después de `20261212020000`; antes de desplegar `cv-process`. |
+| `20261214100000_add_cv_candidates_profiles.sql` | Crea `hr_candidates`, `hr_candidate_changes`, añade `candidate_id`, `file_sha256`, `analysis_profile` en `cv_documents`; funciones RH; RLS y backfill de fichas históricas. | Versionada | Prueba local disponible: `tests/sql/77_cv_candidates_profile.sql`; no se reejecutó en esta actualización. | **No verificado.** No hay aplicación remota confirmada; la documentación histórica es contradictoria. | Después de `20261213100000` y del esquema base con `profiles`. |
+| `20261214120000_add_cv_profile_overrides_rpc.sql` | RPC auditada `update_cv_candidate_profile`; retira `UPDATE(profile_overrides)` directo y la policy de UPDATE de `hr_candidates`. | Versionada | Dependencia de `tests/sql/77`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214100000`. |
+| `20261214130000_fix_cv_profile_audit_effective_values.sql` | Reemplaza la RPC de perfil para registrar valores efectivos anteriores/nuevos en auditoría. | Versionada | Dependencia de `tests/sql/77`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214120000`. |
+| `20261214140000_add_cv_replacement.sql` | Documento vigente y reemplazo seguro: `current_document_id`, `replaces_document_id`, índice único parcial, trigger y RPC de preparación/promoción. | Versionada | Prueba local disponible: `tests/sql/78_cv_replacement.sql`; no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214130000`. |
+| `20261214150000_add_cv_hash_reservations.sql` | Reserva atómica SHA-256, autorización previa a IA y trigger de sincronización; tabla `cv_hash_reservations` sin privilegios directos. | Versionada | Prueba local disponible: `tests/sql/79_cv_hash_reservation.sql` (requiere `dblink`); no se reejecutó en esta actualización. | **No verificado.** Documentación previa la marcaba pendiente de remoto. | Después de `20261214140000`; antes de desplegar `cv-process`. |
+| `20261215100000_add_cv_candidate_merge.sql` | Fusión manual de candidatos: columnas de estado terminal, `cv_candidate_merges`, `merge_id` en auditoría, triggers/FKs, bloqueos, snapshots SHA-256, RPC de vista previa/ejecución, borrado seguro y limpieza de huérfanas. | Versionada | **Probada en PostgreSQL local** según documentación del Bloque 4 (`tests/sql/80_cv_candidate_merge.sql` aprobada en `portal_test`); no reejecutada aquí. | **No hay aplicación remota confirmada.** No asumir aplicada en ningún Supabase. | Después de `20261214150000`; requiere `pgcrypto` y ejecutar el preflight de solo lectura de esta sección antes de aplicarla. |
+
+`supabase/schema.sql` refleja el estado final deseado como referencia canónica,
+pero no es un historial de migraciones ni sustituye la aplicación ordenada de
+los archivos anteriores.
+
 ### Riesgos
 
 1. **Orden de despliegue:** `cv-process` escribe/limpia las columnas nuevas en el
@@ -131,21 +183,21 @@ existente y el orden de la sección siguiente es obligatorio.
 6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por
    RH y auditoría mediante RPC). Añade `update_cv_candidate_profile(uuid, jsonb)`,
    revoca el UPDATE directo de `profile_overrides` y retira la policy de UPDATE
-   directo. Queda pendiente de aplicar en remoto.
+   directo. Sin aplicación remota confirmada.
 7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (reemplaza la RPC
    para registrar los valores efectivos anteriores y nuevos en el historial de
-   auditoría). Queda pendiente de aplicar en remoto.
+   auditoría). Sin aplicación remota confirmada.
 8. `20261214140000_add_cv_replacement.sql` (Bloque 2: documento vigente por
    candidato, índice único de reemplazo activo, trigger de protección y RPC
    `prepare_cv_replacement()`/`promote_cv_replacement()`). Debe aplicarse antes
-   de desplegar las funciones y el frontend actualizados. Queda pendiente de
-   aplicar en remoto.
+   de desplegar las funciones y el frontend actualizados. Sin aplicación remota
+   confirmada.
 9. `20261214150000_add_cv_hash_reservations.sql` (Bloque 3: reserva atómica
    por SHA-256, RPC `acquire_cv_hash_reservation()`,
    `authorize_cv_ai_processing()` y trigger
    `sync_cv_document_hash_reservation()`). Debe aplicarse antes de desplegar
-   `cv-process` actualizado; sin las RPC el procesamiento falla cerrado. Queda
-   pendiente de aplicar en remoto.
+   `cv-process` actualizado; sin las RPC el procesamiento falla cerrado. Sin
+   aplicación remota confirmada.
 10. `20261215100000_add_cv_candidate_merge.sql` (Bloque 4: fusión manual de
     fichas duplicadas). Añade `hr_candidates.merged_into_candidate_id/merged_at`,
     `cv_candidate_merges`, `hr_candidate_changes.merge_id`, triggers/FKs de
@@ -153,15 +205,21 @@ existente y el orden de la sección siguiente es obligatorio.
     `merge_cv_candidates()`, `delete_cv_documents_safe()` y
     `cleanup_cv_orphan_candidates()`, y adapta las RPC existentes. Debe aplicarse
     solo después de ejecutar y revisar el preflight de solo lectura siguiente, y
-    antes de desplegar el frontend con el modal de fusión. Queda pendiente de
-    aplicar en remoto.
+    antes de desplegar el frontend con el modal de fusión. Sin aplicación remota
+    confirmada.
+
+Este orden es obligatorio en cualquier entorno que se autorice. No usar
+`supabase db push`, `supabase migration repair` ni ejecución manual de SQL como
+sustituto de un procedimiento autorizado y respaldado; no asumir que las
+migraciones ya están aplicadas porque figuren en el repositorio.
 
 ### Preflight de solo lectura para fusión de fichas (Bloque 4)
 
 Ejecutar **solo** con autorización explícita y únicamente sentencias `SELECT`
-sobre una copia/sesión de lectura; no modifica datos ni debe ejecutarse en este
-entorno sin acceso autorizado a producción. Si cualquier consulta devuelve filas
-que impidan la migración, detenerse y revisar antes de aplicarla.
+sobre una copia/sesión de lectura de un entorno autorizado; no modifica datos ni
+debe ejecutarse en producción ni en este entorno sin acceso autorizado. Si
+cualquier consulta devuelve filas que impidan la migración, detenerse y revisar
+antes de aplicarla. No hay un proyecto QA activo al que ejecutar este preflight.
 
 ```sql
 -- 1) Documentos vigentes duplicados entre fichas.
@@ -266,13 +324,19 @@ existentes; el código no puede funcionar sin ellas. También se asumen
 
 - `cv_documents_created_idx` y `cv_documents_status_idx` cubren el orden y los
   filtros del listado.
-- Ninguna migración del módulo añade índices.
+- Las migraciones CV añaden índices propios: `cv_documents_candidate_idx`,
+  `cv_documents_file_sha256_idx`, `cv_documents_active_replacement_idx`,
+  `cv_hash_reservations_document_idx`, `hr_candidates_current_document_unique_idx`,
+  `hr_candidates_merged_into_idx`, `cv_candidate_merges_target_idx`,
+  `cv_candidate_merges_merged_at_idx`, `hr_candidate_changes_merge_idx` y los
+  índices de `hr_candidates`/`hr_candidate_changes` de la fase 4A.
 - `attempt_id` se filtra solo después de `id` (clave primaria), por lo que no
   necesita un índice propio.
 - `analysis_status`/`analysis_result` no se usan en filtros ni ordenaciones.
 
-El código desplegado no requiere ningún índice nuevo. Los dos índices base son
-suficientes para el patrón actual.
+Los índices de las migraciones son necesarios para las restricciones de
+unicidad de documento vigente, reemplazo activo y fusión; no asumir su
+existencia en remoto sin verificarlos.
 
 El límite de 1 MiB de `analysis_result` y la coherencia entre `status='completed'`
 y la traza se validan en la aplicación; no hay un CHECK de tamaño ni una
@@ -284,13 +348,13 @@ pero no se cambió en esta fase.
 
 Estado de estas dependencias:
 
-- **Producción, confirmado por el operador:** `add_cv_analysis_persistence` está
-  aplicada. No se verificó desde este equipo.
-- **Producción, pendiente de verificar:** `attempt_id`, el contrato de
-  `additional`, los CHECK de `analysis_*` y los índices efectivos.
-- **`pruebas`:** las migraciones CV versionadas figuran registradas como aplicadas. La
-  verificación de columnas y del contrato de `additional` consta en la
-  documentación de la fase 10; no se reejecutó en esta revisión.
+- **Repositorio (`main`):** las columnas, tablas, funciones y migraciones CV
+  están versionadas y `supabase/schema.sql` refleja el estado final deseado.
+- **Remoto:** **no verificado**. El proyecto QA fue eliminado y no se consultó
+  ningún Supabase remoto; no asumir que estas columnas o migraciones existan en
+  producción ni en otro entorno.
+- **Producción:** no usar como entorno de pruebas; cualquier verificación o
+  cambio requiere autorización y ventana separadas.
 
 Comprobación de solo lectura propuesta (no ejecutada en esta fase):
 
@@ -334,34 +398,25 @@ Qué podría fallar si se habilita el procesamiento sin confirmar el esquema:
   el guardado final falla por el CHECK. Si no existe CHECK pero el tipo o el
   default no admiten el objeto, el fallo puede ocurrir en la subida o en el
   guardado; en ambos casos el documento no queda completado.
-- La falta de índices no bloquea el flujo; solo afecta al rendimiento.
+- La falta de índices de unicidad/reemplazo/fusión puede impedir las invariantes
+  esperadas o degradar el rendimiento; no asumir su existencia sin verificar
+  `pg_indexes`.
 
-### Historial aplicado en `pruebas` y reconciliación pendiente
+### Historial de migraciones
 
-En el proyecto `pruebas` el historial remoto registra:
+El proyecto QA `qaipllwgoocfesloivgj` fue eliminado por el propietario; no existe
+un historial remoto vigente que consultar ni tareas de reconciliación sobre ese
+proyecto. No usar referencias históricas al desaparecido QA como fuente de
+estado actual.
 
-| Versión | Nombre |
-|---|---|
-| 20261214045931 | `bootstrap_portal_schema` |
-| 20261214050219 | `fix_cv_documents_additional_object` |
-| 20261214050222 | `add_cv_attempt_id` |
-| 20261214050227 | `add_cv_analysis_persistence` |
-
-Los archivos locales conservan otros prefijos (`20261212013000`,
-`20261212020000`, `20261213100000`) y no existe un archivo local con la versión
-`bootstrap_portal_schema`. **No renombrar, reparar ni reaplicar el historial
-desde esta fase.** Antes de un `db push` futuro hay que:
-
-1. Conservar el historial remoto como fuente de verdad de lo ya aplicado.
-2. Crear un baseline local verificable para `bootstrap_portal_schema`.
-3. Alinear nombres/checksums de las migraciones CV con las versiones remotas,
-   con autorización y sin volver a ejecutar el SQL.
-4. Usar `supabase migration repair` solo en una tarea autorizada y tras
-   respaldo; no ejecutarlo ahora.
-
-Mientras no se reconcilie, no usar `supabase db push` contra `pruebas`: podría
-intentar reaplicar migraciones ya registradas. No hay evidencia de que este
-historial esté aplicado en producción.
+Los archivos locales usan los nombres `20261212013000`, `20261212020000`,
+`20261213100000`, `20261214100000`–`20261214150000` y `20261215100000`. No hay un
+archivo local de baseline `bootstrap_portal_schema`. En cualquier entorno futuro
+autorizado debe verificarse el historial real antes de aplicar migraciones; no
+renombrar, reparar ni reaplicar historiales desde esta fase. No usar
+`supabase db push` ni `supabase migration repair` sin respaldo, autorización y un
+procedimiento de reconciliación aprobado. No hay evidencia de que estas
+migraciones estén aplicadas en producción.
 
 ### Verificación posterior
 
@@ -445,7 +500,7 @@ recuperación de datos.
 - No se elimina ni altera la evidencia textual en esta fase; cualquier cambio de
   esquema o persistencia requiere aprobación separada.
 
-Comprobaciones pendientes en el entorno de pruebas:
+Comprobaciones pendientes en un entorno autorizado (no existe QA activo):
 
 1. El bucket existe y es privado.
 2. La policy de lectura solo aplica a RH autenticado.
@@ -476,7 +531,8 @@ Notas:
 
 - `.env.example` incluye `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`, sin
   valores secretos. Es una plantilla; la configuración real se confirma en el
-  entorno de pruebas.
+  entorno que se autorice. Actualmente no hay proyecto QA activo ni secretos
+  remotos verificados.
 - `CV_PROCESSING_PAUSED` debe estar definida explícitamente como `true` durante
   la preparación y las pruebas. Por diseño fail-closed, dejarla ausente equivale
   a tener la pausa activada; solo el valor explícito `false` la desactiva.
@@ -485,62 +541,71 @@ Notas:
 - `SUPABASE_*` las inyecta Supabase; no copiarlas al repositorio.
 - No se identificaron otras variables para el módulo CV.
 
-## 7. Entorno Supabase de pruebas
+## 7. Entornos y herramientas de pruebas
 
-### Estado actual de `pruebas` (`qaipllwgoocfesloivgj`)
+### 7.1 Estado actual: sin proyecto Supabase QA activo
 
-- Las migraciones CV versionadas figuran registradas como aplicadas.
-- **No ejecutar SQL de migraciones, `supabase db push` ni
-  `supabase migration repair`** en este proyecto.
-- Existen dos perfiles sintéticos activos: uno RH (`hr`/`member`) y otro general
-  (`general`/`member`).
-- En `pruebas` las Edge Functions siguen sin desplegar y los secretos no están
-  verificados. En producción ya están desplegadas (ver sección 1).
+- El proyecto Supabase de QA `qaipllwgoocfesloivgj` fue eliminado
+  intencionalmente por el propietario. No existe un entorno QA activo ni un
+  destino remoto válido para pruebas.
+- No se debe consultar ni intentar conectar con el antiguo proyecto QA, ni
+  recrearlo, ni aprovisionar otro proyecto Supabase como requisito obligatorio
+  de esta etapa.
+- No existen usuarios sintéticos activos en QA, bucket `hr-cvs` disponible,
+  Edge Functions desplegadas en QA, secretos de QA configurados ni historial
+  remoto vigente que reconciliar. Cualquier referencia histórica al desaparecido
+  proyecto QA no debe tratarse como estado actual.
+- No hay aplicación remota confirmada de las migraciones CV; no asumir que el
+  esquema, las RPC, RLS o Storage existen en algún Supabase remoto.
+- Producción no es un entorno de pruebas y no debe utilizarse para validar
+  migraciones, RLS, Storage ni Edge Functions.
 
-Para un entorno nuevo, decidir primero:
+### 7.2 Herramientas locales conservadas sin QA
 
-1. Proyecto separado y su `project-ref` de pruebas.
+Los archivos de pruebas aisladas permanecen en el repositorio y no se eliminan:
+
+- `index.test.html` es un punto de entrada local que no carga
+  `assets/config.js`, no registra Service Worker y no reutiliza cachés de
+  producción. Sigue siendo útil como página aislada para revisar la interfaz y
+  la lógica de guarda con configuración local, pero no permite validar RLS,
+  Storage ni Edge Functions reales sin un entorno Supabase autorizado.
+- `tools/serve-test.mjs` sirve únicamente `index.test.html` y `assets/` en
+  `127.0.0.1`, bloquea `assets/config.js`/`assets/pwa.js` y usa módulos nativos
+  de Node. Sigue siendo útil para servir el frontend aislado localmente; no
+  requiere Supabase para arrancar el servidor.
+- `assets/config.test.example.js`, `assets/test-config-guard.js` y
+  `assets/test-bootstrap.js` conservan la lógica de validación de una
+  configuración de pruebas separada. La plantilla y la guarda todavía referencian
+  el `project-ref` del proyecto QA eliminado: no son un destino válido actual y
+  no se debe intentar conexión con él. No existe `assets/config.test.local.js`
+  en el repositorio (está ignorado por Git) y no debe improvisarse con
+  credenciales ajenas.
+- Si en el futuro se autoriza un entorno de pruebas, la configuración y la
+  guarda deberán revisarse en una tarea separada con el nuevo destino aprobado.
+  Esta actualización documental no modifica esos archivos de frontend.
+
+### 7.3 Aprovisionamiento de un entorno futuro (solo si se autoriza)
+
+Ningún paso de esta subsección es requisito para continuar con las pruebas
+locales; aplica únicamente si la empresa autoriza expresamente un entorno
+Supabase de pruebas separado. Debe decidirse primero:
+
+1. Proyecto separado autorizado y su `project-ref` de pruebas (nunca producción).
 2. URL y claves de prueba (no las de producción).
-3. `PORTAL_URL` del entorno de pruebas.
-4. Cuenta/proveedor de IA para pruebas con **mocks**, sin activar IA real.
-5. Ventana de mantenimiento y responsable de aplicar la migración.
-6. Confirmación de que el bucket y las policies se crean con el esquema.
-7. Criterio de limpieza de datos sintéticos.
+3. `PORTAL_URL` del entorno autorizado.
+4. Estrategia de procesamiento simulado/mocks sin activar IA real.
+5. Ventana de mantenimiento, responsable, respaldo y criterio de limpieza.
+6. Confirmación de que el bucket y las policies se crean correctamente.
 
-Comprobaciones al identificar el proyecto:
+Comprobaciones al identificar el entorno:
 
 - El `project-ref` no coincide con producción.
 - La URL no es la de producción.
-- La base está vacía o es desechable.
+- La base está vacía o es desechable y cuenta con respaldo.
 - `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
 - No se reutilizan secretos de producción.
 
-Orden mínimo para un entorno nuevo:
-
-1. Crear/verificar proyecto de pruebas.
-2. Aprovisionar el esquema base y `is_cv_hr()`.
-3. Reconciliar el historial y contar con respaldo y autorización.
-4. Aplicar migraciones CV en orden.
-5. Verificar columnas/constraints.
-6. Crear/verificar bucket y policies.
-7. Configurar variables no secretas y secretos del entorno de pruebas.
-8. Desplegar las cuatro funciones con JWT verificado.
-9. Verificar los dos usuarios sintéticos y Auth/RLS/PostgREST/Storage.
-10. Ejecutar pruebas de procesamiento simulado y UI.
-11. Limpiar filas, objetos y usuarios sintéticos cuando se autorice.
-
-En el `pruebas` actual, el esquema base y las migraciones ya están aplicados: no
-repetir el paso 4. La reconciliación del historial (paso 3) sigue pendiente y no
-se ejecuta en esta fase.
-
-### 7.1 Crear el proyecto
-
-- Crear un proyecto Supabase separado, nunca reutilizar producción.
-- Anotar `project-ref`, URL y claves de prueba sin copiarlas al repositorio.
-- Confirmar que la URL y el `project-ref` no coinciden con producción.
-- Definir responsable, ventana y respaldo inicial.
-
-### 7.2 Esquema base
+### 7.4 Esquema y funciones base
 
 - Partir de un snapshot/base aprobado que contenga las tablas y funciones
   existentes, incluida `public.is_cv_hr()`.
@@ -552,74 +617,85 @@ se ejecuta en esta fase.
 - No ejecutar `tests/sql/00_bootstrap.sql` en Supabase: es solo para PostgreSQL
   local.
 
-### 7.3 Funciones y permisos
+### 7.5 Funciones y permisos esperados
 
-- Confirmar las firmas y permisos de `is_cv_hr_viewer()` y
-  `is_cv_hr_admin()`: `SECURITY DEFINER`, `search_path=''`, ejecución solo para
-  `authenticated`. `is_cv_hr()` se conserva como alias de compatibilidad de
-  viewer.
-- Confirmar que `anon` y `service_role` no ejecutan ninguna de las tres.
-- Mantener `authenticated` con `SELECT` en `cv_documents`; las escrituras son de
-  `service_role` desde las Edge Functions.
-- No crear funciones `SECURITY DEFINER` adicionales fuera de las tres de
-  autorización CV.
+Cualquier entorno que se autorice debe verificarse contra el esquema esperado:
 
-### 7.4 Bucket `hr-cvs`
+- `is_cv_hr_viewer()` y `is_cv_hr_admin()`: `SECURITY DEFINER`,
+  `search_path=''`, `EXECUTE` solo para `authenticated`; `is_cv_hr()` se
+  conserva como alias de compatibilidad de viewer. `anon` y `service_role` no
+  deben ejecutar ninguna de las tres.
+- Las RPC de edición de perfil y fusión (`update_cv_candidate_profile`,
+  `preview_cv_candidate_merge`, `merge_cv_candidates`) son `SECURITY DEFINER`,
+  `search_path=''`, con `EXECUTE` solo para `authenticated`.
+- Las RPC de reemplazo, hash y borrado/limpieza
+  (`prepare_cv_replacement`, `promote_cv_replacement`,
+  `acquire_cv_hash_reservation`, `authorize_cv_ai_processing`,
+  `delete_cv_documents_safe`, `cleanup_cv_orphan_candidates` y la función de
+  trigger de sincronización) son `SECURITY DEFINER` con `search_path=''` y
+  `EXECUTE` solo para `service_role`.
+- `authenticated` conserva `SELECT` en las tablas CV con RLS; no debe tener
+  escritura directa no prevista (`UPDATE(profile_overrides)` directo fue
+  revocado por `20261214120000`; `cv_candidate_merges` solo permite `SELECT` a
+  RH autorizado y su escritura es exclusiva de RPC/tabla interna).
+- Verificar `verify_jwt=true` para `cv-create`, `cv-process`, `cv-delete` y
+  `cv-download` y que las funciones no exponen `service_role` al navegador.
 
+### 7.6 Bucket `hr-cvs` y Storage
+
+- El bucket privado `hr-cvs` (10 MiB, PDF/DOCX) está definido en
+  `supabase/schema.sql`; **ninguna migración CV lo crea**. Si un entorno no fue
+  inicializado con el esquema base completo, debe verificarse su existencia y
+  configuración antes de desplegar.
 - Confirmar bucket privado, límite de 10 MiB y MIME PDF/DOCX.
 - Confirmar policy `hr_cvs_storage_read` con `is_cv_hr_viewer()`.
 - Verificar que no existe listado público ni policy de escritura para
   `authenticated`.
-- Probar ruta `<document_id>/<uuid>.<ext>` y URL firmada de 60 s.
+- Probar ruta `<document_id>/<uuid>.<ext>` y URL firmada de 60 s cuando exista un
+  entorno autorizado.
 
-### 7.5 Migraciones CV
+### 7.7 Migraciones CV en un entorno autorizado
 
-**En `pruebas`:** las migraciones CV versionadas ya están registradas como
-aplicadas. No ejecutar SQL de migraciones, `supabase db push` ni
-`supabase migration repair`. La reconciliación del historial local/remoto sigue
-pendiente.
-
-**En un entorno nuevo:** aplicar solo después de:
+No hay un proyecto QA activo donde consultar o reconciliar historial. En un
+entorno futuro autorizado, aplicar solo después de:
 
 1. Verificar el esquema base y `is_cv_hr()`.
-2. Reconciliar el historial con las versiones reales.
-3. Contar con respaldo/point-in-time recovery.
+2. Contar con respaldo/point-in-time recovery y responsable de ventana.
+3. Revisar el historial de migraciones existente, sin asumir que coincide con
+   los nombres locales.
 4. Tener autorización explícita para la ventana.
 
-Secuencia local, en orden:
+Secuencia local, en orden, incluida la fusión del PR #46:
 
 1. `20261212013000_fix_cv_documents_additional_object.sql`.
 2. `20261212020000_add_cv_attempt_id.sql`.
 3. `20261213100000_add_cv_analysis_persistence.sql`.
 4. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
-5. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles y auditoría).
-6. `20261214130000_fix_cv_profile_audit_effective_values.sql` (valores efectivos en auditoría).
-7. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV y limpieza del anterior).
-8. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de duplicados por SHA-256).
+5. `20261214120000_add_cv_profile_overrides_rpc.sql`.
+6. `20261214130000_fix_cv_profile_audit_effective_values.sql`.
+7. `20261214140000_add_cv_replacement.sql`.
+8. `20261214150000_add_cv_hash_reservations.sql`.
+9. `20261215100000_add_cv_candidate_merge.sql`.
 
 Antes de la primera, ejecutar la consulta de auditoría de `additional` de la
-sección 4. Aplicar en orden, sin automatización, y verificar después columnas,
-CHECK, nulabilidad y filas antiguas. No reejecutar sobre `pruebas` ni producción.
+sección 4; antes de la novena, ejecutar el preflight de fusión de la sección 4.
+Aplicar en orden, sin automatización no autorizada, y verificar después columnas,
+CHECK, nulabilidad, índices, triggers, RLS y permisos. No reejecutar sobre un
+entorno existente sin respaldo y reconciliación; no usar `db push` ni
+`migration repair` sin procedimiento autorizado.
 
-### 7.6 Variables
+### 7.8 Variables de un entorno autorizado
 
-- Configurar `PORTAL_URL` del entorno de pruebas.
+- Configurar `PORTAL_URL` del entorno autorizado.
 - `CV_AI_ENABLED=false`.
 - `CV_PROCESSING_PAUSED=true`; por fail-closed, ausente también pausa.
 - No configurar claves de proveedores mientras la IA esté desactivada.
-- Las claves `SUPABASE_*` las inyecta el proyecto de pruebas; no versionarlas.
+- Las claves `SUPABASE_*` las inyecta el proyecto autorizado; no versionarlas.
 
-### 7.7 Usuarios sintéticos
+### 7.9 Usuarios sintéticos en un entorno autorizado
 
-**En `pruebas` actual:** ya existen dos perfiles activos:
-
-- RH: `department='hr'`, `role='member'`, `is_super_admin=false`.
-- General: `department='general'`, `role='member'`.
-
-No recrearlos ni modificarlos en esta fase. Verificar que siguen activos y sin
-datos personales reales.
-
-**En un entorno nuevo:**
+No hay usuarios sintéticos de QA existentes que reutilizar. Si en el futuro se
+autoriza un entorno, crear cuentas exclusivamente sintéticas:
 
 - Crear un usuario de Auth ficticio desde **Authentication → Users**, con correo
   y contraseña de prueba no personales.
@@ -633,7 +709,9 @@ datos personales reales.
 - No usar cuentas, correos ni nombres de personas reales. No crear estos
   usuarios en producción.
 
-### 7.8 Verificaciones de Auth, RLS, PostgREST y Storage
+### 7.10 Verificaciones de Auth, RLS, PostgREST y Storage
+
+Cuando exista un entorno autorizado y con datos sintéticos:
 
 - Sin sesión: 401.
 - Usuario no HR: 403.
@@ -646,11 +724,10 @@ datos personales reales.
   no estuviera activa.
 - No hay llamadas a proveedores en ninguna de estas pruebas.
 
-### 7.9 Limpieza del entorno de pruebas
+### 7.11 Limpieza de un entorno de pruebas
 
-En el `pruebas` actual, los dos perfiles sintéticos están activos y no deben
-eliminarse mientras se usen para las pruebas funcionales. La limpieza solo se
-hará con autorización expresa, al terminar la campaña:
+Si se autoriza una campaña futura, la limpieza se realizará solo con autorización
+expresa al terminar y sin tocar producción:
 
 - Eliminar objetos del bucket con las funciones/servicio autorizado.
 - Eliminar filas `cv_documents` sintéticas.
@@ -660,50 +737,18 @@ hará con autorización expresa, al terminar la campaña:
 - Conservar solo logs sanitizados de la ejecución.
 - No reutilizar datos sintéticos en producción.
 
-### 7.10 Frontend aislado de pruebas
-
-El punto de entrada `index.test.html` no carga `assets/config.js`, no registra
-Service Worker y no reutiliza cachés productivas.
-
-```bash
-cp assets/config.test.example.js assets/config.test.local.js
-# editar solo la URL y la publishable key del proyecto de pruebas
-node tools/serve-test.mjs
-# abrir http://127.0.0.1:4173/
-```
-
-- `assets/config.test.local.js` está en `.gitignore`; nunca se versiona.
-- La guarda `assets/test-config-guard.js` exige exactamente
-  `https://qaipllwgoocfesloivgj.supabase.co`. `validateTestConfig` comprueba el
-  formato y, para JWT antiguo, `role='anon'` y el `ref` declarado; ese
-  `projectRefMatches` no verifica la firma. Después, `verifyTestProject` hace una
-  petición de solo lectura al endpoint REST fijo del proyecto QA y exige 200 con
-  contenido JSON. Para `sb_publishable_` la clave solo viaja en `apikey`; para el
-  JWT clásico también en `Authorization`. Una clave de otro proyecto, una
-  respuesta no JSON, un fallo de red o superar 10 s detienen el arranque.
-  Rechaza claves
-  arbitrarias, `service_role` y JWT de otro proyecto. La firma criptográfica del
-  JWT la valida el servidor.
-- Si falta la configuración, la conexión no se puede confirmar o el proyecto no
-  coincide, el portal no carga y muestra un mensaje; no cae a producción.
-- El servidor `tools/serve-test.mjs` escucha solo en `127.0.0.1`, sirve
-  `index.test.html` y `assets/`, bloquea `assets/config.js`/`assets/pwa.js` y usa
-  únicamente módulos nativos de Node.
-- El frontend productivo `index.html` y `assets/config.js` no se modifican.
-
-### 7.11 Proveedor determinista para pruebas (propuesta, no implementada)
+### 7.12 Proveedor determinista para pruebas (propuesta, no implementada)
 
 - El pipeline Node ya se prueba con `MockStructuredProvider`, sin red.
 - El registro desplegable solo admite OpenAI y DeepSeek; no se añadirá un mock
   al runtime productivo.
 - Para probar la Edge Function completa en Supabase sin llamadas externas se
-  necesitaría una variante de pruebas claramente aislada (por ejemplo, una
-  función de pruebas desplegada solo en `pruebas` y protegida por una guarda de
-  entorno no configurable desde el navegador).
-- Esa variante no se implementa ni se despliega en esta fase; requeriría
-  revisión de seguridad, un proyecto separado y datos exclusivamente sintéticos.
-- Alternativa inmediata: mantener las pruebas Node con mock y dejar la prueba
-  HTTP/Supabase pendiente hasta disponer de esa variante autorizada.
+  necesitaría una variante de pruebas claramente aislada y protegida por una
+  guarda de entorno no configurable desde el navegador.
+- Esa variante no está implementada ni desplegada; requeriría revisión de
+  seguridad, un entorno separado autorizado y datos exclusivamente sintéticos.
+- Alternativa inmediata: mantener las pruebas Node con mocks y no usar
+  producción como entorno de pruebas.
 
 No usar producción como entorno de pruebas.
 
@@ -711,54 +756,56 @@ No usar producción como entorno de pruebas.
 
 ### Orden seguro
 
-1. Preparar y verificar un entorno Supabase aislado de pruebas.
-2. Respaldar y verificar la base de datos de pruebas.
-3. En un entorno nuevo, aplicar las migraciones del módulo CV en orden, incluidas
-   `20261213100000_add_cv_analysis_persistence.sql`,
-   `20261214100000_add_cv_candidates_profiles.sql`,
-   `20261214120000_add_cv_profile_overrides_rpc.sql`,
-   `20261214130000_fix_cv_profile_audit_effective_values.sql`,
-   `20261214140000_add_cv_replacement.sql`,
-   `20261214150000_add_cv_hash_reservations.sql` y
-   `20261215100000_add_cv_candidate_merge.sql`, solo tras reconciliar el
-   historial y con respaldo/autorización. En `pruebas` ya están registradas las
-   dos primeras: no reaplicarlas; las de edición de perfiles, auditoría efectiva,
-   reemplazo, reserva de hash y fusión de fichas quedan pendientes. El reemplazo,
-   la reserva de hash y la fusión deben aplicarse antes de desplegar las
-   funciones/frontend actualizados; la fusión requiere además el preflight de
-   solo lectura de la sección 4.
-4. Verificar columnas, políticas RLS, funciones y bucket requeridos.
-5. Desplegar las Edge Functions correspondientes en el entorno de pruebas.
-6. Verificar sus variables y secretos sin revelar valores.
+**Estado actual:** no hay entorno QA activo y no hay autorización para aplicar
+migraciones ni desplegar. No ejecutar los pasos siguientes mientras no exista un
+entorno expresamente autorizado y respaldado. El procedimiento queda como
+referencia futura:
+
+1. Identificar un entorno Supabase autorizado y separado de producción (no
+   recrear QA como requisito de esta etapa; producción no es entorno de pruebas).
+2. Respaldar y verificar la base del entorno autorizado y comprobar que existe el
+   esquema base con `cv_documents` e `is_cv_hr()`.
+3. Aplicar las 9 migraciones del módulo CV en el orden de la sección 4, desde
+   `20261212013000_fix_cv_documents_additional_object.sql` hasta
+   `20261215100000_add_cv_candidate_merge.sql`, solo con autorización expresa,
+   respaldo y verificación de historial/versiones. La fusión requiere además el
+   preflight de solo lectura de la sección 4. No asumir que alguna migración ya
+   está aplicada en remoto.
+4. Verificar columnas, CHECK, índices, triggers, políticas RLS, funciones,
+   permisos efectivos y bucket requeridos.
+5. Desplegar las Edge Functions correspondientes en el entorno autorizado.
+6. Verificar sus variables y secretos sin revelar valores; confirmar
+   `verify_jwt=true` y existencia de las funciones desplegadas.
 7. Mantener `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
-8. Publicar/probar el frontend únicamente cuando backend y esquema sean
-   compatibles.
-9. Ejecutar pruebas funcionales de extremo a extremo con datos sintéticos.
+8. Publicar/probar el frontend aislado únicamente cuando backend, esquema y
+   entorno sean compatibles; no usar producción como banco de pruebas.
+9. Ejecutar pruebas funcionales de extremo a extremo con datos exclusivamente
+   sintéticos.
 
-**El merge no es inocuo:** `main` alimenta GitHub Pages y fusionar publica el
-frontend. En producción el backend CV ya está desplegado y la migración
-`add_cv_analysis_persistence` ya está aplicada, pero la interfaz CV aún no se ha
-publicado ni se han completado pruebas HTTP integrales. La fusión debe ser una
-decisión explícita y no un paso de prueba. En `pruebas` el historial remoto
-figura aplicado, pero el historial local/remoto sigue pendiente de reconciliación
-y las Edge Functions no se han desplegado allí.
+**Sobre el merge en `main`:** la integración del PR #46 en `main` no autoriza
+despliegues ni ejecución de SQL remoto. Cualquier publicación de frontend o
+cambio de infraestructura debe tratarse como una decisión explícita y separada,
+nunca como paso automático de prueba. No asumir que producción tiene el esquema
+o las funciones necesarias para la fusión; su estado remoto no está verificado.
 
-### Etapa A · Preparación
+### Etapa A · Preparación (solo con entorno autorizado)
 
 - [ ] Rama y commit aprobados; árbol limpio.
-- [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados.
+- [ ] `deno check`, `deno lint` y `deno fmt --check` aprobados (Deno disponible).
 - [ ] Pruebas locales backend/interfaz y pruebas SQL locales aprobadas.
-- [ ] Respaldo/point-in-time recovery del entorno de pruebas.
+- [ ] Entorno Supabase de pruebas autorizado, separado de producción y con
+      respaldo/point-in-time recovery verificado.
 - [ ] Migración revisada y orden confirmado; no ejecutar `db push` ni
-      `migration repair` en `pruebas`.
-- [ ] Variables y secretos del entorno de pruebas verificados.
+      `migration repair` sin procedimiento autorizado.
+- [ ] Variables y secretos del entorno autorizado verificados sin imprimir
+      valores.
 - [ ] `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`.
 - [ ] `verify_jwt=true` confirmado para las cuatro funciones.
 
 ### Etapa B · Base de datos
 
-- [ ] En un entorno nuevo: aplicar migraciones en orden solo tras reconciliar el
-      historial, con respaldo y autorización. En `pruebas` no reaplicar.
+- [ ] Aplicar las migraciones en orden solo tras verificar el historial, con
+      respaldo y autorización; no asumir aplicaciones previas.
 - [ ] Verificar `current_document_id`, `replaces_document_id`, el índice único
       de reemplazo activo, el trigger de protección y los `EXECUTE` exclusivos
       de `service_role` para `prepare_cv_replacement()`/`promote_cv_replacement()`.
@@ -773,8 +820,8 @@ y las Edge Functions no se han desplegado allí.
       `authenticated` no tiene escritura directa y que `PUBLIC`, `anon`,
       `authenticated` y `service_role` no tienen privilegios de escritura directa
       sobre `cv_candidate_merges` (`authenticated` solo `SELECT`).
-- [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK en el entorno que
-      se esté preparando; si ya consta verificado, no repetirlo.
+- [ ] Verificar `analysis_status`/`analysis_result` y sus CHECK en el entorno
+      autorizado.
 - [ ] Verificar que las filas antiguas siguen con `NULL`.
 - [ ] Verificar grants: `authenticated` solo `SELECT`.
 - [ ] Verificar policy `cv_documents_select_hr` y RLS activa.
@@ -782,7 +829,8 @@ y las Edge Functions no se han desplegado allí.
 
 ### Etapa C · Edge Functions
 
-- [ ] Desplegar `cv-create`, `cv-process`, `cv-delete`, `cv-download`.
+- [ ] Desplegar `cv-create`, `cv-process`, `cv-delete`, `cv-download` solo tras
+      confirmar esquema, secretos y autorización.
 - [ ] Confirmar versión desplegada y `verify_jwt`.
 - [ ] Probar 401 sin sesión, 403 sin RH, 503 con pausa/IA desactivada.
 - [ ] Probar límites, UUID inválido, errores de extractor y `save_failed`.
@@ -790,7 +838,8 @@ y las Edge Functions no se han desplegado allí.
 
 ### Etapa D · Interfaz
 
-- [ ] Cargar un CV sintético y recorrer subida, resultados e historial.
+- [ ] Con un entorno autorizado, cargar un CV sintético y recorrer subida,
+      resultados e historial.
 - [ ] Verificar `ok`, `partial` y documento antiguo sin análisis.
 - [ ] Revisar responsividad, modo oscuro y teclado.
 - [ ] Verificar evidencias, unidades, advertencias, contradicciones y resumen.
@@ -820,14 +869,18 @@ y las Edge Functions no se han desplegado allí.
   código anterior las ignora; primero evaluar respaldo, dependencias y datos.
   Si se requiere reversión estructural, hacerlo con migración explícita,
   respaldo y ventana autorizada.
-- **Datos:** restaurar desde el respaldo/point-in-time del entorno de pruebas.
-  No restaurar producción desde pruebas.
+- **Datos:** restaurar desde el respaldo/point-in-time del entorno autorizado
+  correspondiente. No restaurar producción desde otro entorno.
 - **Storage:** no borrar objetos sin comprobar la relación con filas y tumbas.
 
 ## 10. Validaciones locales realizadas
 
+Las validaciones siguientes son evidencia local/histórica registrada en el
+repositorio; no constituyen verificación de ningún Supabase remoto y esta
+actualización documental no ejecutó pruebas adicionales:
+
 - `node --test "tests/cv/*.test.ts" "tests/cv/*.test.js"`: **410/410** (370
-  backend + 40 interfaz).
+  backend + 40 interfaz) en la validación de fase documentada.
 - `node --check` de los JavaScript modificados, incluidos
   `assets/test-config-guard.js` y `assets/test-bootstrap.js`: correcto.
 - Verificación de la guarda de pruebas con `fetch` simulado: clave no aceptada,
@@ -840,8 +893,9 @@ y las Edge Functions no se han desplegado allí.
   `unpdf` y `fflate`.
 - Auditoría estática de RLS, grants, migración, Storage, variables y logs.
 - Auditoría estática de columnas, constraints e índices que usa el código
-  (sección 4). No se ejecutó SQL ni se consultó producción.
-- No se ejecutaron Deno, PostgreSQL ni navegador: no disponibles en este equipo.
+  (sección 4). No se ejecutó SQL remoto ni se consultó producción.
+- No se ejecutaron Deno, PostgreSQL ni navegador en aquella revisión: no estaban
+  disponibles en el equipo.
 
 En la fase de fusión de fichas duplicadas (Bloque 4), sobre Node 24 y PostgreSQL
 17 local en `127.0.0.1:55432` (`portal_test`), sin acceso a Supabase remoto:
@@ -860,101 +914,118 @@ En la fase de fusión de fichas duplicadas (Bloque 4), sobre Node 24 y PostgreSQ
 - `node --check` de `assets/cloud.js`, `assets/cv-core.js`, `assets/app.js` y
   `sw.js`: correcto.
 - `supabase/schema.sql` se validó en una base local vacía desechable (instalación
-  limpia correcta); no se ejecutó en Supabase ni se aplicó la migración remota.
+  limpia correcta); no se ejecutó en Supabase ni se aplicó ninguna migración
+  remota.
 - No se ejecutaron Deno, navegador ni pruebas HTTP contra Supabase/producción.
 - `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` permanecen sin cambios.
 
+En la auditoría técnica posterior sobre la rama `opencode/cv-post-merge-docs`,
+con Node 24 y PostgreSQL 17 local (`127.0.0.1:55432`), sin conexión remota:
+
+- Suite Node CV completa: **514/514** pruebas aprobadas, incluidas las pruebas
+  estáticas, de contrato y de fusión.
+- Pruebas SQL locales: `75_cv_additional_migration.sql` y
+  `76_cv_analysis_persistence.sql` **OK** en bases desechables
+  `portal_cv_migration_test*` y `portal_cv_analysis_test*` (creadas y eliminadas
+  para la prueba); `74_resumir_cvs.sql`, `77_cv_candidates_profile.sql`,
+  `78_cv_replacement.sql`, `79_cv_hash_reservation.sql` y
+  `80_cv_candidate_merge.sql` **OK** en `portal_test`. Se comprobó que no quedan
+  fixtures persistentes en `hr_candidates`, `cv_documents`,
+  `cv_hash_reservations`, `cv_candidate_merges` ni `hr_candidate_changes`.
+- Se corrigió `tests/sql/79_cv_hash_reservation.sql` para consumir el resultado
+  vacío adicional de `dblink_get_result` tras `dblink_send_query`.
+- Se amplió `tests/sql/80_cv_candidate_merge.sql` y la migración de fusión (y su
+  espejo en `schema.sql`) para rechazar overrides indexados fuera de rango o con
+  índices no canónicos; `update_cv_candidate_profile` valida la aplicabilidad
+  contra el perfil base con `IS DISTINCT FROM 'array'`, incluyendo propiedades
+  ausentes, `null` JSON y tipos no-array.
+- Se corrigió el error de sintaxis de `facts/prompt.ts` (backticks escapados) y
+  el resumen seguro de `analysis/summary.ts` (solo hechos `validity === 'valid'`).
+- En interfaz se ajustaron el reintento de vista previa ante
+  `merge_preview_stale`/`merge_retryable` (cancelado si se cierra el modal), el
+  manejo de fallo de recarga tras una fusión completada y la paginación del
+  historial combinado en `cloud.js`.
+  `CACHE_VERSION` de `sw.js` subió a `portal-tareas-v84`.
+- `node --check` de los JavaScript de interfaz y `sw.js`: correcto.
+  `git diff --check`: correcto.
+- Deno no está instalado: `deno check`, `deno lint` y `deno fmt --check` siguen
+  sin ejecutarse. No se validó en navegador real ni contra Supabase remoto.
+  `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` permanecen sin cambios.
+
+Las pruebas Node y SQL locales se conservan como herramientas de regresión y no
+se eliminan al desaparecer QA.
+
 ## 11. Observaciones pendientes
 
-1. El frontend CV aún no se ha publicado ni validado en navegador; fusionar
-   `main` lo publicaría en GitHub Pages.
-2. No se han ejecutado pruebas HTTP integrales contra producción: 401/403,
-   pausa (503), límites, extractor, Storage y revisión de logs reales.
-3. `deno check`, `deno lint` y `deno fmt --check` siguen pendientes porque Deno no
-   está disponible.
-4. `tests/sql/76`, `tests/sql/77`, `tests/sql/78`, `tests/sql/79` y las pruebas
-   SQL base no se ejecutaron: PostgreSQL/`psql` no están disponibles. No se
-   ejecutan contra Supabase. Las pruebas Node de los Bloques 2 y 3
-   (`tests/cv/replacement.test.ts`, `tests/cv/replacement-static.test.ts`,
-   `tests/cv/hash-reservation.test.ts` y
-   `tests/cv/hash-reservation-static.test.ts`) tampoco se ejecutaron en esta
-   revisión.
-5. La UI no se ha validado en navegador (responsive, modo oscuro, teclado).
+1. No existe un proyecto Supabase de pruebas activo: `qaipllwgoocfesloivgj` fue
+   eliminado intencionalmente y no debe recrearse ni usarse como destino. No hay
+   estado remoto que reconciliar actualmente; cualquier entorno futuro requiere
+   autorización separada.
+2. El módulo CV Analyzer está implementado en `main`, pero **no está en uso
+   operativo en producción** y no se ha verificado el estado real de esquema,
+   RLS, Storage, funciones desplegadas ni secretos en ningún Supabase remoto. No
+   usar producción como entorno de pruebas.
+3. `deno check`, `deno lint` y `deno fmt --check` siguen pendientes de validación
+   real; Deno no está disponible en este equipo. No afirmar que las Edge Functions
+   están verificadas o recién desplegadas.
+4. Las pruebas SQL locales `75`–`80` están versionadas y se ejecutaron en local
+   durante la auditoría técnica (`75` y `76` en bases desechables; `74` y `77`–`80`
+   en `portal_test`), sin aplicar migraciones ni ejecutar SQL contra Supabase. No
+   se ejecutan contra Supabase. Las pruebas locales se conservan y deben
+   ejecutarse en local cuando haya cambios que lo justifiquen.
+5. No se han validado en navegador real la interfaz, responsive, modo oscuro,
+   teclado ni flujos HTTP integrales. Las pruebas Node de UI son puras/estáticas.
 6. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true` deben permanecer así.
-   Activar IA o retirar la pausa exige autorización expresa, esquema verificado
-   (sección 4) y pruebas con documentos sintéticos.
-7. La reconciliación del historial de migraciones de `pruebas` sigue pendiente;
-   no ejecutar `db push` ni `migration repair`.
-8. La verificación del bucket `hr-cvs`, sus policies y las URLs firmadas contra un
-   proyecto real sigue pendiente en `pruebas`; en producción no se ha probado el
-   flujo completo de extremo a extremo.
-9. Confirmar en producción, con la comprobación de solo lectura de la sección 4,
-   que existen `attempt_id`, `analysis_status`, `analysis_result`, `candidate_id`,
-   `file_sha256`, `analysis_profile`, `hr_candidates`, `hr_candidate_changes`,
-   `cv_hash_reservations`, `is_cv_hr_viewer()`/`is_cv_hr_admin()`, el contrato
-   objeto de `additional` y los CHECK/índices esperados. Sin esa confirmación no
-   se debe habilitar el procesamiento.
-10. Probar en un navegador real que el cliente Supabase vendorizado acepta la
-    publishable key del proyecto QA y completa el login; la guarda solo confirma
-    que la clave es aceptada por el gateway.
-11. La fase 4A no implementa fusión/actualización de candidatos ni eliminación
-    integral de `hr_candidates`; quedan pendientes. La edición de perfiles por
-    RH y su auditoría sí están implementadas en la UI y en la RPC
-    `public.update_cv_candidate_profile(uuid, jsonb)`; falta aplicar en remoto
-    `supabase/migrations/20261214120000_add_cv_profile_overrides_rpc.sql` y
-    `supabase/migrations/20261214130000_fix_cv_profile_audit_effective_values.sql`
-    antes de habilitar la edición. El Bloque 2 implementa el reemplazo seguro
-    del CV de un candidato existente en la misma ficha:
-    `20261214140000_add_cv_replacement.sql` añade `current_document_id`,
-    `replaces_document_id`, el índice único de reemplazo activo, el trigger de
-    protección y las RPC `prepare_cv_replacement()`/`promote_cv_replacement()`
-    (solo `service_role`); el documento anterior se conserva hasta validar y
-    activar el nuevo, y si falla la limpieza del anterior el nuevo sigue vigente
-    y la tumba se completa desde Historial con `cv-delete`. Falta aplicar esa
-    migración antes de desplegar las funciones y el frontend actualizados. No se
-    ejecutaron pruebas locales ni SQL en esta revisión. Los campos
-    que el contrato de hechos no expone de forma segura (edad, tipo de
-    experiencia, estado de formación, movilidad, licencia, expectativa salarial)
-    permanecen en `null`. La ficha y el resumen seguro usan `profile_value`
-    (`string` o `null`) solo en campos genéricos que necesiten traducción; si es
-    `null`, falta o el campo es protegido, usan `value` literal. Nombres
-    propios, empresas, instituciones, fechas, certificaciones,
-    productos/tecnologías y denominaciones oficiales se conservan siempre
-    literales desde `value`.
-    El Bloque 3 sustituye la comprobación best-effort `findCompletedHash()` por
-    una reserva atómica en `cv_hash_reservations`, adquirida con
-    `acquire_cv_hash_reservation()`, autorizada justo antes de la IA con
-    `authorize_cv_ai_processing()` (que bloquea documento y reserva en una sola
-    transacción y valida propietario, intento y hash) y finalizada/liberada por
-    el trigger `sync_cv_document_hash_reservation()`. La migración
-    `20261214150000_add_cv_hash_reservations.sql` queda pendiente de aplicar en
-    remoto; sin ella `cv-process` falla cerrado al no poder reservar o autorizar
-    el hash. La reserva no añade un índice único sobre
-    `cv_documents.file_sha256` y conserva los documentos históricos sin hash, los
-    errores reintentables y los reemplazos. La prueba SQL local
-    `tests/sql/79_cv_hash_reservation.sql` requiere `dblink` y no se ejecutó en
-    este entorno; incluye los casos A–D de autorización y carreras concurrentes
-    entre recuperación y autorización. La limpieza de fichas en
-    `deleteDocumentRows()` y en el rollback
-    de `insertDocuments()` borra solo candidatos sin documento asociado, verifica
-    errores y filas borradas de Supabase, registra
-    `candidate_cleanup_failed`/`document_cleanup_failed` con etapa, conteos y
-    código, y no informa éxito si queda alguna ficha huérfana o sin verificar.
-12. El Bloque 4 implementa en local la fusión manual de fichas duplicadas
-    (`20261215100000_add_cv_candidate_merge.sql`, frontend/modal, pruebas y
-    documentación). La migración **no se ha aplicado** en `pruebas` ni en
-    producción; antes de hacerlo debe ejecutarse el preflight de solo lectura de
-    la sección 4 con autorización expresa, y no debe desplegarse el frontend de
-    fusión hasta que el esquema y las RPC estén aplicados. La prueba SQL
-    `tests/sql/80_cv_candidate_merge.sql` requiere PostgreSQL local y `dblink` y no
-    se ejecuta contra Supabase. `CV_AI_ENABLED=false` y `CV_PROCESSING_PAUSED=true`
-    siguen vigentes.
+   Activar IA exige aprobación empresarial, revisión de privacidad, autorización
+   expresa, esquema verificado y pruebas con documentos sintéticos; no procesar
+   CV reales en esta etapa.
+7. `supabase/schema.sql` es una referencia canónica del estado deseado, no un
+   historial de migraciones. No ejecutarlo sobre una base existente como
+   sustituto de las migraciones ordenadas.
+8. `index.test.html`, `tools/serve-test.mjs`, `assets/config.test.example.js`,
+   `assets/test-config-guard.js` y `assets/test-bootstrap.js` se conservan como
+   herramientas locales aisladas. Sin un Supabase QA autorizado no permiten
+   validar RLS/Storage/Edge Functions; la guarda/plantilla todavía referencian el
+   proyecto QA eliminado y no constituyen un destino válido. No existe
+   `assets/config.test.local.js` en el repositorio. Cualquier actualización de
+   guarda o configuración de pruebas requiere una tarea separada con un entorno
+   autorizado.
+9. El bucket privado `hr-cvs` y su policy están definidos en `schema.sql`; ninguna
+   migración CV crea el bucket. Debe verificarse su existencia, límite, MIME y
+   policies en cualquier entorno que se autorice antes de desplegar funciones.
+10. Las migraciones CV, incluida la fusión `20261215100000`, no tienen aplicación
+    remota confirmada. No asumir que fueron aplicadas y no ejecutar `db push`,
+    `migration repair` ni SQL remoto sin procedimiento, respaldo y autorización.
+11. La implementación de la fusión, perfiles, reemplazo, reserva SHA-256 y
+    recuperación de procesos obsoletos está integrada en `main`, pero la
+    habilitación operativa depende de aplicar/verificar el esquema, validar las
+    Edge Functions con Deno, revisar permisos y contar con autorización expresa.
 
 ## 12. Decisión
 
-**Listo para revisión y Pull Request; no listo para uso con CV reales.** El
-backend de producción está desplegado con la IA desactivada y la pausa activa; el
-frontend sigue pendiente de publicación y las validaciones de la sección 11 no se
-han completado. La fusión de fichas del Bloque 4 queda implementada y probada
-solo en local; su migración y preflight remotos siguen pendientes de autorización.
-No se autoriza activar IA, retirar la pausa ni procesar CV reales.
+**Documentación operativa actualizada tras el PR #46; implementación integrada en
+`main`, sin entorno QA activo y no lista para uso operativo ni con CV reales.**
+El proyecto QA fue eliminado y no debe recrearse ni tratarse como requisito. No
+hay aplicación remota confirmada de las migraciones, ni despliegue/verificación
+actual de Edge Functions o frontend. Se mantiene `CV_AI_ENABLED=false` y
+`CV_PROCESSING_PAUSED=true`. No se autoriza aplicar SQL/migraciones en un Supabase
+remoto, desplegar Edge Functions, publicar frontend, activar IA, retirar la pausa
+ni procesar CV reales sin autorización expresa y verificación previa.
+
+### Próximos pasos sin QA
+
+1. Mantener las pruebas automatizadas locales (Node y SQL con PostgreSQL local) y
+   las revisiones estáticas/seguridad como red de regresión.
+2. Revisar los requisitos de Deno y completar `deno check`, `deno lint` y
+   `deno fmt --check` de las Edge Functions antes de considerarlas validables.
+3. Revisar la secuencia completa de las 9 migraciones, sus dependencias y la
+   diferencia entre `schema.sql` y el historial de migraciones.
+4. Si la empresa autoriza un entorno, preparar un procedimiento controlado con
+   respaldo, ventana, responsable y verificación de esquema/permisos antes de
+   cualquier despliegue; no recrear QA ni usar producción como prueba.
+5. Mantener la documentación y la matriz de migraciones sincronizadas con
+   evidencia verificable; no declarar migraciones aplicadas sin comprobación.
+6. Mantener la IA desactivada hasta contar con aprobación empresarial, privacidad
+   y autorización expresa; no retirar `CV_PROCESSING_PAUSED` en esta etapa.
+7. No procesar CV reales ni usar datos personales mientras no exista habilitación
+   operativa aprobada.
