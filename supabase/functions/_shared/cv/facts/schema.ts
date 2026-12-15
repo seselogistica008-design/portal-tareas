@@ -1,5 +1,5 @@
-/* JSON Schema estricto para la extracción de hechos y el resumen ejecutivo.
-   La IA devuelve referencias de origen; el servidor reconstruye y valida la evidencia. */
+/* JSON Schema estricto para una respuesta combinada: hechos con referencias de
+   origen y resumen ejecutivo. El servidor reconstruye y valida la evidencia. */
 
 import {
   FACT_CATEGORIES,
