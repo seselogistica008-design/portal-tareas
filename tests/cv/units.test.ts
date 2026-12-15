@@ -134,6 +134,24 @@ test('una experiencia con periodo pero sin cabecera identificable no es reliable
   assertCoverage(document);
 });
 
+test('una experiencia fechada no absorbe otra experiencia sin fecha en la misma sección', () => {
+  const document = buildDocument([{
+    number: 1,
+    blocks: [
+      { kind: 'heading', text: 'Experiencia profesional', page: 1 },
+      { kind: 'paragraph', text: 'Ficosa North America', page: 1 },
+      { kind: 'paragraph', text: 'Asistente de producción', page: 1 },
+      { kind: 'paragraph', text: '2018-2024', page: 1 },
+      { kind: 'paragraph', text: 'Empresa Ficticia', page: 1 },
+      { kind: 'paragraph', text: 'Analista', page: 1 }
+    ]
+  }]);
+
+  assert.equal(document.units.length, 1);
+  assert.equal(document.units[0].reliability, 'heuristic');
+  assertCoverage(document);
+});
+
 test('una experiencia con empresa y periodo en la misma línea conserva una unidad reliable', () => {
   const document = buildDocument([{
     number: 1,
