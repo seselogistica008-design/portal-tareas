@@ -1,14 +1,16 @@
 # Fusión manual de fichas de candidatos · diseño definitivo
 
-**Estado:** aprobada e implementada localmente en la rama
-`opencode/cv-candidate-merge`; migración no aplicada en Supabase remoto.
+**Estado:** aprobada e integrada en `main` mediante el PR #46
+(`73def869475554b45b2da17df1bd5dc556974ba5`); migración sin aplicación remota
+confirmada.
 
-- Rama: `opencode/cv-candidate-merge`
-- Base: `3c40758e22a0ed65c1a1ee2ec148cad4c5a167268` (`main`)
-- Implementación local: migración `20261215100000_add_cv_candidate_merge.sql`,
+- Rama de desarrollo original: `opencode/cv-candidate-merge`
+- Base original: `3c40758e22a0ed65c1a1ee2ec148cad4c5a167268` (`main`)
+- Implementación integrada: migración `20261215100000_add_cv_candidate_merge.sql`,
   `schema.sql`, `data.ts`, frontend, pruebas SQL/Node y documentación.
-- No se ha accedido a Supabase remoto ni a producción; no se han desplegado
-  funciones ni frontend; no se ha activado IA ni procesado CV reales.
+- El proyecto QA fue eliminado y no hay aplicación remota confirmada de la
+  migración; no se ha desplegado ni verificado actualmente frontend/Edge
+  Functions y no se ha activado IA ni procesado CV reales.
 
 ---
 

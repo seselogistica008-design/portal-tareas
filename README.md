@@ -38,10 +38,13 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 3. `20261212020000_add_cv_attempt_id.sql`.
 4. `20261213100000_add_cv_analysis_persistence.sql`.
 5. `20261214100000_add_cv_candidates_profiles.sql` (fase 4A).
-6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría; pendiente de aplicar).
-7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil; pendiente de aplicar).
-8. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior; pendiente de aplicar).
-9. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA; pendiente de aplicar).
+6. `20261214120000_add_cv_profile_overrides_rpc.sql` (edición de perfiles por RH y auditoría).
+7. `20261214130000_fix_cv_profile_audit_effective_values.sql` (historial con valores efectivos del perfil).
+8. `20261214140000_add_cv_replacement.sql` (reemplazo seguro del CV por candidato, documento vigente y limpieza del anterior).
+9. `20261214150000_add_cv_hash_reservations.sql` (reserva atómica de CV duplicados por SHA-256 y autorización atómica previa a IA).
+10. `20261215100000_add_cv_candidate_merge.sql` (fusión manual de candidatos con vista previa, decisiones explícitas, snapshots SHA-256, bloqueos y trazabilidad; requiere el preflight de solo lectura de `DEPLOYMENT.md`).
+
+Las migraciones están versionadas en el repositorio, pero no hay aplicación remota confirmada de las pendientes. El proyecto QA fue eliminado y no debe asumirse que existe un entorno de pruebas activo; consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo y la secuencia de verificación.
 
 ## Uso local
 
