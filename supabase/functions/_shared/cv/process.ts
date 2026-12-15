@@ -260,6 +260,9 @@ export async function processCvDocument(
 
     // Un documento sin resumen seguro no se marca como completado: sería un
     // éxito engañoso. Se conserva el código existente de resumen no válido.
+    // Excepción explícita: la nueva etapa de resumen profesional puede declarar
+    // `insufficient` con una sección determinista de información faltante; en
+    // ese caso se guarda como análisis parcial sin resumen inventado.
     if (
       !pipeline ||
       !pipeline.analysis ||
@@ -270,11 +273,19 @@ export async function processCvDocument(
     ) {
       throw new AiError('analysis_invalid');
     }
-    if (pipeline.status === 'insufficient' || !pipeline.analysis.analysis.summary) {
+    const insufficientProfessionalSummary = pipeline.status === 'insufficient' &&
+      pipeline.professionalSummary?.status === 'insufficient' &&
+      pipeline.persistedAnalysis.professionalSummary?.status === 'insufficient' &&
+      pipeline.persistedAnalysis.summary.status === 'insufficient';
+    if (
+      !insufficientProfessionalSummary &&
+      (pipeline.status === 'insufficient' || !pipeline.analysis.analysis.summary)
+    ) {
       throw new AiError('summary_length');
     }
 
     const profile = pipeline.profile || buildCvProfile(pipeline.result);
+    const persistenceStatus = pipeline.status === 'ok' ? 'ok' : 'partial';
 
     try {
       await deps.saveCompleted(
@@ -283,7 +294,7 @@ export async function processCvDocument(
         attemptId,
         pipeline.extraction.promptVersion,
         {
-          status: pipeline.status,
+          status: persistenceStatus,
           result: pipeline.persistedAnalysis
         },
         profile,
@@ -299,7 +310,7 @@ export async function processCvDocument(
       candidateName: pipeline.analysis.analysis.candidateName,
       attempts: nextAttempts,
       model: pipeline.analysis.model,
-      analysisStatus: pipeline.status,
+      analysisStatus: persistenceStatus,
       warningCount: pipeline.warnings.length,
       warningCodes: Array.from(new Set(pipeline.warnings.map((warning) => warning.code))),
       contradictionCodes: Array.from(new Set(

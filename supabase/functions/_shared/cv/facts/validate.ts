@@ -13,6 +13,7 @@ import {
   MAX_FACT_BLOCK_REFS,
   MAX_FACT_UNIT_ID_CHARS,
   MAX_FACT_VALUE_CHARS,
+  isSafeProfileValue,
   usesProfileValue
 } from './types.ts';
 import type { CvFact, CvFactEvidence, FactCategory, FactStatus } from './types.ts';
@@ -227,11 +228,14 @@ export function validateFactsResponse(
       blockIds,
       evidence
     };
-    // Solo los campos genéricos consumen `profile_value`. `null` y la ausencia
-    // significan que no hay traducción; en los protegidos (nombres propios,
-    // empresas, instituciones, contacto, fechas, certificaciones,
-    // productos/tecnologías) se descarta para conservar siempre `value`.
-    if (profileValue !== null && usesProfileValue(factCategory, field)) {
+    // Solo los campos genéricos consumen `profile_value`. `null`, la ausencia
+    // o una traducción que no supera la comprobación de fidelidad se descartan
+    // para conservar siempre `value` (texto original).
+    if (
+      profileValue !== null &&
+      usesProfileValue(factCategory, field) &&
+      isSafeProfileValue(factCategory, field, factValue, profileValue)
+    ) {
       fact.profileValue = profileValue;
     }
     facts.push(fact);

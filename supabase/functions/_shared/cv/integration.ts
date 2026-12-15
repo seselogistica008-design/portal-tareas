@@ -7,6 +7,7 @@
 
 import { AiError } from '../errors.ts';
 import { runCvAnalysis } from './analysis/pipeline.ts';
+import { generateProfessionalSummary } from './analysis/professional_summary.ts';
 import {
   buildPersistedAnalysis,
   serializeAnalysisResult
@@ -15,8 +16,10 @@ import type { PersistedCvAnalysis } from './analysis/persistence.ts';
 import type {
   CvAnalysisResult,
   CvContradiction,
-  CvWarning
+  CvWarning,
+  ProfessionalSummary
 } from './analysis/types.ts';
+import { dedupeWarnings } from './analysis/warnings.ts';
 import { extractCvFacts } from './facts/pipeline.ts';
 import type { CvFact, CvFactsExtraction } from './facts/types.ts';
 import { buildCvProfile } from './analysis/profile.ts';
@@ -53,6 +56,7 @@ export interface CvPipelineResult {
   /** El resumen persistido se recortó por el límite de la columna. */
   persistenceTruncated: boolean;
   persistedAnalysis: PersistedCvAnalysis;
+  professionalSummary?: ProfessionalSummary;
   profile?: CvProfileV2;
   persistedBytes: number;
 }
@@ -94,10 +98,13 @@ function groupByUnit(facts: CvFact[]): Map<string, CvFact[]> {
   return groups;
 }
 
-/** Texto persistible del resumen seguro: solo afirmaciones ya validadas. Se
- *  detiene antes de la afirmación que excedería el límite de la columna y
- *  conserva los IDs realmente incluidos. El proceso lo trata como parcial. */
-function summaryText(result: CvAnalysisResult): {
+/** Texto persistible de una lista de secciones: solo afirmaciones ya
+ *  validadas. Se detiene antes de la afirmación que excedería el límite de la
+ *  columna y conserva los IDs realmente incluidos. El proceso lo trata como
+ *  parcial. */
+function summaryTextFromSections(
+  sections: Array<{ statements: Array<{ text: string; factIds: string[] }> }>
+): {
   text: string;
   truncated: boolean;
   factIds: Set<string>;
@@ -107,7 +114,7 @@ function summaryText(result: CvAnalysisResult): {
   let length = 0;
   let truncated = false;
 
-  outer: for (const section of result.summary.sections) {
+  outer: for (const section of sections) {
     for (const statement of section.statements) {
       const text = statement.text.replace(/\s+/g, ' ').trim();
       if (!text) continue;
@@ -123,6 +130,14 @@ function summaryText(result: CvAnalysisResult): {
   }
 
   return { text: parts.join(' '), truncated, factIds };
+}
+
+function summaryText(result: CvAnalysisResult): {
+  text: string;
+  truncated: boolean;
+  factIds: Set<string>;
+} {
+  return summaryTextFromSections(result.summary.sections);
 }
 
 function representedFacts(result: CvAnalysisResult, allowed?: Set<string>): CvFact[] {
@@ -239,8 +254,11 @@ function buildAdditional(facts: CvFact[]): AdditionalInfo {
 /** Construye la vista legacy solo con hechos válidos, explícitos, no
  *  bloqueados y representados en el resumen seguro. Los hechos ambiguos o
  *  rechazados nunca se promocionan. */
-export function buildLegacyAnalysis(result: CvAnalysisResult): CvAnalysis {
-  return buildLegacyView(result).analysis;
+export function buildLegacyAnalysis(
+  result: CvAnalysisResult,
+  professionalSummary?: ProfessionalSummary
+): CvAnalysis {
+  return buildLegacyView(result, professionalSummary).analysis;
 }
 
 export interface LegacyView {
@@ -248,19 +266,30 @@ export interface LegacyView {
   truncated: boolean;
 }
 
-export function buildLegacyView(result: CvAnalysisResult): LegacyView {
-  const summary = summaryText(result);
-  const facts = representedFacts(result, summary.factIds);
+export function buildLegacyView(
+  result: CvAnalysisResult,
+  professionalSummary?: ProfessionalSummary
+): LegacyView {
+  const safeSummary = summaryText(result);
+  const professionalSummaryText = professionalSummary
+    ? summaryTextFromSections(
+        professionalSummary.sections.filter((section) => section.kind !== 'missing_information')
+      )
+    : null;
+  const chosenSummary = professionalSummaryText && professionalSummaryText.text
+    ? professionalSummaryText
+    : safeSummary;
+  const facts = representedFacts(result, safeSummary.factIds);
   return {
     analysis: {
       candidateName: candidateName(result),
-      summary: summary.text,
+      summary: chosenSummary.text,
       experience: buildExperience(facts),
       education: buildEducation(facts),
       skills: buildSkills(facts),
       additional: buildAdditional(facts)
     },
-    truncated: summary.truncated
+    truncated: chosenSummary.truncated
   };
 }
 
@@ -289,30 +318,54 @@ export async function runCvPipeline(
   }
 
   const extraction = await extractCvFacts(document, provider);
-  const result = runCvAnalysis(extraction.facts, document);
+  const baseResult = runCvAnalysis(extraction.facts, document);
+  const summaryOutcome = await generateProfessionalSummary(baseResult, provider);
+  const result: CvAnalysisResult = summaryOutcome.warnings.length
+    ? {
+        ...baseResult,
+        warnings: dedupeWarnings([...baseResult.warnings, ...summaryOutcome.warnings])
+      }
+    : baseResult;
   let legacy: LegacyView;
   try {
-    legacy = buildLegacyView(result);
+    legacy = buildLegacyView(result, summaryOutcome.summary);
   } catch {
     // Un fallo del adaptador no es un fallo del proveedor: no se disfraza.
     throw new AiError('internal');
   }
-  const persistedAnalysis = buildPersistedAnalysis(document, result);
+  const persistedAnalysis = buildPersistedAnalysis(document, result, summaryOutcome.summary);
+  const combinedSummaryStatus: CvAnalysisResult['summary']['status'] =
+    result.summary.status === 'insufficient' ||
+      summaryOutcome.summary.status === 'insufficient'
+    ? 'insufficient'
+    : result.summary.status === 'partial' || summaryOutcome.summary.status === 'partial'
+      ? 'partial'
+      : 'ok';
   if (legacy.truncated) {
     // El resumen persistido se acorta por la columna legacy. El estado general
     // ya es partial; el resumen persistido debe reflejar la misma limitación.
     persistedAnalysis.summary.status = 'partial';
+    if (persistedAnalysis.professionalSummary &&
+        persistedAnalysis.professionalSummary.status === 'ok') {
+      persistedAnalysis.professionalSummary.status = 'partial';
+    }
   }
   const serialized = serializeAnalysisResult(persistedAnalysis);
-  const profile = buildCvProfile(result);
-  const status = result.summary.status === 'ok' && legacy.truncated
+  const profile = buildCvProfile(result, summaryOutcome.summary);
+  const status = combinedSummaryStatus === 'ok' && legacy.truncated
     ? 'partial'
-    : result.summary.status;
+    : combinedSummaryStatus;
+  const usage = {
+    inputTokens: (Number(extraction.usage?.inputTokens) || 0) +
+      (Number(summaryOutcome.usage?.inputTokens) || 0),
+    outputTokens: (Number(extraction.usage?.outputTokens) || 0) +
+      (Number(summaryOutcome.usage?.outputTokens) || 0)
+  };
 
   return {
     analysis: {
       analysis: legacy.analysis,
-      usage: extraction.usage,
+      usage,
       model: extraction.model
     },
     extraction,
@@ -323,6 +376,7 @@ export async function runCvPipeline(
     contradictions: result.contradictions,
     persistenceTruncated: legacy.truncated,
     persistedAnalysis,
+    professionalSummary: summaryOutcome.summary,
     profile,
     persistedBytes: serialized.bytes
   };

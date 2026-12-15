@@ -4,7 +4,11 @@
    no estén bloqueados por una contradicción bloqueante. */
 
 import { AiError } from '../../errors.ts';
-import type { CvAnalysisResult, ValidatedFact } from './types.ts';
+import type {
+  CvAnalysisResult,
+  ProfessionalSummary,
+  ValidatedFact
+} from './types.ts';
 import type { CvFact } from '../facts/types.ts';
 import { factDisplayValue } from '../facts/types.ts';
 
@@ -186,22 +190,43 @@ function candidate(result: CvAnalysisResult, facts: CvFact[]): CvProfileCandidat
   };
 }
 
-function summary(result: CvAnalysisResult): string {
+function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSummary): string {
   const lines: string[] = [];
-  for (const section of result.summary.sections) {
+  const professionalSections = professionalSummary && Array.isArray(professionalSummary.sections)
+    ? professionalSummary.sections
+    : [];
+  for (const section of professionalSections) {
+    if (section.kind === 'missing_information') continue;
     for (const statement of section.statements) {
-      const parts = String(statement.text || '').split(/\r?\n/);
-      for (const part of parts) {
-        const text = clean(part);
-        if (!text) continue;
-        if (!lines.includes(text)) lines.push(text);
-        if (lines.length >= 5) break;
-      }
+      const text = clean(statement.text);
+      if (!text) continue;
+      if (!lines.includes(text)) lines.push(text);
       if (lines.length >= 5) break;
     }
     if (lines.length >= 5) break;
   }
-  return lines.join('\n');
+  if (!lines.length) {
+    for (const section of result.summary.sections) {
+      for (const statement of section.statements) {
+        const parts = String(statement.text || '').split(/\r?\n/);
+        for (const part of parts) {
+          const text = clean(part);
+          if (!text) continue;
+          if (!lines.includes(text)) lines.push(text);
+          if (lines.length >= 5) break;
+        }
+        if (lines.length >= 5) break;
+      }
+      if (lines.length >= 5) break;
+    }
+  }
+  let joined = '';
+  for (const line of lines) {
+    const next = joined ? joined + '\n' + line : line;
+    if (next.length > 5000) break;
+    joined = next;
+  }
+  return joined;
 }
 
 function experience(facts: CvFact[]): CvProfileExperience[] {
@@ -312,24 +337,30 @@ function certificationLike(
 }
 
 function additional(facts: CvFact[]): CvProfileAdditional {
+  const additionalFacts = facts.filter((entry) => entry.category === 'additional');
+  const achievementFacts = facts.filter((entry) =>
+    entry.category === 'experience' && entry.field === 'achievement'
+  );
   return {
-    availability: firstValue(facts.filter((entry) => entry.category === 'additional'), 'availability'),
-    // Campos que el contrato de hechos todavía no extrae de forma segura.
-    mobility: null,
-    driver_license: null,
-    salary_expectation: null,
-    achievements: []
+    availability: firstValue(additionalFacts, 'availability'),
+    mobility: firstValue(additionalFacts, 'mobility'),
+    driver_license: firstValue(additionalFacts, 'driver_license'),
+    salary_expectation: firstValue(additionalFacts, 'salary_expectation'),
+    achievements: unique(achievementFacts.map(factDisplayValue))
   };
 }
 
 /** Construye el perfil normalizado. La ausencia de un hecho produce null o [],
  *  nunca un valor inventado. */
-export function buildCvProfile(result: CvAnalysisResult): CvProfileV2 {
+export function buildCvProfile(
+  result: CvAnalysisResult,
+  professionalSummary?: ProfessionalSummary
+): CvProfileV2 {
   const facts = usableFacts(result);
   const profile: CvProfileV2 = {
     schema_version: CV_PROFILE_SCHEMA_VERSION,
     candidate: candidate(result, facts),
-    summary: summary(result),
+    summary: summary(result, professionalSummary),
     experience: experience(facts),
     education: education(facts),
     skills: skills(facts),

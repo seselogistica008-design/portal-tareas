@@ -67,7 +67,9 @@ La implementación de código del CV Analyzer incluye:
 
 - Extracción estructurada de CV (PDF/DOCX).
 - Validación de hechos y evidencias.
-- Resumen seguro y perfil normalizado `cv-profile-v2`.
+- Resumen seguro determinista y resumen profesional redactado con IA a partir
+  de hechos validados, con trazabilidad por afirmación y sección de información
+  faltante generada por el servidor; perfil normalizado `cv-profile-v2`.
 - Perfiles de candidatos y correcciones manuales auditadas.
 - Reemplazo seguro de documentos con documento vigente por candidato.
 - Reserva atómica de duplicados por SHA-256 y recuperación de procesos
@@ -91,9 +93,15 @@ desplegadas ni que el módulo esté habilitado operativamente.
 | `notify-teams` | fuera del módulo CV | notificaciones | `TEAMS_WEBHOOK_URL` |
 
 `cv-process` ejecuta `extractCvDocument → extractCvFacts → runCvAnalysis →
-buildLegacyView → saveCompleted` con `createStructuredProvider`. La autorización
-se resuelve antes de comprobar `CV_PROCESSING_PAUSED`; el reclamo es atómico y el
-guardado exige `attempt_id`.
+`generateProfessionalSummary → buildLegacyView → buildPersistedAnalysis →
+`buildCvProfile → saveCompleted` con `createStructuredProvider`. La redacción
+profesional es una segunda llamada estructurada, condicionada a que la IA esté
+habilitada, el procesamiento no esté pausado y existan hechos válidos suficientes.
+La salida se valida contra hechos citados y se guarda como campo opcional
+`analysis_result.professionalSummary` dentro de `cv-analysis-v1`; no requiere
+migración SQL. Ante una respuesta inválida se conserva el respaldo determinista.
+La autorización se resuelve antes de comprobar `CV_PROCESSING_PAUSED`; el reclamo
+es atómico y el guardado exige `attempt_id`.
 
 ## 3. Auditoría Deno
 
@@ -1054,3 +1062,19 @@ ni procesar CV reales sin autorización expresa y verificación previa.
    y autorización expresa; no retirar `CV_PROCESSING_PAUSED` en esta etapa.
 7. No procesar CV reales ni usar datos personales mientras no exista habilitación
    operativa aprobada.
+
+### Resumen profesional con evidencia (cambio de código pendiente de habilitación)
+
+La etapa `analysis/professional_summary.ts` recibe únicamente hechos explícitos,
+válidos y no bloqueados, junto con sus evidencias y advertencias relacionadas.
+Las afirmaciones narrativas incluyen IDs de hechos existentes; la sección de
+información faltante la construye el servidor. La comprobación de grounding es
+léxica y conservadora, no una demostración semántica completa. Cuando la
+respuesta del proveedor no supera la validación se utiliza el resumen
+determinista. El campo `professionalSummary` es opcional en `cv-analysis-v1` y
+no requiere migración SQL.
+
+Esta integración de código no modifica secretos, configuración remota, Edge
+Functions ni el estado operativo. No se procesaron CV reales ni se ejecutaron
+pruebas en esta fase. Mantener la IA deshabilitada y el procesamiento pausado
+hasta autorización y validación independientes.

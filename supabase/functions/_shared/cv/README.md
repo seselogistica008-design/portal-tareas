@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y guarda `cv-analysis-v1` + `cv-profile-v2`. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y, si hay hechos suficientes y la IA está habilitada, redacta un resumen profesional con una segunda llamada estructurada; guarda `cv-analysis-v1` + `cv-profile-v2`. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -51,11 +51,15 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
   intercalados y las fechas en líneas propias se conservan en su posición. En
   caso contrario se mantiene el orden de lectura disponible.
-- `cv-process` sigue haciendo **una sola llamada** al proveedor por CV. El texto
-  que recibe incluye secciones, páginas y tablas; no se añaden llamadas por etapa.
-- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) están
-  implementadas e integradas en `cv-process` mediante la fase 5C. Sigue sin
-  haber OCR ni visión artificial en esta entrega.
+- `cv-process` hace como máximo **dos llamadas estructuradas** al proveedor por
+  CV: extracción de hechos y redacción del resumen profesional. La segunda solo
+  se realiza si la IA está habilitada, el procesamiento no está pausado y hay
+  hechos explícitos, válidos y suficientes. La extracción recibe secciones,
+  páginas y tablas; la segunda llamada recibe únicamente hechos validados,
+  evidencias asociadas y advertencias/contradicciones relevantes.
+- Las etapas 3–5 (hechos con evidencia, relaciones y validación final) y la
+  redacción profesional están integradas en `cv-process`. Sigue sin haber OCR
+  ni visión artificial; los PDF escaneados sin texto seleccionable no se leen.
 - Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
   forma heurística; si ambas columnas comparten líneas base, se mantiene el
   orden vertical y no se separan. Los PDF escaneados o imágenes no se leen.
@@ -1196,3 +1200,35 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 - Un archivo que el cliente no llegue a subir deja una fila `pending` sin
   objeto; RH puede eliminarla con `cv-delete`.
 - La interfaz debe escapar todo el texto generado; el backend no sanea HTML.
+
+## Resumen profesional con evidencia
+
+- `analysis/professional_summary.ts` añade una etapa de redacción posterior a la
+  extracción y validación de hechos. No recibe el CV completo: recibe hechos
+  explícitos y válidos, sus referencias de evidencia, y advertencias y
+  contradicciones relacionadas. Se excluyen hechos de identidad/contacto y
+  hechos afectados por contradicciones bloqueantes.
+- La segunda llamada estructurada solo se ejecuta cuando la IA está habilitada,
+  el procesamiento no está pausado y el análisis determinista no es
+  `insufficient`. Si no hay hechos utilizables, no se llama al proveedor.
+- Cada afirmación debe incluir `fact_ids` existentes y respetar categorías,
+  límites de longitud y cantidad. Para experiencia y formación, los hechos
+  citados deben pertenecer a una sola unidad documental. La validación exige
+  que todos los términos de contenido aparezcan en los valores de los hechos
+  citados; esta comprobación léxica conservadora no constituye una prueba
+  semántica completa de las relaciones entre conceptos.
+- La sección `missing_information` la genera el servidor, no la IA. Describe
+  información que no pudo identificarse como verificable; no afirma que la
+  persona carezca de una característica.
+- Si la respuesta falla o ninguna afirmación supera la validación, se conserva
+  el resumen determinista de respaldo. Las afirmaciones rechazadas no se
+  persisten.
+- El resultado se guarda como `professionalSummary` opcional dentro de
+  `analysis_result` (`cv-analysis-v1`); no requiere una migración SQL. Las
+  filas antiguas sin este campo siguen siendo compatibles.
+- El perfil normalizado conserva la posibilidad de edición manual: cuando
+  Recursos Humanos sobrescribe el campo `summary`, la interfaz muestra ese
+  valor y no sustituye el texto editado por la redacción original de IA.
+- Esta etapa no ejecutó pruebas ni procesó CV reales. La IA continúa
+  deshabilitada y el procesamiento pausado según la configuración operativa
+  vigente; la integración de código no habilita por sí misma el módulo.

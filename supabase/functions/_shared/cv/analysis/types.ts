@@ -38,6 +38,8 @@ export type WarningCode =
   // Resumen y orquestación.
   | 'summary_unavailable'
   | 'summary_insufficient'
+  | 'professional_summary_fallback'
+  | 'professional_summary_partial'
   | 'validation_failed';
 
 export interface CvWarning {
@@ -103,6 +105,42 @@ export interface SafeSummary {
   /** Todos los hechos de entrada que no se representaron en el resumen:
    *  inválidos, ambiguos, no resumibles, bloqueados por contradicción o
    *  válidos que no llegaron a una afirmación. */
+  excludedFactIds: string[];
+}
+
+export type ProfessionalSummarySectionKind =
+  | 'profile'
+  | 'experience'
+  | 'education'
+  | 'skills'
+  | 'certifications_languages'
+  | 'additional'
+  | 'missing_information';
+
+export interface ProfessionalSummaryStatement {
+  text: string;
+  factIds: string[];
+}
+
+export interface ProfessionalSummarySection {
+  kind: ProfessionalSummarySectionKind;
+  heading: string;
+  statements: ProfessionalSummaryStatement[];
+}
+
+/** Resumen profesional redactado a partir de hechos validados. `source`
+ *  distingue la redacción asistida por IA del respaldo determinista.
+ *  Las afirmaciones de las secciones narrativas siempre citan hechos;
+ *  `missing_information` es una sección generada por el servidor con
+ *  `factIds: []` para describir ausencias sin convertirlas en afirmaciones
+ *  negativas sobre la persona. */
+export interface ProfessionalSummary {
+  status: SummaryStatus;
+  source: 'ai' | 'deterministic';
+  promptVersion: string;
+  model?: string;
+  sections: ProfessionalSummarySection[];
+  factIds: string[];
   excludedFactIds: string[];
 }
 

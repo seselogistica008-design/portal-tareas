@@ -33,6 +33,8 @@ const MESSAGES: Record<WarningCode, string> = {
   duplicate_value: 'Hay valores duplicados entre hechos.',
   summary_unavailable: 'No se pudo construir el resumen seguro.',
   summary_insufficient: 'No hay información suficiente para el resumen.',
+  professional_summary_fallback: 'No se pudo generar el resumen profesional con IA; se conserva el resumen determinista de respaldo.',
+  professional_summary_partial: 'El resumen profesional excluyó afirmaciones sin respaldo o dejó hechos sin representar.',
   validation_failed: 'Falló la validación del análisis.'
 };
 
@@ -66,6 +68,8 @@ const SEVERITIES: Record<WarningCode, WarningSeverity> = {
   duplicate_value: 'info',
   summary_unavailable: 'error',
   summary_insufficient: 'info',
+  professional_summary_fallback: 'warning',
+  professional_summary_partial: 'info',
   validation_failed: 'error'
 };
 

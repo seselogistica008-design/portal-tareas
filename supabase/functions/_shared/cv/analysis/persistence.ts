@@ -6,7 +6,12 @@
 import { AiError } from '../../errors.ts';
 import { PROMPT_VERSION } from '../constants.ts';
 import type { AiResult } from '../ai/types.ts';
-import type { CvAnalysisResult, ValidatedFact } from './types.ts';
+import type {
+  CvAnalysisResult,
+  ProfessionalSummary,
+  ProfessionalSummarySectionKind,
+  ValidatedFact
+} from './types.ts';
 import type { CvContradiction, CvWarning, SafeSummary } from './types.ts';
 import type { DocumentUnit, ReconstructedDocument } from '../document.ts';
 import { MAX_FACT_VALUE_CHARS, usesProfileValue } from '../facts/types.ts';
@@ -25,6 +30,9 @@ export interface PersistedCvAnalysis {
   contradictions: CvContradiction[];
   warnings: CvWarning[];
   summary: SafeSummary;
+  /** Etapa de redacción profesional. Opcional para compatibilidad con
+   *  resultados `cv-analysis-v1` anteriores. */
+  professionalSummary?: ProfessionalSummary;
 }
 
 export interface CvAnalysisPersistence {
@@ -149,6 +157,72 @@ function assertSummary(value: unknown): asserts value is SafeSummary {
   }
 }
 
+const PROFESSIONAL_SECTION_KINDS: readonly ProfessionalSummarySectionKind[] = [
+  'profile',
+  'experience',
+  'education',
+  'skills',
+  'certifications_languages',
+  'additional',
+  'missing_information'
+];
+
+function assertProfessionalSummary(
+  value: unknown,
+  knownFactIds: Set<string>
+): asserts value is ProfessionalSummary {
+  if (
+    !isRecord(value) ||
+    !['ok', 'partial', 'insufficient'].includes(String(value.status)) ||
+    (value.source !== 'ai' && value.source !== 'deterministic') ||
+    typeof value.promptVersion !== 'string' ||
+    !value.promptVersion.trim() ||
+    value.promptVersion.length > 40 ||
+    (value.model !== undefined &&
+      (typeof value.model !== 'string' || !value.model.trim() || value.model.length > 80)) ||
+    !Array.isArray(value.sections)
+  ) {
+    throw new AiError('analysis_invalid');
+  }
+  const summaryFactIds = value.factIds;
+  const excludedFactIds = value.excludedFactIds;
+  assertStringArray(summaryFactIds);
+  assertStringArray(excludedFactIds);
+  for (const id of [...summaryFactIds, ...excludedFactIds]) {
+    if (!knownFactIds.has(id)) throw new AiError('analysis_invalid');
+  }
+  for (const section of value.sections) {
+    if (
+      !isRecord(section) ||
+      !PROFESSIONAL_SECTION_KINDS.includes(section.kind as ProfessionalSummarySectionKind) ||
+      typeof section.heading !== 'string' ||
+      !section.heading.trim() ||
+      !Array.isArray(section.statements)
+    ) {
+      throw new AiError('analysis_invalid');
+    }
+    for (const statement of section.statements) {
+      if (
+        !isRecord(statement) ||
+        typeof statement.text !== 'string' ||
+        !statement.text.trim() ||
+        statement.text.length > 1000
+      ) {
+        throw new AiError('analysis_invalid');
+      }
+      assertStringArray(statement.factIds);
+      if (section.kind === 'missing_information') {
+        if (statement.factIds.length !== 0) throw new AiError('analysis_invalid');
+      } else {
+        if (!statement.factIds.length) throw new AiError('analysis_invalid');
+        for (const id of statement.factIds) {
+          if (!knownFactIds.has(id)) throw new AiError('analysis_invalid');
+        }
+      }
+    }
+  }
+}
+
 /** Valida la forma persistida antes de escribirla o leerla. */
 export function assertPersistedAnalysis(value: unknown): asserts value is PersistedCvAnalysis {
   if (
@@ -166,13 +240,22 @@ export function assertPersistedAnalysis(value: unknown): asserts value is Persis
   value.contradictions.forEach(assertContradiction);
   value.warnings.forEach(assertWarning);
   assertSummary(value.summary);
+  const professionalSummary = value.professionalSummary;
+  if (professionalSummary !== undefined) {
+    const knownFactIds = new Set<string>();
+    for (const entry of value.facts as ValidatedFact[]) {
+      knownFactIds.add(entry.fact.id);
+    }
+    assertProfessionalSummary(professionalSummary, knownFactIds);
+  }
 }
 
 /** Construye el objeto versionado sin volver a ejecutar IA ni reconstruir
  *  evidencia: reutiliza exactamente las unidades y el resultado del pipeline. */
 export function buildPersistedAnalysis(
   document: ReconstructedDocument,
-  result: CvAnalysisResult
+  result: CvAnalysisResult,
+  professionalSummary?: ProfessionalSummary
 ): PersistedCvAnalysis {
   const value: PersistedCvAnalysis = {
     schema_version: CV_ANALYSIS_SCHEMA_VERSION,
@@ -237,6 +320,24 @@ export function buildPersistedAnalysis(
       excludedFactIds: result.summary.excludedFactIds.slice()
     }
   };
+  if (professionalSummary) {
+    value.professionalSummary = {
+      status: professionalSummary.status,
+      source: professionalSummary.source,
+      promptVersion: professionalSummary.promptVersion,
+      ...(professionalSummary.model ? { model: professionalSummary.model } : {}),
+      sections: professionalSummary.sections.map((section) => ({
+        kind: section.kind,
+        heading: section.heading,
+        statements: section.statements.map((statement) => ({
+          text: statement.text,
+          factIds: statement.factIds.slice()
+        }))
+      })),
+      factIds: professionalSummary.factIds.slice(),
+      excludedFactIds: professionalSummary.excludedFactIds.slice()
+    };
+  }
   assertPersistedAnalysis(value);
   return value;
 }
