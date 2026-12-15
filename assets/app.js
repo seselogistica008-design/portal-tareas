@@ -5746,15 +5746,21 @@
     }
   }
 
-  function cvLegacySectionsHTML(doc) {
-    const summary = CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
+  function cvLegacySectionsHTML(doc, analysis) {
+    const professionalSummary = analysis && analysis.available && analysis.professionalSummary
+      ? cvProfessionalSummaryHTML(analysis)
+      : '';
+    const summary = professionalSummary || CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
       return '<p>' + esc(paragraph) + '</p>';
     }).join('');
+    const summaryContent = professionalSummary
+      ? summary
+      : '<div class="cv-summary">' + summary + '</div>';
     const experience = (doc.experience || []).map(cvExperienceHTML).join('') ||
       '<p class="cv-empty-line">Sin experiencia identificada.</p>';
     const education = (doc.education || []).map(cvEducationHTML).join('') ||
       '<p class="cv-empty-line">Sin formación identificada.</p>';
-    return '<section class="cv-section"><h3>Resumen profesional</h3><div class="cv-summary">' + summary + '</div></section>' +
+    return '<section class="cv-section"><h3>Resumen profesional</h3>' + summaryContent + '</section>' +
       '<section class="cv-section"><h3>Experiencia laboral</h3>' + experience + '</section>' +
       '<section class="cv-section"><h3>Formación académica</h3>' + education + '</section>' +
       '<section class="cv-section"><h3>Habilidades</h3>' + cvSkillsHTML(doc) + '</section>' +
@@ -5789,12 +5795,9 @@
     const editedNote = profile.available && hasProfileOverrides
       ? '<p class="cv-profile-edited-note">' + icon('info', 14) + ' Esta ficha incluye ajustes manuales de Recursos Humanos. El análisis original se conserva.</p>'
       : '';
-    const legacyProfessionalSummary = !profile.available && analysis.available && analysis.professionalSummary
-      ? '<section class="cv-section"><h3>Resumen profesional</h3>' + cvProfessionalSummaryHTML(analysis) + '</section>'
-      : '';
     const sections = profile.available
       ? editedNote + cvProfileSectionsHTML(doc, profile, analysis)
-      : legacyProfessionalSummary + cvLegacySectionsHTML(doc);
+      : cvLegacySectionsHTML(doc, analysis);
     const analysisDetails = analysis.available ? cvAnalysisHTML(doc, analysis) : '';
 
     return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
