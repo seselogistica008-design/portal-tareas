@@ -212,6 +212,7 @@ test('el asistente de CV solo acepta comandos curriculares y reutiliza la revisi
   assert.match(app, /Revisa este CV/);
   assert.match(app, /Este asistente está limitado a revisar currículums/);
   assert.match(app, /No se realizó una llamada adicional a la IA/);
+  assert.match(app, /processedNow \? /);
   assert.match(app, /DB\.processCvDocument\(doc\.id\)/);
   assert.match(app, /function cvAssistantStoredSummaryHTML/);
   assert.match(app, /CvCore\.normalizeProfile\(doc\)/);
