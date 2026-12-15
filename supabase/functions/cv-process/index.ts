@@ -121,8 +121,8 @@ Deno.serve(async (request) => {
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
-      saveCompleted: (id, result, attemptId, promptVersion, analysisStatus, profile, sha256) =>
-        saveCompleted(env, id, result, attemptId, promptVersion, analysisStatus, profile, sha256),
+      saveCompleted: (id, result, attemptId, promptVersion, analysis, profile, sha256) =>
+        saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256),
       markError: (id, code, attemptId, sha256) =>
         markError(env, id, code, attemptId, sha256),
       now: () => Date.now()
