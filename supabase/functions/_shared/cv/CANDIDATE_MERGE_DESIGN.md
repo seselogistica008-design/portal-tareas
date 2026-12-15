@@ -6,7 +6,7 @@ confirmada.
 
 - Rama de desarrollo original: `opencode/cv-candidate-merge`
 - Base original: `3c40758e22a0ed65c1a1ee2ec148cad4c5a167268` (`main`)
-- Implementación integrada: migración `20261215100000_add_cv_candidate_merge.sql`,
+- Implementación integrada: migración `20261215045613_add_cv_candidate_merge.sql`,
   `schema.sql`, `data.ts`, frontend, pruebas SQL/Node y documentación.
 - El proyecto QA fue eliminado y no hay aplicación remota confirmada de la
   migración; no se ha desplegado ni verificado actualmente frontend/Edge
@@ -237,9 +237,9 @@ No se permite que `deleteOrphanCandidates` elimine una ficha con `hr_candidate_c
 
 ## 3. Riesgos adicionales encontrados
 
-1. **Perfil base ambiguo en datos existentes.** `update_cv_candidate_profile` elige el `analysis_profile` más reciente, no el vigente. La fusión debe usar el vigente y conviene corregir esa función para que el historial de perfiles sea consistente. *Mitigado en `20261215100000_add_cv_candidate_merge.sql`: la RPC prioriza el `analysis_profile` del documento vigente; solo usa el más reciente como respaldo cuando no hay vigente.*
+1. **Perfil base ambiguo en datos existentes.** `update_cv_candidate_profile` elige el `analysis_profile` más reciente, no el vigente. La fusión debe usar el vigente y conviene corregir esa función para que el historial de perfiles sea consistente. *Mitigado en `20261215045613_add_cv_candidate_merge.sql`: la RPC prioriza el `analysis_profile` del documento vigente; solo usa el más reciente como respaldo cuando no hay vigente.*
 
-2. **Overrides indexados fuera de rango.** Un override `experience.3.company` puede existir aunque el perfil base tenga menos entradas. La validación actual no comprueba la longitud del array. La fusión debe validar que las claves finales sean aplicables al perfil del documento vigente. *Mitigado en `20261215100000_add_cv_candidate_merge.sql`: `update_cv_candidate_profile` rechaza claves indexadas fuera de rango o con índices no canónicos respecto al perfil base, y la fusión mantiene su propia validación.*
+2. **Overrides indexados fuera de rango.** Un override `experience.3.company` puede existir aunque el perfil base tenga menos entradas. La validación actual no comprueba la longitud del array. La fusión debe validar que las claves finales sean aplicables al perfil del documento vigente. *Mitigado en `20261215045613_add_cv_candidate_merge.sql`: `update_cv_candidate_profile` rechaza claves indexadas fuera de rango o con índices no canónicos respecto al perfil base, y la fusión mantiene su propia validación.*
 
 3. **Fichas sin documento vigente.**  
    El índice único parcial permite `NULL`; la fusión debe exigir un vigente elegible si hay overrides. La UI debe mostrar el bloqueo.
@@ -968,7 +968,7 @@ Invariantes en PostgreSQL:
 
 ### SQL/backend
 
-- `supabase/migrations/20261215100000_add_cv_candidate_merge.sql` (nuevo)
+- `supabase/migrations/20261215045613_add_cv_candidate_merge.sql` (nuevo)
 - `supabase/schema.sql`
 - `supabase/functions/_shared/cv/data.ts` (limpieza de huérfanas y columnas)
 - `supabase/functions/_shared/cv/README.md` / `DEPLOYMENT.md` (documentación)
