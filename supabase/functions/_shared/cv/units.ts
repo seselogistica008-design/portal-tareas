@@ -156,17 +156,41 @@ function validEntryHeaders(
 }
 
 /** Una sección sin fechas puede seguir representar una única entrada si hay
- *  exactamente una pareja de señales complementarias. Si aparecen varias
- *  parejas, la relación entre ellas queda ambigua y no se agrupan. */
+ *  exactamente una pareja de señales complementarias cercanas. Varias parejas
+ *  posibles dejan la relación ambigua y no se agrupan. */
 function singleEntryHeaderIndexes(section: DocumentSection): number[] | null {
-  const pairs = new Map<string, number[]>();
-  for (let index = 0; index < section.blocks.length; index += 1) {
-    const pair = validEntryHeaderIndexes(section, index);
-    if (!pair) continue;
-    const key = pair.join(':');
-    pairs.set(key, pair);
+  const expected = section.kind === 'experience'
+    ? new Set<HeaderSignal>(['organization', 'role'])
+    : section.kind === 'education'
+      ? new Set<HeaderSignal>(['institution', 'degree'])
+      : section.kind === 'certifications'
+        ? new Set<HeaderSignal>(['certification', 'issuer'])
+        : new Set<HeaderSignal>();
+  const candidates: Array<{ index: number; signal: HeaderSignal }> = [];
+  section.blocks.forEach((block, index) => {
+    if (!isHeaderText(block)) return;
+    if (
+      section.kind === 'experience' || section.kind === 'education'
+    ) {
+      if (DESCRIPTION_MARKERS.test(block.text)) return;
+    } else if (CERTIFICATION_DESCRIPTION.test(block.text)) {
+      return;
+    }
+    const signal = headerSignal(section.kind, block.text);
+    if (signal) candidates.push({ index, signal });
+  });
+
+  const pairs: number[][] = [];
+  for (let left = 0; left < candidates.length; left += 1) {
+    for (let right = left + 1; right < candidates.length; right += 1) {
+      const a = candidates[left];
+      const b = candidates[right];
+      if (a.signal === b.signal || !expected.has(a.signal) || !expected.has(b.signal)) continue;
+      if (Math.abs(a.index - b.index) > 4) continue;
+      pairs.push([a.index, b.index].sort((x, y) => x - y));
+    }
   }
-  return pairs.size === 1 ? Array.from(pairs.values())[0] : null;
+  return pairs.length === 1 ? pairs[0] : null;
 }
 
 function blockIds(blocks: DocumentBlock[]): string[] {
