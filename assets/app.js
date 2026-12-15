@@ -4813,6 +4813,82 @@
     );
   }
 
+  function cvAssistantProfileResponse(profile, intent) {
+    if (!profile || !profile.available) return '';
+    if (intent === 'experience') {
+      const entries = Array.isArray(profile.experience) ? profile.experience : [];
+      if (!entries.length) return '';
+      return entries.map(function (item) {
+        const role = [item.position, item.company].filter(Boolean).join(' en ');
+        const period = item.period ? ' (' + esc(item.period) + ')' : '';
+        const details = []
+          .concat(item.responsibilities || [], item.activities || [], item.tools || [])
+          .map(function (value) { return String(value || '').trim(); })
+          .filter(function (value, index, values) { return value && values.indexOf(value) === index; });
+        return '<p>' + esc(role || 'Experiencia documentada') + period +
+          (details.length ? ': ' + esc(details.join('; ')) + '.' : '.') + '</p>';
+      }).join('');
+    }
+    if (intent === 'education') {
+      const entries = Array.isArray(profile.education) ? profile.education : [];
+      if (!entries.length) return '';
+      return entries.map(function (item) {
+        const program = item.program || item.level || 'Formación académica';
+        const label = item.institution ? program + ' en ' + item.institution : program;
+        const details = [];
+        if (item.period) details.push('periodo: ' + item.period);
+        if (item.status) details.push('estado indicado: ' + item.status);
+        return '<p>Se registra ' + esc(label) +
+          (details.length ? ' (' + esc(details.join('; ')) + ')' : '') + '.</p>';
+      }).join('');
+    }
+    if (intent === 'skills') {
+      const skills = profile.skills || {};
+      const values = []
+        .concat(skills.technical || [], skills.professional || [], skills.tools || [])
+        .map(function (value) { return String(value || '').trim(); })
+        .filter(function (value, index, list) { return value && list.indexOf(value) === index; });
+      const languages = (profile.languages || []).map(function (item) {
+        return item.name ? item.name + (item.level ? ' (' + item.level + ')' : '') : '';
+      }).filter(Boolean);
+      const credentials = []
+        .concat(profile.certifications || [], profile.courses || [])
+        .map(function (item) { return item.name || ''; })
+        .filter(Boolean);
+      const all = values.concat(languages, credentials).filter(function (value, index, list) {
+        return value && list.indexOf(value) === index;
+      });
+      return all.length
+        ? '<p>El currículum declara competencias, conocimientos e información complementaria en ' + esc(all.join(', ')) + '.</p>'
+        : '';
+    }
+    return '';
+  }
+
+  function cvAssistantStoredSummaryHTML(doc, profile, analysis) {
+    const summary = profile && profile.available ? profile.summary : (doc && doc.summary);
+    if (summary) {
+      return '<div class="cv-summary">' + CvCore.summaryParagraphs(summary).map(function (paragraph) {
+        return '<p>' + esc(paragraph) + '</p>';
+      }).join('') + '</div>';
+    }
+    return cvProfessionalSummaryHTML(analysis);
+  }
+
+  function cvAssistantMissingHTML(doc, profile, analysis) {
+    const structured = cvAssistantSectionHTML(analysis, ['missing_information'], '');
+    if (structured) return structured;
+    const summary = profile && profile.available ? profile.summary : (doc && doc.summary);
+    const pending = summary
+      ? CvCore.summaryParagraphs(summary).filter(function (paragraph) {
+          return /validar|pendiente|no se especifica|no se documenta|no permite confirmar|conviene confirmar|sin información verificable/i.test(paragraph);
+        })
+      : [];
+    return pending.length
+      ? '<p>' + pending.map(esc).join(' ') + '</p>'
+      : '<p>El resumen guardado no registra observaciones específicas de validación. Contrasta los datos y periodos con el documento original antes de tomar decisiones.</p>';
+  }
+
   async function handleCvAssistantMessage(form) {
     const input = form.querySelector('[name="message"]');
     const message = String(input && input.value || '').trim();
@@ -4866,22 +4942,17 @@
     }
 
     const analysis = CvCore.normalizeAnalysis(doc);
+    const profile = CvCore.normalizeProfile(doc);
     let response = '';
     if (intent === 'review') {
-      response = cvProfessionalSummaryHTML(analysis);
-      if (!response && doc.summary) {
-        response = '<div class="cv-summary"><p>' + esc(doc.summary) + '</p></div>';
-      }
+      response = cvAssistantStoredSummaryHTML(doc, profile, analysis);
       if (!response) response = '<p>Este currículum todavía no cuenta con un resumen ejecutivo disponible.</p>';
       response += '<p class="cv-agent-hint">Resultado recuperado del análisis guardado; no se realizó una llamada adicional a la IA.</p>';
     } else if (intent === 'missing') {
-      response = cvAssistantSectionHTML(analysis, ['missing_information'], 'No hay aspectos adicionales por validar registrados en el análisis guardado.');
-    } else if (intent === 'experience') {
-      response = cvAssistantSectionHTML(analysis, ['experience'], 'El análisis no contiene información suficiente para describir experiencia laboral.');
-    } else if (intent === 'education') {
-      response = cvAssistantSectionHTML(analysis, ['education'], 'El análisis no contiene información suficiente para describir formación académica.');
-    } else if (intent === 'skills') {
-      response = cvAssistantSectionHTML(analysis, ['skills', 'certifications_languages'], 'El análisis no contiene competencias, certificaciones o idiomas verificables para mostrar.');
+      response = cvAssistantMissingHTML(doc, profile, analysis);
+    } else if (intent === 'experience' || intent === 'education' || intent === 'skills') {
+      response = cvAssistantProfileResponse(profile, intent) ||
+        cvAssistantSectionHTML(analysis, [intent], 'El análisis no contiene información suficiente para mostrar este apartado.');
     }
     appendCvAssistantMessage(container, 'assistant', response, true);
   }
@@ -5615,7 +5686,7 @@
       '</div>' +
       '<div class="cv-result-foot">' +
         chainWarning +
-        '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-assistant" data-id="' + esc(doc.id) + '">' + icon('messageCircle', 15) + ' Asistente de CV</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-assistant" data-id="' + esc(doc.id) + '">' + icon('sparkles', 15) + ' Asistente de CV</button>' +
         (activeReplacement
           ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
           : '') +
