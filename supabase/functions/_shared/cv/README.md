@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos con IA estructurada, ejecuta validación/contradicciones/resumen seguro y, si hay hechos suficientes y la IA está habilitada, redacta un resumen profesional con una segunda llamada estructurada; guarda `cv-analysis-v1` + `cv-profile-v2`. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos y borrador de resumen ejecutivo en una sola llamada estructurada, valida localmente las referencias y guarda el resumen final con el perfil normalizado compatible con la ficha RH. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -51,12 +51,12 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
   intercalados y las fechas en líneas propias se conservan en su posición. En
   caso contrario se mantiene el orden de lectura disponible.
-- `cv-process` hace como máximo **dos llamadas estructuradas** al proveedor por
-  CV: extracción de hechos y redacción del resumen profesional. La segunda solo
-  se realiza si la IA está habilitada, el procesamiento no está pausado y hay
-  hechos explícitos, válidos y suficientes. La extracción recibe secciones,
-  páginas y tablas; la segunda llamada recibe únicamente hechos validados,
-  evidencias asociadas y advertencias/contradicciones relevantes.
+- `cv-process` realiza **una sola llamada estructurada** al proveedor por CV.
+  Esa respuesta contiene hechos con `source_id` y el resumen ejecutivo con
+  referencias a esos IDs. El servidor remapea las referencias a IDs internos y
+  valida cada afirmación contra hechos aceptados, evidencia documental y unidad;
+  una afirmación sin respaldo se descarta. No hay una segunda llamada para
+  redactar ni chat conversacional.
 - Las etapas 3–5 (hechos con evidencia, relaciones y validación final) y la
   redacción profesional están integradas en `cv-process`. Sigue sin haber OCR
   ni visión artificial; los PDF escaneados sin texto seleccionable no se leen.
@@ -75,9 +75,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   metadatos, nunca texto.
 - `documentToEvidencePromptText` serializa los IDs para la extracción de hechos;
   lo usa `extractCvFacts`, no el serializador legacy.
-- `StructuredProvider.generate` es la interfaz común para las operaciones de
-  hechos y resumen. OpenAI y DeepSeek la implementan; solo hay pruebas con mocks,
-  sin llamadas reales. `MockStructuredProvider` no usa red.
+- `StructuredProvider.generate` usa la operación `facts`; el esquema `cv_facts`
+  devuelve tanto `facts` como `professional_summary`. OpenAI y DeepSeek
+  implementan la operación; las pruebas usan mocks, sin llamadas reales.
 - `attempt_id` y `CV_PROCESSING_PAUSED` son la infraestructura de concurrencia y
   ventana operativa. El motor de hechos está integrado, pero la IA sigue
   deshabilitada (`CV_AI_ENABLED=false`) hasta autorización expresa.
@@ -126,7 +126,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   traducción al español, usando `null` en campos protegidos o sin traducción.
   El servidor aplica la política de `PROFILE_VALUE_FIELDS` y usa `value` como
   respaldo si `profile_value` es `null` o falta. `CV_FACTS_SCHEMA` es
-  `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v2`.
+  `cv_facts`; `FACTS_PROMPT_VERSION` es `cv-facts-v3` e identifica el contrato combinado.
 - Límites: 200 hechos, 500 caracteres por valor, 1–3 bloques por hecho y 8192
   tokens de salida.
 - `extractCvFacts` (`facts/pipeline.ts`) usa `StructuredProvider.generate` con
@@ -320,9 +320,10 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   puestos adicionales quedan en el resumen, no en `experience`.
   `additional.languages` contiene solo nombres de idioma únicos; el nivel
   permanece en el resumen.
-- Duplicación: una sola llamada estructurada de hechos, un solo pipeline y un
-  solo `saveCompleted`; no se llama al análisis legacy en paralelo. El reclamo y
-  el estado `completed` existentes siguen impidiendo reprocesar.
+- Duplicación: una sola llamada estructurada devuelve hechos y resumen; un solo
+  pipeline y un solo `saveCompleted`. No se llama a `generateProfessionalSummary`
+  ni al análisis legacy en paralelo. El reclamo y el estado `completed` existentes
+  siguen impidiendo reprocesar.
 
 ## Fase 6 · persistencia y trazabilidad
 
@@ -1293,3 +1294,31 @@ validación del resumen seguro, que sigue aceptando únicamente hechos `valid`.
 - **Pruebas:** las regresiones específicas están en
   `tests/cv/professional-summary-audit.test.ts`; fueron preparadas y no se
   ejecutaron en este entorno.
+
+
+## Nuevo flujo ejecutivo · rama `opencode/cv-assistant`
+
+- La respuesta de `extractCvFacts` incluye `facts` y `professional_summary`
+  en la misma llamada al proveedor. Cada hecho recibe un `source_id` temporal
+  (`x1`, `x2`, etc.); el servidor valida evidencia y remapea las referencias
+  del resumen a IDs internos `fN`.
+- `buildProfessionalSummaryFromResponse` valida las afirmaciones con el mismo
+  control de grounding y asociaciones por unidad usado por la etapa anterior.
+  Si el resumen no supera la validación, se usa el resumen determinista seguro;
+  no se consume una segunda llamada IA.
+- El objeto de extracción y `PersistedCvAnalysis` solo existen en memoria para
+  validación, trazabilidad y límites. Para documentos procesados con este flujo,
+  `analysis_result` no se escribe en `cv_documents`; permanece `NULL`.
+  Las filas históricas con datos previos no se modifican.
+- Se conserva `analysis_status` como metadato de estado. El resumen final se
+  guarda en `summary`; `candidate_name`, modelo, versión del prompt, uso de
+  tokens, fechas, hash del archivo y estado del documento siguen su flujo actual.
+- **Compatibilidad pendiente:** `analysis_profile` y las columnas legacy de
+  experiencia, formación, habilidades e información adicional siguen
+  generándose para conservar la ficha estructurada, sus correcciones manuales y
+  las fusiones de candidatos existentes. No contienen el JSON crudo de extracción
+  ni los textos de evidencia; sí representan información curricular normalizada.
+  Su eventual retirada requiere rediseñar y probar esas dependencias por separado.
+- La interfaz ya no muestra el panel técnico de hechos/advertencias para los
+  documentos nuevos sin `analysis_result`; conserva compatibilidad para
+  documentos históricos que sí tienen esa traza.
