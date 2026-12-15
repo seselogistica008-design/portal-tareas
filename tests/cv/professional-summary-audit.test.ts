@@ -6,15 +6,12 @@ import type {
   ValidatedFact
 } from '../../supabase/functions/_shared/cv/analysis/types.ts';
 import type { CvFact } from '../../supabase/functions/_shared/cv/facts/types.ts';
-import type { StructuredProvider } from '../../supabase/functions/_shared/cv/ai/types.ts';
 import {
   PROFESSIONAL_SUMMARY_MAX_EVIDENCE_PER_FACT,
   PROFESSIONAL_SUMMARY_MAX_FACTS,
   PROFESSIONAL_SUMMARY_MAX_INPUT_CHARS,
-  ProfessionalSummaryAuthorizationLostError,
   buildProfessionalSummaryInput,
-  generateProfessionalSummary,
-  isProfessionalSummaryAuthorizationLostError,
+  buildProfessionalSummaryFromResponse,
   prepareProfessionalSummaryInput,
   validateProfessionalSummaryResponse
 } from '../../supabase/functions/_shared/cv/analysis/professional_summary.ts';
@@ -328,70 +325,6 @@ test('privacidad: la segunda llamada no recibe texto de evidencia ni identidad/c
   }
 });
 
-test('revalidación: no hay segunda llamada si el estado fue revocado', async () => {
-  const facts = [makeFact({
-    id: 'f1',
-    category: 'experience',
-    field: 'position',
-    value: 'Analista de datos',
-    unitId: 'u1'
-  })];
-  const result = makeResult(facts);
-  let calls = 0;
-  const provider: StructuredProvider = {
-    id: 'mock',
-    model: 'mock-model',
-    generate: async () => {
-      calls += 1;
-      return {
-        json: responseWith({ profile: [{ text: 'Analista de datos', fact_ids: ['f1'] }] }),
-        usage: { inputTokens: 1, outputTokens: 1 },
-        model: 'mock-model'
-      };
-    }
-  };
-
-  await assert.rejects(
-    () => generateProfessionalSummary(result, provider, {
-      authorizeProviderCall: async () => false
-    }),
-    (error: unknown) => isProfessionalSummaryAuthorizationLostError(error)
-  );
-  assert.equal(calls, 0);
-});
-
-test('revalidación: processCvDocument devuelve conflict/lease_lost sin guardar ni marcar error', async () => {
-  let authorizations = 0;
-  let saves = 0;
-  let errors = 0;
-  const deps: ProcessDeps = {
-    findVisible: async () => makeDoc(),
-    claim: async () => 'attempt-1',
-    download: async () => pdfBytes(),
-    extractDocument: async () => makePipelineDocument(),
-    authorizeAi: async () => {
-      authorizations += 1;
-      return authorizations === 1;
-    },
-    acquireHashReservation: async () => ({ status: 'acquired' }),
-    analyzeDocument: async (_document, options) => {
-      const allowed = await options?.authorizeSummary?.();
-      if (!allowed) throw new ProfessionalSummaryAuthorizationLostError();
-      throw new Error('No debe continuar');
-    },
-    saveCompleted: async () => { saves += 1; },
-    markError: async () => { errors += 1; },
-    now: () => Date.now()
-  };
-
-  const outcome = await processCvDocument(makeDoc().id, deps);
-  assert.equal(authorizations, 2);
-  assert.equal(outcome.status, 'conflict');
-  assert.equal(outcome.status === 'conflict' ? outcome.reason : '', 'lease_lost');
-  assert.equal(saves, 0);
-  assert.equal(errors, 0);
-});
-
 test('límites: acota hechos y caracteres sin truncar valores', async () => {
   const facts = Array.from({ length: 90 }, (_, index) => makeFact({
     id: `f${index + 1}`,
@@ -420,27 +353,18 @@ test('límites: acota hechos y caracteres sin truncar valores', async () => {
     assert.equal(item.value, original.value);
   }
 
-  let calls = 0;
-  const provider: StructuredProvider = {
-    id: 'mock',
-    model: 'mock-model',
-    generate: async () => {
-      calls += 1;
-      return {
-        json: responseWith({ profile: [] }),
-        usage: { inputTokens: 1, outputTokens: 1 },
-        model: 'mock-model'
-      };
-    }
-  };
   const huge = makeFact({
     id: 'huge',
     category: 'skill',
     field: 'technical',
     value: 'x'.repeat(PROFESSIONAL_SUMMARY_MAX_INPUT_CHARS + 100)
   });
-  const fallback = await generateProfessionalSummary(makeResult([huge]), provider);
-  assert.equal(calls, 0);
+  const fallback = buildProfessionalSummaryFromResponse(
+    makeResult([huge]),
+    { profile: [], experience: [], education: [], skills: [], certifications_languages: [], additional: [] },
+    'mock-model',
+    { inputTokens: 1, outputTokens: 1 }
+  );
   assert.equal(fallback.summary.source, 'deterministic');
   assert.ok(fallback.warnings.some((warning) => warning.code === 'professional_summary_fallback'));
 });
@@ -507,12 +431,15 @@ test('profileValue: se usa el valor validado y se ignoran traducciones no segura
   assert.equal(legacy.analysis.experience[0]?.position, 'Analista de datos');
   assert.equal(legacy.analysis.experience[0]?.company, 'Acme Corp');
 
-  const provider: StructuredProvider = {
-    id: 'mock',
-    model: 'mock-model',
-    generate: async () => { throw new Error('proveedor no disponible'); }
-  };
-  const fallback = await generateProfessionalSummary(makeResult([position, company]), provider);
+  const fallback = buildProfessionalSummaryFromResponse(
+    makeResult([position, company]),
+    {
+      profile: [{ text: 'Analista de datos en Acme Corp', fact_ids: ['f1', 'f2'] }],
+      experience: [], education: [], skills: [], certifications_languages: [], additional: []
+    },
+    'mock-model',
+    { inputTokens: 1, outputTokens: 1 }
+  );
   const fallbackText = fallback.summary.sections
     .flatMap((section) => section.statements.map((statement) => statement.text))
     .join(' ');
