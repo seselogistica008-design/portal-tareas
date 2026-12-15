@@ -184,7 +184,7 @@ function normalize(value: string): string {
 
 function tokenize(value: string): string[] {
   // Conserva símbolos que distinguen nombres técnicos (C, C#, C++, SQL_Server).
-  return normalize(value).match(/[\\p{L}\\p{N}+#._%/-]+/gu) || [];
+  return normalize(value).match(/[\p{L}\p{N}+#._%\/-]+/gu) || [];
 }
 
 function isUsableValue(value: string): boolean {
