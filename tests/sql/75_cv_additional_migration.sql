@@ -1,7 +1,7 @@
 -- ============================================================
 -- 75_cv_additional_migration.sql
 -- Prueba reproducible de la migración
--- 20261212013000_fix_cv_documents_additional_object.sql.
+-- 20261212054220_fix_cv_documents_additional_object.sql.
 --
 -- Requiere una base PostgreSQL desechable cuyo nombre empiece por
 -- portal_cv_migration_test. No ejecutar sobre portal_test ni producción.
@@ -58,7 +58,7 @@ alter table public.cv_documents
   check (jsonb_typeof(additional) = 'array') not valid;
 
 \echo 'MIG-02: primera ejecución de la migración'
-\ir ../../supabase/migrations/20261212013000_fix_cv_documents_additional_object.sql
+\ir ../../supabase/migrations/20261212054220_fix_cv_documents_additional_object.sql
 
 do $$
 declare
@@ -137,7 +137,7 @@ begin
 end $$;
 
 \echo 'MIG-03: segunda ejecución idempotente'
-\ir ../../supabase/migrations/20261212013000_fix_cv_documents_additional_object.sql
+\ir ../../supabase/migrations/20261212054220_fix_cv_documents_additional_object.sql
 
 do $$
 declare
