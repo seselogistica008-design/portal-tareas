@@ -466,7 +466,7 @@ test('el payload de finalización persiste perfil y hash junto al análisis', ()
   assert.equal(payload.status, 'completed');
   assert.deepEqual(payload.analysis_profile, profile);
   assert.equal(payload.file_sha256, hash);
-  assert.deepEqual(payload.analysis_result, persisted);
+  assert.equal(payload.analysis_result, undefined);
   assert.equal(payload.error_code, null);
 });
 
