@@ -263,11 +263,14 @@ const SUMMARY_SECTION_KEYS = [
 ] as const;
 
 function remapSummaryFactIds(value: unknown, sourceToFact: Map<string, string>): unknown {
-  if (!isRecord(value) || !hasExactKeys(value, [...SUMMARY_SECTION_KEYS])) fail();
+  if (!isRecord(value) || !hasExactKeys(value, [...SUMMARY_SECTION_KEYS])) return value;
   const mapped: Record<string, unknown> = {};
   for (const section of SUMMARY_SECTION_KEYS) {
     const entries = value[section];
-    if (!Array.isArray(entries) || entries.length > 12) fail();
+    if (!Array.isArray(entries) || entries.length > 12) {
+      mapped[section] = entries;
+      continue;
+    }
     mapped[section] = entries.map((entry) => {
       if (!isRecord(entry) || !Array.isArray(entry.fact_ids)) return entry;
       return {
