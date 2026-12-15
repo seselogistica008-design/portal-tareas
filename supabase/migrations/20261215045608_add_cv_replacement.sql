@@ -1,7 +1,7 @@
 -- ============================================================
 -- Bloque 2: reemplazo seguro del CV de un candidato existente.
 --
--- Aditiva sobre 20261214130000:
+-- Aditiva sobre 20261215045603:
 --   * hr_candidates.current_document_id: documento vigente del candidato.
 --   * cv_documents.replaces_document_id: documento anterior al que reemplaza
 --     una fila de reemplazo.
@@ -18,7 +18,7 @@
 -- después de que el nuevo quede vigente y la limpieza usa el mecanismo de
 -- tumbas existente para poder reintentarse.
 --
--- Requiere 20261214130000_fix_cv_profile_audit_effective_values.sql.
+-- Requiere 20261215045603_fix_cv_profile_audit_effective_values.sql.
 -- No ejecutar en Supabase sin revisión y autorización expresa.
 -- ============================================================
 
