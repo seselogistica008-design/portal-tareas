@@ -213,6 +213,7 @@ test('flujo integral: documento, hechos, resumen, persistencia y recuperación U
   assert.equal(payload.analysis_result, undefined);
   assert.equal(typeof (payload.analysis_profile as { summary?: unknown }).summary, 'string');
   assert.match(String((payload.analysis_profile as { summary: string }).summary), /Ficosa North America/);
+  assert.equal(payload.summary, (payload.analysis_profile as { summary: string }).summary);
   assert.ok(String(payload.summary).length > 0);
 });
 
