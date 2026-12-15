@@ -1006,9 +1006,10 @@ de solicitar exclusión por sus canales de contacto. No se debe asumir que
 DeepSeek ofrece Zero Data Retention ni que los CV están excluidos de ese uso.
 No enviar CV reales hasta que RH/empresa apruebe por escrito la base legal, el
 aviso de privacidad, la transferencia/encargo de datos y las condiciones del
-proveedor. La IA permanece deshabilitada con la configuración segura documentada
-(`CV_AI_ENABLED=false`); no se deben procesar CV reales. `CV_PROCESSING_PAUSED`
-es una compuerta operativa independiente y no habilita la IA. La activación de
+proveedor. La configuración segura recomendada es `CV_AI_ENABLED=false`; el
+estado remoto debe verificarse en Supabase y no se debe inferir desde este
+documento. `CV_PROCESSING_PAUSED` es una compuerta operativa independiente y no
+habilita la IA. La activación de
 IA requiere autorización expresa y separada, además de la revisión de privacidad,
 protección de datos y las condiciones del proveedor. Los valores concretos de secretos,
 modelo y cuota no se versionan: se configuran en Supabase y deben verificarse
