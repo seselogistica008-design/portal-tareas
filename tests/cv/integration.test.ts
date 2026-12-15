@@ -142,6 +142,7 @@ function makeProcessDeps(
     download: async () => pdfBytes(),
     extractDocument: async () => document,
     authorizeAi: async () => true,
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     analyzeDocument: (reconstructed: ReconstructedDocument) => runCvPipeline(reconstructed, provider),
     saveCompleted: async (
       _id: string,
@@ -474,6 +475,7 @@ test('cv-process ejecuta el pipeline y guarda la vista legacy sin duplicar', asy
     download: async () => pdfBytes(),
     extractDocument: async () => document,
     authorizeAi: async () => true,
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     analyzeDocument: (reconstructed) => runCvPipeline(reconstructed, provider),
     saveCompleted: async (_id, result, _attemptId, promptVersion, analysis) => {
       saves += 1;

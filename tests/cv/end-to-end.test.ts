@@ -142,6 +142,7 @@ function processDeps(
     download: async () => pdfBytes(),
     extractDocument: async () => document,
     authorizeAi: async () => true,
+    acquireHashReservation: async () => ({ status: 'acquired' }),
     analyzeDocument: (reconstructed: ReconstructedDocument) => runCvPipeline(reconstructed, provider),
     saveCompleted: async (
       _id: string,

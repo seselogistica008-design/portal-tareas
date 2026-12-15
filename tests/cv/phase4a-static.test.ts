@@ -128,10 +128,10 @@ test('Edge Functions exigen admin para escribir y viewer para descargar', () => 
 
 test('cv-process calcula SHA-256, evita IA en duplicados y persiste perfil', () => {
   assert.match(processFn, /sha256Hex/);
-  assert.match(processFn, /findCompletedHash/);
+  assert.match(processFn, /acquireCvHashReservation/);
   assert.match(processFn, /saveCompleted\(env, id, result, attemptId, promptVersion, analysis, profile, sha256\)/);
   assert.match(processSource, /sha256 = await \(deps\.sha256 \|\| sha256Hex\)\(bytes\)/);
-  assert.match(processSource, /if \(duplicate\) throw new AiError\('duplicate_file'\)/);
+  assert.match(processSource, /if \(reservation\.status === 'duplicate'\) throw new AiError\('duplicate_file'\)/);
   assert.match(processSource, /const profile = pipeline\.profile \|\| buildCvProfile\(pipeline\.result\)/);
   assert.match(processSource, /deps\.saveCompleted\([\s\S]*profile,[\s\S]*sha256/);
 });
@@ -139,7 +139,7 @@ test('cv-process calcula SHA-256, evita IA en duplicados y persiste perfil', () 
 test('data.ts persiste hash/perfil y limpia la traza al reclamar', () => {
   assert.match(data, /analysis_profile: null/);
   assert.match(data, /file_sha256: null/);
-  assert.match(data, /findCompletedHash/);
+  assert.match(data, /acquireCvHashReservation/);
   assert.match(data, /file_sha256/);
   assert.match(data, /buildCompletedUpdatePayload\([\s\S]*profile,[\s\S]*fileSha256/);
 });

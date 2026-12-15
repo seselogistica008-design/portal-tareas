@@ -572,13 +572,12 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 - `cv_documents.candidate_id` relaciona el documento con su ficha. La migración
   crea una ficha por cada documento histórico sin candidate_id.
 - `cv_documents.file_sha256` se calcula en el servidor sobre los bytes reales.
-  Un hash ya completado evita una segunda llamada a IA y marca el nuevo
-  documento como `duplicate_file`; la reutilización/fusión queda para la
-  siguiente entrega. `findCompletedHash()` es una comprobación best-effort no
-  atómica: dos documentos con el mismo hash reclamados en paralelo pueden
-  superar la consulta antes de que el primero termine y ambos llamar a la IA.
-  La reserva atómica de duplicados queda pendiente de diseño en una próxima
-  entrega.
+  La reserva atómica de duplicados se implementa en el Bloque 3
+  (`acquire_cv_hash_reservation()` + `cv_hash_reservations`): un hash ya
+  completado o con un propietario activo evita una segunda llamada a IA y marca
+  el nuevo documento como `duplicate_file`; la reutilización/fusión de
+  candidatos sigue fuera de alcance. Ya no existe la comprobación best-effort
+  `findCompletedHash()`.
 - `cv_documents.analysis_profile` se persiste en la misma actualización que
   `analysis_result`. Un fallo de persistencia no marca el documento como
   completado.
@@ -664,6 +663,141 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   `replaces_document_id`. La migración queda pendiente de revisión y aplicación
   externa; no se ejecutó desde este repositorio. `tests/sql/78_cv_replacement.sql`
   prueba localmente estructura, permisos, protección y transición feliz.
+
+## Bloque 3 · reserva atómica de CV duplicados por SHA-256
+
+- **Arquitectura elegida:** tabla independiente
+  `public.cv_hash_reservations` con `file_sha256` como clave primaria,
+  `document_id` propietario/completado, `attempt_id` del intento propietario,
+  `state` (`processing`/`completed`), `expires_at` y `created_at`/`updated_at`.
+  No se añade un índice único sobre `cv_documents.file_sha256`: así se evitan
+  bloqueos por duplicados históricos, se conservan los documentos `error`
+  reintentables y no se rompen reemplazos ni filas antiguas. La clave primaria
+  y el bloqueo `FOR UPDATE` de la fila de reserva serializan la adquisición.
+- **Ciclo de vida y estados:**
+  1. `cv-process` reclama el documento (`pending`/`error`/`processing` obsoleto
+     -> `processing`) con `claimDocument()`, que genera un `attempt_id` nuevo y
+     limpia `file_sha256`.
+  2. Descarga y valida los bytes reales y calcula el SHA-256 en el servidor.
+  3. Llama a `acquire_cv_hash_reservation(p_document_id, p_attempt_id,
+     p_file_sha256)`. La RPC valida que el documento siga en `processing`, sin
+     `error_code`, con el mismo `attempt_id`. Comprueba si existe algún
+     `cv_documents` con ese hash en `completed` (incluidos los históricos sin
+     fila de reserva) y devuelve `duplicate` sin llamar a la IA. Si no, bloquea
+     la reserva con `FOR UPDATE`:
+     - propietario vigente (documento existente en `processing`, sin
+       `error_code`, con el mismo `attempt_id` y `updated_at` dentro de los
+       últimos 15 min) de otro documento/intento -> `duplicate`, aunque
+       `expires_at` ya haya pasado;
+     - propietario vigente del mismo documento e intento -> `acquired`
+       idempotente y renueva el lease;
+     - propietario realmente obsoleto (`updated_at` con más de 15 min), en
+       `error`/tumba, con intento perdido (`attempt_id` distinto), en otro estado
+       o inexistente -> se sustituye atómicamente por el nuevo propietario;
+     - `completed` cuyo documento completado sigue existiendo -> `duplicate`;
+     - sin fila -> `INSERT ...` atómico; una colisión `unique_violation` espera
+       y reevalúa la fila existente. `lease_lost` si el documento o intento ya no
+       son los reclamados.
+  4. Solo con `acquired` continúa extracción, activación de reemplazo si
+     aplica, autorización atómica previa a IA y llamada al proveedor. La
+     autorización llama a `authorize_cv_ai_processing(p_document_id,
+     p_attempt_id, p_file_sha256)`, que en una única transacción bloquea el
+     documento y la reserva y exige: documento existente en `processing`, sin
+     `error_code`, con el mismo `attempt_id`; reserva existente en `processing`
+     con `document_id`, `attempt_id` y `file_sha256` coincidentes. Si algo no
+     coincide devuelve `false`, el worker responde conflicto `lease_lost` y no
+     llama a IA; si coincide renueva `updated_at` y `expires_at`. Así un worker
+     que perdió la reserva durante una extracción larga no puede autorizar la
+     IA. `duplicate` termina en `error` con código `duplicate_file` (sin IA);
+     `lease_lost` devuelve conflicto sin marcar error.
+  5. Al guardar `completed`, el trigger `sync_cv_document_hash_reservation()`
+     exige que la reserva pertenezca al documento y `attempt_id` y esté vigente
+     (`expires_at > now()`); la pasa a `completed` con `expires_at = NULL` en la
+     misma transacción que actualiza `cv_documents`. Un documento no puede
+     completarse con hash si no posee una reserva válida.
+  6. Al pasar a `error` (proveedor, extracción, `analysis_too_large`, tumba o
+     `duplicate_file`), el trigger libera únicamente la reserva `processing` del
+     `attempt_id` anterior. Al reclamar de nuevo el mismo documento, el cambio
+     de `attempt_id` libera la reserva vieja; el intento nuevo adquiere una
+     nueva. Al salir de `completed` (eliminación o reemplazo), se libera la
+     reserva `completed`; al borrar la fila, `ON DELETE CASCADE` elimina la
+     reserva. Un worker antiguo no puede liberar ni finalizar la reserva de un
+     intento posterior porque todas las operaciones se condicionan por
+     `document_id` + `attempt_id`.
+- **Expiración y recuperación:** el lease `expires_at` de una reserva
+  `processing` es de 15 minutos, alineado con `STALE_PROCESSING_MS`. Su
+  expiración **no es suficiente por sí sola** para robar la reserva: la RPC
+  consulta el documento propietario real y solo sustituye si ya no existe, no
+  está en `processing`, tiene `error_code`, perdió su `attempt_id` o su
+  `updated_at` superó los 15 minutos (procesamiento obsoleto).
+  `authorize_cv_ai_processing()` actualiza `updated_at` del documento y renueva
+  el `expires_at` de la reserva justo antes de la llamada a IA, por lo que la
+  antigüedad se mide desde el documento propietario y no solo desde la reserva;
+  un propietario con `updated_at` reciente sigue bloqueando aunque `expires_at`
+  haya vencido. Un fallo al marcar `error` o una caída de Edge Function deja la
+  reserva hasta que el documento quede obsoleto o cambie de intento; una
+  recuperación manual de `processing` obsoleto cambia `attempt_id`, el trigger
+  libera la anterior y el nuevo intento adquiere la suya. El umbral de 15 min es
+  una cota superior al máximo de ejecución de Edge Functions (400 s), por lo que
+  un worker antiguo no sigue vivo cuando el propietario se considera obsoleto.
+- **Autorización y carrera de recuperación:** `authorize_cv_ai_processing()`
+  bloquea primero el documento (`FOR UPDATE`, mismo orden que el trigger y el
+  reclamo) y después la reserva (`FOR UPDATE`). Si otra transacción recupera la
+  reserva mientras la autorización espera, PostgreSQL devuelve la versión
+  confirmada más reciente y la comprobación de `document_id`/`attempt_id` falla;
+  si la autorización obtiene antes el bloqueo, renueva `updated_at` y la
+  recuperación posterior ve al propietario vigente y recibe `duplicate`. Un
+  worker que perdió la reserva nunca obtiene autorización para llamar a IA.
+- **Duplicados y candidatos:** la política es global por hash: un CV idéntico a
+  un documento `completed` o en `processing` activo se rechaza con
+  `duplicate_file`; no se fusionan candidatos, no se sobrescriben fichas ni
+  `profile_overrides` y no se toca el historial de auditoría del candidato
+  existente. En reemplazos, la reserva se adquiere antes de extraer y activar:
+  un archivo con el mismo hash que el CV vigente termina en `error` en la fila
+  de reemplazo sin activar ni eliminar el documento anterior. Un documento
+  `error` reintentable (incluido `duplicate_file`) no bloquea el hash: al
+  reintentarlo se vuelve a calcular el hash, se adquiere si el propietario
+  anterior ya falló/liberó y, si el completado sigue existiendo, vuelve a
+  rechazarse como duplicado.
+- **Compatibilidad histórica:** los documentos con `file_sha256 NULL` siguen
+  siendo consultables y no participan en duplicados; los completados históricos
+  con hash no nulo bloquean duplicados mediante la comprobación dentro de la
+  misma RPC, aunque no tengan fila en `cv_hash_reservations`. No se hace
+  backfill de reservas para evitar conflictos entre duplicados históricos.
+- **Seguridad:** `cv_hash_reservations` tiene RLS activa y no concede permisos
+  directos a `public`, `anon`, `authenticated` ni `service_role`. Las RPC
+  `acquire_cv_hash_reservation(uuid, uuid, text)` y
+  `authorize_cv_ai_processing(uuid, uuid, text)` y el trigger
+  `sync_cv_document_hash_reservation()` son `SECURITY DEFINER` con
+  `search_path=''`; solo `service_role` tiene `EXECUTE`. `cv-process` sigue
+  validando JWT + `is_cv_hr_admin()` y la pausa antes de usar `service_role`.
+  El hash no se envía al navegador ni se registra en logs; los errores de las
+  RPC solo registran documento y código.
+- **Migración y pruebas:** `20261214150000_add_cv_hash_reservations.sql` crea
+  tabla, índice, trigger, ambas RPC, permisos y comentarios; debe aplicarse antes
+  de desplegar `cv-process` actualizado (si falta alguna RPC, el procesamiento
+  falla cerrado). `tests/cv/hash-reservation.test.ts` cubre en lógica pura
+  simultaneidad de dos documentos, duplicado completado, liberación por fallo,
+  reintento, protección de intento y autorización previa a IA con propietario
+  legítimo, reserva recuperada, intento cambiado, documento eliminado o no
+  procesable; `tests/cv/hash-reservation-static.test.ts` revisa contratos
+  estáticos. `tests/sql/79_cv_hash_reservation.sql` prueba en `portal_test`
+  estructura/permisos y usa dos conexiones `dblink` con transacciones
+  concurrentes reales para comprobar que solo una adquiere la reserva y la otra
+  queda bloqueada hasta recibir `duplicate`, además de liberación, reserva
+  expirada con propietario vigente (no se roba), propietario realmente obsoleto
+  (se recupera), `attempt_id`, worker antiguo, completado que sigue bloqueando
+  tras un reintento, autorización atómica (casos A–D) y carrera concurrente
+  entre recuperación y autorización en ambos órdenes con `dblink`, completados
+  históricos y documentos sin hash. La prueba SQL requiere `dblink` local y no
+  se ejecutó en este entorno.
+- **Limitaciones conocidas:** la detección de duplicados es global y no fusiona
+  candidatos; un `duplicate_file` concurrente queda como error reintentable y
+  no como copia del resultado. Si alguna RPC no está aplicada, `cv-process` falla
+  cerrado al intentar reservar o autorizar. La reserva no bloquea una consulta
+  de solo lectura ni la descarga de documentos existentes. Los documentos
+  históricos con hash duplicado siguen existiendo; la política solo impide
+  nuevos procesamientos con IA.
 
 
 
@@ -880,7 +1014,7 @@ Versiones fijadas en los imports:
 Requieren Node.js 24 (ejecuta TypeScript con type stripping) y no hacen red:
 
 ```bash
-node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts
+node --test tests/cv/auth.test.ts tests/cv/create.test.ts tests/cv/files.test.ts tests/cv/ai.test.ts tests/cv/deepseek.test.ts tests/cv/document.test.ts tests/cv/units.test.ts tests/cv/facts.test.ts tests/cv/analysis.test.ts tests/cv/analysis-integration.test.ts tests/cv/integration.test.ts tests/cv/persistence.test.ts tests/cv/end-to-end.test.ts tests/cv/security-static.test.ts tests/cv/contracts.test.ts tests/cv/test-frontend.test.js tests/cv/process.test.ts tests/cv/delete-download.test.ts tests/cv/limits.test.ts tests/cv/mark-error.test.ts tests/cv/ui-core.test.js tests/cv/profile.test.ts tests/cv/phase4a-static.test.ts tests/cv/replacement.test.ts tests/cv/replacement-static.test.ts tests/cv/hash-reservation.test.ts tests/cv/hash-reservation-static.test.ts
 ```
 
 Las pruebas de backend e interfaz cubren autorización con JWT simulado, validación del lote, firmas
@@ -933,6 +1067,14 @@ vigente, RPCs `prepare_cv_replacement()`/`promote_cv_replacement()` con
 `EXECUTE` solo para `service_role`, que preparar no mueva el vigente y que
 promover deje el anterior en tumba `delete_pending`. No se ejecutó en esta
 revisión y no debe correrse contra Supabase.
+
+`tests/sql/79_cv_hash_reservation.sql` comprueba en `portal_test` la tabla y
+permisos de la reserva atómica, la adquisición concurrente real con dos
+conexiones `dblink` y transacciones abiertas simultáneamente (una queda bloqueada
+en PostgreSQL y recibe `duplicate` tras confirmar la otra), duplicado completado,
+finalización atómica, liberación por error, reserva caducada, protección por
+`attempt_id`, documentos históricos sin hash y completados históricos con hash.
+Requiere la extensión local `dblink` y no debe correrse contra Supabase.
 **Ninguna de las pruebas SQL se ejecutó en este entorno** porque no hay
 `psql` ni PostgreSQL local.
 
