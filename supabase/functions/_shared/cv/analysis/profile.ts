@@ -197,6 +197,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
     : [];
   const byKind = new Map(professionalSections.map((section) => [section.kind, section] as const));
   const paragraphs: string[] = [];
+  const seenStatements = new Set<string>();
   const paragraphGroups: ProfessionalSummarySectionKind[][] = [
     ['profile', 'experience'],
     ['education', 'skills'],
@@ -208,7 +209,11 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
   for (const kinds of paragraphGroups) {
     const statements = kinds.flatMap((kind) => byKind.get(kind)?.statements || [])
       .map((statement) => clean(statement.text))
-      .filter((text) => text && !paragraphs.includes(text));
+      .filter((text) => {
+        if (!text || seenStatements.has(text)) return false;
+        seenStatements.add(text);
+        return true;
+      });
     if (statements.length) paragraphs.push(statements.join(' '));
   }
 
