@@ -98,7 +98,8 @@
       loaded: false,
       processing: {},
       replacing: '',
-      highlight: ''
+      highlight: '',
+      merges: []
     }
   };
 
@@ -119,6 +120,7 @@
   let cvNoticeTimer = null;
   let cvNoticeDeadline = 0;
   let cvNoticeSequence = 0;
+  let cvMergeDraft = null;
 
   const appEl = document.getElementById('app');
   const modalRoot = document.getElementById('modal-root');
@@ -3768,7 +3770,11 @@
     state.cv.loading = true;
     state.cv.error = '';
 
-    DB.loadCvDocuments(true).then(function () {
+    Promise.all([
+      DB.loadCvDocuments(true),
+      DB.getCvCandidateMerges().catch(function () { return []; })
+    ]).then(function (results) {
+      state.cv.merges = Array.isArray(results && results[1]) ? results[1] : [];
       state.cv.loading = false;
       state.cv.loaded = true;
       render();
@@ -3816,6 +3822,7 @@
     state.cv.replacing = '';
     state.cv.highlight = '';
     state.cv.expanded = {};
+    state.cv.merges = [];
     render();
   }
 
@@ -5065,12 +5072,319 @@
       '</section>';
   }
 
+  function cvCandidateDisplayLabel(candidate) {
+    if (!candidate) return 'Ficha';
+    var doc = candidate.currentDocumentId ? DB.getCvDocument(candidate.currentDocumentId) : null;
+    if (doc) {
+      var title = CvCore.resultTitle(doc);
+      if (title) return title;
+    }
+    var docs = DB.getCvDocuments().filter(function (item) {
+      return item.candidateId === candidate.id;
+    });
+    if (docs.length && docs[0].fileName) return docs[0].fileName;
+    return 'Ficha ' + String(candidate.id || '').slice(0, 8);
+  }
+
+  function cvCandidateStateLabel(candidate) {
+    var stateCode = CvCore.cvCandidateState(candidate, state.cv.merges || []);
+    if (stateCode === 'terminal') return 'Fusionada';
+    if (stateCode === 'absorbing') return 'Absorbente (raíz actual)';
+    if (stateCode === 'original') return 'Original';
+    return 'Ficha';
+  }
+
+  function cvMergeCandidateSummaryHTML(candidate, roleLabel) {
+    if (!candidate) return '<div class="cv-merge-card"><h3>' + esc(roleLabel) + '</h3><p class="cv-empty-line">Ficha no disponible.</p></div>';
+    var docs = DB.getCvDocuments().filter(function (doc) { return doc.candidateId === candidate.id; });
+    var current = candidate.currentDocumentId ? DB.getCvDocument(candidate.currentDocumentId) : null;
+    var overrides = candidate.profileOverrides && typeof candidate.profileOverrides === 'object'
+      ? Object.keys(candidate.profileOverrides)
+      : [];
+    var rows = docs.map(function (doc) {
+      var tags = [];
+      if (doc.id === candidate.currentDocumentId) tags.push('Vigente');
+      if (doc.isReplacement) tags.push('Reemplazo');
+      if (CvCore.isDeletePending(doc.errorCode)) tags.push('Eliminación pendiente');
+      return '<li><strong>' + esc(doc.fileName || 'Documento') + '</strong> · ' +
+        esc(CvCore.statusLabel(doc.status)) +
+        (tags.length ? ' · ' + esc(tags.join(' · ')) : '') +
+        (doc.replacesDocumentId ? ' · reemplaza ' + esc(String(doc.replacesDocumentId).slice(0, 8)) : '') +
+        '</li>';
+    }).join('');
+    var overrideRows = overrides.length
+      ? overrides.map(function (key) {
+          return '<li><strong>' + esc(CvCore.profileOverrideLabel(key)) + ':</strong> ' +
+            esc(CvCore.formatProfileAuditValue(candidate.profileOverrides[key])) + '</li>';
+        }).join('')
+      : '<li class="cv-analysis-muted">Sin ajustes manuales.</li>';
+    return '<section class="cv-merge-card">' +
+      '<div class="cv-merge-card-head"><h3>' + esc(roleLabel) + '</h3>' +
+        '<span class="cv-analysis-tag">' + esc(cvCandidateStateLabel(candidate)) + '</span></div>' +
+      '<p class="cv-merge-candidate-name">' + esc(cvCandidateDisplayLabel(candidate)) + '</p>' +
+      '<p class="cv-analysis-meta">Vigente: ' + esc(current ? (current.fileName || 'Documento') : 'Sin documento vigente') + '</p>' +
+      '<h4>Documentos</h4>' +
+      '<ul class="cv-merge-list">' + (rows || '<li class="cv-analysis-muted">Sin documentos.</li>') + '</ul>' +
+      '<h4>Ajustes manuales</h4>' +
+      '<ul class="cv-merge-list">' + overrideRows + '</ul>' +
+    '</section>';
+  }
+
+  function openCvMergeModal() {
+    if (!CvCore.canMergeCv(state.user)) {
+      toast('Solo un administrador de RH puede fusionar fichas.', 'error');
+      return;
+    }
+    if (CvCore.hasInconsistentCvMergeChain(DB.getCvCandidates(), state.cv.merges || [])) {
+      toast('La cadena de fusión es inconsistente. Revisa los datos antes de fusionar.', 'error');
+      return;
+    }
+    var candidates = CvCore.activeCvCandidates(DB.getCvCandidates());
+    if (candidates.length < 2) {
+      toast('Necesitas al menos dos fichas activas para fusionar.', 'info');
+      return;
+    }
+    candidates.sort(function (a, b) {
+      return cvCandidateDisplayLabel(a).localeCompare(cvCandidateDisplayLabel(b));
+    });
+    var options = candidates.map(function (candidate) {
+      return '<option value="' + esc(candidate.id) + '">' +
+        esc(cvCandidateDisplayLabel(candidate) + ' (' + cvCandidateStateLabel(candidate) + ')') +
+        '</option>';
+    }).join('');
+    cvMergeDraft = null;
+    openModal(
+      '<div class="modal-head">' +
+        '<div><h2>Fusionar fichas de candidatos</h2>' +
+          '<p class="modal-sub">Selecciona la ficha origen y la ficha destino. La operación es manual y requiere confirmación tras revisar la vista previa.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="cv-merge-select" novalidate>' +
+        '<div class="modal-body">' +
+          '<p class="cv-edit-intro">Los documentos, análisis, archivos y auditoría se conservarán. La ficha origen quedará marcada como fusionada y no podrá reutilizarse.</p>' +
+          '<div class="form-grid">' +
+            '<div class="field"><label for="cv-merge-source">Ficha origen</label>' +
+              '<select id="cv-merge-source" name="source" required><option value="">Selecciona…</option>' + options + '</select></div>' +
+            '<div class="field"><label for="cv-merge-target">Ficha destino</label>' +
+              '<select id="cv-merge-target" name="target" required><option value="">Selecciona…</option>' + options + '</select></div>' +
+          '</div>' +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Ver vista previa</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true, className: 'cv-merge-modal' }
+    );
+  }
+
+  async function startCvMergePreview(sourceCandidateId, targetCandidateId, currentDocumentId) {
+    if (!CvCore.canManageCv(state.user)) {
+      toast('Solo un administrador de RH puede fusionar fichas.', 'error');
+      return;
+    }
+    try {
+      var preview = await DB.previewCvCandidateMerge(sourceCandidateId, targetCandidateId, currentDocumentId || null);
+      var baseId = preview && preview.expected && preview.expected.base ? preview.expected.base.document_id : null;
+      cvMergeDraft = {
+        sourceCandidateId: sourceCandidateId,
+        targetCandidateId: targetCandidateId,
+        currentDocumentId: currentDocumentId || baseId || null,
+        preview: preview
+      };
+      openModal(cvMergePreviewModalHTML(cvMergeDraft), { wide: true, className: 'cv-merge-modal' });
+    } catch (error) {
+      var info = CvCore.normalizeCvError(error);
+      if (info.code === 'session_expired') {
+        handleCvSessionExpired();
+        return;
+      }
+      var form = document.querySelector('form[data-form="cv-merge-select"]');
+      if (form) showFormError(form, info.message);
+      else toast(info.message, 'error');
+    }
+  }
+
+  async function handleCvMergeSelect(form) {
+    if (!CvCore.canManageCv(state.user)) {
+      showFormError(form, CvCore.errorMessage('merge_forbidden'));
+      return;
+    }
+    var data = new FormData(form);
+    var sourceId = String(data.get('source') || '');
+    var targetId = String(data.get('target') || '');
+    if (!sourceId || !targetId) {
+      showFormError(form, 'Selecciona la ficha origen y la ficha destino.');
+      return;
+    }
+    if (sourceId === targetId) {
+      showFormError(form, 'La ficha origen y la ficha destino deben ser diferentes.');
+      return;
+    }
+    await startCvMergePreview(sourceId, targetId, null);
+  }
+
+  function cvMergePreviewModalHTML(draft) {
+    var preview = draft.preview || {};
+    var source = DB.getCvCandidates().filter(function (c) { return c.id === draft.sourceCandidateId; })[0];
+    var target = DB.getCvCandidates().filter(function (c) { return c.id === draft.targetCandidateId; })[0];
+    var blockers = Array.isArray(preview.blockers) ? preview.blockers : [];
+    var conflicts = Array.isArray(preview.conflicts) ? preview.conflicts : [];
+    var options = Array.isArray(preview.current_document_options) ? preview.current_document_options : [];
+    var currentId = draft.currentDocumentId || '';
+    var currentOptions = options.length
+      ? '<div class="field"><label for="cv-merge-current">Documento vigente resultante</label>' +
+        '<select id="cv-merge-current" name="currentDocumentId" data-cv-merge-current>' +
+        options.map(function (option) {
+          var doc = DB.getCvDocument(option.document_id);
+          var label = (option.candidate_id === source.id ? 'Origen' : 'Destino') + ': ' +
+            (doc && doc.fileName ? doc.fileName : option.document_id);
+          return '<option value="' + esc(option.document_id) + '"' +
+            (option.document_id === currentId ? ' selected' : '') + '>' + esc(label) + '</option>';
+        }).join('') + '</select></div>'
+      : '<p class="cv-analysis-muted">Ninguna ficha tiene documento vigente.</p>';
+    var blockerHTML = blockers.length
+      ? '<div class="cv-merge-blockers" role="alert"><h3>La fusión está bloqueada</h3><ul>' +
+        blockers.map(function (blocker) {
+          return '<li>' + esc(CvCore.cvMergeBlockerLabel(blocker.code)) + '</li>';
+        }).join('') + '</ul></div>'
+      : '';
+    var conflictHTML = conflicts.length
+      ? '<section class="cv-merge-conflicts"><h3>Conflictos de perfil que requieren decisión</h3>' +
+        conflicts.map(function (conflict, index) {
+          var targetValue = conflict.target_present ? CvCore.formatProfileAuditValue(conflict.target_value) : 'Sin ajuste';
+          var sourceValue = conflict.source_present ? CvCore.formatProfileAuditValue(conflict.source_value) : 'Sin ajuste';
+          var opts = '<option value="">Selecciona una decisión…</option>';
+          if (conflict.target_present) opts += '<option value="target">Usar destino: ' + esc(targetValue) + '</option>';
+          if (conflict.source_present) opts += '<option value="source">Usar origen: ' + esc(sourceValue) + '</option>';
+          opts += '<option value="remove">Quitar ajuste manual</option>';
+          opts += '<option value="value">Usar valor manual</option>';
+          return '<div class="cv-merge-conflict" data-cv-merge-conflict="' + index + '">' +
+            '<strong>' + esc(CvCore.profileOverrideLabel(conflict.field_path)) + '</strong>' +
+            '<p class="cv-analysis-meta">Destino: ' + esc(targetValue) + ' · Origen: ' + esc(sourceValue) + '</p>' +
+            '<select data-cv-merge-decision="' + index + '" aria-label="Decisión para ' + esc(conflict.field_path) + '">' + opts + '</select>' +
+            '<input type="text" data-cv-merge-value="' + index + '" placeholder="Valor manual (texto o JSON)" aria-label="Valor manual para ' + esc(conflict.field_path) + '" hidden>' +
+          '</div>';
+        }).join('') + '</section>'
+      : '<p class="cv-analysis-muted">No hay conflictos de ajustes manuales.</p>';
+
+    return '<div class="modal-head">' +
+        '<div><h2>Vista previa de fusión</h2>' +
+          '<p class="modal-sub">Revisa ambas fichas y resuelve los conflictos. Nada se modifica hasta confirmar.</p></div>' +
+        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+      '</div>' +
+      '<form data-form="cv-merge-confirm" novalidate>' +
+        '<div class="modal-body">' +
+          blockerHTML +
+          '<div class="cv-merge-grid">' +
+            cvMergeCandidateSummaryHTML(source, 'Ficha origen') +
+            cvMergeCandidateSummaryHTML(target, 'Ficha destino') +
+          '</div>' +
+          currentOptions +
+          conflictHTML +
+          formErrorHTML() +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button type="button" class="btn btn-ghost" data-action="cv-merge-back">Volver</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary"' + (blockers.length ? ' disabled' : '') + '>Confirmar fusión</button>' +
+        '</div>' +
+      '</form>';
+  }
+
+  async function handleCvMergeConfirm(form) {
+    if (!CvCore.canManageCv(state.user)) {
+      showFormError(form, CvCore.errorMessage('merge_forbidden'));
+      return;
+    }
+    if (!cvMergeDraft || !cvMergeDraft.preview) {
+      showFormError(form, 'La vista previa ya no está disponible. Vuelve a abrirla.');
+      return;
+    }
+    var preview = cvMergeDraft.preview;
+    var conflicts = Array.isArray(preview.conflicts) ? preview.conflicts : [];
+    var selections = {};
+    for (var i = 0; i < conflicts.length; i += 1) {
+      var select = form.querySelector('[data-cv-merge-decision="' + i + '"]');
+      var input = form.querySelector('[data-cv-merge-value="' + i + '"]');
+      var choice = select ? String(select.value || '') : '';
+      selections[conflicts[i].field_path] = {
+        choice: choice,
+        rawValue: choice === 'value' && input ? input.value : ''
+      };
+    }
+    var built = CvCore.buildCvMergeDecisions(conflicts, selections);
+    if (!built.ok) {
+      showFormError(form, built.code === 'missing'
+        ? 'Resuelve todos los conflictos antes de confirmar.'
+        : 'La resolución de un conflicto no es válida.');
+      var missingIndex = conflicts.findIndex(function (conflict) {
+        return conflict && conflict.field_path === built.fieldPath;
+      });
+      if (missingIndex !== -1) {
+        var focusTarget = form.querySelector('[data-cv-merge-decision="' + missingIndex + '"]');
+        if (focusTarget) focusTarget.focus();
+      }
+      return;
+    }
+    var decisions = built.decisions;
+    var button = form.querySelector('button[type="submit"]');
+    setBusy(button, true, 'Fusionando…');
+    try {
+      var result = await DB.mergeCvCandidates({
+        sourceCandidateId: cvMergeDraft.sourceCandidateId,
+        targetCandidateId: cvMergeDraft.targetCandidateId,
+        currentDocumentId: cvMergeDraft.currentDocumentId,
+        overrideDecisions: decisions,
+        expected: preview.expected
+      });
+      closeModal();
+      cvMergeDraft = null;
+      state.cv.loaded = false;
+      state.cv.loading = false;
+      var loaded = await Promise.all([
+        DB.loadCvDocuments(true),
+        DB.getCvCandidateMerges().catch(function () { return []; })
+      ]);
+      state.cv.merges = Array.isArray(loaded && loaded[1]) ? loaded[1] : [];
+      state.cv.loaded = true;
+      state.cv.loading = false;
+      state.cv.tab = 'results';
+      state.cv.highlight = result && result.resulting_current_document_id ? result.resulting_current_document_id : '';
+      if (state.cv.highlight) {
+        state.cv.expanded = CvCore.setCvResultExpanded(state.cv.expanded, state.cv.highlight, true);
+      }
+      setCvNotice('Fichas fusionadas correctamente. La ficha origen conserva su trazabilidad y queda bloqueada.', 'success');
+      toast('Fichas fusionadas');
+      render();
+    } catch (error) {
+      var info = CvCore.normalizeCvError(error);
+      if (info.code === 'session_expired') {
+        handleCvSessionExpired();
+        return;
+      }
+      if (info.code === 'merge_preview_stale' || info.code === 'merge_retryable') {
+        setBusy(button, false);
+        toast(info.message, 'info');
+        await startCvMergePreview(
+          cvMergeDraft.sourceCandidateId,
+          cvMergeDraft.targetCandidateId,
+          cvMergeDraft.currentDocumentId
+        );
+        return;
+      }
+      setBusy(button, false);
+      showFormError(form, info.message);
+    }
+  }
+
   function openCvProfileEditModal(doc) {
     if (!CvCore.canManageCv(state.user)) {
       toast(CvCore.errorMessage('profile_forbidden'), 'error');
       return;
     }
-    if (!doc || !doc.candidateId) {
+    if (!doc || !doc.candidateId || doc.isCurrent !== true) {
       toast(CvCore.errorMessage('profile_not_found'), 'error');
       return;
     }
@@ -5208,7 +5522,7 @@
       return;
     }
     const doc = DB.getCvDocument(form.dataset.id);
-    if (!doc || !doc.candidateId) {
+    if (!doc || !doc.candidateId || doc.isCurrent !== true) {
       showFormError(form, CvCore.errorMessage('profile_not_found'));
       return;
     }
@@ -5258,25 +5572,56 @@
     }).replace('.', '');
   }
 
-  function cvAuditRowHTML(change) {
+  function cvAuditRowHTML(change, originLabel) {
     const user = change.changedBy ? DB.getUser(change.changedBy) : null;
     const who = user && user.name ? user.name : 'Usuario de RH';
     return '<article class="cv-audit-row">' +
       '<div class="cv-audit-head"><strong>' + esc(CvCore.profileOverrideLabel(change.fieldPath)) + '</strong>' +
         '<span>' + esc(cvAuditDateLabel(change.createdAt)) + '</span></div>' +
-      '<p class="cv-audit-meta">Por ' + esc(who) + '</p>' +
+      '<p class="cv-audit-meta">Por ' + esc(who) +
+        (originLabel ? ' · ' + esc(originLabel) : '') +
+        (change.mergeId ? ' · Generado por fusión' : '') + '</p>' +
       '<p class="cv-audit-change"><span>Antes: ' + esc(CvCore.formatProfileAuditValue(change.oldValue)) + '</span>' +
         '<span>Después: ' + esc(CvCore.formatProfileAuditValue(change.newValue)) + '</span></p>' +
     '</article>';
   }
 
-  function cvProfileHistoryModalHTML(doc, changes) {
+  function cvMergeEventHTML(event, candidateById) {
+    const source = candidateById[event.sourceCandidateId] || null;
+    const target = candidateById[event.targetCandidateId] || null;
+    const sourceLabel = source ? cvCandidateDisplayLabel(source) : String(event.sourceCandidateId || '').slice(0, 8);
+    const targetLabel = target ? cvCandidateDisplayLabel(target) : String(event.targetCandidateId || '').slice(0, 8);
+    const user = event.mergedBy ? DB.getUser(event.mergedBy) : null;
+    const who = user && user.name ? user.name : 'Usuario de RH';
+    const documentCount = Array.isArray(event.documents) ? event.documents.length : 0;
+    return '<article class="cv-audit-row cv-merge-event">' +
+      '<div class="cv-audit-head"><strong>Fusión: ' + esc(sourceLabel) + ' → ' + esc(targetLabel) + '</strong>' +
+        '<span>' + esc(cvAuditDateLabel(event.mergedAt)) + '</span></div>' +
+      '<p class="cv-audit-meta">Por ' + esc(who) + ' · ' + documentCount + ' documento(s) movido(s)</p>' +
+    '</article>';
+  }
+
+  function cvProfileHistoryModalHTML(doc, changes, lineage) {
+    const candidateById = {};
+    DB.getCvCandidates().forEach(function (candidate) { candidateById[candidate.id] = candidate; });
+    const events = lineage && Array.isArray(lineage.events) ? lineage.events : [];
+    const eventBody = events.length
+      ? '<section class="cv-merge-history"><h3>Eventos de fusión</h3>' +
+        events.map(function (event) { return cvMergeEventHTML(event, candidateById); }).join('') +
+        '</section>'
+      : '';
     const body = changes.length
-      ? '<div class="cv-audit-list">' + changes.map(cvAuditRowHTML).join('') + '</div>'
-      : '<p class="cv-empty-line">Sin cambios manuales registrados para este candidato.</p>';
+      ? eventBody + '<div class="cv-audit-list">' + changes.map(function (change) {
+          const origin = candidateById[change.candidateId];
+          const originLabel = origin
+            ? cvCandidateDisplayLabel(origin) + (origin.mergedIntoId ? ' (ficha fusionada)' : ' (ficha actual)')
+            : 'Ficha ' + String(change.candidateId || '').slice(0, 8);
+          return cvAuditRowHTML(change, originLabel);
+        }).join('') + '</div>'
+      : eventBody + '<p class="cv-empty-line">Sin cambios manuales registrados para este candidato.</p>';
     return '<div class="modal-head">' +
         '<div><h2>Historial de cambios del perfil</h2>' +
-          '<p class="modal-sub">' + esc(CvCore.resultTitle(doc)) + ' · Cambios manuales realizados por Recursos Humanos.</p></div>' +
+          '<p class="modal-sub">' + esc(CvCore.resultTitle(doc)) + ' · Cambios manuales realizados por Recursos Humanos, con procedencia de ficha.</p></div>' +
         '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
       '</div>' +
       '<div class="modal-body">' + body + '</div>' +
@@ -5298,8 +5643,21 @@
       { wide: true, className: 'cv-profile-modal' }
     );
     try {
-      const changes = await DB.getCvCandidateChanges(doc.candidateId);
-      openModal(cvProfileHistoryModalHTML(doc, changes), { wide: true, className: 'cv-profile-modal' });
+      const lineage = CvCore.collectCvMergeLineage(doc.candidateId, DB.getCvCandidates(), state.cv.merges || []);
+      if (!lineage.ok) {
+        openModal(
+          '<div class="modal-head">' +
+            '<div><h2>Historial de cambios del perfil</h2><p class="modal-sub">' + esc(CvCore.resultTitle(doc)) + '</p></div>' +
+            '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
+          '</div>' +
+          '<div class="modal-body"><p class="cv-empty-line">La cadena de fusión de esta ficha es inconsistente. No se muestra un historial combinado hasta revisarla.</p></div>' +
+          '<div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button></div>',
+          { wide: true, className: 'cv-profile-modal' }
+        );
+        return;
+      }
+      const changes = CvCore.dedupeCvChanges(await DB.getCvCandidateChangesForIds(lineage.candidateIds));
+      openModal(cvProfileHistoryModalHTML(doc, changes, lineage), { wide: true, className: 'cv-profile-modal' });
     } catch (error) {
       const info = CvCore.normalizeCvError(error);
       if (info.code === 'session_expired') {
@@ -5341,11 +5699,21 @@
     const profile = CvCore.normalizeProfile(doc);
     const canManage = CvCore.canManageCv(state.user);
     const allDocuments = DB.getCvDocuments();
+    const candidates = DB.getCvCandidates();
     const activeReplacement = CvCore.hasActiveCvReplacement(allDocuments, doc.candidateId, doc.id);
-    const canReplace = canManage && !state.cv.replacing && !state.cv.busy &&
-      CvCore.canReplaceCv(doc, allDocuments);
-    const canEditProfile = canManage && profile.available && !!doc.candidateId;
-    const canViewProfileHistory = profile.available && !!doc.candidateId;
+    const docCandidate = candidates.filter(function (candidate) { return candidate.id === doc.candidateId; })[0] || null;
+    const lineage = doc.candidateId
+      ? CvCore.collectCvMergeLineage(doc.candidateId, candidates, state.cv.merges || [])
+      : { ok: true };
+    const chainInconsistent = !lineage.ok;
+    const canReplace = canManage && !state.cv.replacing && !state.cv.busy && !chainInconsistent &&
+      CvCore.canReplaceCv(doc, allDocuments, docCandidate);
+    const canEditProfile = CvCore.canEditCvProfile(state.user, doc, docCandidate) &&
+      profile.available && !chainInconsistent;
+    const canViewProfileHistory = profile.available && !!doc.candidateId && !chainInconsistent;
+    const chainWarning = chainInconsistent
+      ? '<p class="cv-merge-warning" role="alert">' + icon('alert', 14) + ' Cadena de fusión inconsistente: las acciones de perfil, reemplazo y nuevas fusiones están bloqueadas.</p>'
+      : '';
     const hasProfileOverrides = CvCore.profileOverrideCount(doc.profileOverrides) > 0;
     const bodyId = 'cv-result-body-' + doc.id;
     const editedNote = profile.available && hasProfileOverrides
@@ -5374,6 +5742,7 @@
         sections +
       '</div>' +
       '<div class="cv-result-foot">' +
+        chainWarning +
         (activeReplacement
           ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
           : '') +
@@ -5426,8 +5795,12 @@
       const replacingCurrent = doc.isCurrent === true && activeReplacement;
       const canRetry = canManage && CvCore.canRetryCv(doc) && !replacingCurrent;
       const staleProcessing = canRetry && CvCore.isCvProcessingStale(doc);
-      const canReplace = canManage && !state.cv.replacing && !state.cv.busy &&
-        CvCore.canReplaceCv(doc, documents);
+      const docCandidate = DB.getCvCandidates().filter(function (candidate) { return candidate.id === doc.candidateId; })[0] || null;
+      const lineage = doc.candidateId
+        ? CvCore.collectCvMergeLineage(doc.candidateId, DB.getCvCandidates(), state.cv.merges || [])
+        : { ok: true };
+      const canReplace = canManage && !state.cv.replacing && !state.cv.busy && lineage.ok &&
+        CvCore.canReplaceCv(doc, documents, docCandidate);
       const canDownload = doc.isCurrent === true &&
         (doc.status === 'completed' || doc.status === 'error') && !deleting;
       const contextLabel = CvCore.cvDocumentLabel(doc);
@@ -5479,6 +5852,10 @@
       return doc.status === 'completed' && doc.isCurrent === true;
     });
     const canManage = CvCore.canManageCv(state.user);
+    const chainInconsistent = CvCore.hasInconsistentCvMergeChain(
+      DB.getCvCandidates(),
+      state.cv.merges || []
+    );
     if (!canManage && state.cv.tab === 'upload') state.cv.tab = 'results';
     if (state.cv.tab !== 'upload' && state.cv.tab !== 'results' && state.cv.tab !== 'history') {
       state.cv.tab = 'results';
@@ -5490,8 +5867,18 @@
       sub: canManage
         ? 'Carga hasta 15 currículos, procesa cada uno por separado y consulta fichas profesionales.'
         : 'Consulta las fichas profesionales y descarga los CV originales autorizados.',
-      actions: '<button type="button" class="btn btn-ghost" data-action="cv-reload">' + icon('undo', 16) + ' Actualizar</button>'
+      actions: canManage
+        ? '<button type="button" class="btn btn-ghost" data-action="cv-merge-open"' +
+          (chainInconsistent ? ' disabled title="La cadena de fusión es inconsistente."' : '') + '>' +
+          icon('users', 16) + ' Fusionar fichas</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="cv-reload">' + icon('undo', 16) + ' Actualizar</button>'
+        : '<button type="button" class="btn btn-ghost" data-action="cv-reload">' + icon('undo', 16) + ' Actualizar</button>'
     });
+    const chainBanner = chainInconsistent
+      ? '<div class="cv-merge-warning-banner" role="alert">' + icon('alert', 16) +
+        ' <strong>Cadena de fusión inconsistente.</strong> Las acciones de perfil, reemplazo y nuevas fusiones están bloqueadas hasta revisar los datos.' +
+        '</div>'
+      : '';
 
     const tabs = cvTabsHTML(completed.length, documents.length);
     const notice = cvNoticeHTML();
@@ -5518,7 +5905,7 @@
 
     return head + tabs +
       '<div class="cv-panel" role="tabpanel" id="cv-panel-' + state.cv.tab + '" aria-labelledby="cv-tab-' + state.cv.tab + '">' +
-        notice + body +
+        notice + chainBanner + body +
       '</div>';
   }
 
@@ -6596,6 +6983,11 @@
         break;
       }
 
+      case 'cv-merge-open':
+      case 'cv-merge-back':
+        openCvMergeModal();
+        break;
+
       case 'cv-reload':
         reloadCvView();
         break;
@@ -7136,6 +7528,8 @@
     if (kind === 'library-version') return handleLibraryVersionForm(form);
     if (kind === 'cv-profile') return handleCvProfileForm(form);
     if (kind === 'cv-replace') return handleCvReplaceForm(form);
+    if (kind === 'cv-merge-select') return handleCvMergeSelect(form);
+    if (kind === 'cv-merge-confirm') return handleCvMergeConfirm(form);
   }
 
   async function handleLogin(form) {
@@ -7505,6 +7899,24 @@
 
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('[data-cv-merge-current]')) {
+      if (!cvMergeDraft) return;
+      cvMergeDraft.currentDocumentId = el.value || null;
+      await startCvMergePreview(
+        cvMergeDraft.sourceCandidateId,
+        cvMergeDraft.targetCandidateId,
+        cvMergeDraft.currentDocumentId
+      );
+      return;
+    }
+
+    if (el.matches('[data-cv-merge-decision]')) {
+      const index = el.getAttribute('data-cv-merge-decision');
+      const valueInput = el.parentNode ? el.parentNode.querySelector('[data-cv-merge-value="' + index + '"]') : null;
+      if (valueInput) valueInput.hidden = el.value !== 'value';
+      return;
+    }
 
     if (el.matches('[data-cv-file-input]')) {
       const files = Array.prototype.slice.call(el.files || []);

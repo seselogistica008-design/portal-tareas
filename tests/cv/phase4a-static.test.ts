@@ -103,9 +103,9 @@ test('edición de perfiles: UI solo admin, ajustes separados y auditoría', () =
   assert.match(cloud, /function saveCvProfileOverrides\(candidateId, overrides\)/);
   assert.match(cloud, /rpc\('update_cv_candidate_profile'/);
   assert.match(cloud, /from\('hr_candidate_changes'\)/);
-  assert.match(cloud, /profileOverrides: mappedCandidate\.profileOverrides/);
+  assert.match(cloud, /profileOverrides: mappedCandidate\.currentDocumentId &&/);
   assert.match(cloud, /getCvCandidateChanges: getCvCandidateChanges/);
-  assert.match(app, /const canEditProfile = canManage && profile\.available && !!doc\.candidateId/);
+  assert.match(app, /const canEditProfile = CvCore\.canEditCvProfile\(/);
   assert.match(app, /data-action="cv-edit-profile"/);
   assert.match(app, /data-form="cv-profile"/);
   assert.match(app, /handleCvProfileForm/);
@@ -200,12 +200,9 @@ test('el perfil usa profile_value en español y el contrato name/institution/dat
 
 test('la limpieza de candidatos reporta fallos y no oculta errores de Supabase', () => {
   assert.match(data, /deleteOrphanCandidates/);
-  assert.match(data, /referenceError = result\.error/);
-  assert.match(data, /deleteError = result\.error/);
-  assert.match(data, /\.select\('candidate_id'\)[\s\S]*\.in\('candidate_id'/);
-  assert.match(data, /\.delete\(\)[\s\S]*\.in\('id', orphanIds\)[\s\S]*\.select\('id'\)/);
-  assert.match(data, /deletedCount !== orphanIds\.length/);
-  assert.match(data, /incomplete_delete/);
+  assert.match(data, /rpc\('cleanup_cv_orphan_candidates'/);
+  assert.match(data, /rpc\('delete_cv_documents_safe'/);
+  assert.match(data, /retryable/);
   assert.match(data, /candidate_cleanup_failed/);
   assert.match(data, /document_cleanup_failed/);
   assert.match(data, /remaining:/);

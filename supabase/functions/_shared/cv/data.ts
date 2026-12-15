@@ -173,9 +173,8 @@ function logDocumentCleanupFailure(stage: string, count: number, error: unknown)
   });
 }
 
-/** Elimina solo fichas sin ningún documento asociado. Consulta las referencias
- *  restantes después de borrar el lote y verifica qué fichas se borraron
- *  realmente; nunca elimina una ficha asociada a otro documento válido. */
+/** Limpieza protegida de fichas sin documentos. La RPC bloquea las fichas y
+ *  nunca elimina fichas fusionadas, referenciadas por eventos o con auditoría. */
 async function deleteOrphanCandidates(
   client: ReturnType<typeof serviceClient>,
   candidateIds: string[]
@@ -183,64 +182,29 @@ async function deleteOrphanCandidates(
   const uniqueIds = Array.from(new Set(candidateIds));
   if (!uniqueIds.length) return { ok: true };
 
-  let references: unknown[] | null = null;
-  let referenceError: unknown = null;
   try {
-    const result = await client
-      .from('cv_documents')
-      .select('candidate_id')
-      .in('candidate_id', uniqueIds);
-    referenceError = result.error;
-    references = Array.isArray(result.data) ? result.data : null;
+    const result = await client.rpc('cleanup_cv_orphan_candidates', {
+      p_candidate_ids: uniqueIds
+    });
+    if (result.error || !result.data || (result.data as { ok?: unknown }).ok !== true) {
+      const retryable = !!(result.data && (result.data as { retryable?: unknown }).retryable === true);
+      return {
+        ok: false,
+        stage: 'candidate_delete',
+        code: result.error
+          ? safeErrorCode(result.error)
+          : retryable ? 'retryable' : 'invalid_response',
+        attempted: uniqueIds.length,
+        remaining: uniqueIds.length
+      };
+    }
   } catch (caught) {
-    referenceError = caught;
-  }
-  if (referenceError || references === null) {
-    return {
-      ok: false,
-      stage: 'reference_check',
-      code: referenceError ? safeErrorCode(referenceError) : 'no_data',
-      attempted: uniqueIds.length,
-      remaining: uniqueIds.length
-    };
-  }
-
-  const stillReferenced = new Set<string>();
-  for (const row of references) {
-    const id = row && typeof row === 'object'
-      ? (row as { candidate_id?: unknown }).candidate_id
-      : null;
-    if (typeof id === 'string' && id.length > 0) stillReferenced.add(id);
-  }
-  const orphanIds = uniqueIds.filter((id) => !stillReferenced.has(id));
-  if (!orphanIds.length) return { ok: true };
-
-  let deleteError: unknown = null;
-  let deletedRows: unknown[] | null = null;
-  try {
-    const result = await client
-      .from('hr_candidates')
-      .delete()
-      .in('id', orphanIds)
-      .select('id');
-    deleteError = result.error;
-    deletedRows = Array.isArray(result.data) ? result.data : null;
-  } catch (caught) {
-    deleteError = caught;
-  }
-  const deletedIds = new Set<string>();
-  for (const row of Array.isArray(deletedRows) ? deletedRows : []) {
-    const id = row && typeof row === 'object' ? (row as { id?: unknown }).id : null;
-    if (typeof id === 'string' && orphanIds.includes(id)) deletedIds.add(id);
-  }
-  const deletedCount = deletedIds.size;
-  if (deleteError || deletedCount !== orphanIds.length) {
     return {
       ok: false,
       stage: 'candidate_delete',
-      code: deleteError ? safeErrorCode(deleteError) : 'incomplete_delete',
-      attempted: orphanIds.length,
-      remaining: Math.max(0, orphanIds.length - deletedCount)
+      code: safeErrorCode(caught),
+      attempted: uniqueIds.length,
+      remaining: uniqueIds.length
     };
   }
   return { ok: true };
@@ -447,21 +411,19 @@ export async function deleteDocumentRows(
 ): Promise<{ ok: boolean }> {
   if (!ids.length) return { ok: true };
   const client = serviceClient(env);
-  const { data, error } = await client
-    .from('cv_documents')
-    .select('candidate_id')
-    .in('id', ids);
-  if (error) {
-    logDocumentCleanupFailure('select_candidates', ids.length, error);
-    return { ok: false };
-  }
-  const candidateIds = (data || [])
-    .map((row) => row.candidate_id)
-    .filter((id): id is string => typeof id === 'string' && id.length > 0);
-
-  const { error: deleteError } = await client.from('cv_documents').delete().in('id', ids);
-  if (deleteError) {
-    logDocumentCleanupFailure('delete_documents', ids.length, deleteError);
+  let candidateIds: string[] = [];
+  try {
+    const result = await client.rpc('delete_cv_documents_safe', { p_ids: ids });
+    if (result.error || !result.data || (result.data as { ok?: unknown }).ok !== true) {
+      logDocumentCleanupFailure('delete_documents', ids.length, result.error);
+      return { ok: false };
+    }
+    const rawCandidates = (result.data as { candidate_ids?: unknown }).candidate_ids;
+    if (Array.isArray(rawCandidates)) {
+      candidateIds = rawCandidates.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    }
+  } catch (error) {
+    logDocumentCleanupFailure('delete_documents', ids.length, error);
     return { ok: false };
   }
 
@@ -469,8 +431,6 @@ export async function deleteDocumentRows(
     const cleanup = await deleteOrphanCandidates(client, candidateIds);
     if (!cleanup.ok) {
       logCandidateCleanupFailure(cleanup);
-      // Los documentos ya se eliminaron, pero la limpieza del lote no puede
-      // informarse como exitosa si quedó alguna ficha huérfana o sin verificar.
       return { ok: false };
     }
   }
@@ -723,8 +683,12 @@ export async function deleteDocumentRow(
   documentId: string
 ): Promise<{ ok: boolean }> {
   const client = serviceClient(env);
-  const { error } = await client.from('cv_documents').delete().eq('id', documentId);
-  return { ok: !error };
+  try {
+    const result = await client.rpc('delete_cv_documents_safe', { p_ids: [documentId] });
+    return { ok: !result.error && !!result.data && (result.data as { ok?: unknown }).ok === true };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export async function signReadUrl(
