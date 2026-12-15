@@ -42,19 +42,6 @@ function isPeriodAnchor(block: DocumentBlock): boolean {
   return years.length === 1 && /^(?:desde|de|hasta|año|ano)?\s*(19|20)\d{2}$/i.test(text);
 }
 
-/** Cabeceras inmediatamente anteriores al periodo, sin atravesar listas,
- *  tablas ni otro periodo. Se recogen hasta tres para detectar cabeceras
- *  ambiguas; solo dos se consideran una entrada independiente. */
-function headersBefore(blocks: DocumentBlock[], periodIndex: number): number[] {
-  const headers: number[] = [];
-  for (let index = periodIndex - 1; index >= 0 && headers.length < 3; index -= 1) {
-    const block = blocks[index];
-    if (block.kind === 'list' || block.kind === 'table') break;
-    if (isPeriodAnchor(block)) break;
-    headers.unshift(index);
-  }
-  return headers;
-}
 
 function isHeaderText(block: DocumentBlock): boolean {
   if (block.kind === 'list' || block.kind === 'table') return false;
