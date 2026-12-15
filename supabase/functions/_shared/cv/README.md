@@ -310,13 +310,11 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   se aceptaran. Desde la fase 6 el estado del análisis también se persiste en
   `analysis_status`. `cv-process` registra los códigos únicos de advertencia y
   contradicción en el log (sin texto del CV).
-- Persistencia y compatibilidad: no hay cambios de esquema, migraciones, SQL ni
-  RLS. Solo se guardan `candidate_name`, `summary`, `experience`, `education`,
-  `skills`, `additional`, `model`, `prompt_version`, tokens y fechas. Se persiste
-  `FACTS_PROMPT_VERSION` como `prompt_version`. Hasta la fase 5C no cabían en el
-  esquema los hechos completos, unidades, evidencia, contradicciones ni
-  advertencias; la fase 6 los persiste en `analysis_result` (JSONB versionado) y
-  el estado en `analysis_status`. La vista legacy admite un puesto por unidad:
+- Persistencia y compatibilidad: el flujo nuevo guarda el resumen ejecutivo y el
+  perfil normalizado en `analysis_profile`, además de los campos legacy y
+  metadatos. El objeto detallado `cv-analysis-v1` se mantiene en memoria para
+  validación, pero no se escribe en `analysis_result`. La columna queda para
+  lectura de documentos históricos. La vista legacy admite un puesto por unidad:
   puestos adicionales quedan en el resumen, no en `experience`.
   `additional.languages` contiene solo nombres de idioma únicos; el nivel
   permanece en el resumen.
@@ -1150,96 +1148,32 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
   objeto; RH puede eliminarla con `cv-delete`.
 - La interfaz debe escapar todo el texto generado; el backend no sanea HTML.
 
-## Resumen profesional con evidencia
+## Redacción profesional y validación de evidencia
 
-- `analysis/professional_summary.ts` añade una etapa de redacción posterior a la
-  extracción y validación de hechos. No recibe el CV completo: recibe hechos
-  explícitos y válidos, sus referencias de evidencia, y advertencias y
-  contradicciones relacionadas. Se excluyen hechos de identidad/contacto y
-  hechos afectados por contradicciones bloqueantes.
-- La segunda llamada estructurada solo se ejecuta cuando la IA está habilitada,
-  el procesamiento no está pausado y el análisis determinista no es
-  `insufficient`. Si no hay hechos utilizables, no se llama al proveedor.
-- Cada afirmación debe incluir `fact_ids` existentes y respetar categorías,
-  límites de longitud y cantidad. Para experiencia y formación, los hechos
-  citados deben pertenecer a una sola unidad documental. La validación exige
-  que todos los términos de contenido aparezcan en los valores de los hechos
-  citados; esta comprobación léxica conservadora no constituye una prueba
-  semántica completa de las relaciones entre conceptos.
-- La sección `missing_information` la genera el servidor, no la IA. Describe
-  información que no pudo identificarse como verificable; no afirma que la
-  persona carezca de una característica.
-- Si la respuesta falla o ninguna afirmación supera la validación, se conserva
-  el resumen determinista de respaldo. Las afirmaciones rechazadas no se
-  persisten.
-- El resultado se guarda como `professionalSummary` opcional dentro de
-  `analysis_result` (`cv-analysis-v1`); no requiere una migración SQL. Las
-  filas antiguas sin este campo siguen siendo compatibles.
-- El perfil normalizado conserva la posibilidad de edición manual: cuando
-  Recursos Humanos sobrescribe el campo `summary`, la interfaz muestra ese
-  valor y no sustituye el texto editado por la redacción original de IA.
-- Esta etapa no ejecutó pruebas ni procesó CV reales. La IA continúa
-  deshabilitada y el procesamiento pausado según la configuración operativa
-  vigente; la integración de código no habilita por sí misma el módulo.
+El resumen ejecutivo se genera en la misma respuesta estructurada que los
+hechos. Cada afirmación referencia `source_id`; el servidor remapea esos IDs y
+valida categorías, evidencia, valores y asociaciones documentales antes de
+aceptarla. La identidad/contacto no se incluye en el texto profesional. La
+sección de información pendiente la genera el servidor y no afirma que la
+persona carezca de una característica. Si una afirmación no supera la
+validación, se descarta y se utiliza el resumen determinista seguro cuando
+corresponde. No hay una segunda llamada al proveedor.
 
-## Correcciones de auditoría del resumen profesional
+La validación es léxica y conservadora: exige que los valores citados estén
+respaldados por los hechos aceptados, pero no constituye una prueba semántica
+completa de todas las relaciones. El CV sigue siendo información no confiable y
+el proveedor recibe el texto extraído para realizar la extracción. No se afirma
+que el envío inicial esté libre de datos personales incidentales.
 
-Esta sección complementa la documentación del PR #50; no modifica las reglas de
-validación del resumen seguro, que sigue aceptando únicamente hechos `valid`.
+La decisión aprobada para CV con información insuficiente es conservar el
+procesamiento como `completed` y `analysis_status='partial'` cuando existe un
+resumen determinista que explica qué información verificable no se identificó.
+No se inventan experiencia, estudios ni habilidades. La interfaz permite editar
+el resumen guardado; una edición manual tiene prioridad y no se sobrescribe al
+consultar la ficha.
 
-- **Entrada mínima:** la segunda llamada recibe únicamente hechos válidos,
-  explícitos, no bloqueados y ajenos a identidad/contacto. Las evidencias se
-  envían solo como metadatos de ubicación (`blockId`, página y sección); nunca
-  se envía `evidence.text` ni bloques completos. Se excluyen además valores con
-  correo electrónico evidente. Esta estrategia no es un DLP completo: un hecho
-  no identitario podría contener incidentalmente PII si la extracción lo
-  clasificó mal; la primera etapa ya envía el CV completo al proveedor. No se
-  afirma eliminación total de PII.
-- **Grounding:** cada afirmación debe contener los valores completos de los
-  hechos que cita, en su forma `value` o en el `displayValue` validado, como
-  secuencias contiguas; no se aceptan recombinaciones de fragmentos de hechos
-  distintos. Con una sola fuente se admite un fragmento contiguo verificable.
-  Los números independientes no pueden asociarse a unidades de otro hecho. Si
-  una afirmación no se puede validar se descarta sin invalidar el resto del
-  análisis.
-- **Asociaciones por unidad:** experiencia y formación exigen una unidad común
-  no nula; certificaciones y cursos exigen unidad común y no mezclan nombre,
-  emisor o periodo ambiguos; los idiomas exigen unidad común y bloque de
-  evidencia compartido entre nombre y nivel, con un único nombre y nivel en la
-  unidad.
-- **Límites explícitos de aplicación:** máximo 60 hechos, 2 evidencias por hecho
-  (deduplicadas globalmente por metadatos), 20 advertencias y 20 contradicciones,
-  y 32 000 caracteres para el JSON de entrada. No se truncan valores: si un hecho
-  no cabe, se omite completo; si no cabe ninguno, se usa el respaldo determinista
-  sin llamar al proveedor. Estos límites son cotas de aplicación, no una
-  capacidad de tokens de un proveedor concreto.
-- **`value` y `profileValue`:** se usa `factDisplayValue()` (que solo acepta
-  `profileValue` validado por `isSafeProfileValue` y nunca en campos protegidos)
-  para `displayValue`, el resumen determinista, el perfil, la vista legacy y
-  `doc.summary`. El grounding reconoce tanto `value` como el `displayValue`
-  validado. Las traducciones no validadas se ignoran y no se usan como fuente.
-- **Revalidación antes de la segunda llamada:** `cv-process` pasa una función que
-  vuelve a ejecutar la autorización atómica (`attempt_id`, estado `processing`,
-  ausencia de error/tumba y reserva SHA-256 propia) justo antes de llamar al
-  proveedor por segunda vez. Si se revoca, no se realiza la llamada, no se guarda
-  el resultado y el proceso devuelve conflicto `lease_lost`. Esto reduce la
-  ventana de carrera tras la primera llamada, pero no es una garantía absoluta
-  frente a una eliminación concurrente posterior a la comprobación; el guardado
-  condicional por `attempt_id`/estado sigue siendo la última barrera.
-- **CV sin información profesional suficiente (decisión funcional aprobada):**
-  se conserva como procesamiento terminado, no como error técnico. Si el resumen
-  seguro y el resumen profesional determinista tienen estado `insufficient`, el
-  resumen legacy no contiene texto narrativo y el resumen profesional contiene
-  únicamente `missing_information`, el documento se guarda con estado operativo
-  `completed` y `analysis_status='partial'`. La vista explica qué información
-  verificable no se identificó, sin afirmar que la persona carezca de ella ni
-  inventar experiencia, estudios o habilidades. La excepción solo aplica cuando
-  el resumen profesional persistido también está validado como `insufficient`;
-  un resumen vacío o una trazabilidad incompleta fuera de ese caso sigue siendo
-  error `summary_length`/validación y no se marca como completado.
-- **Pruebas:** las regresiones específicas están en
-  `tests/cv/professional-summary-audit.test.ts`; fueron preparadas y no se
-  ejecutaron en este entorno.
+Las pruebas de esta etapa usan datos sintéticos y proveedores simulados; no se
+han ejecutado en este entorno ni se han procesado CV reales.
 
 
 ## Nuevo flujo ejecutivo · rama `opencode/cv-assistant`
