@@ -3044,89 +3044,6 @@
     return getCvCandidateChangesForIds([candidateId]);
   }
 
-  function mapCvMergeError(result, fallback) {
-    const error = result && result.error ? result.error : null;
-    const status = result && typeof result.status === 'number' ? result.status : 0;
-    const code = error && error.code ? String(error.code) : '';
-    const message = error && error.message ? String(error.message) : '';
-    if (status === 401 || code === 'PGRST301' || code === 'PGRST303') {
-      return cvError('session_expired', 401);
-    }
-    if (status === 403 || code === '42501') return cvError('merge_forbidden', 403);
-    if (code === 'PGRST202' || code === '42883') return cvError('merge_unavailable', 503);
-    if (message.indexOf('merge_retryable_conflict') !== -1) {
-      return cvError('merge_retryable', 409);
-    }
-    if (code === '40001' || message.indexOf('merge_preview_stale') !== -1) {
-      return cvError('merge_preview_stale', 409);
-    }
-    if (message.indexOf('merge_override_decision_missing') !== -1) {
-      return cvError('merge_override_decision_missing', 422);
-    }
-    if (message.indexOf('merge_override_decision_') !== -1) {
-      return cvError('merge_override_decision_invalid', 422);
-    }
-    if (message.indexOf('merge_no_current_document') !== -1) {
-      return cvError('merge_no_current_document', 409);
-    }
-    if (message.indexOf('merge_invalid_replacement_chain') !== -1) {
-      return cvError('merge_invalid_replacement_chain', 409);
-    }
-    if (message.indexOf('merge_expected_invalid') !== -1 || message.indexOf('merge_profile_invalid') !== -1) {
-      return cvError('merge_invalid_request', 422);
-    }
-    if (code === 'P0002' || status === 404) return cvError('merge_not_found', 404);
-    if (code === 'P0001' || message.indexOf('bloqueada') !== -1 || message.indexOf('fusionada') !== -1) {
-      return cvError('merge_conflict', 409);
-    }
-    return cvError(fallback || 'merge_failed', status >= 400 ? status : 500);
-  }
-
-  async function previewCvCandidateMerge(sourceCandidateId, targetCandidateId, currentDocumentId) {
-    if (!sourceCandidateId || !targetCandidateId) throw cvError('merge_invalid_request', 422);
-    const params = {
-      p_source_candidate_id: sourceCandidateId,
-      p_target_candidate_id: targetCandidateId
-    };
-    if (currentDocumentId) params.p_current_document_id = currentDocumentId;
-    let result;
-    try {
-      result = await client.rpc('preview_cv_candidate_merge', params);
-    } catch (error) {
-      throw mapCvMergeError({ error: error, status: 0 }, 'merge_preview_failed');
-    }
-    if (result.error) throw mapCvMergeError(result);
-    if (!result.data || typeof result.data !== 'object') throw cvError('invalid_response');
-    return result.data;
-  }
-
-  async function mergeCvCandidates(payload) {
-    if (!payload || typeof payload !== 'object' ||
-        !payload.sourceCandidateId || !payload.targetCandidateId ||
-        !payload.expected || typeof payload.expected !== 'object' ||
-        !payload.overrideDecisions || typeof payload.overrideDecisions !== 'object' ||
-        Array.isArray(payload.overrideDecisions)) {
-      throw cvError('merge_invalid_request', 422);
-    }
-    let result;
-    try {
-      result = await client.rpc('merge_cv_candidates', {
-        p_source_candidate_id: payload.sourceCandidateId,
-        p_target_candidate_id: payload.targetCandidateId,
-        p_current_document_id: payload.currentDocumentId || null,
-        p_override_decisions: payload.overrideDecisions,
-        p_expected: payload.expected
-      });
-    } catch (error) {
-      throw mapCvMergeError({ error: error, status: 0 }, 'merge_failed');
-    }
-    if (result.error) throw mapCvMergeError(result);
-    if (!result.data || typeof result.data !== 'object' || result.data.ok !== true) {
-      throw cvError('invalid_response');
-    }
-    return result.data;
-  }
-
   async function getCvCandidateMerges() {
     const result = await client
       .from('cv_candidate_merges')
@@ -3344,8 +3261,6 @@
     saveCvProfileOverrides: saveCvProfileOverrides,
     getCvCandidateChanges: getCvCandidateChanges,
     getCvCandidateChangesForIds: getCvCandidateChangesForIds,
-    previewCvCandidateMerge: previewCvCandidateMerge,
-    mergeCvCandidates: mergeCvCandidates,
     getCvCandidateMerges: getCvCandidateMerges,
 
     uploadAttachment: uploadAttachment,

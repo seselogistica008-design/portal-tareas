@@ -805,11 +805,7 @@ directas. El diseño aprobado está en `CANDIDATE_MERGE_DESIGN.md`.
   `update_cv_candidate_profile`, `prepare_cv_replacement` y
   `promote_cv_replacement` rechazan fichas fusionadas y mantienen el orden de
   bloqueo ficha → documentos.
-- **Interfaz:** botón “Fusionar fichas” solo para admin RH, modal de selección y
-  vista previa con bloqueos/conflictos, resolución obligatoria antes de confirmar,
-  actualización de vista previa ante `merge_preview_stale`/retryable, historial
-  combinado deduplicado por `hr_candidate_changes.id` con línea de tiempo de
-  eventos, y bloqueo/aviso ante cadenas inconsistentes o fichas terminales.
+- **Interfaz actual:** el portal ya no expone acciones para fusionar fichas ni sus RPC de escritura. Se conserva únicamente la lectura de trazabilidad para reconstruir el historial de registros heredados; no se mueven ni eliminan documentos o candidatos existentes.
 - **Migración y pruebas:** `supabase/migrations/20261215045613_add_cv_candidate_merge.sql`
   (y `supabase/schema.sql` consolidado) debe aplicarse solo tras el preflight de
   solo lectura documentado en `DEPLOYMENT.md` y con autorización separada.

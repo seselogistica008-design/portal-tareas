@@ -4350,6 +4350,12 @@ select {
 .cv-analysis-summary-section + .cv-analysis-summary-section { margin-top: 10px; }
 .cv-analysis-summary-section h4 { margin: 0 0 4px; color: var(--text-2); font-size: 11px; }
 .cv-analysis-summary-section p { margin: 0 0 5px; color: var(--text); font-size: 12px; line-height: 1.6; }
+.cv-professional-summary .cv-summary-paragraph { margin: 0 0 10px; color: var(--text); font-size: 13px; line-height: 1.75; }
+.cv-professional-summary .cv-summary-paragraph:last-child { margin-bottom: 0; }
+.cv-summary-validation { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-soft); color: var(--text-2); font-size: 12px; line-height: 1.65; }
+.cv-summary-validation > strong { display: block; margin-bottom: 5px; color: var(--muted); font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; }
+.cv-summary-validation .cv-summary-paragraph { margin: 0; font-size: 12px; }
+.cv-history-warning { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 8px; color: #991b1b; font-size: 12px; }
 [data-theme="dark"] .cv-analysis-status.is-ok,
 [data-theme="dark"] .cv-analysis-tag.is-valid,
 [data-theme="dark"] .cv-analysis-tag.is-reliability-reliable { background: #0f2a22; color: #86efac; }
@@ -4580,32 +4586,27 @@ select {
   .gallery-nav-next { right: 6px; }
 }
 
-.cv-merge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 12px 0; }
-.cv-merge-card { min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); }
-.cv-merge-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cv-merge-card h3, .cv-merge-card h4 { margin: 0 0 6px; color: var(--text-2); }
-.cv-merge-card h4 { margin-top: 10px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
-.cv-merge-candidate-name { margin: 0 0 4px; color: var(--ink); font-size: 14px; font-weight: 650; }
-.cv-merge-list { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; line-height: 1.55; }
-.cv-merge-list li + li { margin-top: 4px; }
-.cv-merge-blockers { margin: 0 0 12px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; color: #991b1b; }
-.cv-merge-blockers h3 { margin: 0 0 6px; font-size: 12px; }
-.cv-merge-blockers ul { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.5; }
-.cv-merge-conflicts { margin-top: 14px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); }
-.cv-merge-conflicts h3 { margin: 0 0 8px; font-size: 13px; }
-.cv-merge-conflict { padding: 10px 0; border-top: 1px solid var(--line-soft); }
-.cv-merge-conflict:first-of-type { border-top: 0; }
-.cv-merge-conflict strong { display: block; color: var(--ink); font-size: 12px; }
-.cv-merge-conflict select, .cv-merge-conflict input { width: 100%; margin-top: 6px; }
-.cv-merge-conflict input[hidden] { display: none; }
-.cv-merge-history { margin-bottom: 14px; }
-.cv-merge-history h3 { margin: 0 0 8px; font-size: 13px; }
-.cv-merge-event { border-left-color: var(--primary-line); }
-.cv-merge-warning { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 8px; color: #991b1b; font-size: 12px; }
-.cv-merge-warning-banner { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 10px; background: #fef2f2; color: #991b1b; font-size: 13px; }
-@media (max-width: 760px) {
-  .cv-merge-grid { grid-template-columns: 1fr; }
+
+
+/* Asistente especializado de revisión de CVs */
+.cv-agent-modal .modal-body { display: flex; flex-direction: column; gap: 12px; }
+.cv-agent-body { min-height: 420px; }
+.cv-agent-messages { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 220px; max-height: 48vh; overflow-y: auto; padding: 4px; }
+.cv-agent-message { display: flex; max-width: 92%; }
+.cv-agent-message-assistant { align-self: flex-start; }
+.cv-agent-message-user { align-self: flex-end; }
+.cv-agent-message-body { padding: 11px 13px; border: 1px solid var(--line-soft); border-radius: 13px; background: var(--surface-soft); color: var(--text); font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.cv-agent-message-user .cv-agent-message-body { background: var(--surface-2); }
+.cv-agent-message-body p { margin: 0 0 8px; }
+.cv-agent-message-body p:last-child { margin-bottom: 0; }
+.cv-agent-message-body .cv-summary { margin: 0; }
+.cv-agent-hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.cv-agent-suggestions { display: flex; flex-wrap: wrap; gap: 7px; }
+.cv-agent-form { display: flex; gap: 8px; align-items: center; }
+.cv-agent-form input { flex: 1; min-width: 0; }
+[data-theme="dark"] .cv-history-warning { color: #fca5a5; }
+@media (max-width: 560px) {
+  .cv-agent-body { min-height: 360px; }
+  .cv-agent-form { align-items: stretch; }
 }
-[data-theme="dark"] .cv-merge-blockers,
-[data-theme="dark"] .cv-merge-warning-banner { border-color: #7f1d1d; background: #2c1717; color: #fca5a5; }
-[data-theme="dark"] .cv-merge-warning { color: #fca5a5; }
+[data-theme="dark"] .cv-agent-message-body { background: var(--surface-2); }
