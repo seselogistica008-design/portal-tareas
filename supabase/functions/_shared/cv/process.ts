@@ -13,11 +13,9 @@ import { AiError, ExtractError, isAiError, isExtractError } from '../errors.ts';
 import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
 import type { ReconstructedDocument } from './document.ts';
-import type { CvPipelineOptions, CvPipelineResult } from './integration.ts';
-import type { CvAnalysisPersistence } from './analysis/persistence.ts';
+import type { CvPipelineResult } from './integration.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
-import { isProfessionalSummaryAuthorizationLostError } from './analysis/professional_summary.ts';
 import { sha256Hex } from './hash.ts';
 
 export interface CvDocumentState {
@@ -65,7 +63,6 @@ export interface ProcessDeps {
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(
     document: ReconstructedDocument,
-    options?: CvPipelineOptions
   ): Promise<CvPipelineResult>;
   sha256?(bytes: Uint8Array): Promise<string>;
   acquireHashReservation(
@@ -78,7 +75,6 @@ export interface ProcessDeps {
     result: AiResult,
     attemptId: string,
     promptVersion: string,
-    analysis: CvAnalysisPersistence,
     profile: CvProfileV2,
     sha256: string
   ): Promise<void>;
@@ -256,17 +252,8 @@ export async function processCvDocument(
 
     let pipeline: CvPipelineResult;
     try {
-      pipeline = await deps.analyzeDocument(document, {
-        authorizeSummary: async () => {
-          try {
-            return await deps.authorizeAi(doc.id, attemptId, sha256);
-          } catch {
-            return false;
-          }
-        }
-      });
+      pipeline = await deps.analyzeDocument(document);
     } catch (error) {
-      if (isProfessionalSummaryAuthorizationLostError(error)) throw error;
       if (isAiError(error)) throw error;
       throw new AiError('ai_request_failed');
     }
@@ -282,15 +269,12 @@ export async function processCvDocument(
       !pipeline.analysis ||
       !pipeline.analysis.analysis ||
       !pipeline.result ||
-      !pipeline.extraction ||
-      !pipeline.persistedAnalysis
+      !pipeline.extraction
     ) {
       throw new AiError('analysis_invalid');
     }
     const insufficientProfessionalSummary = pipeline.status === 'insufficient' &&
-      pipeline.professionalSummary?.status === 'insufficient' &&
-      pipeline.persistedAnalysis.professionalSummary?.status === 'insufficient' &&
-      pipeline.persistedAnalysis.summary.status === 'insufficient';
+      pipeline.professionalSummary?.status === 'insufficient';
     if (
       !insufficientProfessionalSummary &&
       (pipeline.status === 'insufficient' || !pipeline.analysis.analysis.summary)
@@ -307,10 +291,6 @@ export async function processCvDocument(
         pipeline.analysis,
         attemptId,
         pipeline.extraction.promptVersion,
-        {
-          status: persistenceStatus,
-          result: pipeline.persistedAnalysis
-        },
         profile,
         sha256
       );
@@ -334,9 +314,6 @@ export async function processCvDocument(
       replacement
     };
   } catch (error) {
-    if (isProfessionalSummaryAuthorizationLostError(error)) {
-      return { status: 'conflict', reason: 'lease_lost' };
-    }
     const code: CvErrorCode = isExtractError(error) || isAiError(error)
       ? error.code
       : 'internal';
