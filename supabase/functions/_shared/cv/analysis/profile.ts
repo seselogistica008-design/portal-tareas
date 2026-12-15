@@ -195,7 +195,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
   const professionalSections = professionalSummary && Array.isArray(professionalSummary.sections)
     ? professionalSummary.sections
     : [];
-  const byKind = new Map(professionalSections.map((section) => [section.kind, section]));
+  const byKind = new Map(professionalSections.map((section) => [section.kind, section] as const));
   const paragraphs: string[] = [];
   const paragraphGroups: ProfessionalSummarySectionKind[][] = [
     ['profile', 'experience'],
