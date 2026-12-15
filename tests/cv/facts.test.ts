@@ -743,7 +743,7 @@ test('el pipeline usa StructuredProvider, valida y no hace red', async () => {
   const document = makeFactsDocument();
   const provider = new MockStructuredProvider([{
     json: {
-      facts: [{ ...validFact(document), source_id: 'x1' }],
+      facts: [{ ...validFact(document), profile_value: null, source_id: 'x1' }],
       professional_summary: {
         profile: [], experience: [{ text: 'Ficosa North America', fact_ids: ['x1'] }],
         education: [], skills: [], certifications_languages: [], additional: []
