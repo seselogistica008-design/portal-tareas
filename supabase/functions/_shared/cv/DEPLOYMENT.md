@@ -6,7 +6,7 @@
 >
 > - Migraciones equivalentes para `additional`, `attempt_id` y persistencia del análisis ya constaban en el historial remoto bajo las versiones `20261212054220`, `20261212213256` y `20261214060926`; sus columnas y CHECK se verificaron.
 > - Se aplicaron las fases de candidatos, edición auditada, reemplazo, reserva SHA-256 y fusión. Supabase registró respectivamente `20261215045552`, `20261215045600`, `20261215045603`, `20261215045608`, `20261215045611` y `20261215045613`.
-> - Se aplicó `20261215045749_revoke_cv_trigger_helper_exec` para retirar EXECUTE a cinco funciones auxiliares de trigger. La migración correspondiente está en el PR #48.
+> - Se aplicó `20261215045749_revoke_cv_trigger_helper_exec` para retirar EXECUTE a cinco funciones auxiliares de trigger. La migración correspondiente quedó integrada mediante el PR #48 (commit `5efc1fb309179e31967660a9cb6637286eeb4cae`).
 > - Las cuatro Edge Functions CV están activas y desplegadas desde el commit `8448519`: `cv-create` v18, `cv-process` v22, `cv-delete` v18 y `cv-download` v18. Todas conservan `verify_jwt=true`. `notify-teams` no se modificó.
 > - GitHub Pages completó correctamente el despliegue del commit `8448519` (run 93).
 > - El bucket `hr-cvs` existe, es privado y acepta PDF/DOCX con límite de 10 MiB.
@@ -23,13 +23,13 @@
 > Las secciones siguientes conservan el análisis y procedimiento previo al despliegue como referencia histórica; cuando contradigan esta actualización, prevalece este bloque.
 >
 > ---
-# Resumir CVs · operación posterior a la integración (post-PR #46)
+# Resumir CVs · registro previo al despliegue (histórico post-PR #46)
 
 Documento operativo del módulo CV Analyzer tras integrar la fusión manual de
 candidatos en `main`. No autoriza por sí mismo cambios en Supabase, despliegues
 ni procesamiento de CV reales.
 
-## 1. Estado y decisión
+## 1. Estado y decisión (fotografía anterior al despliegue del 2026-12-15)
 
 - Base de código: `main` en `73def869475554b45b2da17df1bd5dc556974ba5`,
   integración del PR #46 (`feat(cv): implementa fusión manual y segura de
