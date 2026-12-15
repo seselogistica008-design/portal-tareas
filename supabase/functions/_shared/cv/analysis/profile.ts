@@ -201,9 +201,9 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
       const text = clean(statement.text);
       if (!text) continue;
       if (!lines.includes(text)) lines.push(text);
-      if (lines.length >= 5) break;
+      if (lines.length >= 8) break;
     }
-    if (lines.length >= 5) break;
+    if (lines.length >= 8) break;
   }
   const pending = professionalSections.find((section) => section.kind === 'missing_information');
   if (pending && pending.statements.length) {
