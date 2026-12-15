@@ -4586,8 +4586,6 @@ select {
   .gallery-nav-next { right: 6px; }
 }
 
-@media (max-width: 760px) {
-}
 
 
 /* Asistente especializado de revisión de CVs */
@@ -4606,6 +4604,7 @@ select {
 .cv-agent-suggestions { display: flex; flex-wrap: wrap; gap: 7px; }
 .cv-agent-form { display: flex; gap: 8px; align-items: center; }
 .cv-agent-form input { flex: 1; min-width: 0; }
+[data-theme="dark"] .cv-history-warning { color: #fca5a5; }
 @media (max-width: 560px) {
   .cv-agent-body { min-height: 360px; }
   .cv-agent-form { align-items: stretch; }
