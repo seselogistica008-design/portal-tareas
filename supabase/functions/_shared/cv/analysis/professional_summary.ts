@@ -1054,6 +1054,81 @@ function fallbackOutcome(
   };
 }
 
+/** Valida el resumen incluido en la misma respuesta que la extracción.
+ *  No realiza llamadas al proveedor: todas las afirmaciones se contrastan
+ *  contra los hechos que superaron la validación documental. */
+export function buildProfessionalSummaryFromResponse(
+  result: CvAnalysisResult,
+  rawSummary: unknown,
+  model: string | null,
+  usage: AiUsage
+): ProfessionalSummaryOutcome {
+  const facts = usableProfessionalSummaryFacts(result);
+  if (!facts.length || result.summary.status === 'insufficient') {
+    return {
+      summary: deterministicSummary(result, facts, 'insufficient'),
+      usage,
+      model,
+      warnings: []
+    };
+  }
+
+  const prepared = prepareProfessionalSummaryInput(result, facts);
+  if (!prepared.includedFacts.length ||
+      prepared.inputChars > PROFESSIONAL_SUMMARY_MAX_INPUT_CHARS) {
+    return fallbackOutcome(result, facts, usage, model, [
+      makeWarning('professional_summary_fallback')
+    ]);
+  }
+
+  let validation: ProfessionalSummaryValidationResult;
+  try {
+    validation = validateProfessionalSummaryResponse(rawSummary, prepared.includedFacts);
+  } catch {
+    return fallbackOutcome(result, facts, usage, model, [
+      makeWarning('professional_summary_fallback')
+    ]);
+  }
+
+  if (!validation.sections.length) {
+    return fallbackOutcome(result, facts, usage, model, [
+      makeWarning('professional_summary_fallback')
+    ]);
+  }
+
+  const missing = missingInformationSection(facts);
+  const allSections = orderSections([
+    ...validation.sections,
+    ...(missing ? [missing] : [])
+  ]);
+  const factIds = summaryFactIds(allSections);
+  const unused = facts.filter((fact) => !factIds.includes(fact.id));
+  const status: SummaryStatus =
+    result.summary.status === 'partial' ||
+    validation.droppedCount > 0 ||
+    unused.length > 0
+      ? 'partial'
+      : 'ok';
+  const warnings: ReturnType<typeof makeWarning>[] = [];
+  if (validation.droppedCount > 0 || unused.length > 0) {
+    warnings.push(makeWarning('professional_summary_partial'));
+  }
+  return {
+    summary: {
+      status,
+      source: 'ai',
+      promptVersion: PROFESSIONAL_SUMMARY_PROMPT_VERSION,
+      ...(model ? { model } : {}),
+      sections: allSections,
+      factIds,
+      excludedFactIds: buildKnownExcluded(result, factIds)
+    },
+    usage,
+    model,
+    warnings
+  };
+}
+
 export async function generateProfessionalSummary(
   result: CvAnalysisResult,
   provider: StructuredProvider,
