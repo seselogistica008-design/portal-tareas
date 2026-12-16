@@ -4825,7 +4825,7 @@
       let result = await DB.loadCvChat(documentId);
       if (!result.turns.length) {
         const doc = DB.getCvDocument(documentId);
-        if (doc && doc.status !== 'completed') {
+        if (doc && doc.status === 'pending') {
           await DB.processCvDocument(documentId);
         }
         result = await DB.initializeCvChat(documentId);
@@ -4856,7 +4856,7 @@
       chat_not_initialized: 'No se ha iniciado una conversación para este currículum. Cierra y vuelve a abrir el asistente.',
       chat_conflict: 'La conversación recibió otro mensaje al mismo tiempo. Actualiza el chat e inténtalo de nuevo.',
       document_processing: 'Este CV ya está siendo procesado. Espera a que termine antes de iniciar el chat.',
-      document_not_processed: 'El CV debe terminar su análisis antes de iniciar la conversación.',
+      document_not_processed: 'El CV necesita terminar su análisis. Si aparece en Error, utiliza la acción Reprocesar antes de abrir el asistente.',
       extract_failed: 'No fue posible interpretar el documento. Revisa que el PDF o DOCX esté completo y sea legible.',
       ai_request_failed: 'El proveedor de IA no pudo completar la respuesta. El historial anterior se conserva.',
       ai_incomplete: 'La respuesta quedó incompleta. Puedes volver a intentarlo.',
