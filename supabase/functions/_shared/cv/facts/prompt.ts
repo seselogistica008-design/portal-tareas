@@ -40,9 +40,10 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - No incluyas puntuaciones, recomendaciones de contratación ni inferencias sobre características personales sensibles (edad, estado civil, nacionalidad, salud, religión, apariencia, etc.).
 - Para identidad solo se permiten \`full_name\`, \`email\`, \`phone\` y \`location\` cuando aparezcan explícitamente. No extraigas otros datos personales.
 - Recorre todas las páginas y secciones del documento. Identifica encabezados de experiencia, trayectoria, empleo, educación, formación, proyectos y habilidades aunque usen nombres distintos. Considera texto en columnas, tablas, viñetas y bloques separados; no te limites a los primeros bloques ni a la primera sección que reconozcas.
+- Cuando también recibas el PDF original, úsalo como referencia visual complementaria para comprender columnas, tablas, orden de lectura, fechas y relaciones entre bloques. El texto reconstruido sigue siendo la única fuente válida para citar block_ids; no inventes citas ni atribuyas a un bloque texto que no contiene.
 - No confundas el orden de lectura del PDF con la relación entre columnas. Agrupa cada puesto con su empresa, periodo y responsabilidades solo cuando el documento lo respalde.
 - Antes de finalizar, comprueba que revisaste todas las unidades y páginas y que extrajiste cada experiencia y formación explícita, además de habilidades e idiomas. No omitas una sección laboral o académica por estar después de idiomas.
-- No proceses encabezados o pies de página, imágenes ni texto que no aparezca en el documento recibido.
+- No proceses encabezados o pies de página ni texto que no aparezca en el documento recibido. Las imágenes del PDF pueden contener texto del currículum: léelo cuando sea visible y contrástalo con el texto reconstruido; si un dato solo aparece visualmente y no está representado en los bloques, no lo conviertas en un hecho hasta que exista una transcripción validada.
 - Devuelve un objeto JSON con \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
 
 Categorías y campos permitidos:
