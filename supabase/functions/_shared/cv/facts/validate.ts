@@ -18,7 +18,7 @@ import {
 } from './types.ts';
 import type { CvFact, CvFactEvidence, FactCategory, FactStatus } from './types.ts';
 
-const TOP_LEVEL_KEYS = ['facts', 'professional_summary'];
+const TOP_LEVEL_KEYS = ['facts', 'professional_summary', 'visual_pages'];
 const REQUIRED_FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
 const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value', 'source_id'];
 

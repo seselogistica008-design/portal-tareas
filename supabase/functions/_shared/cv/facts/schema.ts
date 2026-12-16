@@ -10,6 +10,7 @@ import {
   MAX_FACT_UNIT_ID_CHARS,
   MAX_FACT_VALUE_CHARS
 } from './types.ts';
+import { MAX_PDF_PAGES } from '../constants.ts';
 
 export const CV_FACTS_SCHEMA_NAME = 'cv_facts';
 
@@ -20,8 +21,15 @@ const SUMMARY_SECTIONS = [
 export const CV_FACTS_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['facts', 'professional_summary'],
+  required: ['facts', 'professional_summary', 'visual_pages'],
   properties: {
+    visual_pages: {
+      type: 'array', maxItems: MAX_PDF_PAGES,
+      items: { type: 'object', additionalProperties: false, required: ['page', 'lines'], properties: {
+        page: { type: 'integer', minimum: 1, maximum: MAX_PDF_PAGES },
+        lines: { type: 'array', maxItems: 250, items: { type: 'string', maxLength: 3000 } }
+      } }
+    },
     facts: {
       type: 'array',
       maxItems: MAX_FACTS,

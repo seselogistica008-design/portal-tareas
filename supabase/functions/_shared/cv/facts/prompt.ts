@@ -40,10 +40,12 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - No incluyas puntuaciones, recomendaciones de contratación ni inferencias sobre características personales sensibles (edad, estado civil, nacionalidad, salud, religión, apariencia, etc.).
 - Para identidad solo se permiten \`full_name\`, \`email\`, \`phone\` y \`location\` cuando aparezcan explícitamente. No extraigas otros datos personales.
 - Recorre todas las páginas y secciones del documento. Identifica encabezados de experiencia, trayectoria, empleo, educación, formación, proyectos y habilidades aunque usen nombres distintos. Considera texto en columnas, tablas, viñetas y bloques separados; no te limites a los primeros bloques ni a la primera sección que reconozcas.
-- Esta operación recibe únicamente el texto reconstruido del documento; no supongas que tienes acceso al PDF original ni a sus imágenes. Usa exclusivamente los bloques recibidos para respaldar hechos y citas.
+- Si recibes un PDF adjunto, léelo directamente, incluidas imágenes, páginas escaneadas, tablas y columnas. Transcribe su contenido curricular en `visual_pages`, una entrada por página y una línea por bloque. La transcripción, los hechos y el resumen deben salir de esta misma solicitud.
+- Para PDF, numera los bloques como `b1`, `b2`, etc., recorriendo `visual_pages` por página y línea. Cita esos IDs en `block_ids`; las unidades `uN` se construyen según las secciones identificadas. No inventes citas.
+- Si no recibes PDF adjunto (por ejemplo, DOCX), devuelve `visual_pages: []` y usa exclusivamente los bloques textuales proporcionados.
 - No confundas el orden de lectura del PDF con la relación entre columnas. Agrupa cada puesto con su empresa, periodo y responsabilidades solo cuando el documento lo respalde.
 - Antes de finalizar, comprueba que revisaste todas las unidades y páginas y que extrajiste cada experiencia y formación explícita, además de habilidades e idiomas. No omitas una sección laboral o académica por estar después de idiomas.
-- No proceses encabezados o pies de página ni texto que no aparezca en los bloques recibidos. La transcripción visual del PDF, cuando aplica, ya fue validada y reconstruida antes de esta operación; no agregues información que no esté representada en esos bloques.
+- No proceses encabezados o pies repetitivos que no aporten información curricular. Para PDF, los bloques de evidencia se reconstruyen desde `visual_pages` de esta respuesta; para DOCX, usa los bloques recibidos.
 - Devuelve un objeto JSON con \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
 
 Categorías y campos permitidos:
@@ -58,14 +60,20 @@ Categorías y campos permitidos:
 
 Límites: máximo ${MAX_FACTS} hechos; valor máximo ${MAX_FACT_VALUE_CHARS} caracteres; máximo ${MAX_FACT_BLOCK_REFS} bloques por hecho.`;
 
-export function buildFactsUserPrompt(document: ReconstructedDocument): string {
+export function buildFactsUserPrompt(document: ReconstructedDocument, pdfAttached = false): string {
   const safe = documentToEvidencePromptText(document)
     .replace(/<<<CV_START>>>/g, '')
     .replace(/<<<CV_END>>>/g, '');
 
-  return `Extrae los hechos respaldados por el siguiente currículum.
-Cada bloque aparece como [block_id|página] y cada sección como [unidad].
-Usa solo esos identificadores; el servidor reconstruirá la evidencia.
+  const visualInstruction = pdfAttached
+    ? `Se adjunta el PDF original de ${document.pageCount} páginas. Léelo directamente, incluidas imágenes y páginas escaneadas. Devuelve en visual_pages una entrada por página y una línea por bloque en orden de lectura. Numera los bloques consecutivamente como b1, b2, etc.; usa esos IDs en los hechos. Las unidades se numeran u1, u2, etc., según las secciones. La lectura visual, los hechos y el resumen deben resolverse en esta única solicitud.`
+    : 'No se adjunta PDF; visual_pages debe ser un arreglo vacío.';
+
+  return `Analiza la información de este CV y genera un resumen ejecutivo profesional para Recursos Humanos de entre 150 y 250 palabras. Utiliza exclusivamente la información proporcionada. No inventes experiencia, habilidades ni logros. Distingue los datos documentados de aquellos que necesitan confirmación. Redacta el resultado de manera natural, objetiva y profesional, evitando repetir innecesariamente los datos.
+
+${visualInstruction}
+
+Extrae también los hechos estructurados respaldados por el currículum. Cada bloque aparece como [block_id|página] y cada sección como [unidad]. Usa solo esos identificadores; el servidor reconstruirá la evidencia.
 
 <<<CV_START>>>
 ${safe}
