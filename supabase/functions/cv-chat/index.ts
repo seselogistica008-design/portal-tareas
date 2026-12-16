@@ -137,7 +137,7 @@ async function callOpenAi(
         ],
         max_output_tokens: 3000
       }),
-      signal: AbortSignal.timeout(120000)
+      signal: AbortSignal.timeout(105000)
     });
   } catch {
     throw new HttpError(502, 'ai_request_failed');
