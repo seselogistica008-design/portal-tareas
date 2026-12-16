@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, transcribe visualmente cada página de PDF cuando el proveedor OpenAI configurado admite visión, extrae hechos y borrador de resumen ejecutivo, valida localmente las referencias y guarda el resumen final con el perfil normalizado compatible con la ficha RH. Para PDF con visión se realizan dos llamadas estructuradas (OCR visual y extracción); DOCX y proveedores sin visión conservan la ruta textual. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento y, para PDF con OpenAI visión, transcribe visualmente todas las páginas antes de extraer hechos y resumen. Valida referencias y guarda el resumen con el perfil normalizado. PDF con visión: dos llamadas estructuradas (OCR y extracción); DOCX y proveedores sin visión: ruta textual de una llamada. Un reemplazo solo se activa después de validar el OCR, si aplica, y antes del análisis de hechos |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -51,12 +51,13 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
   intercalados y las fechas en líneas propias se conservan en su posición. En
   caso contrario se mantiene el orden de lectura disponible.
-- `cv-process` realiza **una sola llamada estructurada** al proveedor por CV.
-  Esa respuesta contiene hechos con `source_id` y el resumen ejecutivo con
-  referencias a esos IDs. El servidor remapea las referencias a IDs internos y
-  valida cada afirmación contra hechos aceptados, evidencia documental y unidad;
-  una afirmación sin respaldo se descarta. No hay una segunda llamada para
-  redactar ni chat conversacional.
+- La extracción de hechos y el resumen ejecutivo se generan juntos en **una
+  sola llamada estructurada**. Para PDF con OpenAI visión se añade antes una
+  llamada de OCR visual que reconstruye el documento; por eso ese recorrido usa
+  dos llamadas en total. La respuesta de extracción contiene hechos con
+  `source_id` y el resumen con referencias a esos IDs. El servidor remapea las
+  referencias y valida cada afirmación contra hechos aceptados, evidencia y
+  unidad. No hay una llamada adicional para redactar ni chat conversacional.
 - Las etapas 3–5 (hechos con evidencia, relaciones y validación final) y la
   redacción profesional están integradas en `cv-process`. La transcripción visual de PDF se realiza antes de la extracción de hechos cuando el proveedor OpenAI configurado admite visión; los proveedores sin visión no leen PDF escaneados sin capa de texto.
 - Limitaciones actuales: la transcripción visual puede omitir texto pequeño,
@@ -319,10 +320,11 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   puestos adicionales quedan en el resumen, no en `experience`.
   `additional.languages` contiene solo nombres de idioma únicos; el nivel
   permanece en el resumen.
-- Duplicación: una sola llamada estructurada devuelve hechos y resumen; un solo
-  pipeline y un solo `saveCompleted`. No se llama a `generateProfessionalSummary`
-  ni al análisis legacy en paralelo. El reclamo y el estado `completed` existentes
-  siguen impidiendo reprocesar.
+- Duplicación: una sola llamada estructurada devuelve hechos y resumen; en PDF
+  con visión se permite una llamada previa de OCR visual. Se conserva un solo
+  pipeline y un solo `saveCompleted`. No se llama a
+  `generateProfessionalSummary` ni al análisis legacy en paralelo. El reclamo
+  y el estado `completed` existentes siguen impidiendo reprocesar.
 
 ## Fase 6 · persistencia mínima y compatibilidad
 
@@ -380,8 +382,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 ## Fase 8 · pruebas y límites de validación
 
 - Las pruebas de pipeline cubren el contrato combinado `facts +
-  professional_summary`, la remap de `source_id` a IDs internos, la validación
-  de afirmaciones y el uso de una sola llamada al proveedor.
+  professional_summary`, la remap de `source_id` a IDs internos y la validación
+  de afirmaciones. Las pruebas de OCR visual verifican la reconstrucción de
+  páginas, el rechazo de páginas faltantes/duplicadas y el soporte del proveedor.
 - Las pruebas de persistencia comprueban que `analysis_result` no aparece en el
   payload de documentos nuevos, mientras `summary`, `analysis_status`,
   `analysis_profile` y hash siguen el contrato esperado.
@@ -1137,9 +1140,11 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 - Al borrar un CV `completed`, primero se marca `delete_pending` y después se
   borra Storage. Si Storage falla, el resultado deja de mostrarse hasta que se
   complete el reintento; la fila y el objeto se conservan.
-- La extracción actual lee texto de PDF/DOCX con capa de texto. Un PDF
-  escaneado o una imagen no se OCR automáticamente; la lectura de imágenes
-  requiere una fase aparte con revisión de privacidad y coste.
+- Los PDF se transcriben visualmente cuando el proveedor OpenAI configurado
+  admite visión. DOCX y los proveedores sin visión conservan extracción textual;
+  un PDF escaneado sin capa de texto no se procesa con esos proveedores. La
+  lectura visual de PDF aumenta latencia y coste y requiere aprobación de
+  privacidad antes de procesar CV reales.
 - La comprobación de páginas del PDF ocurre después de abrirlo; un PDF muy
   complejo puede consumir CPU/memoria antes de rechazarse.
 - La verificación de formato real ocurre en `cv-process`; `cv-create` solo
