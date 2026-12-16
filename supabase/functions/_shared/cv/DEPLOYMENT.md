@@ -1,3 +1,53 @@
+> **ACTUALIZACIÓN OPERATIVA — 2026-12-16, posterior al PR #59**
+>
+> Esta actualización prevalece sobre el estado del 2026-12-15 descrito abajo.
+> Se integró el PR #59 en `main` mediante squash, commit
+> `72f9f3215eac69e129f132da2d56ffe7ad300e24`.
+>
+> **Cambios remotos confirmados en el proyecto Supabase `tareas-sese`
+> (`njuezoxdsiwweqcaurzy`):**
+>
+> - Se aplicó la migración
+>   `20261216131000_add_cv_chat_conversations`.
+> - Se crearon `cv_conversations` y `cv_chat_turns`. Ambas tablas tienen RLS
+>   habilitado y una política SELECT para RH. `authenticated` puede consultar,
+>   pero no tiene INSERT/UPDATE/DELETE; `anon` no tiene SELECT y
+>   `service_role` conserva los permisos de escritura requeridos por las Edge
+>   Functions.
+> - Edge Function `cv-chat`: versión 2 ACTIVE, `verify_jwt=true`, imports
+>   fijados al commit `72f9f321`.
+> - Edge Function `cv-delete`: versión 27 ACTIVE, `verify_jwt=true`, imports
+>   fijados al commit `72f9f321`. La eliminación explícita del CV también
+>   elimina su conversación; el flujo de reemplazo conserva el historial
+>   desligándolo del documento anterior.
+> - `cv-process` permanece en v33; `cv-create` en v25 y `cv-download` en v25.
+>   No se modificaron `notify-teams` ni sus secretos.
+> - Verificación de datos: `cv_conversations=0` y `cv_chat_turns=0`. No se
+>   cargaron ni procesaron CV reales durante esta implementación.
+>
+> **Límites pendientes antes de considerar el asistente operativo:**
+>
+> - No se inspeccionaron ni modificaron secretos o flags. Los valores remotos
+>   de `CV_AI_ENABLED`, `CV_PROCESSING_PAUSED`, `OPENAI_API_KEY`,
+>   `OPENAI_MODEL` y `PORTAL_URL` no se verificaron en esta actualización.
+>   El endpoint falla cerrado: requiere `CV_AI_ENABLED=true` y
+>   `CV_PROCESSING_PAUSED=false`; no se habilitó el envío de CV a OpenAI.
+> - La activación de IA requiere aprobación empresarial/privacidad y confirmar
+>   la configuración de proveedor/modelo. El usuario autorizó el código,
+>   integración y despliegue, pero eso no sustituye la aprobación corporativa
+>   para transferir datos personales de candidatos a un proveedor externo.
+> - No se ejecutaron pruebas automatizadas, pruebas SQL locales ni una prueba
+>   de navegador autenticada de extremo a extremo, de acuerdo con
+>   `AGENTS.md`. Las consultas de verificación fueron de solo lectura.
+> - La consulta de ejecuciones de GitHub Actions para el commit de merge no
+>   devolvió runs. Por ello, el despliegue del frontend en GitHub Pages no se
+>   considera verificado en esta actualización.
+>
+> Las secciones históricas siguientes se conservan como registro de las etapas
+> anteriores. Cuando contradigan este bloque, prevalece esta actualización.
+>
+> ---
+>
 > **ACTUALIZACIÓN OPERATIVA — 2026-12-15, posterior al PR #47**
 >
 > Esta actualización **prevalece sobre los estados previos de preparación** descritos más abajo. Se integró el PR #47 en `main` (commit `8448519c70a40aabccaf3b8a8c775786db91e14e`), y después se aplicaron las migraciones CV pendientes al proyecto Supabase `tareas-sese` (`njuezoxdsiwweqcaurzy`). El proyecto QA eliminado no se recreó.
