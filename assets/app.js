@@ -4081,6 +4081,14 @@
       if (!latest || latest.status !== 'completed') throw error;
       processed = { document: latest, replacement: null };
     }
+    if (!processed || !processed.document || processed.document.status !== 'completed') {
+      const latest = await DB.reloadCvDocument(id).catch(function () { return null; });
+      if (!latest || latest.status !== 'completed') throw cvError('invalid_response');
+      processed = {
+        document: latest,
+        replacement: processed && processed.replacement ? processed.replacement : null
+      };
+    }
     await DB.initializeCvChat(id);
     return processed;
   }
