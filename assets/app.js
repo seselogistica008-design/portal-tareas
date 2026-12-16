@@ -4025,7 +4025,7 @@
         const info = CvCore.normalizeCvError(error);
         await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
 
-        if (info.code === 'ai_disabled') {
+        if (info.code === 'ai_disabled' || info.code === 'processing_paused') {
           item.status = 'ready';
           item.error = '';
           setCvNotice(info.message, 'info');
@@ -4093,7 +4093,7 @@
     } catch (error) {
       await DB.loadCvDocuments(true).catch(function () { return []; });
       const info = CvCore.normalizeCvError(error);
-      if (info.code === 'ai_disabled') {
+      if (info.code === 'ai_disabled' || info.code === 'processing_paused') {
         setCvNotice(info.message, 'info');
       } else {
         handleCvError(error);
