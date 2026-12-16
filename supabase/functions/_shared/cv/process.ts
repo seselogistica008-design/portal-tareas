@@ -218,18 +218,17 @@ export async function processCvDocument(
     }
 
     const text = normalizeText(document.text);
-    const needsVisualOcr = text.length < 40;
-    if (
-      needsVisualOcr &&
-      (
-        doc.mimeType !== MIME_PDF ||
-        !deps.supportsVisualPdf ||
-        !deps.extractVisualPdf
-      )
-    ) {
+    // Si el proveedor admite visión, cada PDF se transcribe visualmente por
+    // página. Así no dependemos de que la capa de texto esté completa o bien
+    // ordenada. DOCX y proveedores sin visión conservan la extracción textual.
+    const useVisualOcr = doc.mimeType === MIME_PDF &&
+      Boolean(deps.supportsVisualPdf && deps.extractVisualPdf);
+    if (text.length < 40 && !useVisualOcr) {
       throw new ExtractError('extract_failed');
     }
-    if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+    if (!useVisualOcr && text.length > MAX_TEXT_CHARS) {
+      throw new ExtractError('text_too_large');
+    }
 
     // Reemplazo: solo después de validar los bytes reales, el hash y la
     // extracción se activa el nuevo documento como vigente y se deja el
@@ -269,10 +268,10 @@ export async function processCvDocument(
     }
     if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
 
-    // En PDFs escaneados, la transcripción visual ocurre solo después de
+    // La transcripción visual de todos los PDFs ocurre solo después de
     // autorizar este intento. Después del OCR se vuelve a comprobar la reserva
     // antes de enviar el contenido reconstruido a la extracción de hechos.
-    if (needsVisualOcr) {
+    if (useVisualOcr) {
       try {
         document = await deps.extractVisualPdf!(bytes, document.pageCount);
       } catch (error) {
