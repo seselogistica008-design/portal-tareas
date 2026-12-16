@@ -192,69 +192,47 @@ function candidate(result: CvAnalysisResult, facts: CvFact[]): CvProfileCandidat
 }
 
 function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSummary): string {
-  const professionalSections = professionalSummary && Array.isArray(professionalSummary.sections)
+  const sections = professionalSummary && Array.isArray(professionalSummary.sections)
     ? professionalSummary.sections
     : [];
-  const byKind = new Map(professionalSections.map((section) => [section.kind, section] as const));
-  const paragraphs: string[] = [];
-  const seenStatements = new Set<string>();
+  const byKind = new Map(sections.map((section) => [section.kind, section] as const));
   const paragraphGroups: ProfessionalSummarySectionKind[][] = [
     ['profile', 'experience'],
     ['education', 'skills'],
     ['certifications_languages', 'additional']
   ];
+  const paragraphs: string[] = [];
+  const seen = new Set<string>();
 
-  // Agrupa afirmaciones por tema para que RH lea párrafos naturales, no una
-  // lista de frases sueltas. La salida queda limitada a cuatro párrafos.
   for (const kinds of paragraphGroups) {
     const statements = kinds.flatMap((kind) => byKind.get(kind)?.statements || [])
       .map((statement) => clean(statement.text))
       .filter((text) => {
-        if (!text || seenStatements.has(text)) return false;
-        seenStatements.add(text);
+        if (!text || seen.has(text)) return false;
+        seen.add(text);
         return true;
       });
     if (statements.length) paragraphs.push(statements.join(' '));
   }
 
-  const pending = byKind.get('missing_information');
-  const pendingNotes = pending?.statements
-    .slice(0, 2)
-    .map((statement) => clean(statement.text))
-    .filter(Boolean) || [];
-  const pendingParagraph = pendingNotes.length
-    ? 'Aspectos por validar: ' + pendingNotes.join(' ')
-    : '';
-
   if (!paragraphs.length) {
-    const fallback: string[] = [];
     for (const section of result.summary.sections) {
       for (const statement of section.statements) {
-        const text = clean(String(statement.text || '').replace(/\r?\n/g, ' '));
-        if (text && !fallback.includes(text)) fallback.push(text);
-        if (fallback.length >= 5) break;
+        const text = clean(String(statement.text || '').replace(/\\r?\\n/g, ' '));
+        if (text && !seen.has(text)) {
+          seen.add(text);
+          paragraphs.push(text);
+        }
+        if (paragraphs.length >= 4) break;
       }
-      if (fallback.length >= 5) break;
+      if (paragraphs.length >= 4) break;
     }
-    if (fallback.length) paragraphs.push(...fallback);
   }
 
-  // El prompt apunta a 150–250 palabras cuando hay información suficiente.
-  // Se impone un máximo local de 250 para evitar que una respuesta extensa
-  // termine convertida en un informe largo dentro de la ficha RH.
-  const mainText = paragraphs.join('\n');
-  const mainLimit = pendingParagraph ? 220 : 250;
-  const mainWords = mainText.split(/\s+/).filter(Boolean);
-  const boundedMain = mainWords.length > mainLimit
-    ? mainWords.slice(0, mainLimit).join(' ').replace(/[.,;:]?$/, '') + '…'
-    : mainText;
-  const usedWords = boundedMain.split(/\s+/).filter(Boolean).length;
-  const remaining = Math.max(0, 250 - usedWords);
-  const pendingWords = pendingParagraph.split(/\s+/).filter(Boolean);
-  const boundedPending = pendingWords.length > remaining
-    ? pendingWords.slice(0, remaining).join(' ').replace(/[.,;:]?$/, '') + (remaining ? '…' : '')
-    : pendingParagraph;
-  return [boundedMain, boundedPending].filter(Boolean).join('\n').slice(0, 5000);
+  const words = paragraphs.join('\\n').split(/\\s+/).filter(Boolean);
+  return (words.length > 250
+    ? words.slice(0, 250).join(' ').replace(/[.,;:]?$/, '') + '…'
+    : paragraphs.join('\\n')).slice(0, 5000);
 }
 
 function experience(facts: CvFact[]): CvProfileExperience[] {
