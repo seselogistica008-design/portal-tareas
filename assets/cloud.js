@@ -59,6 +59,7 @@
   let cvDocuments = [];
   let cvCandidates = [];
   let cvFilters = [];
+  let cvFiltersAvailable = false;
   let cvLoaded = false;
   let cvLoading = null;
   let ready = false;
@@ -71,6 +72,7 @@
   const CV_BUCKET = 'hr-cvs';
   const CV_COLUMNS = 'id,uploaded_by,candidate_id,replaces_document_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
   const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at,created_at,merged_into_candidate_id,merged_at,filter_id';
+  const CV_CANDIDATE_COLUMNS_LEGACY = 'id,profile_overrides,current_document_id,updated_at,created_at,merged_into_candidate_id,merged_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -2777,11 +2779,18 @@
 
     cvLoading = (async function () {
       try {
-        const [result, candidatesResult, filtersResult] = await Promise.all([
+        const [result, initialCandidatesResult, filtersResult] = await Promise.all([
           client.from('cv_documents').select(CV_COLUMNS).order('created_at', { ascending: false }),
           client.from('hr_candidates').select(CV_CANDIDATE_COLUMNS),
           client.from('hr_cv_filters').select('id,name,created_by,created_at,updated_at').order('name', { ascending: true })
         ]);
+        let candidatesResult = initialCandidatesResult;
+        let candidateFilterColumnAvailable = true;
+        if (candidatesResult.error && candidatesResult.error.code === '42703') {
+          // Compatibilidad temporal mientras se aplica la migración de filtros.
+          candidateFilterColumnAvailable = false;
+          candidatesResult = await client.from('hr_candidates').select(CV_CANDIDATE_COLUMNS_LEGACY);
+        }
 
         if (result.error) {
           if (result.error.code === 'PGRST205') {
@@ -2815,10 +2824,12 @@
             throw cvError('request_failed', filtersResult.status || 0);
           }
           cvFilters = [];
+          cvFiltersAvailable = false;
         } else {
           cvFilters = (Array.isArray(filtersResult.data) ? filtersResult.data : []).map(function (filter) {
             return { id: filter.id, name: filter.name || '', createdBy: filter.created_by || null, createdAt: filter.created_at || null, updatedAt: filter.updated_at || null };
           });
+          cvFiltersAvailable = candidateFilterColumnAvailable;
         }
         const candidateById = {};
         cvCandidates = candidates.map(function (candidate) {
@@ -2856,6 +2867,7 @@
 
   function getCvCandidates() { return cvCandidates.slice(); }
   function getCvFilters() { return cvFilters.slice(); }
+  function getCvFiltersAvailable() { return cvFiltersAvailable; }
 
   function cvFilterError(error) {
     if (error && error.code === '23505') { const duplicate = cvError('cv_filter_exists', 409); throw duplicate; }
@@ -3342,6 +3354,7 @@
     getCvDocument: getCvDocument,
     getCvCandidates: getCvCandidates,
     getCvFilters: getCvFilters,
+    getCvFiltersAvailable: getCvFiltersAvailable,
     createCvFilter: createCvFilter,
     updateCvFilter: updateCvFilter,
     deleteCvFilter: deleteCvFilter,

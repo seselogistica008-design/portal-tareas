@@ -5751,7 +5751,7 @@
   }
 
   function cvFilterSelectHTML(doc) {
-    if (!doc || !doc.candidateId) return '';
+    if (!DB.getCvFiltersAvailable() || !doc || !doc.candidateId) return '';
     const candidate = DB.getCvCandidates().find(function (item) { return item.id === doc.candidateId; });
     if (!candidate) return '';
     return '<label class="cv-candidate-filter"><span>Clasificación</span><select data-cv-candidate-filter data-candidate-id="' + esc(doc.candidateId) + '">' +
@@ -5794,7 +5794,7 @@
       const candidate = candidates.find(function (item) { return item.id === doc.candidateId; });
       return selected === 'unassigned' ? !candidate || !candidate.filterId : candidate && candidate.filterId === selected;
     });
-    const filterPanel = CvCore.canAccessCv(state.user) ? cvFilterBarHTML(completed) : '';
+    const filterPanel = CvCore.canAccessCv(state.user) && DB.getCvFiltersAvailable() ? cvFilterBarHTML(completed) : '';
     if (!completed.length) {
       return '<div class="card">' + emptyState({
         iconName: 'sparkles',
