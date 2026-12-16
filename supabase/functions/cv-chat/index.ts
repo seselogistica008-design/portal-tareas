@@ -412,8 +412,11 @@ Deno.serve(async (request) => {
 
     // El análisis estructurado ya guardó el resumen en cv_documents.
     // El primer turno reutiliza ese resultado y no vuelve a procesar el archivo.
+    const savedSummary = metadata.summary.trim();
     const answer = {
-      text: metadata.summary.trim(),
+      text: /^#{1,6}\\s*Resumen ejecutivo del perfil profesional/i.test(savedSummary)
+        ? savedSummary
+        : '## Resumen ejecutivo del perfil profesional\\n\\n' + savedSummary,
       model: typeof metadata.model === 'string' && metadata.model.trim()
         ? metadata.model
         : 'stored-analysis',
