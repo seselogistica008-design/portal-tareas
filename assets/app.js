@@ -4008,6 +4008,7 @@
       return item.uploaded && item.documentId && item.status !== 'completed';
     });
     let processedCount = 0;
+    let firstProcessedId = '';
 
     for (const item of toProcess) {
       if (state.cv.processing[item.documentId]) continue;
@@ -4021,6 +4022,7 @@
         await DB.initializeCvChat(item.documentId);
         item.status = 'completed';
         processedCount += 1;
+        if (!firstProcessedId) firstProcessedId = item.documentId;
       } catch (error) {
         const info = CvCore.normalizeCvError(error);
         await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
@@ -4060,6 +4062,10 @@
     setCvNotice(notice.message, notice.type);
     state.cv.loaded = false;
     render();
+    if (firstProcessedId) {
+      const firstDocument = DB.getCvDocument(firstProcessedId);
+      if (firstDocument) openCvAssistantModal(firstDocument);
+    }
   }
 
   async function retryCvDocument(id) {
