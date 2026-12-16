@@ -1501,7 +1501,7 @@
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
       '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
-      (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
+      (task.description ? '<p class="task-card-desc">' + esc(truncate(RichText.preview(task.description), 110)) + '</p>' : '') +
       '<p class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</p>' +
       '<div class="task-card-foot">' +
         '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
@@ -1596,7 +1596,7 @@
               '<span class="cell-title">' +
                 '<span class="status-marker" style="background:' + status.color + '"></span>' +
                 '<span class="cell-title-text"><span class="row-title">' + esc(t.title) + '</span>' +
-                  (t.description ? '<span class="row-desc">' + esc(truncate(t.description, 90)) + '</span>' : '') +
+                  (t.description ? '<span class="row-desc">' + esc(truncate(RichText.preview(t.description), 90)) + '</span>' : '') +
                   '<span class="row-created">Creada: ' + esc(formatCreatedAt(t.createdAt)) + '</span>' +
                 '</span>' +
               '</span>' +
