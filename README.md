@@ -26,13 +26,13 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - `assets/`: interfaz, estilos, iconos, fuentes, herramientas locales y librerías de terceros.
 - `assets/config.js`: URL y clave pública del proyecto de Supabase.
 - `supabase/schema.sql`: esquema de referencia de la base de datos (tablas, RLS y Storage).
-- `supabase/migrations/`: migraciones SQL versionadas del módulo CV; no se aplican automáticamente.
+- `supabase/migrations/`: migraciones SQL versionadas del módulo CV y de endurecimiento de seguridad; no se aplican automáticamente.
 - `supabase/functions/`: funciones de servidor desplegadas en Supabase.
-- `tests/sql/`: pruebas SQL locales; no son migraciones ni se ejecutan contra Supabase. `81_cv_chat.sql` cubre RLS, privilegios y retención del historial; `82_cv_candidate_filters.sql` cubre filtros compartidos, clasificación exclusiva y permisos por área.
+- `tests/sql/`: pruebas SQL locales; no son migraciones ni se ejecutan contra Supabase. `81_cv_chat.sql` cubre RLS, privilegios y retención del historial; `82_cv_candidate_filters.sql` cubre filtros compartidos, clasificación exclusiva y permisos por área; `83_security_advisors.sql` verifica el endurecimiento de funciones privilegiadas.
 
-El esquema de referencia se publica para mantenimiento. Las migraciones que afectan al módulo CV se versionan en `supabase/migrations/` y sus pruebas en `tests/sql/`; las migraciones operativas generales no relacionadas con CV, hotfixes y respaldos se mantienen fuera del repositorio. Ninguna migración se aplica automáticamente.
+El esquema de referencia se publica para mantenimiento. Las migraciones versionadas y sus pruebas SQL se mantienen en `supabase/migrations/` y `tests/sql/`; los hotfixes temporales y respaldos se mantienen fuera del repositorio. Ninguna migración se aplica automáticamente.
 
-`supabase/schema.sql` es la referencia canónica. No lo ejecutes sobre una base existente como sustituto de las migraciones: `create table if not exists` no añade columnas a tablas ya creadas y las políticas se reemplazan. Cualquier cambio futuro de estructura debe reflejarse en este archivo. El orden documentado para CV es:
+`supabase/schema.sql` es la referencia canónica. No lo ejecutes sobre una base existente como sustituto de las migraciones: `create table if not exists` no añade columnas a tablas ya creadas y las políticas se reemplazan. Cualquier cambio futuro de estructura debe reflejarse en este archivo. El orden documentado para CV y endurecimiento de seguridad es:
 
 1. Esquema base de `cv_documents` y `is_cv_hr()` ya existente en el proyecto.
 2. `20261212054220_fix_cv_documents_additional_object.sql`.
@@ -47,6 +47,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones que afec
 11. `20261215045749_revoke_cv_trigger_helper_exec.sql` (revoca la ejecución directa de funciones auxiliares que solo deben ejecutarse como triggers).
 12. `20261216131000_add_cv_chat_conversations.sql` (conversaciones persistentes por CV, turnos y RLS; requiere las fases de candidatos y reemplazo).
 13. `20261216150000_add_cv_candidate_filters.sql` (filtros compartidos de RH, clasificación exclusiva por candidato y RLS).
+14. `20261216230000_harden_security_definer_functions.sql` (fija `search_path` de funciones privilegiadas, retira un overload obsoleto de `can_create_task` y limita la comprobación de rutas de Storage a documentos administrables).
 
 Las migraciones CV están versionadas en el repositorio y sus versiones aplicadas se documentan en `supabase/functions/_shared/cv/DEPLOYMENT.md`. Las Edge Functions CV están desplegadas y GitHub Pages publicó el frontend. La IA permanece sin habilitar y no se han procesado CV reales. Consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo, los límites pendientes y la secuencia de verificación. El proyecto QA fue eliminado y no debe recrearse.
 
