@@ -2793,7 +2793,7 @@
         ]);
         let candidatesResult = initialCandidatesResult;
         let candidateFilterColumnAvailable = true;
-        if (candidatesResult.error && candidatesResult.error.code === '42703') {
+        if (candidatesResult.error && (candidatesResult.error.code === '42703' || candidatesResult.error.code === 'PGRST204')) {
           // Compatibilidad temporal mientras se aplica la migración de filtros.
           candidateFilterColumnAvailable = false;
           candidatesResult = await client.from('hr_candidates').select(CV_CANDIDATE_COLUMNS_LEGACY);
