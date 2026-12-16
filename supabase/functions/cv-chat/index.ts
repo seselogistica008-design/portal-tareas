@@ -186,7 +186,9 @@ async function readDocumentContext(
         file_data: 'data:application/pdf;base64,' + bytesToBase64(bytes),
         detail: 'high'
       },
-      text: extractedText
+      // Responses API ya incorpora texto extraído e imágenes de cada página PDF.
+      // No duplicamos el texto local en el contexto para contener tokens/costo.
+      text: ''
     };
   }
 
