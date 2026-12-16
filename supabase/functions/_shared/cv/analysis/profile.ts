@@ -218,7 +218,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
   if (!paragraphs.length) {
     for (const section of result.summary.sections) {
       for (const statement of section.statements) {
-        const text = clean(String(statement.text || '').replace(/\\r?\\n/g, ' '));
+        const text = clean(String(statement.text || '').replace(/\r?\n/g, ' '));
         if (text && !seen.has(text)) {
           seen.add(text);
           paragraphs.push(text);
@@ -229,10 +229,10 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
     }
   }
 
-  const words = paragraphs.join('\\n').split(/\\s+/).filter(Boolean);
+  const words = paragraphs.join('\n').split(/\\s+/).filter(Boolean);
   return (words.length > 250
     ? words.slice(0, 250).join(' ').replace(/[.,;:]?$/, '') + '…'
-    : paragraphs.join('\\n')).slice(0, 5000);
+    : paragraphs.join('\n')).slice(0, 5000);
 }
 
 function experience(facts: CvFact[]): CvProfileExperience[] {
