@@ -1,5 +1,25 @@
 /* Estilos del Portal de Tareas. */
 
+.cv-filter-panel { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.cv-filter-panel-head, .cv-filter-chips, .cv-filter-manage, .cv-filter-manage-item { display: flex; align-items: center; gap: 8px; }
+.cv-filter-panel-head { justify-content: space-between; margin-bottom: 12px; }
+.cv-filter-panel-head h3 { margin: 0; font-size: 15px; }
+.cv-filter-panel-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.cv-filter-chips { flex-wrap: wrap; }
+.cv-filter-chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
+.cv-filter-chip span { color: var(--muted); font-size: 11px; }
+.cv-filter-chip.is-active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-strong); }
+.cv-filter-manage { flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.cv-filter-manage-item { gap: 3px; padding: 3px 5px 3px 10px; border: 1px solid var(--line-soft); border-radius: 9px; font-size: 12px; }
+.cv-filter-manage-item span { margin-right: 3px; }
+.cv-candidate-filter { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--muted); font-size: 12px; }
+.cv-candidate-filter select { min-width: 150px; max-width: 220px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+@media (max-width: 640px) {
+  .cv-filter-panel-head { align-items: flex-start; flex-direction: column; }
+  .cv-candidate-filter { width: 100%; align-items: flex-start; flex-direction: column; }
+  .cv-candidate-filter select { width: 100%; max-width: none; }
+}
+
 @font-face {
   font-family: "Aspekta";
   font-style: normal;

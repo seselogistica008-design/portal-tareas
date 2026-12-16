@@ -3206,6 +3206,19 @@ revoke all on function public.cv_merge_sha256(jsonb) from anon;
 revoke all on function public.cv_merge_sha256(jsonb) from authenticated;
 revoke all on function public.cv_merge_sha256(jsonb) from service_role;
 
+-- Filtros compartidos para clasificar candidatos de RH.
+create table if not exists public.hr_cv_filters (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(btrim(name)) between 1 and 60),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists hr_cv_filters_name_unique_idx on public.hr_cv_filters(lower(btrim(name)));
+drop trigger if exists hr_cv_filters_updated_at on public.hr_cv_filters;
+create trigger hr_cv_filters_updated_at before update on public.hr_cv_filters
+  for each row execute function public.set_updated_at();
+
 -- Ficha de candidato. profile_overrides solo contiene correcciones de RH.
 create table if not exists public.hr_candidates (
   id uuid primary key default gen_random_uuid(),
@@ -3213,6 +3226,7 @@ create table if not exists public.hr_candidates (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   profile_overrides jsonb not null default '{}'::jsonb,
+  filter_id uuid references public.hr_cv_filters(id) on delete set null,
   -- Documento vigente del candidato; la FK se añade después de crear cv_documents.
   current_document_id uuid,
   -- Fusión manual de fichas: el origen queda terminal con merged_into/merged_at.
@@ -3236,6 +3250,7 @@ create trigger hr_candidates_updated_at
 
 create index if not exists hr_candidates_created_idx
   on public.hr_candidates(created_at desc);
+create index if not exists hr_candidates_filter_idx on public.hr_candidates(filter_id) where filter_id is not null;
 create index if not exists hr_candidates_merged_into_idx
   on public.hr_candidates(merged_into_candidate_id)
   where merged_into_candidate_id is not null;
@@ -5596,6 +5611,7 @@ on conflict (id) do update
       allowed_mime_types = excluded.allowed_mime_types;
 
 alter table public.hr_candidates enable row level security;
+alter table public.hr_cv_filters enable row level security;
 alter table public.hr_candidate_changes enable row level security;
 alter table public.cv_documents enable row level security;
 alter table public.cv_hash_reservations enable row level security;
@@ -5608,9 +5624,25 @@ create policy "hr_candidates_select_hr"
   to authenticated
   using (public.is_cv_hr_viewer());
 
--- Las correcciones de profile_overrides se realizan mediante la RPC auditada
--- public.update_cv_candidate_profile(); no hay policy de UPDATE directo.
+-- Filtros compartidos administrables por los perfiles activos de RH.
+drop policy if exists "hr_cv_filters_select_hr" on public.hr_cv_filters;
+create policy "hr_cv_filters_select_hr" on public.hr_cv_filters for select to authenticated
+  using (public.is_cv_hr_viewer());
+drop policy if exists "hr_cv_filters_insert_hr" on public.hr_cv_filters;
+create policy "hr_cv_filters_insert_hr" on public.hr_cv_filters for insert to authenticated
+  with check (public.is_cv_hr_viewer() and (created_by is null or created_by = auth.uid()));
+drop policy if exists "hr_cv_filters_update_hr" on public.hr_cv_filters;
+create policy "hr_cv_filters_update_hr" on public.hr_cv_filters for update to authenticated
+  using (public.is_cv_hr_viewer()) with check (public.is_cv_hr_viewer());
+drop policy if exists "hr_cv_filters_delete_hr" on public.hr_cv_filters;
+create policy "hr_cv_filters_delete_hr" on public.hr_cv_filters for delete to authenticated
+  using (public.is_cv_hr_viewer());
 
+drop policy if exists "hr_candidates_classify_hr" on public.hr_candidates;
+create policy "hr_candidates_classify_hr" on public.hr_candidates for update to authenticated
+  using (public.is_cv_hr_viewer()) with check (public.is_cv_hr_viewer());
+
+-- profile_overrides continúa escribiéndose exclusivamente mediante la RPC auditada.
 drop policy if exists "hr_candidate_changes_select_hr" on public.hr_candidate_changes;
 create policy "hr_candidate_changes_select_hr"
   on public.hr_candidate_changes
@@ -5658,7 +5690,10 @@ revoke all on public.hr_candidates from public;
 revoke all on public.hr_candidates from anon;
 revoke all on public.hr_candidates from authenticated;
 grant select on public.hr_candidates to authenticated;
--- Sin UPDATE directo: las correcciones pasan por update_cv_candidate_profile().
+grant update (filter_id) on public.hr_candidates to authenticated;
+revoke all on public.hr_cv_filters from public, anon, authenticated;
+grant select, insert, update (name), delete on public.hr_cv_filters to authenticated;
+grant select, insert, update, delete on public.hr_cv_filters to service_role;
 
 revoke all on public.hr_candidate_changes from public;
 revoke all on public.hr_candidate_changes from anon;
@@ -5755,6 +5790,10 @@ revoke all on public.cv_documents from authenticated;
 grant select on public.cv_documents to authenticated;
 grant select, insert, update, delete on public.cv_documents to service_role;
 
+comment on table public.hr_cv_filters is
+  'Filtros compartidos de candidatos de RH. Eliminar un filtro devuelve sus candidatos a Sin clasificar.';
+comment on column public.hr_candidates.filter_id is
+  'Única clasificación del candidato. NULL significa Sin clasificar.';
 comment on table public.hr_candidates is
   'Ficha de candidato. profile_overrides contiene exclusivamente correcciones manuales de RH.';
 comment on column public.hr_candidates.current_document_id is

@@ -100,7 +100,8 @@
       processing: {},
       replacing: '',
       highlight: '',
-      merges: []
+      merges: [],
+      selectedFilterId: 'all'
     }
   };
 
@@ -3780,6 +3781,11 @@
       DB.getCvCandidateMerges().catch(function () { return []; })
     ]).then(function (results) {
       state.cv.merges = Array.isArray(results && results[1]) ? results[1] : [];
+      const filters = DB.getCvFilters();
+      if (state.cv.selectedFilterId !== 'all' && state.cv.selectedFilterId !== 'unassigned' &&
+          !filters.some(function (filter) { return filter.id === state.cv.selectedFilterId; })) {
+        state.cv.selectedFilterId = 'all';
+      }
       state.cv.loading = false;
       state.cv.loaded = true;
       render();
@@ -5676,6 +5682,7 @@
         sections + analysisDetails +
       '</div>' +
       '<div class="cv-result-foot">' +
+        cvFilterSelectHTML(doc) +
         chainWarning +
         (activeReplacement
           ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
@@ -5697,18 +5704,107 @@
     '</article>';
   }
 
+  function cvFilterModal(filter) {
+    const editing = !!(filter && filter.id);
+    openModal(
+      '<div class="modal-head"><div><h2>' + (editing ? 'Renombrar filtro' : 'Crear filtro') + '</h2><p class="modal-sub">Los filtros se comparten entre todas las personas de Recursos Humanos.</p></div>' +
+      '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button></div>' +
+      '<form data-form="cv-filter" data-id="' + (editing ? esc(filter.id) : '') + '" novalidate><div class="modal-body">' +
+      fieldHTML({ label: 'Nombre del filtro', name: 'name', value: editing ? filter.name : '', required: true, maxlength: 60 }) +
+      '<p class="field-help">Ejemplos: Supervisor, Ayudante general o Sistemas.</p>' + formErrorHTML() +
+      '</div><div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
+      '<button type="submit" class="btn btn-primary">' + (editing ? 'Guardar nombre' : 'Crear filtro') + '</button></div></form>'
+    );
+  }
+
+  async function handleCvFilterForm(form) {
+    const name = String(new FormData(form).get('name') || '').trim();
+    if (!name || name.length > 60) { showFormError(form, 'Escribe un nombre de entre 1 y 60 caracteres.'); return; }
+    try {
+      if (form.dataset.id) await DB.updateCvFilter(form.dataset.id, name);
+      else await DB.createCvFilter(name);
+      await DB.loadCvDocuments(true);
+      state.cv.selectedFilterId = form.dataset.id || 'all';
+      closeModal();
+      toast(form.dataset.id ? 'Filtro actualizado.' : 'Filtro creado.');
+      render();
+    } catch (error) {
+      showFormError(form, error && error.code === 'cv_filter_exists' ? 'Ya existe un filtro con ese nombre.' : (error.message || 'No se pudo guardar el filtro.'));
+    }
+  }
+
+  function askDeleteCvFilter(filter) {
+    if (!filter || !filter.id) return;
+    confirmDialog({
+      title: 'Eliminar filtro',
+      message: 'Se eliminará <strong>«' + esc(filter.name) + '»</strong>. Sus candidatos volverán a <strong>Sin clasificar</strong>; sus CV y conversaciones se conservarán.',
+      confirmLabel: 'Eliminar filtro', busyLabel: 'Eliminando…',
+      onConfirm: async function () {
+        try {
+          await DB.deleteCvFilter(filter.id);
+          await DB.loadCvDocuments(true);
+          if (state.cv.selectedFilterId === filter.id) state.cv.selectedFilterId = 'all';
+          closeModal(); toast('Filtro eliminado. Los candidatos siguen en el historial.', 'success'); render();
+        } catch (error) { closeModal(); handleCvError(error); }
+      }
+    });
+  }
+
+  function cvFilterSelectHTML(doc) {
+    if (!doc || !doc.candidateId) return '';
+    const candidate = DB.getCvCandidates().find(function (item) { return item.id === doc.candidateId; });
+    if (!candidate) return '';
+    return '<label class="cv-candidate-filter"><span>Clasificación</span><select data-cv-candidate-filter data-candidate-id="' + esc(doc.candidateId) + '">' +
+      '<option value=""' + (!candidate.filterId ? ' selected' : '') + '>Sin clasificar</option>' +
+      DB.getCvFilters().map(function (filter) {
+        return '<option value="' + esc(filter.id) + '"' + (candidate.filterId === filter.id ? ' selected' : '') + '>' + esc(filter.name) + '</option>';
+      }).join('') + '</select></label>';
+  }
+
+  function cvFilterBarHTML(completed) {
+    const filters = DB.getCvFilters();
+    const candidates = DB.getCvCandidates();
+    function countFor(filterId) {
+      return completed.filter(function (doc) {
+        const candidate = candidates.find(function (item) { return item.id === doc.candidateId; });
+        return filterId === 'unassigned' ? !candidate || !candidate.filterId : candidate && candidate.filterId === filterId;
+      }).length;
+    }
+    function button(id, label, count) {
+      const active = state.cv.selectedFilterId === id;
+      return '<button type="button" class="cv-filter-chip' + (active ? ' is-active' : '') + '" data-action="cv-filter-select" data-filter-id="' + esc(id) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + esc(label) + '<span>' + count + '</span></button>';
+    }
+    const manage = filters.map(function (filter) {
+      return '<div class="cv-filter-manage-item"><span>' + esc(filter.name) + '</span>' +
+        '<button type="button" class="icon-btn" data-action="cv-filter-edit" data-id="' + esc(filter.id) + '" aria-label="Renombrar ' + esc(filter.name) + '" title="Renombrar">' + icon('edit', 14) + '</button>' +
+        '<button type="button" class="icon-btn" data-action="cv-filter-delete" data-id="' + esc(filter.id) + '" aria-label="Eliminar ' + esc(filter.name) + '" title="Eliminar">' + icon('trash', 14) + '</button></div>';
+    }).join('');
+    return '<section class="cv-filter-panel"><div class="cv-filter-panel-head"><div><h3>Filtros de candidatos</h3><p>Una persona solo puede estar en un filtro a la vez.</p></div>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="cv-filter-new">' + icon('plus', 15) + ' Crear filtro</button></div>' +
+      '<div class="cv-filter-chips">' + button('all', 'Todos', completed.length) + button('unassigned', 'Sin clasificar', countFor('unassigned')) +
+      filters.map(function (filter) { return button(filter.id, filter.name, countFor(filter.id)); }).join('') + '</div>' +
+      (manage ? '<div class="cv-filter-manage">' + manage + '</div>' : '') + '</section>';
+  }
+
   function cvResultsTab(completed) {
     const canManage = CvCore.canManageCv(state.user);
+    const candidates = DB.getCvCandidates();
+    const selected = state.cv.selectedFilterId;
+    const visible = selected === 'all' ? completed : completed.filter(function (doc) {
+      const candidate = candidates.find(function (item) { return item.id === doc.candidateId; });
+      return selected === 'unassigned' ? !candidate || !candidate.filterId : candidate && candidate.filterId === selected;
+    });
+    const filterPanel = CvCore.canAccessCv(state.user) ? cvFilterBarHTML(completed) : '';
     if (!completed.length) {
       return '<div class="card">' + emptyState({
         iconName: 'sparkles',
         title: 'Aún no hay resultados',
         text: 'Cuando un CV termine de procesarse aparecerá aquí con su ficha profesional.',
         action: canManage ? '<button type="button" class="btn btn-primary" data-action="cv-tab" data-tab="upload">' + icon('upload', 16) + ' Cargar CVs</button>' : ''
-      }) + '</div>';
+      }) + '</div>' + filterPanel;
     }
-
-    return '<div class="cv-results">' + completed.map(cvResultCard).join('') + '</div>';
+    if (!visible.length) return filterPanel + '<div class="card">' + emptyState({ iconName: 'filter', title: 'No hay candidatos en este filtro', text: 'Asigna candidatos desde sus fichas o selecciona otra categoría.' }) + '</div>';
+    return filterPanel + '<div class="cv-results">' + visible.map(cvResultCard).join('') + '</div>';
   }
 
   function cvHistoryTab(documents) {
@@ -6818,6 +6914,23 @@
     const action = target.dataset.action;
 
     switch (action) {
+      case 'cv-filter-new':
+        cvFilterModal(null);
+        break;
+      case 'cv-filter-edit': {
+        const filter = DB.getCvFilters().find(function (item) { return item.id === target.dataset.id; });
+        if (filter) cvFilterModal(filter);
+        break;
+      }
+      case 'cv-filter-delete': {
+        const filter = DB.getCvFilters().find(function (item) { return item.id === target.dataset.id; });
+        if (filter) askDeleteCvFilter(filter);
+        break;
+      }
+      case 'cv-filter-select':
+        state.cv.selectedFilterId = target.dataset.filterId || 'all';
+        render();
+        break;
       case 'cv-tab': {
         state.cv.tab = target.dataset.tab || 'upload';
         if (state.cv.tab === 'upload' && !CvCore.canManageCv(state.user)) {
@@ -7477,6 +7590,7 @@
       'library-folder': 'Guardando carpeta…',
       'library-version': 'Guardando versión…',
       'cv-profile': 'Guardando perfil…',
+      'cv-filter': 'Guardando filtro…',
       'cv-replace': 'Reemplazando CV…',
       'cv-agent': 'Consultando revisión…'
     };
@@ -7499,6 +7613,7 @@
       'library-folder': handleLibraryFolderForm,
       'library-version': handleLibraryVersionForm,
       'cv-profile': handleCvProfileForm,
+      'cv-filter': handleCvFilterForm,
       'cv-replace': handleCvReplaceForm,
       'cv-agent': handleCvAssistantMessage
     };
@@ -7882,6 +7997,19 @@
 
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('[data-cv-candidate-filter]')) {
+      const candidateId = el.dataset.candidateId;
+      const filterId = el.value || null;
+      el.disabled = true;
+      try {
+        await DB.setCvCandidateFilter(candidateId, filterId);
+        await DB.loadCvDocuments(true);
+        toast(filterId ? 'Candidato clasificado.' : 'Candidato movido a Sin clasificar.', 'success');
+        render();
+      } catch (error) { el.disabled = false; handleCvError(error); }
+      return;
+    }
 
     if (el.matches('[data-cv-file-input]')) {
       const files = Array.prototype.slice.call(el.files || []);
