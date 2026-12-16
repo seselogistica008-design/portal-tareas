@@ -183,14 +183,22 @@ async function readDocumentContext(
       filePart: {
         type: 'input_file',
         filename: fileName || 'curriculum.pdf',
-        file_data: 'data:application/pdf;base64,' + bytesToBase64(bytes)
+        file_data: 'data:application/pdf;base64,' + bytesToBase64(bytes),
+        detail: 'high'
       },
       text: extractedText
     };
   }
 
   if (!extractedText.trim()) throw new HttpError(422, 'extract_failed');
-  return { text: extractedText };
+  return {
+    filePart: {
+      type: 'input_file',
+      filename: fileName || 'curriculum.docx',
+      file_data: 'data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,' + bytesToBase64(bytes)
+    },
+    text: extractedText
+  };
 }
 
 function buildInput(
