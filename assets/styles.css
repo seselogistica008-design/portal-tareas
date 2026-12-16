@@ -4603,7 +4603,9 @@ select {
 .cv-agent-hint { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .cv-agent-suggestions { display: flex; flex-wrap: wrap; gap: 7px; }
 .cv-agent-form { display: flex; gap: 8px; align-items: center; }
-.cv-agent-form input { flex: 1; min-width: 0; }
+.cv-agent-form input,
+.cv-agent-form textarea { flex: 1; min-width: 0; resize: vertical; }
+.cv-agent-message-body { white-space: pre-wrap; }
 [data-theme="dark"] .cv-history-warning { color: #fca5a5; }
 @media (max-width: 560px) {
   .cv-agent-body { min-height: 360px; }
