@@ -2,7 +2,7 @@
    Los documentos se envían a OpenAI solo desde el servidor. El navegador nunca
    recibe secretos ni puede escribir directamente en las tablas del chat. */
 
-import { requireCvHrAdmin, requireCvHrViewer } from '../_shared/auth.ts';
+import { requireCvHrViewer } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { HttpError } from '../_shared/errors.ts';
 import {
@@ -389,13 +389,13 @@ Deno.serve(async (request) => {
       return jsonResponse({ ok: true, turn: mapTurn(inserted as Record<string, unknown>) }, 200, cors);
     }
 
-    // Inicialización: el primer turno adjunta el documento y usa el prompt fijo.
+    // La conversación solo se inicializa después del análisis estructurado de cv-process.
+    // Así candidate_name y analysis_profile ya están persistidos y el chat reutiliza
+    // el resumen sin ejecutar una segunda extracción independiente.
     if (visible.status === 'processing') throw new HttpError(409, 'document_processing');
-    const canReuseSavedSummary = visible.status === 'completed' &&
-      typeof metadata.summary === 'string' && metadata.summary.trim().length > 0;
-    if (!canReuseSavedSummary) {
-      // Toda generación inicial que implique enviar un documento a IA requiere admin RH.
-      await requireCvHrAdmin(request, env);
+    if (visible.status !== 'completed' ||
+        typeof metadata.summary !== 'string' || !metadata.summary.trim()) {
+      throw new HttpError(409, 'document_not_processed');
     }
 
     const currentConversation = conversation || await ensureConversation(
@@ -410,59 +410,16 @@ Deno.serve(async (request) => {
       return jsonResponse({ ok: true, conversation: currentConversation, turns: existingTurns }, 200, cors);
     }
 
-    let answer: {
-      text: string;
-      model: string;
-      inputTokens: number;
-      outputTokens: number;
+    // El análisis estructurado ya guardó el resumen en cv_documents.
+    // El primer turno reutiliza ese resultado y no vuelve a procesar el archivo.
+    const answer = {
+      text: metadata.summary.trim(),
+      model: typeof metadata.model === 'string' && metadata.model.trim()
+        ? metadata.model
+        : 'stored-analysis',
+      inputTokens: 0,
+      outputTokens: 0
     };
-
-    // Los CV que ya fueron procesados (por ejemplo, reemplazos) reutilizan
-    // el resumen persistido como primer mensaje. Evita pagar dos análisis del
-    // mismo archivo y conserva el historial del flujo anterior.
-    if (visible.status === 'completed' && typeof metadata.summary === 'string' && metadata.summary.trim()) {
-      answer = {
-        text: metadata.summary.trim(),
-        model: typeof metadata.model === 'string' && metadata.model.trim()
-          ? metadata.model
-          : 'stored-analysis',
-        inputTokens: 0,
-        outputTokens: 0
-      };
-    } else {
-      const context = await readDocumentContext(
-        env,
-        String(metadata.storage_path),
-        String(metadata.mime_type),
-        String(metadata.original_file_name || 'curriculum')
-      );
-      const firstContent: Array<Record<string, unknown>> = [];
-      if (context.filePart) firstContent.push(context.filePart);
-      const firstText = context.text
-        ? INITIAL_PROMPT + '\n\nCONTENIDO EXTRAÍDO DEL CV (referencia complementaria; el archivo adjunto es la fuente principal):\n' + context.text
-        : INITIAL_PROMPT;
-      firstContent.push({ type: 'input_text', text: firstText });
-      answer = await callOpenAi(env, [{ role: 'user', content: firstContent }]);
-    }
-
-    if (!canReuseSavedSummary) {
-      const { data: updatedDocument, error: updateError } = await client
-        .from('cv_documents')
-        .update({
-          status: 'completed',
-          summary: answer.text,
-          model: answer.model,
-          tokens_in: answer.inputTokens,
-          tokens_out: answer.outputTokens,
-          processed_at: new Date().toISOString(),
-          error_code: null
-        })
-        .eq('id', documentId)
-        .eq('status', visible.status)
-        .select('id')
-        .maybeSingle();
-      if (updateError || !updatedDocument) throw new HttpError(409, 'conflict');
-    }
 
     const { data: inserted, error: insertError } = await client
       .from('cv_chat_turns')
