@@ -54,15 +54,13 @@ interface OpenAiResponseBody {
  *  registra mensajes, prompts, respuestas, CV, claves ni cabeceras completas. */
 /** Codifica el PDF sin expandirlo con un spread de millones de bytes. */
 function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
+  const chunks: string[] = [];
   const chunkSize = 0x8000;
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
-    for (let index = 0; index < chunk.length; index += 1) {
-      binary += String.fromCharCode(chunk[index]);
-    }
+    chunks.push(String.fromCharCode(...chunk));
   }
-  return btoa(binary);
+  return btoa(chunks.join(''));
 }
 
 function safeProviderCode(value: unknown): string | undefined {
@@ -97,7 +95,7 @@ function logOpenAiFailure(
 export class OpenAiProvider implements AiProvider, StructuredProvider {
   id = 'openai';
   get supportsPdfVision(): boolean {
-    return /^gpt-(?:4o|4\\.1|5(?:\\.\\d+)?|6(?:\\.\\d+)?)(?:-|$)/i.test(this.model);
+    return /^gpt-(?:4o|4\.1|5(?:\.\d+)?|6(?:\.\d+)?)(?:-|$)/i.test(this.model);
   }
   model: string;
   apiKey: string;
