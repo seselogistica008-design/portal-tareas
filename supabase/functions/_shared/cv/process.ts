@@ -6,6 +6,7 @@ import {
   MAX_FILE_BYTES,
   MAX_TEXT_CHARS,
   STALE_PROCESSING_MS,
+  MIME_PDF,
   isDeletePendingCode
 } from './constants.ts';
 import { assertKindForMime, normalizeText } from './files.ts';
@@ -64,7 +65,13 @@ export interface ProcessDeps {
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(
     document: ReconstructedDocument,
+    pdfBytes?: Uint8Array
   ): Promise<CvPipelineResult>;
+  supportsVisualPdf?: boolean;
+  extractVisualPdf?(
+    bytes: Uint8Array,
+    expectedPageCount: number
+  ): Promise<ReconstructedDocument>;
   sha256?(bytes: Uint8Array): Promise<string>;
   acquireHashReservation(
     documentId: string,
@@ -210,8 +217,26 @@ export async function processCvDocument(
       throw new ExtractError('extract_failed');
     }
 
-    const text = normalizeText(document.text);
-    if (text.length < 40) throw new ExtractError('extract_failed');
+    let text = normalizeText(document.text);
+    if (text.length < 40) {
+      // Los PDFs escaneados pueden no contener capa de texto. Solo se permite
+      // continuar cuando el proveedor declara soporte visual y existe OCR PDF.
+      if (
+        doc.mimeType !== MIME_PDF ||
+        !deps.supportsVisualPdf ||
+        !deps.extractVisualPdf
+      ) {
+        throw new ExtractError('extract_failed');
+      }
+      try {
+        document = await deps.extractVisualPdf(bytes, document.pageCount);
+      } catch (error) {
+        if (isAiError(error)) throw error;
+        throw new ExtractError('extract_failed');
+      }
+      text = normalizeText(document.text);
+      if (text.length < 40) throw new ExtractError('extract_failed');
+    }
     if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
 
     // Reemplazo: solo después de validar los bytes reales, el hash y la
@@ -254,7 +279,10 @@ export async function processCvDocument(
 
     let pipeline: CvPipelineResult;
     try {
-      pipeline = await deps.analyzeDocument(document);
+      pipeline = await deps.analyzeDocument(
+        document,
+        doc.mimeType === MIME_PDF && deps.supportsVisualPdf ? bytes : undefined
+      );
     } catch (error) {
       if (isAiError(error)) throw error;
       throw new AiError('ai_request_failed');
