@@ -389,8 +389,10 @@ Deno.serve(async (request) => {
 
     // Inicialización: el primer turno adjunta el documento y usa el prompt fijo.
     if (visible.status === 'processing') throw new HttpError(409, 'document_processing');
-    if (visible.status !== 'completed') {
-      // Solo el administrador de RH puede iniciar el procesamiento de un CV pendiente.
+    const canReuseSavedSummary = visible.status === 'completed' &&
+      typeof metadata.summary === 'string' && metadata.summary.trim().length > 0;
+    if (!canReuseSavedSummary) {
+      // Toda generación inicial que implique enviar un documento a IA requiere admin RH.
       await requireCvHrAdmin(request, env);
     }
 
