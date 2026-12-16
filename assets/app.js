@@ -5,6 +5,7 @@
   const DB = window.DB;
   const icon = window.Icons.icon;
   const CvCore = window.CvCore;
+  const RichText = window.RichText;
   const esc = DB.escapeHtml;
 
   const STATUSES = DB.STATUSES;
@@ -1500,7 +1501,7 @@
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
       '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
-      (task.description ? '<p class="task-card-desc">' + esc(truncate(task.description, 110)) + '</p>' : '') +
+      (task.description ? '<p class="task-card-desc">' + esc(truncate(RichText.preview(task.description), 110)) + '</p>' : '') +
       '<p class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</p>' +
       '<div class="task-card-foot">' +
         '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
@@ -1595,7 +1596,7 @@
               '<span class="cell-title">' +
                 '<span class="status-marker" style="background:' + status.color + '"></span>' +
                 '<span class="cell-title-text"><span class="row-title">' + esc(t.title) + '</span>' +
-                  (t.description ? '<span class="row-desc">' + esc(truncate(t.description, 90)) + '</span>' : '') +
+                  (t.description ? '<span class="row-desc">' + esc(truncate(RichText.preview(t.description), 90)) + '</span>' : '') +
                   '<span class="row-created">Creada: ' + esc(formatCreatedAt(t.createdAt)) + '</span>' +
                 '</span>' +
               '</span>' +
@@ -1831,7 +1832,7 @@
             avatar(author, 'sm') +
             '<div class="comment-body">' +
               '<div class="comment-head"><strong>' + esc(author ? author.name : 'Usuario eliminado') + '</strong><time datetime="' + esc(comment.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(comment.createdAt)) + '</time></div>' +
-              '<p>' + esc(comment.body) + '</p>' +
+              '<div class="rich-content">' + RichText.render(comment.body) + '</div>' +
             '</div>' +
           '</div>';
         }).join('')
@@ -1867,7 +1868,7 @@
         '<div class="stack">' +
           '<section class="card detail-card">' +
             '<div class="card-head"><h2>Descripción</h2></div>' +
-            '<div class="detail-description">' + (task.description ? esc(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
+            '<div class="detail-description rich-content">' + (task.description ? RichText.render(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
           '</section>' +
           '<section class="card detail-card attachment-card" data-attachment-drop="' + task.id + '">' +
             '<div class="card-head"><h2>Adjuntos</h2><span class="count-pill">' + files.length + '</span></div>' +
@@ -1880,7 +1881,7 @@
             '<form class="comment-form" data-form="comment" data-id="' + task.id + '">' +
               avatar(me, 'sm') +
               '<div class="comment-entry">' +
-                '<div class="input-wrap emoji-field"><textarea id="comment-body-' + task.id + '" name="body" data-comment-input rows="2" maxlength="3000" required>' + esc(state.commentDrafts[task.id] || '') + '</textarea>' + emojiButtonHTML('comment-body-' + task.id) + '</div>' +
+                '<div class="rich-editor comment-rich-editor">' + RichText.toolbarHTML() + '<div class="input-wrap emoji-field"><textarea id="comment-body-' + task.id + '" name="body" data-comment-input rows="2" maxlength="3000" required>' + esc(state.commentDrafts[task.id] || '') + '</textarea>' + emojiButtonHTML('comment-body-' + task.id) + '</div></div>' +
                 '<div class="comment-actions"><span class="hint">Enter para enviar · Shift + Enter para nueva línea</span>' +
                 '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
               '</div>' +
@@ -2356,7 +2357,7 @@
     }
 
     const lines = text.split(/\r?\n/);
-    let title = lines.shift().trim();
+    let title = RichText.preview(lines.shift().trim());
     let body = lines.join('\n').trim();
     if (title.length > 160) {
       body = [title.slice(160).trim(), body].filter(Boolean).join('\n');
@@ -2410,7 +2411,7 @@
       '</div>' +
       '<form data-form="private-space-reply-edit" data-id="' + esc(reply.id) + '" data-entry-id="' + esc(reply.entryId) + '" novalidate>' +
         '<div class="modal-body">' +
-          textareaFieldHTML({ label: 'Respuesta', name: 'body', value: reply.body, rows: 5, maxlength: 4000, emoji: true }) +
+          textareaFieldHTML({ label: 'Respuesta', name: 'body', value: reply.body, rows: 5, maxlength: 4000, emoji: true, rich: true }) +
           formErrorHTML() +
         '</div>' +
         '<div class="modal-foot">' +
@@ -3462,7 +3463,7 @@
             '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-reply" data-id="' + esc(reply.id) + '" title="Eliminar respuesta" aria-label="Eliminar respuesta">' + icon('trash', 14) + '</button>' +
           '</div>' +
         '</div>' +
-        '<p class="private-reply-body">' + esc(reply.body) + '</p>' +
+        '<div class="private-reply-body rich-content">' + RichText.render(reply.body) + '</div>' +
       '</div>' +
     '</article>';
   }
@@ -3493,10 +3494,10 @@
         '<form class="private-reply-form" data-form="private-space-reply" data-id="' + esc(entry.id) + '" novalidate>' +
           avatar(state.user, 'xs') +
           '<div class="private-reply-form-entry">' +
-            '<div class="emoji-field private-reply-field">' +
+            '<div class="rich-editor">' + RichText.toolbarHTML() + '<div class="emoji-field private-reply-field">' +
               '<textarea id="private-reply-body-' + esc(entry.id) + '" name="body" data-space-reply-input data-entry-id="' + esc(entry.id) + '" rows="2" maxlength="4000" placeholder="Escribe una respuesta..." aria-label="Escribe una respuesta" required>' + esc(draft) + '</textarea>' +
               emojiButtonHTML('private-reply-body-' + esc(entry.id)) +
-            '</div>' +
+            '</div></div>' +
             '<div class="private-reply-form-foot">' +
               '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Enviar</button>' +
             '</div>' +
@@ -3567,7 +3568,7 @@
         '</div>' +
       '</div>' +
       (entry.body
-        ? '<div class="private-entry-body">' + esc(entry.body) + '</div>'
+        ? '<div class="private-entry-body rich-content">' + RichText.render(entry.body) + '</div>'
         : (photos.length ? '' : '<p class="private-entry-empty">Sin contenido.</p>')) +
       photosHTML +
       '<div class="private-entry-foot">' +
@@ -3636,10 +3637,10 @@
   function privateSpaceQuickNoteHTML() {
     return '<form class="private-quick-note" data-form="private-quick-note">' +
       '<div class="private-quick-note-head">' + icon('sparkles', 16) + '<span>Notita rápida</span></div>' +
-      '<div class="emoji-field">' +
+      '<div class="rich-editor">' + RichText.toolbarHTML() + '<div class="emoji-field">' +
         '<textarea id="private-quick-note-body" name="body" rows="2" maxlength="20000" placeholder="Escribe una notita rápida..." aria-label="Notita rápida" required></textarea>' +
         emojiButtonHTML('private-quick-note-body') +
-      '</div>' +
+      '</div></div>' +
       '<div class="private-quick-note-foot">' +
         '<span class="hint">La primera línea será el título.</span>' +
         '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Guardar notita</button>' +
@@ -4911,9 +4912,7 @@
   function cvAssistantStoredSummaryHTML(doc, profile, analysis) {
     const summary = profile && profile.available ? profile.summary : (doc && doc.summary);
     if (summary) {
-      return '<div class="cv-summary">' + CvCore.summaryParagraphs(summary).map(function (paragraph) {
-        return '<p>' + esc(paragraph) + '</p>';
-      }).join('') + '</div>';
+      return '<div class="cv-summary">' + RichText.render(summary) + '</div>';
     }
     return cvProfessionalSummaryHTML(analysis, doc);
   }
@@ -5158,9 +5157,7 @@
       ? cvProfessionalSummaryHTML(analysis, doc)
       : '';
     const summary = professionalSummary || (profile.summary
-      ? CvCore.summaryParagraphs(profile.summary).map(function (paragraph) {
-          return '<p>' + esc(paragraph) + '</p>';
-        }).join('')
+      ? RichText.render(profile.summary)
       : '<p class="cv-empty-line">Sin resumen disponible.</p>');
     const summaryContent = professionalSummary
       ? summary
@@ -5618,9 +5615,7 @@
     const professionalSummary = analysis && analysis.available && analysis.professionalSummary
       ? cvProfessionalSummaryHTML(analysis, doc)
       : '';
-    const summary = professionalSummary || CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
-      return '<p>' + esc(paragraph) + '</p>';
-    }).join('');
+    const summary = professionalSummary || RichText.render(doc.summary);
     const summaryContent = professionalSummary
       ? summary
       : '<div class="cv-summary">' + summary + '</div>';
@@ -5856,7 +5851,7 @@
               { value: 'mensaje', label: 'Mensaje' }
             ]
           }) +
-          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 8, maxlength: 20000, emoji: true }) +
+          textareaFieldHTML({ label: 'Contenido', name: 'body', value: editing ? entry.body : '', rows: 8, maxlength: 20000, emoji: true, rich: true }) +
           '<div class="field">' +
             '<label>Fotos <span class="field-optional" id="private-space-photo-count"></span></label>' +
             '<div class="private-photo-grid" id="private-space-photo-grid"></div>' +
@@ -6310,11 +6305,15 @@
     const id = 'fld-' + (++fieldSeq);
     const textarea = '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '"' +
         (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' + esc(opts.value || '') + '</textarea>';
+    const input = opts.emoji
+      ? '<div class="emoji-field">' + textarea + emojiButtonHTML(id) + '</div>'
+      : textarea;
+    const editor = opts.rich
+      ? '<div class="rich-editor">' + RichText.toolbarHTML() + input + '</div>'
+      : input;
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
-      (opts.emoji
-        ? '<div class="emoji-field">' + textarea + emojiButtonHTML(id) + '</div>'
-        : textarea) +
+      editor +
     '</div>';
   }
 
@@ -6471,7 +6470,7 @@
       '<form data-form="task" data-id="' + (task ? task.id : '') + '" novalidate>' +
         '<div class="modal-body">' +
           fieldHTML({ label: 'Título', name: 'title', value: task ? task.title : '', required: true, maxlength: 200, emoji: true }) +
-          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000, emoji: true }) +
+          textareaFieldHTML({ label: 'Descripción', name: 'description', value: task ? task.description : '', rows: 4, maxlength: 8000, emoji: true, rich: true }) +
           '<div class="form-grid">' +
             selectFieldHTML({ label: 'Estado', name: 'status', value: status, options: statusOptions }) +
             selectFieldHTML({ label: 'Prioridad', name: 'priority', value: task ? task.priority : 'medium', options: PRIORITIES.map(function (p) { return { value: p.id, label: p.name }; }) }) +

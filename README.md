@@ -11,6 +11,7 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 ## Funcionalidad
 
 - Tablero con columnas por estado y arrastrar y soltar.
+- Editor de texto enriquecido para descripciones de tareas, comentarios, notas y mensajes de Mi espacio; admite negritas, cursivas, subrayado, tachado, encabezados, listas, citas y enlaces. El contenido se conserva como Markdown compatible con registros anteriores y se representa con un renderizador seguro.
 - Tareas con responsables, prioridad, comentarios, historial y adjuntos.
 - Búsqueda, filtros y vistas de resumen.
 - Directorio de recursos compartidos.
