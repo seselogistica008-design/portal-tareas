@@ -4025,7 +4025,8 @@
       render();
 
       try {
-        await DB.initializeCvChat(item.documentId);
+        // El procesador estructurado extrae y persiste nombre + perfil antes del chat.
+        await processCvAndInitializeChat(item.documentId);
         item.status = 'completed';
         processedCount += 1;
       } catch (error) {
@@ -4069,6 +4070,29 @@
     render();
   }
 
+  // Si la conexión del navegador se interrumpe al final de un análisis largo,
+  // confirma el estado persistido antes de mostrar un error falso al usuario.
+  async function processCvAndInitializeChat(id) {
+    let processed;
+    try {
+      processed = await DB.processCvDocument(id);
+    } catch (error) {
+      const latest = await DB.reloadCvDocument(id).catch(function () { return null; });
+      if (!latest || latest.status !== 'completed') throw error;
+      processed = { document: latest, replacement: null };
+    }
+    if (!processed || !processed.document || processed.document.status !== 'completed') {
+      const latest = await DB.reloadCvDocument(id).catch(function () { return null; });
+      if (!latest || latest.status !== 'completed') throw cvError('invalid_response');
+      processed = {
+        document: latest,
+        replacement: processed && processed.replacement ? processed.replacement : null
+      };
+    }
+    await DB.initializeCvChat(id);
+    return processed;
+  }
+
   async function retryCvDocument(id) {
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede reprocesar CVs.', 'error');
@@ -4090,11 +4114,7 @@
     render();
 
     try {
-      if (doc.isReplacement) {
-        await DB.processCvDocument(id);
-      } else {
-        await DB.initializeCvChat(id);
-      }
+      await processCvAndInitializeChat(id);
       const notice = CvCore.cvBatchNotice(1, false);
       setCvNotice(notice.message, notice.type);
     } catch (error) {
@@ -4260,9 +4280,8 @@
     }
 
     try {
-      const result = await DB.processCvDocument(created.id);
+      const result = await processCvAndInitializeChat(created.id);
       replacement = result && result.replacement ? result.replacement : null;
-      await DB.initializeCvChat(created.id);
     } catch (error) {
       processingError = CvCore.normalizeCvError(error);
     }
@@ -4824,7 +4843,15 @@
     if (!container) return;
     Promise.resolve().then(async function () {
       let result = await DB.loadCvChat(documentId);
-      if (!result.turns.length) result = await DB.initializeCvChat(documentId);
+      if (!result.turns.length) {
+        const doc = DB.getCvDocument(documentId);
+        if (doc && doc.status === 'pending') {
+          await processCvAndInitializeChat(documentId);
+          result = await DB.loadCvChat(documentId);
+        } else {
+          result = await DB.initializeCvChat(documentId);
+        }
+      }
       if (!container.isConnected) return;
       container.innerHTML = '';
       (result.turns || []).forEach(function (turn) {
@@ -4851,6 +4878,7 @@
       chat_not_initialized: 'No se ha iniciado una conversación para este currículum. Cierra y vuelve a abrir el asistente.',
       chat_conflict: 'La conversación recibió otro mensaje al mismo tiempo. Actualiza el chat e inténtalo de nuevo.',
       document_processing: 'Este CV ya está siendo procesado. Espera a que termine antes de iniciar el chat.',
+      document_not_processed: 'El CV necesita terminar su análisis. Si aparece en Error, utiliza la acción Reprocesar antes de abrir el asistente.',
       extract_failed: 'No fue posible interpretar el documento. Revisa que el PDF o DOCX esté completo y sea legible.',
       ai_request_failed: 'El proveedor de IA no pudo completar la respuesta. El historial anterior se conserva.',
       ai_incomplete: 'La respuesta quedó incompleta. Puedes volver a intentarlo.',
