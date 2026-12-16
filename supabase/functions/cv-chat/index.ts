@@ -163,7 +163,6 @@ async function callOpenAi(
 
 async function readDocumentContext(
   env: FunctionEnv,
-  documentId: string,
   storagePath: string,
   mimeType: string,
   fileName: string
@@ -308,13 +307,14 @@ Deno.serve(async (request) => {
     const action = body.action as string;
     if (!['history', 'initialize', 'message'].includes(action)) throw new HttpError(400, 'invalid_request');
 
-    const auth = action === 'initialize'
-      ? await requireCvHrViewer(request, env)
-      : await requireCvHrViewer(request, env);
+    const auth = await requireCvHrViewer(request, env);
     checkRateLimit('cv-chat:' + auth.userId, action === 'initialize' ? 5 : 20, 60_000);
 
     const visible = await findVisibleDocument(env, auth.token, documentId);
     if (!visible) throw new HttpError(404, 'not_found');
+    if (visible.errorCode === 'delete_pending' || visible.errorCode === 'delete_pending_upload') {
+      throw new HttpError(409, 'conflict');
+    }
 
     const client = serviceClient(env);
     const { data: metadata, error: metadataError } = await client
@@ -344,7 +344,6 @@ Deno.serve(async (request) => {
 
       const context = await readDocumentContext(
         env,
-        documentId,
         String(metadata.storage_path),
         String(metadata.mime_type),
         String(metadata.original_file_name || 'curriculum')
@@ -399,7 +398,6 @@ Deno.serve(async (request) => {
 
     const context = await readDocumentContext(
       env,
-      documentId,
       String(metadata.storage_path),
       String(metadata.mime_type),
       String(metadata.original_file_name || 'curriculum')
