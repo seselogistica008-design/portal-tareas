@@ -176,7 +176,6 @@ test('el resumen ejecutivo se agrupa en párrafos naturales y no supera 250 pala
       { kind: 'experience', heading: 'Experiencia', statements: Array.from({ length: 12 }, (_, index) => ({ text: long + index, factIds: ['f1'] })) },
       { kind: 'education', heading: 'Formación', statements: [{ text: 'Formación académica documentada en Administración.', factIds: ['f2'] }] },
       { kind: 'skills', heading: 'Competencias', statements: [{ text: 'Competencias declaradas: SQL y Power BI.', factIds: ['f3'] }] },
-      { kind: 'missing_information', heading: 'Aspectos por validar', statements: [{ text: 'No se identificó un periodo verificable para una de las experiencias.', factIds: [] }] }
     ],
     factIds: ['f1', 'f2', 'f3'],
     excludedFactIds: []
@@ -186,7 +185,7 @@ test('el resumen ejecutivo se agrupa en párrafos naturales y no supera 250 pala
   const words = profile.summary.trim().split(/\s+/).filter(Boolean);
   assert.ok(words.length <= 250);
   assert.ok(profile.summary.split('\n').length <= 4);
-  assert.match(profile.summary, /Aspectos por validar:/);
+  assert.doesNotMatch(profile.summary, /Aspectos por validar|información faltante|no se identificó/i);
 });
 
 test('experiencias traslapadas se conservan por separado', () => {
