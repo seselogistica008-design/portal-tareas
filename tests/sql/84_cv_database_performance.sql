@@ -3,7 +3,7 @@
 -- Local PostgreSQL only; run after schema.sql and migrations.
 -- ============================================================
 
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 
 do $$
 begin
@@ -17,7 +17,7 @@ end $$;
 
 begin;
 
-\\echo 'CV-PERF-01: all seven foreign keys have covering indexes'
+\echo 'CV-PERF-01: all seven foreign keys have covering indexes'
 do $$
 declare
   v_missing text[];
@@ -49,7 +49,7 @@ begin
   end if;
 end $$;
 
-\\echo 'CV-PERF-02: filter INSERT policy wraps stable auth checks in SELECT'
+\echo 'CV-PERF-02: filter INSERT policy wraps stable auth checks in SELECT'
 do $$
 declare
   v_check text;
