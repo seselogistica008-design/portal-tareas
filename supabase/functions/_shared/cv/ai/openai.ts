@@ -52,6 +52,19 @@ interface OpenAiResponseBody {
 
 /** Solo admite identificadores cortos y no textuales del proveedor. Nunca
  *  registra mensajes, prompts, respuestas, CV, claves ni cabeceras completas. */
+/** Codifica el PDF sin expandirlo con un spread de millones de bytes. */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+    for (let index = 0; index < chunk.length; index += 1) {
+      binary += String.fromCharCode(chunk[index]);
+    }
+  }
+  return btoa(binary);
+}
+
 function safeProviderCode(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   return /^[a-zA-Z0-9_.-]{1,80}$/.test(value) ? value : undefined;
@@ -83,6 +96,9 @@ function logOpenAiFailure(
 
 export class OpenAiProvider implements AiProvider, StructuredProvider {
   id = 'openai';
+  get supportsPdfVision(): boolean {
+    return /^gpt-(?:4o|4\\.1|5(?:\\.\\d+)?|6(?:\\.\\d+)?)(?:-|$)/i.test(this.model);
+  }
   model: string;
   apiKey: string;
   baseUrl: string;
@@ -157,12 +173,23 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
   }
 
   async generate(request: StructuredRequest): Promise<StructuredResponse> {
+    const userContent = request.pdfBytes && this.supportsPdfVision
+      ? [
+          {
+            type: 'input_file',
+            filename: request.pdfFilename || 'curriculum.pdf',
+            file_data: 'data:application/pdf;base64,' + bytesToBase64(request.pdfBytes),
+            detail: 'high'
+          },
+          { type: 'input_text', text: request.user }
+        ]
+      : request.user;
     const body = {
       model: this.model,
       store: false,
       input: [
         { role: 'system', content: request.system },
-        { role: 'user', content: request.user }
+        { role: 'user', content: userContent }
       ],
       text: {
         format: {
