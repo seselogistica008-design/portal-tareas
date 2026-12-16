@@ -5,7 +5,7 @@
 
 create table if not exists public.cv_conversations (
   id uuid primary key default gen_random_uuid(),
-  document_id uuid unique references public.cv_documents(id) on delete set null,
+  document_id uuid references public.cv_documents(id) on delete set null,
   candidate_id uuid references public.hr_candidates(id) on delete set null,
   source_document_name text not null,
   created_by uuid references public.profiles(id) on delete set null,
@@ -17,10 +17,6 @@ create table if not exists public.cv_conversations (
   constraint cv_conversations_last_turn_check
     check (last_turn >= 0)
 );
-
-create unique index if not exists cv_conversations_document_unique_idx
-  on public.cv_conversations(document_id)
-  where document_id is not null;
 
 create index if not exists cv_conversations_candidate_idx
   on public.cv_conversations(candidate_id, created_at desc);
