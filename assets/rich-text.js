@@ -47,5 +47,5 @@ el.focus();el.setSelectionRange(cs,ce);el.dispatchEvent(new Event('input',{bubbl
 }
 document.addEventListener('click',function(ev){var btn=ev.target.closest('[data-rich-command]');if(!btn)return;var wrap=btn.closest('.rich-editor');var area=wrap&&wrap.querySelector('textarea');if(!area){var parent=btn.parentElement&&btn.parentElement.parentElement;area=parent&&parent.querySelector('textarea');}if(area)apply(area,btn.dataset.richCommand);});
 document.addEventListener('keydown',function(ev){var el=ev.target;if(!el||el.tagName!=='TEXTAREA'||!el.closest('.rich-editor')||!(ev.ctrlKey||ev.metaKey))return;var k=ev.key.toLowerCase(),cmd=k==='b'?'bold':k==='i'?'italic':k==='u'?'underline':'';if(cmd){ev.preventDefault();apply(el,cmd);}});
-root.RichText={render:render,toolbarHTML:toolbarHTML};
+function preview(md){return String(md==null?'':md).replace(/\[([^\]]+)\]\((?:https?:\/\/[^)]+|mailto:[^)]+)\)/g,'$1').replace(/^\s{0,3}#{1,4}\s+/gm,'').replace(/^\s*>\s?/gm,'').replace(/^\s*(?:[-*+] |\d+[.)] )/gm,'').replace(/\*\*|__|~~|\+\+|[*_`]/g,'').replace(/\n+/g,' ').trim();}\nroot.RichText={render:render,preview:preview,toolbarHTML:toolbarHTML};
 })(window);
