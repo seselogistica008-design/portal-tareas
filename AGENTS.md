@@ -14,6 +14,7 @@ Portal personal de tareas para un equipo pequeño. La interfaz es estática (Git
 - `supabase/schema.sql`: esquema de referencia público. Las migraciones del módulo CV se versionan en `supabase/migrations/` y sus pruebas SQL en `tests/sql/`; el resto de migraciones operativas, hotfixes y respaldos SQL viven fuera del repo. También se versionan `supabase/functions/**`.
 - El primer superadmin se promueve manualmente; `handle_new_user` no autopromociona.
 - `supabase/functions/notify-teams`: Edge Function versionada (sin secretos en código).
+- `supabase/functions/cv-chat`: Edge Function del asistente conversacional de CV, con lectura del documento y persistencia de turnos.
 - `tests/sql/**`: pruebas SQL locales sobre un PostgreSQL temporal; no son migraciones operativas y no se ejecutan contra Supabase.
 - No hay build ni dependencias npm. El portal se sirve tal cual.
 
