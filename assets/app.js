@@ -4008,6 +4008,7 @@
       return item.uploaded && item.documentId && item.status !== 'completed';
     });
     let processedCount = 0;
+    let firstProcessedId = '';
 
     for (const item of toProcess) {
       if (state.cv.processing[item.documentId]) continue;
@@ -4018,14 +4019,15 @@
       render();
 
       try {
-        await DB.processCvDocument(item.documentId);
+        await DB.initializeCvChat(item.documentId);
         item.status = 'completed';
         processedCount += 1;
+        if (!firstProcessedId) firstProcessedId = item.documentId;
       } catch (error) {
         const info = CvCore.normalizeCvError(error);
         await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
 
-        if (info.code === 'ai_disabled') {
+        if (info.code === 'ai_disabled' || info.code === 'processing_paused') {
           item.status = 'ready';
           item.error = '';
           setCvNotice(info.message, 'info');
@@ -4060,6 +4062,10 @@
     setCvNotice(notice.message, notice.type);
     state.cv.loaded = false;
     render();
+    if (firstProcessedId) {
+      const firstDocument = DB.getCvDocument(firstProcessedId);
+      if (firstDocument) openCvAssistantModal(firstDocument);
+    }
   }
 
   async function retryCvDocument(id) {
@@ -4083,18 +4089,17 @@
     render();
 
     try {
-      const result = await DB.processCvDocument(id);
-      if (result && result.replacement && result.replacement.cleanup === 'pending') {
-        setCvNotice('CV procesado, pero el archivo anterior sigue pendiente de eliminación. Puedes completar la limpieza desde Historial.', 'error');
-        toast('Limpieza pendiente del archivo anterior', 'info');
+      if (doc.isReplacement) {
+        await DB.processCvDocument(id);
       } else {
-        const notice = CvCore.cvBatchNotice(1, false);
-        setCvNotice(notice.message, notice.type);
+        await DB.initializeCvChat(id);
       }
+      const notice = CvCore.cvBatchNotice(1, false);
+      setCvNotice(notice.message, notice.type);
     } catch (error) {
       await DB.loadCvDocuments(true).catch(function () { return []; });
       const info = CvCore.normalizeCvError(error);
-      if (info.code === 'ai_disabled') {
+      if (info.code === 'ai_disabled' || info.code === 'processing_paused') {
         setCvNotice(info.message, 'info');
       } else {
         handleCvError(error);
@@ -4256,6 +4261,7 @@
     try {
       const result = await DB.processCvDocument(created.id);
       replacement = result && result.replacement ? result.replacement : null;
+      await DB.initializeCvChat(created.id);
     } catch (error) {
       processingError = CvCore.normalizeCvError(error);
     }
@@ -4412,7 +4418,7 @@
         '<span class="cv-dropzone-icon">' + icon('upload', 24) + '</span>' +
         '<strong>' + (busy ? 'Procesando el lote…' : 'Arrastra tus CVs aquí') + '</strong>' +
         '<span>' + (busy ? 'Espera a que termine el lote actual.' : 'o haz clic para seleccionarlos') + '</span>' +
-        '<span class="hint">PDF o DOCX con texto · máximo 15 archivos · 10 MB por archivo. Las imágenes o PDFs escaneados aún no se leen.</span>' +
+        '<span class="hint">PDF o DOCX · máximo 15 archivos · 10 MB por archivo. Los PDF escaneados se interpretan con visión cuando la IA está habilitada.</span>' +
       '</div>' +
       '<input type="file" id="cv-file-input" data-cv-file-input accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>';
 
@@ -4794,24 +4800,66 @@
       '</div>' +
       '<div class="modal-body cv-agent-body">' +
         '<div class="cv-agent-messages" data-cv-agent-messages aria-live="polite">' +
-          '<div class="cv-agent-message cv-agent-message-assistant"><div class="cv-agent-message-body">' +
-            '<p>Hola. Soy el asistente especializado en revisión de currículums. Puedo mostrar el resumen guardado, la experiencia, la formación o los aspectos por validar.</p>' +
-            '<p class="cv-agent-hint">Este chat consulta el análisis ya generado. Consultar la revisión guardada no realiza otra llamada a la IA ni consume tokens adicionales.</p>' +
-          '</div></div>' +
+          '<div class="cv-agent-message cv-agent-message-assistant"><div class="cv-agent-message-body">Cargando la conversación de este currículum…</div></div>' +
         '</div>' +
         '<div class="cv-agent-suggestions">' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="Revisa este CV">Revisa este CV</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="¿Qué aspectos debo validar?">Aspectos por validar</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="Muestra la experiencia laboral">Experiencia</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="Resume la experiencia laboral documentada y sus responsabilidades.">Experiencia</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="¿Qué aspectos concretos debo validar con la persona candidata?">Aspectos por validar</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-agent-fill" data-command="Prepara preguntas de entrevista basadas exclusivamente en este currículum.">Preguntas de entrevista</button>' +
         '</div>' +
         '<form data-form="cv-agent" data-id="' + esc(doc.id) + '" class="cv-agent-form" novalidate>' +
-          '<input type="text" name="message" maxlength="180" autocomplete="off" required placeholder="Escribe: Revisa este CV" aria-label="Instrucción para el asistente">' +
+          '<textarea name="message" rows="2" maxlength="2000" required placeholder="Pregunta algo sobre este currículum…" aria-label="Mensaje para el asistente"></textarea>' +
           '<button type="submit" class="btn btn-primary">Enviar</button>' +
         '</form>' +
-        '<p class="cv-agent-hint">El asistente solo acepta solicitudes relacionadas con este currículum. No es un chat de conversación general.</p>' +
+        '<p class="cv-agent-hint">Esta conversación se guarda únicamente con este CV. El asistente solo responde sobre el documento y su revisión para Recursos Humanos.</p>' +
       '</div>',
       { wide: true, className: 'cv-agent-modal' }
     );
+    loadCvAssistantConversation(doc.id);
+  }
+
+  function loadCvAssistantConversation(documentId) {
+    const container = modalRoot.querySelector('[data-cv-agent-messages]');
+    if (!container) return;
+    Promise.resolve().then(async function () {
+      let result = await DB.loadCvChat(documentId);
+      if (!result.turns.length) result = await DB.initializeCvChat(documentId);
+      if (!container.isConnected) return;
+      container.innerHTML = '';
+      (result.turns || []).forEach(function (turn) {
+        appendCvAssistantMessage(container, 'user', turn.user_message || '', false);
+        appendCvAssistantMessage(container, 'assistant', turn.assistant_message || '', false);
+      });
+      if (!result.turns || !result.turns.length) {
+        appendCvAssistantMessage(container, 'assistant', 'Todavía no hay mensajes en esta conversación.', false);
+      }
+    }).catch(function (error) {
+      if (!container.isConnected) return;
+      container.innerHTML = '';
+      appendCvAssistantMessage(container, 'assistant', cvAssistantErrorMessage(error), false);
+    });
+  }
+
+  function cvAssistantErrorMessage(error) {
+    const info = CvCore.normalizeCvError(error);
+    const code = error && error.code ? String(error.code) : info.code;
+    const messages = {
+      ai_disabled: 'El asistente de IA está deshabilitado en este momento. El CV se conserva y no se envió a ningún proveedor de IA.',
+      processing_paused: 'El procesamiento de CV está pausado temporalmente. El documento se conserva sin cambios.',
+      provider_unsupported: 'El proveedor de IA configurado no es compatible con el chat de CV.',
+      chat_not_initialized: 'No se ha iniciado una conversación para este currículum. Cierra y vuelve a abrir el asistente.',
+      chat_conflict: 'La conversación recibió otro mensaje al mismo tiempo. Actualiza el chat e inténtalo de nuevo.',
+      document_processing: 'Este CV ya está siendo procesado. Espera a que termine antes de iniciar el chat.',
+      extract_failed: 'No fue posible interpretar el documento. Revisa que el PDF o DOCX esté completo y sea legible.',
+      ai_request_failed: 'El proveedor de IA no pudo completar la respuesta. El historial anterior se conserva.',
+      ai_incomplete: 'La respuesta quedó incompleta. Puedes volver a intentarlo.',
+      ai_invalid_output: 'La respuesta no cumplió el formato esperado. Inténtalo de nuevo.',
+      rate_limited: 'Se alcanzó el límite temporal de mensajes. Espera un momento e inténtalo de nuevo.',
+      forbidden: 'Tu cuenta no tiene permisos para consultar esta conversación.',
+      session_expired: 'Tu sesión expiró. Inicia sesión nuevamente.',
+      file_too_large: 'El documento supera el tamaño permitido para procesarlo.'
+    };
+    return messages[code] || info.message || 'No fue posible completar la operación del asistente.';
   }
 
   function cvAssistantProfileResponse(profile, intent) {
@@ -4894,72 +4942,21 @@
     const input = form.querySelector('[name="message"]');
     const message = String(input && input.value || '').trim();
     const container = modalRoot.querySelector('[data-cv-agent-messages]');
-    if (!message || !container) return;
+    const documentId = form.dataset.id || '';
+    if (!message || !container || !documentId) return;
+
     appendCvAssistantMessage(container, 'user', message, false);
     input.value = '';
-
-    const intent = cvAssistantIntent(message);
-    if (!intent) {
-      appendCvAssistantMessage(
-        container,
-        'assistant',
-        'Este asistente está limitado a revisar currículums. Prueba con «Revisa este CV», «¿Qué aspectos debo validar?» o una consulta sobre experiencia, formación o competencias.',
-        false
-      );
-      return;
-    }
-
-    let doc = DB.getCvDocument(form.dataset.id);
-    if (!doc) {
-      appendCvAssistantMessage(container, 'assistant', 'No pude localizar este documento. Actualiza la lista de CVs e inténtalo de nuevo.', false);
-      return;
-    }
-
-    let processedNow = false;
-    if (intent === 'review' && doc.status !== 'completed') {
-      if (doc.status === 'processing') {
-        appendCvAssistantMessage(container, 'assistant', 'Este currículum ya se encuentra en procesamiento. Espera a que termine para consultar el resultado.', false);
-        return;
+    try {
+      const turn = await DB.sendCvChatMessage(documentId, message);
+      if (container.isConnected) {
+        appendCvAssistantMessage(container, 'assistant', turn.assistant_message, false);
       }
-      if (!CvCore.canManageCv(state.user) || !CvCore.canRetryCv(doc)) {
-        appendCvAssistantMessage(container, 'assistant', 'Todavía no hay una revisión disponible para este documento. Un administrador de Recursos Humanos debe revisar su estado desde Historial.', false);
-        return;
-      }
-
-      appendCvAssistantMessage(container, 'assistant', 'El documento todavía no tiene una revisión terminada. Voy a procesarlo con el flujo autorizado del analizador.', false);
-      state.cv.processing[doc.id] = true;
-      render();
-      try {
-        await DB.processCvDocument(doc.id);
-        processedNow = true;
-        doc = DB.getCvDocument(doc.id) || doc;
-      } catch (error) {
-        const info = CvCore.normalizeCvError(error);
-        appendCvAssistantMessage(container, 'assistant', info.message, false);
-        return;
-      } finally {
-        delete state.cv.processing[doc.id];
-        state.cv.loaded = true;
-        render();
+    } catch (error) {
+      if (container.isConnected) {
+        appendCvAssistantMessage(container, 'assistant', cvAssistantErrorMessage(error), false);
       }
     }
-
-    const analysis = CvCore.normalizeAnalysis(doc);
-    const profile = CvCore.normalizeProfile(doc);
-    let response = '';
-    if (intent === 'review') {
-      response = cvAssistantStoredSummaryHTML(doc, profile, analysis);
-      if (!response) response = '<p>Este currículum todavía no cuenta con un resumen ejecutivo disponible.</p>';
-      response += '<p class="cv-agent-hint">' + (processedNow
-        ? 'La revisión se acaba de generar mediante el procesamiento autorizado del CV.'
-        : 'Resultado recuperado del análisis guardado; no se realizó una llamada adicional a la IA.') + '</p>';
-    } else if (intent === 'missing') {
-      response = cvAssistantMissingHTML(doc, profile, analysis);
-    } else if (intent === 'experience' || intent === 'education' || intent === 'skills') {
-      response = cvAssistantProfileResponse(profile, intent) ||
-        cvAssistantSectionHTML(analysis, [intent], 'El análisis no contiene información suficiente para mostrar este apartado.');
-    }
-    appendCvAssistantMessage(container, 'assistant', response, true);
   }
 
   function cvAnalysisSummaryHTML(analysis) {

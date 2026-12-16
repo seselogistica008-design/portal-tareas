@@ -51,6 +51,7 @@ export interface DeleteDeps {
   ): Promise<boolean>;
   removeObject(path: string): Promise<{ ok: boolean; notFound?: boolean }>;
   deleteRow(id: string): Promise<{ ok: boolean }>;
+  purgeConversation?(id: string): Promise<{ ok: boolean }>;
   now(): number;
 }
 
@@ -130,6 +131,16 @@ async function purge(doc: DeletableDocument, deps: DeleteDeps): Promise<DeleteOu
   if (!removed.ok && !removed.notFound) {
     // La fila se conserva para poder reintentar; el objeto sigue existiendo.
     return { status: 'storage_error' };
+  }
+
+  if (deps.purgeConversation) {
+    let purged: { ok: boolean };
+    try {
+      purged = await deps.purgeConversation(doc.id);
+    } catch {
+      return { status: 'db_error' };
+    }
+    if (!purged.ok) return { status: 'db_error' };
   }
 
   let deleted: { ok: boolean };

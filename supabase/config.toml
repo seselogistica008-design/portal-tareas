@@ -13,3 +13,6 @@ verify_jwt = true
 
 [functions.cv-download]
 verify_jwt = true
+
+[functions.cv-chat]
+verify_jwt = true
