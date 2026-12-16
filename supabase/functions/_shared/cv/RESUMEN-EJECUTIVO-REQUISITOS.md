@@ -22,7 +22,7 @@ La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el
 - Incluir, cuando esté documentado: perfil profesional, formación, trayectoria laboral, puestos, periodos, responsabilidades, herramientas/tecnologías y competencias declaradas.
 - No incluir apartados genéricos de información faltante, advertencias ni aspectos por validar dentro del resumen ejecutivo.
 - Cerrar con una conclusión descriptiva y neutral, sin recomendar contratar, rechazar o clasificar.
-- Si el CV tiene poca información, no rellenar artificialmente el mínimo de palabras ni inventar datos. Indicar prudentemente las limitaciones.
+- Si el CV tiene poca información, redactar un resumen breve y fiel a lo documentado, sin rellenar artificialmente el mínimo de palabras ni convertir la salida en un diagnóstico.
 
 ## Reglas de fidelidad
 
