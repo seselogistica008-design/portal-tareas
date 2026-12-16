@@ -58,11 +58,12 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   una afirmación sin respaldo se descarta. No hay una segunda llamada para
   redactar ni chat conversacional.
 - Las etapas 3–5 (hechos con evidencia, relaciones y validación final) y la
-  redacción profesional están integradas en `cv-process`. Sigue sin haber OCR
-  ni visión artificial; los PDF escaneados sin texto seleccionable no se leen.
-- Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
-  forma heurística; si ambas columnas comparten líneas base, se mantiene el
-  orden vertical y no se separan. Los PDF escaneados o imágenes no se leen.
+  redacción profesional están integradas en `cv-process`. La transcripción visual de PDF se realiza antes de la extracción de hechos cuando el proveedor OpenAI configurado admite visión; los proveedores sin visión no leen PDF escaneados sin capa de texto.
+- Limitaciones actuales: la transcripción visual puede omitir texto pequeño,
+  borroso o ilegible. Si el modelo no devuelve todas las páginas o no alcanza el
+  umbral mínimo de texto, el procesamiento falla de forma cerrada. Tablas PDF y
+  documentos a dos columnas todavía pueden requerir revisión si el orden visual
+  no queda claro. Los proveedores sin visión no leen PDF escaneados.
 - Los encabezados y pies DOCX (`word/header*.xml`, `word/footer*.xml`) no se
   extraen todavía: solo se procesa `word/document.xml`. Se pospone para resolver
   relaciones, duplicados por página y procedencia sin añadir riesgo ZIP.
@@ -950,8 +951,11 @@ ambos cambios requieren autorización expresa y validación previa.
 `AiProvider` es el contrato común (`_shared/cv/ai/types.ts`). Hay dos proveedores:
 `OpenAiProvider`, que usa la API Responses con Structured Outputs, `store:false`
 y un JSON Schema estricto; y `DeepSeekProvider`, que usa Chat Completions con
-JSON Output y validación local del esquema. `cv-process` no necesita conocer
-qué proveedor está activo.
+JSON Output y validación local del esquema. Para modelos OpenAI compatibles con
+visión (familias GPT-4o, GPT-4.1, GPT-5 y GPT-6), `cv-process` adjunta el PDF
+original una sola vez para transcribir visualmente todas sus páginas. La extracción
+de hechos y el resumen usa después esa transcripción reconstruida, sin volver a
+adjuntar el PDF. DeepSeek conserva la ruta textual.
 
 `store:false` desactiva el almacenamiento de la respuesta en OpenAI. **No** es
 Zero Data Retention ni sustituye al acuerdo de tratamiento de datos.
@@ -959,11 +963,10 @@ Zero Data Retention ni sustituye al acuerdo de tratamiento de datos.
 DeepSeek usa Chat Completions con `response_format: { type: 'json_object' }`.
 Ese modo garantiza JSON válido, pero no aplica un JSON Schema estricto; por eso
 la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
-aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
-solo el texto extraído localmente, nunca el PDF/DOCX original. El prompt le pide
-buscar empresas e instituciones en los encabezados textuales, las líneas
-anteriores y el contexto inmediato; no se le atribuye acceso a imágenes ni a
-encabezados o pies que no se hayan extraído.
+aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. OpenAI recibe el PDF original como archivo de entrada durante la transcripción
+visual y después recibe el texto reconstruido para extraer hechos. DeepSeek recibe
+solo el texto extraído localmente, nunca el PDF/DOCX original. La ruta DOCX sigue
+siendo textual incluso con OpenAI.
 
 El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
 reserva `No especificado` para campos ausentes dentro de un registro real; no
