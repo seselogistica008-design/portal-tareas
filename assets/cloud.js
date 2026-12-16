@@ -58,6 +58,8 @@
   let libraryVersions = [];
   let cvDocuments = [];
   let cvCandidates = [];
+  let cvFilters = [];
+  let cvFiltersAvailable = false;
   let cvLoaded = false;
   let cvLoading = null;
   let ready = false;
@@ -69,7 +71,8 @@
   const LIBRARY_BUCKET = 'library-documents';
   const CV_BUCKET = 'hr-cvs';
   const CV_COLUMNS = 'id,uploaded_by,candidate_id,replaces_document_id,original_file_name,mime_type,size_bytes,status,attempts,error_code,candidate_name,summary,experience,education,skills,additional,model,prompt_version,tokens_in,tokens_out,analysis_status,analysis_result,analysis_profile,processed_at,created_at,updated_at';
-  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at,created_at,merged_into_candidate_id,merged_at';
+  const CV_CANDIDATE_COLUMNS = 'id,profile_overrides,current_document_id,updated_at,created_at,merged_into_candidate_id,merged_at,filter_id';
+  const CV_CANDIDATE_COLUMNS_LEGACY = 'id,profile_overrides,current_document_id,updated_at,created_at,merged_into_candidate_id,merged_at';
   const LIBRARY_CLEANUP_KEY = 'tareas-library-cleanup-v1';
   const MAX_AVATAR_SIZE = 8 * 1024 * 1024;
   const AVATAR_SIZE = 512;
@@ -2609,6 +2612,7 @@
     return {
       id: candidate && candidate.id ? candidate.id : null,
       profileOverrides: overrides,
+      filterId: candidate && typeof candidate.filter_id === 'string' ? candidate.filter_id : null,
       currentDocumentId: candidate && typeof candidate.current_document_id === 'string'
         ? candidate.current_document_id
         : null,
@@ -2681,16 +2685,23 @@
 
   function isMissingCvTableError(error) {
     const code = error && error.code ? String(error.code) : '';
-    return code === 'PGRST205' || code === '42P01' || code === '42703';
+    return code === 'PGRST205' || code === 'PGRST204' || code === '42P01' || code === '42703';
   }
 
   async function loadCvCandidateRow(candidateId) {
     if (!candidateId) return null;
-    const result = await client
+    let result = await client
       .from('hr_candidates')
       .select(CV_CANDIDATE_COLUMNS)
       .eq('id', candidateId)
       .maybeSingle();
+    if (result.error && (result.error.code === '42703' || result.error.code === 'PGRST204')) {
+      result = await client
+        .from('hr_candidates')
+        .select(CV_CANDIDATE_COLUMNS_LEGACY)
+        .eq('id', candidateId)
+        .maybeSingle();
+    }
     if (result.error) {
       if (isMissingCvTableError(result.error)) return null;
       if (result.status === 401 || result.error.code === 'PGRST301') {
@@ -2775,15 +2786,18 @@
 
     cvLoading = (async function () {
       try {
-        const [result, candidatesResult] = await Promise.all([
-          client
-            .from('cv_documents')
-            .select(CV_COLUMNS)
-            .order('created_at', { ascending: false }),
-          client
-            .from('hr_candidates')
-            .select(CV_CANDIDATE_COLUMNS)
+        const [result, initialCandidatesResult, filtersResult] = await Promise.all([
+          client.from('cv_documents').select(CV_COLUMNS).order('created_at', { ascending: false }),
+          client.from('hr_candidates').select(CV_CANDIDATE_COLUMNS),
+          client.from('hr_cv_filters').select('id,name,created_by,created_at,updated_at').order('name', { ascending: true })
         ]);
+        let candidatesResult = initialCandidatesResult;
+        let candidateFilterColumnAvailable = true;
+        if (candidatesResult.error && (candidatesResult.error.code === '42703' || candidatesResult.error.code === 'PGRST204')) {
+          // Compatibilidad temporal mientras se aplica la migración de filtros.
+          candidateFilterColumnAvailable = false;
+          candidatesResult = await client.from('hr_candidates').select(CV_CANDIDATE_COLUMNS_LEGACY);
+        }
 
         if (result.error) {
           if (result.error.code === 'PGRST205') {
@@ -2809,6 +2823,20 @@
           }
         } else {
           candidates = Array.isArray(candidatesResult.data) ? candidatesResult.data : [];
+        }
+        if (filtersResult.error) {
+          if (!isMissingCvTableError(filtersResult.error)) {
+            if (filtersResult.status === 401 || filtersResult.error.code === 'PGRST301') throw cvError('session_expired', 401);
+            if (filtersResult.status === 403) throw cvError('forbidden', 403);
+            throw cvError('request_failed', filtersResult.status || 0);
+          }
+          cvFilters = [];
+          cvFiltersAvailable = false;
+        } else {
+          cvFilters = (Array.isArray(filtersResult.data) ? filtersResult.data : []).map(function (filter) {
+            return { id: filter.id, name: filter.name || '', createdBy: filter.created_by || null, createdAt: filter.created_at || null, updatedAt: filter.updated_at || null };
+          });
+          cvFiltersAvailable = candidateFilterColumnAvailable;
         }
         const candidateById = {};
         cvCandidates = candidates.map(function (candidate) {
@@ -2844,8 +2872,60 @@
     return cvDocuments.find(function (document) { return document.id === id; }) || null;
   }
 
-  function getCvCandidates() {
-    return cvCandidates.slice();
+  function getCvCandidates() { return cvCandidates.slice(); }
+  function getCvFilters() { return cvFilters.slice(); }
+  function getCvFiltersAvailable() { return cvFiltersAvailable; }
+
+  function cvFilterError(error) {
+    if (error && error.code === '23505') { const duplicate = cvError('cv_filter_exists', 409); throw duplicate; }
+    if (error && (error.code === '42501' || error.status === 403)) throw cvError('forbidden', 403);
+    if (error && error.status === 401) throw cvError('session_expired', 401);
+    throw cvError('request_failed', error && error.status || 0);
+  }
+
+  async function createCvFilter(name) {
+    const clean = String(name || '').trim();
+    if (!clean || clean.length > 60) throw cvError('invalid_request', 400);
+    const result = await client.from('hr_cv_filters').insert({ name: clean, created_by: profile.id })
+      .select('id,name,created_by,created_at,updated_at').single();
+    if (result.error) cvFilterError(result.error);
+    const item = { id: result.data.id, name: result.data.name, createdBy: result.data.created_by || null, createdAt: result.data.created_at || null, updatedAt: result.data.updated_at || null };
+    cvFilters.push(item); cvFilters.sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    return item;
+  }
+
+  async function updateCvFilter(id, name) {
+    const clean = String(name || '').trim();
+    if (!id || !clean || clean.length > 60) throw cvError('invalid_request', 400);
+    const result = await client.from('hr_cv_filters').update({ name: clean }).eq('id', id)
+      .select('id,name,created_by,created_at,updated_at').maybeSingle();
+    if (result.error) cvFilterError(result.error);
+    if (!result.data) throw cvError('not_found', 404);
+    const item = { id: result.data.id, name: result.data.name, createdBy: result.data.created_by || null, createdAt: result.data.created_at || null, updatedAt: result.data.updated_at || null };
+    const index = cvFilters.findIndex(function (filter) { return filter.id === id; });
+    if (index < 0) cvFilters.push(item); else cvFilters[index] = item;
+    cvFilters.sort(function (a, b) { return a.name.localeCompare(b.name, 'es'); });
+    return item;
+  }
+
+  async function deleteCvFilter(id) {
+    if (!id) throw cvError('invalid_request', 400);
+    const result = await client.from('hr_cv_filters').delete().eq('id', id).select('id').maybeSingle();
+    if (result.error) cvFilterError(result.error);
+    if (!result.data) throw cvError('not_found', 404);
+    cvFilters = cvFilters.filter(function (filter) { return filter.id !== id; });
+    return true;
+  }
+
+  async function setCvCandidateFilter(candidateId, filterId) {
+    if (!candidateId) throw cvError('invalid_request', 400);
+    const result = await client.from('hr_candidates').update({ filter_id: filterId || null })
+      .eq('id', candidateId).select('id,filter_id').maybeSingle();
+    if (result.error) cvFilterError(result.error);
+    if (!result.data) throw cvError('profile_not_found', 404);
+    const candidate = cvCandidates.find(function (item) { return item.id === candidateId; });
+    if (candidate) candidate.filterId = result.data.filter_id || null;
+    return result.data;
   }
 
   function mapCreatedCvDocument(document) {
@@ -3280,6 +3360,12 @@
     getCvDocuments: getCvDocuments,
     getCvDocument: getCvDocument,
     getCvCandidates: getCvCandidates,
+    getCvFilters: getCvFilters,
+    getCvFiltersAvailable: getCvFiltersAvailable,
+    createCvFilter: createCvFilter,
+    updateCvFilter: updateCvFilter,
+    deleteCvFilter: deleteCvFilter,
+    setCvCandidateFilter: setCvCandidateFilter,
     loadCvDocuments: loadCvDocuments,
     createCvBatch: createCvBatch,
     createCvReplacement: createCvReplacement,

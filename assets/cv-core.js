@@ -381,13 +381,13 @@
     }
     if (profile.available && isPlainObject(doc.profileOverrides) &&
         hasOwn(doc.profileOverrides, 'candidate.full_name')) {
-      return displayText(doc.fileName || doc.original_file_name);
+      return 'Candidato sin identificar';
     }
     var name = doc.candidateName || doc.candidate_name || '';
     if (name && String(name).trim().toLowerCase() !== FALLBACK.toLowerCase()) {
       return displayText(name);
     }
-    return displayText(doc.fileName || doc.original_file_name);
+    return 'Candidato sin identificar';
   }
 
   function cvBatchNotice(processedCount, failed) {
