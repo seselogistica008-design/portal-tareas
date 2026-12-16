@@ -3104,6 +3104,36 @@
     return { document: document, replacement: replacement };
   }
 
+  async function loadCvChat(id) {
+    if (!id || typeof id !== 'string') throw cvError('invalid_request', 400);
+    const body = await invokeCvFunction('cv-chat', { action: 'history', documentId: id });
+    if (!body || body.ok !== true || !Array.isArray(body.turns)) throw cvError('invalid_response');
+    return { conversation: body.conversation || null, turns: body.turns };
+  }
+
+  async function initializeCvChat(id) {
+    if (!id || typeof id !== 'string') throw cvError('invalid_request', 400);
+    const body = await invokeCvFunction('cv-chat', { action: 'initialize', documentId: id });
+    if (!body || body.ok !== true || !Array.isArray(body.turns)) throw cvError('invalid_response');
+    await reloadCvDocument(id);
+    return { conversation: body.conversation || null, turns: body.turns };
+  }
+
+  async function sendCvChatMessage(id, message) {
+    if (!id || typeof id !== 'string' || typeof message !== 'string' || !message.trim()) {
+      throw cvError('invalid_request', 400);
+    }
+    const body = await invokeCvFunction('cv-chat', {
+      action: 'message',
+      documentId: id,
+      message: message.trim()
+    });
+    if (!body || body.ok !== true || !body.turn || typeof body.turn.assistant_message !== 'string') {
+      throw cvError('invalid_response');
+    }
+    return body.turn;
+  }
+
   async function deleteCvDocument(id) {
     const body = await invokeCvFunction('cv-delete', { documentId: id });
 
@@ -3255,6 +3285,9 @@
     createCvReplacement: createCvReplacement,
     uploadCvFile: uploadCvFile,
     processCvDocument: processCvDocument,
+    loadCvChat: loadCvChat,
+    initializeCvChat: initializeCvChat,
+    sendCvChatMessage: sendCvChatMessage,
     reloadCvDocument: reloadCvDocument,
     deleteCvDocument: deleteCvDocument,
     getCvDownloadUrl: getCvDownloadUrl,
