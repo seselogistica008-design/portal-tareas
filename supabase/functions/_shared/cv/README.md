@@ -1211,3 +1211,26 @@ han ejecutado en este entorno ni se han procesado CV reales.
 - La interfaz ya no muestra el panel técnico de hechos/advertencias para los
   documentos nuevos sin `analysis_result`; conserva compatibilidad para
   documentos históricos que sí tienen esa traza.
+
+## Asistente conversacional por CV
+
+La Edge Function `cv-chat` mantiene una conversación por documento en
+`cv_conversations` y `cv_chat_turns`. El primer turno guarda el prompt
+aprobado por RH y adjunta el PDF original mediante `input_file` para que el
+modelo pueda interpretar texto, páginas escaneadas, tablas y distribución
+visual. Para DOCX, el servidor extrae el contenido y lo incorpora como texto.
+El documento nunca se envía desde el navegador y la clave de OpenAI permanece
+en los secretos de Edge Functions.
+
+Las tablas nuevas solo permiten SELECT a `authenticated` con
+`public.is_cv_hr_viewer()`. No hay DML directo desde el navegador; la Edge
+Function escribe con `service_role` después de validar el JWT y el permiso
+de RH. Una conversación queda vinculada a un único documento. Si el documento
+se reemplaza, el historial se conserva sin el vínculo al archivo eliminado;
+si RH elimina expresamente el CV, `cv-delete` purga también la conversación.
+
+La IA continúa en modo fail-closed: `CV_AI_ENABLED` debe ser explícitamente
+`true` y `CV_PROCESSING_PAUSED` explícitamente `false`. Este cambio de código
+no habilita esos flags ni autoriza por sí mismo el envío de CV reales a un
+proveedor externo. Se requiere aprobación empresarial/privacidad y
+configuración operativa antes de habilitar el procesamiento.
