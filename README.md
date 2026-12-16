@@ -50,7 +50,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones versiona
 14. `20261216230000_harden_security_definer_functions.sql` (fija `search_path` de funciones privilegiadas, retira un overload obsoleto de `can_create_task` y limita la comprobación de rutas de Storage a documentos administrables).
 15. `20261216235900_cv_database_performance_hardening.sql` (añade índices de cobertura para siete claves foráneas CV y optimiza la política RLS de inserción de filtros).
 
-Las migraciones CV están versionadas en el repositorio y sus versiones aplicadas se documentan en `supabase/functions/_shared/cv/DEPLOYMENT.md`. Las Edge Functions CV están desplegadas y GitHub Pages publicó el frontend. La IA permanece sin habilitar y no se han procesado CV reales. Consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo, los límites pendientes y la secuencia de verificación. El proyecto QA fue eliminado y no debe recrearse.
+Las migraciones CV están versionadas en el repositorio y sus versiones aplicadas se documentan en `supabase/functions/_shared/cv/DEPLOYMENT.md`. Las Edge Functions CV están desplegadas. El código de frontend `portal-tareas-v94` está integrado en `main`, pero la publicación actual de GitHub Pages debe verificarse. El estado remoto de los flags de IA no está verificado; no procesar CV reales hasta completar los pendientes de privacidad, configuración y pruebas sintéticas documentados en `supabase/functions/_shared/cv/DEPLOYMENT.md`. El proyecto QA fue eliminado y no debe recrearse.
 
 ## Uso local
 
