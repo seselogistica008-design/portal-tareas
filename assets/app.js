@@ -4692,12 +4692,14 @@
     '</details>';
   }
 
-  function cvProfessionalSummaryHTML(analysis) {
+  function cvProfessionalSummaryHTML(analysis, doc) {
     const professional = analysis && analysis.professionalSummary;
     if (!professional) return '';
     const sections = Array.isArray(professional.sections) ? professional.sections : [];
     const byKind = {};
-    sections.forEach(function (section) { byKind[section.kind] = section; });
+    sections.forEach(function (section) {
+      if (section.kind !== 'missing_information') byKind[section.kind] = section;
+    });
 
     function paragraph(kinds, className) {
       const statements = [];
@@ -4705,11 +4707,7 @@
         const section = byKind[kind];
         if (!section || !Array.isArray(section.statements)) return;
         section.statements.forEach(function (statement) {
-          if (!statement || !statement.text) return;
-          statements.push(esc(statement.text) +
-            (statement.factRefs && statement.factRefs.length
-              ? ' ' + cvAnalysisRefs(statement.factRefs)
-              : ''));
+          if (statement && statement.text) statements.push(esc(statement.text));
         });
       });
       return statements.length
@@ -4718,17 +4716,20 @@
     }
 
     const narrative = [
-      paragraph(['profile', 'education'], 'is-intro'),
-      paragraph(['experience'], 'is-experience'),
-      paragraph(['skills', 'certifications_languages', 'additional'], 'is-competencies')
+      paragraph(['profile', 'experience'], 'is-intro'),
+      paragraph(['education', 'skills'], 'is-experience'),
+      paragraph(['certifications_languages', 'additional'], 'is-competencies')
     ].join('');
-    const missing = paragraph(['missing_information'], 'is-validation');
+    const profile = doc ? CvCore.normalizeProfile(doc) : null;
+    const candidateName = profile && profile.available && profile.candidate.full_name
+      ? profile.candidate.full_name
+      : (doc && (doc.candidateName || doc.candidate_name) || '');
+    const candidate = candidateName
+      ? '<p class="cv-summary-candidate"><strong>Candidato:</strong> ' + esc(candidateName) + '</p>'
+      : '';
     return '<div class="cv-summary cv-professional-summary">' +
-      '<p class="cv-analysis-meta">' + esc(professional.sourceLabel || 'Resumen ejecutivo') +
-        (professional.statusLabel ? ' · ' + esc(professional.statusLabel) : '') +
-      '</p>' +
-      (narrative || '<p class="cv-analysis-muted">Sin información suficiente para generar un resumen profesional.</p>') +
-      (missing ? '<div class="cv-summary-validation"><strong>Aspectos por validar:</strong>' + missing + '</div>' : '') +
+      candidate +
+      (narrative || '<p class="cv-analysis-muted">No fue posible construir un resumen con la información extraída del documento.</p>') +
     '</div>';
   }
 
@@ -4872,7 +4873,7 @@
         return '<p>' + esc(paragraph) + '</p>';
       }).join('') + '</div>';
     }
-    return cvProfessionalSummaryHTML(analysis);
+    return cvProfessionalSummaryHTML(analysis, doc);
   }
 
   function cvAssistantMissingHTML(doc, profile, analysis) {
@@ -5176,7 +5177,7 @@
     // La ficha nueva prioriza exclusivamente el resumen ejecutivo.
     // El perfil estructurado se conserva para edición, historial y compatibilidad,
     // pero no se presenta como un informe curricular de secciones vacías.
-    return '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' +
+    return '<section class="cv-section"><h3>Resumen ejecutivo para Recursos Humanos</h3>' +
       summaryContent + '</section>';
   }
 
