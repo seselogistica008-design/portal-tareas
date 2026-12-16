@@ -2685,16 +2685,23 @@
 
   function isMissingCvTableError(error) {
     const code = error && error.code ? String(error.code) : '';
-    return code === 'PGRST205' || code === '42P01' || code === '42703';
+    return code === 'PGRST205' || code === 'PGRST204' || code === '42P01' || code === '42703';
   }
 
   async function loadCvCandidateRow(candidateId) {
     if (!candidateId) return null;
-    const result = await client
+    let result = await client
       .from('hr_candidates')
       .select(CV_CANDIDATE_COLUMNS)
       .eq('id', candidateId)
       .maybeSingle();
+    if (result.error && (result.error.code === '42703' || result.error.code === 'PGRST204')) {
+      result = await client
+        .from('hr_candidates')
+        .select(CV_CANDIDATE_COLUMNS_LEGACY)
+        .eq('id', candidateId)
+        .maybeSingle();
+    }
     if (result.error) {
       if (isMissingCvTableError(result.error)) return null;
       if (result.status === 401 || result.error.code === 'PGRST301') {
