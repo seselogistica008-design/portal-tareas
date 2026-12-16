@@ -28,7 +28,7 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - `supabase/schema.sql`: esquema de referencia de la base de datos (tablas, RLS y Storage).
 - `supabase/migrations/`: migraciones SQL versionadas del módulo CV; no se aplican automáticamente.
 - `supabase/functions/`: funciones de servidor desplegadas en Supabase.
-- `tests/sql/`: pruebas SQL locales; no son migraciones ni se ejecutan contra Supabase. `81_cv_chat.sql` cubre RLS, privilegios y retención del historial.
+- `tests/sql/`: pruebas SQL locales; no son migraciones ni se ejecutan contra Supabase. `81_cv_chat.sql` cubre RLS, privilegios y retención del historial; `82_cv_candidate_filters.sql` cubre filtros compartidos, clasificación exclusiva y permisos por área.
 
 El esquema de referencia se publica para mantenimiento. Las migraciones que afectan al módulo CV se versionan en `supabase/migrations/` y sus pruebas en `tests/sql/`; las migraciones operativas generales no relacionadas con CV, hotfixes y respaldos se mantienen fuera del repositorio. Ninguna migración se aplica automáticamente.
 
