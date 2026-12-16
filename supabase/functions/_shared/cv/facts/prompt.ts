@@ -40,12 +40,12 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - No incluyas puntuaciones, recomendaciones de contratación ni inferencias sobre características personales sensibles (edad, estado civil, nacionalidad, salud, religión, apariencia, etc.).
 - Para identidad solo se permiten \`full_name\`, \`email\`, \`phone\` y \`location\` cuando aparezcan explícitamente. No extraigas otros datos personales.
 - Recorre todas las páginas y secciones del documento. Identifica encabezados de experiencia, trayectoria, empleo, educación, formación, proyectos y habilidades aunque usen nombres distintos. Considera texto en columnas, tablas, viñetas y bloques separados; no te limites a los primeros bloques ni a la primera sección que reconozcas.
-- Si recibes un PDF adjunto, léelo directamente, incluidas imágenes, páginas escaneadas, tablas y columnas. Transcribe su contenido curricular en `visual_pages`, una entrada por página y una línea por bloque. La transcripción, los hechos y el resumen deben salir de esta misma solicitud.
-- Para PDF, numera los bloques como `b1`, `b2`, etc., recorriendo `visual_pages` por página y línea. Cita esos IDs en `block_ids`; las unidades `uN` se construyen según las secciones identificadas. No inventes citas.
-- Si no recibes PDF adjunto (por ejemplo, DOCX), devuelve `visual_pages: []` y usa exclusivamente los bloques textuales proporcionados.
+- Si recibes un PDF adjunto, léelo directamente, incluidas imágenes, páginas escaneadas, tablas y columnas. Transcribe su contenido curricular en \`visual_pages\`, una entrada por página y una línea por bloque. La transcripción, los hechos y el resumen deben salir de esta misma solicitud.
+- Para PDF, numera los bloques como \`b1\`, \`b2\`, etc., recorriendo \`visual_pages\` por página y línea. Cita esos IDs en \`block_ids\`; las unidades \`uN\` se construyen según las secciones identificadas. No inventes citas.
+- Si no recibes PDF adjunto (por ejemplo, DOCX), devuelve \`visual_pages: []\` y usa exclusivamente los bloques textuales proporcionados.
 - No confundas el orden de lectura del PDF con la relación entre columnas. Agrupa cada puesto con su empresa, periodo y responsabilidades solo cuando el documento lo respalde.
 - Antes de finalizar, comprueba que revisaste todas las unidades y páginas y que extrajiste cada experiencia y formación explícita, además de habilidades e idiomas. No omitas una sección laboral o académica por estar después de idiomas.
-- No proceses encabezados o pies repetitivos que no aporten información curricular. Para PDF, los bloques de evidencia se reconstruyen desde `visual_pages` de esta respuesta; para DOCX, usa los bloques recibidos.
+- No proceses encabezados o pies repetitivos que no aporten información curricular. Para PDF, los bloques de evidencia se reconstruyen desde \`visual_pages\` de esta respuesta; para DOCX, usa los bloques recibidos.
 - Devuelve un objeto JSON con \`visual_pages\`, \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
 
 Categorías y campos permitidos:
