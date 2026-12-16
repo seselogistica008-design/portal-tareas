@@ -708,3 +708,30 @@ export async function signReadUrl(
 
   return data.signedUrl;
 }
+/** Elimina el historial conversacional al borrar explícitamente un CV.
+ *  La sustitución de documentos usa otro flujo y conserva la conversación. */
+export async function deleteCvConversation(
+  env: FunctionEnv,
+  documentId: string
+): Promise<{ ok: boolean }> {
+  const client = serviceClient(env);
+  const conversation = await client
+    .from('cv_conversations')
+    .select('id')
+    .eq('document_id', documentId)
+    .maybeSingle();
+  if (conversation.error) return { ok: false };
+  if (!conversation.data) return { ok: true };
+
+  const turns = await client
+    .from('cv_chat_turns')
+    .delete()
+    .eq('conversation_id', conversation.data.id);
+  if (turns.error) return { ok: false };
+
+  const removed = await client
+    .from('cv_conversations')
+    .delete()
+    .eq('id', conversation.data.id);
+  return { ok: !removed.error };
+}
