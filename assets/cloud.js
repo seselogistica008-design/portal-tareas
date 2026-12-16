@@ -3115,7 +3115,7 @@
     if (!id || typeof id !== 'string') throw cvError('invalid_request', 400);
     const body = await invokeCvFunction('cv-chat', { action: 'initialize', documentId: id });
     if (!body || body.ok !== true || !Array.isArray(body.turns)) throw cvError('invalid_response');
-    await reloadCvDocument(id);
+    await reloadCvDocument(id).catch(function () { return null; });
     return { conversation: body.conversation || null, turns: body.turns };
   }
 
