@@ -6305,12 +6305,15 @@
     const id = 'fld-' + (++fieldSeq);
     const textarea = '<textarea id="' + id + '" name="' + opts.name + '" rows="' + (opts.rows || 4) + '"' +
         (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') + '>' + esc(opts.value || '') + '</textarea>';
+    const input = opts.emoji
+      ? '<div class="emoji-field">' + textarea + emojiButtonHTML(id) + '</div>'
+      : textarea;
+    const editor = opts.rich
+      ? '<div class="rich-editor">' + RichText.toolbarHTML() + input + '</div>'
+      : input;
     return '<div class="field">' +
       '<label for="' + id + '">' + opts.label + '</label>' +
-      (opts.rich ? '<div class="rich-editor">' + RichText.toolbarHTML() + '</div>' : '') +
-      (opts.emoji
-        ? '<div class="emoji-field">' + textarea + emojiButtonHTML(id) + '</div>'
-        : textarea) +
+      editor +
     '</div>';
   }
 
