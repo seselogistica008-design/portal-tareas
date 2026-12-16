@@ -33,6 +33,7 @@
     ai_disabled: 'El procesamiento con IA está desactivado. Los archivos quedan pendientes.',
     processing_paused: 'El procesamiento de CV está pausado temporalmente. Los documentos se conservan sin cambios.',
     provider_unsupported: 'El proveedor de IA configurado no es compatible con el asistente conversacional de CV.',
+    chat_disabled: 'El chat conversacional está deshabilitado. El análisis inicial del CV sigue disponible.',
     chat_not_initialized: 'Todavía no existe una conversación para este CV.',
     chat_conflict: 'La conversación recibió otro mensaje al mismo tiempo. Actualiza e inténtalo de nuevo.',
     document_processing: 'Este CV ya está siendo procesado. Espera a que termine.',
