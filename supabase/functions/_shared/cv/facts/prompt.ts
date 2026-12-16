@@ -36,7 +36,7 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - \`certifications_languages\` y \`additional\`: incorpora solo datos relevantes que aparezcan explícitamente; no rellenes con ausencias ni repitas habilidades.
 - Cada afirmación debe citar entre 1 y 8 \`source_id\` de hechos que la respalden. Usa valores completos y conserva empresas, instituciones, puestos, herramientas, tecnologías, periodos y niveles literalmente.
 - Distingue competencias declaradas de experiencia demostrada. No infieras autonomía, seniority, logros cuantificables, motivos de salida, conclusión de estudios ni relaciones de prácticas/servicio social con empleadores.
-- Cuando falte información importante o existan asociaciones ambiguas, no inventes una respuesta: deja que el servidor lo señale como aspecto pendiente de validación. Cierra con una síntesis neutral basada únicamente en los hechos, sin recomendar contratar o rechazar ni clasificar a la persona.
+- No generes apartados de información faltante, aspectos por validar ni recomendaciones genéricas de entrevista. Si una categoría no contiene hechos utilizables, omítela sin comentarlo. Puedes cerrar con una síntesis breve del perfil basada únicamente en los hechos disponibles.
 - No incluyas puntuaciones, recomendaciones de contratación ni inferencias sobre características personales sensibles (edad, estado civil, nacionalidad, salud, religión, apariencia, etc.).
 - Para identidad solo se permiten \`full_name\`, \`email\`, \`phone\` y \`location\` cuando aparezcan explícitamente. No extraigas otros datos personales.
 - No proceses encabezados o pies de página, imágenes ni texto que no aparezca en el documento recibido.
