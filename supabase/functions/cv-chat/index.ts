@@ -443,6 +443,25 @@ Deno.serve(async (request) => {
       answer = await callOpenAi(env, [{ role: 'user', content: firstContent }]);
     }
 
+    if (visible.status !== 'completed') {
+      const { data: updatedDocument, error: updateError } = await client
+        .from('cv_documents')
+        .update({
+          status: 'completed',
+          summary: answer.text,
+          model: answer.model,
+          tokens_in: answer.inputTokens,
+          tokens_out: answer.outputTokens,
+          processed_at: new Date().toISOString(),
+          error_code: null
+        })
+        .eq('id', documentId)
+        .eq('status', visible.status)
+        .select('id')
+        .maybeSingle();
+      if (updateError || !updatedDocument) throw new HttpError(409, 'conflict');
+    }
+
     const { data: inserted, error: insertError } = await client
       .from('cv_chat_turns')
       .insert({
@@ -462,25 +481,6 @@ Deno.serve(async (request) => {
         return jsonResponse({ ok: true, conversation: currentConversation, turns: raced }, 200, cors);
       }
       throw new HttpError(500, 'chat_save_failed');
-    }
-
-    if (visible.status !== 'completed') {
-      const { error: updateError } = await client
-        .from('cv_documents')
-        .update({
-          status: 'completed',
-          summary: answer.text,
-          model: answer.model,
-          tokens_in: answer.inputTokens,
-          tokens_out: answer.outputTokens,
-          processed_at: new Date().toISOString(),
-          error_code: null
-        })
-        .eq('id', documentId)
-        .eq('status', visible.status);
-      if (updateError) {
-        logEvent('cv-chat', { outcome: 'document_summary_update_failed', documentId });
-      }
     }
 
     await client.from('cv_conversations')
