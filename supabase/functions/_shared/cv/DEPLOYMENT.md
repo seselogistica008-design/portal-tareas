@@ -1148,3 +1148,67 @@ debe revisarse y aplicarse de forma controlada, después de confirmar que
   conserva compatibilidad de lectura con el esquema anterior.
 - No se ha aplicado SQL remoto ni se ha publicado/verificado GitHub Pages en
   esta implementación.
+
+
+---
+
+## Auditoría operativa de producción · 16 de diciembre de 2026
+
+Esta sección reemplaza las afirmaciones operativas anteriores que no coinciden con la evidencia remota obtenida en esta auditoría. No se debe usar el estado histórico de las secciones anteriores como descripción del entorno actual.
+
+### Supabase remoto verificado
+
+Proyecto: `tareas-sese` (`njuezoxdsiwweqcaurzy`).
+
+La tabla `supabase_migrations.schema_migrations` confirma estas migraciones CV y de seguridad aplicadas:
+
+- `20261212012022_add_resumir_cvs_hr_schema`
+- `20261212054220_fix_cv_documents_additional_object`
+- `20261212213256_add_cv_attempt_id`
+- `20261214060926_add_cv_analysis_persistence`
+- `20261215045552_add_cv_candidates_profiles`
+- `20261215045600_add_cv_profile_overrides_rpc`
+- `20261215045603_fix_cv_profile_audit_effective_values`
+- `20261215045608_add_cv_replacement`
+- `20261215045611_add_cv_hash_reservations`
+- `20261215045613_add_cv_candidate_merge`
+- `20261215045749_revoke_cv_trigger_helper_exec`
+- `20261216191552_20261216131000_add_cv_chat_conversations`
+- `20261216211425_add_cv_candidate_filters`
+- `20261216212207_harden_security_definer_functions`
+
+Las cinco Edge Functions CV se encontraban desplegadas y activas durante la revisión: `cv-create` v25, `cv-process` v33, `cv-chat` v5, `cv-delete` v27 y `cv-download` v25. Todas mantienen verificación JWT.
+
+El bucket `hr-cvs` existe y es privado; el límite observado es 10 MiB y los MIME permitidos son PDF y DOCX.
+
+### Estado actual de datos
+
+Las consultas de solo lectura del 16 de diciembre de 2026 encontraron:
+
+- 0 filas en `cv_documents`.
+- 14 filas en `hr_candidates`, todas sin documento vigente, sin clasificación, sin fusión y sin correcciones manuales.
+- 0 conversaciones y 0 turnos en el asistente.
+- 0 reservas de hash, 0 fusiones y 0 eventos de auditoría de candidatos.
+- 2 objetos PDF en Storage, ambos sin fila correspondiente en `cv_documents` y con prefijos que no corresponden a candidatos existentes.
+
+Los dos documentos que se habían reportado anteriormente ya no están en `cv_documents`; los registros de `cv-delete` muestran la eliminación confirmada de ambos. Los dos objetos restantes en Storage no se eliminaron durante la auditoría. Tampoco se borraron las 14 fichas vacías: se conservan hasta determinar su procedencia y evitar pérdida accidental de información.
+
+### Funcionalidad conversacional
+
+El PR #61 deshabilitó explícitamente las acciones interactivas `history` y `message` en `cv-chat`, y retiró el acceso al asistente desde la interfaz. La inicialización de la conversación para guardar el resumen inicial es una operación distinta y no reactiva el chat. No documentar el chat como disponible hasta que se implemente y habilite en una tarea aprobada.
+
+### Configuración de IA y publicación web
+
+No se leyeron ni expusieron secretos. El estado actual de `CV_AI_ENABLED`, `CV_PROCESSING_PAUSED`, `OPENAI_API_KEY` y `OPENAI_MODEL` no pudo verificarse con las herramientas disponibles. Existen registros históricos de ejecuciones de IA, por lo que no se debe afirmar que la IA está actualmente deshabilitada sin una comprobación de configuración.
+
+El código de frontend con caché `portal-tareas-v94` está integrado en `main`. No se obtuvo evidencia concluyente de una ejecución exitosa de GitHub Pages asociada al commit actual; la publicación debe comprobarse en GitHub Actions y en la aplicación desplegada antes de usar el nuevo flujo.
+
+### Pendientes antes de procesar CV reales
+
+1. Revisar la procedencia de las 14 fichas vacías y los 2 objetos huérfanos de Storage. No eliminarlos automáticamente.
+2. Verificar flags y proveedor/modelo de IA sin revelar secretos, y obtener la aprobación corporativa de privacidad para procesar datos personales con el proveedor externo.
+3. Reactivar chat interactivo solo mediante cambio separado, con revisión de autorización, privacidad, rate limits y pruebas.
+4. Aplicar y verificar la migración de índices y optimización RLS pendiente, una vez integrada en `main`.
+5. Confirmar GitHub Pages y realizar pruebas controladas con documentos sintéticos antes de cualquier CV real.
+
+No se procesaron CV reales durante esta auditoría. No se modificaron documentos, candidatos, objetos Storage, secretos ni flags de IA.
