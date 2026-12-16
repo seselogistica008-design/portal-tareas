@@ -107,7 +107,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -122,7 +122,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -138,7 +138,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -155,7 +155,7 @@ returns text
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select p.department
   from public.profiles p
@@ -169,7 +169,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -186,7 +186,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -202,7 +202,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -218,7 +218,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -318,7 +318,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -1478,7 +1478,6 @@ grant execute on function public.is_it() to authenticated;
 grant execute on function public.can_view_task(uuid) to authenticated;
 grant execute on function public.can_view_task_row(text, uuid) to authenticated;
 grant execute on function public.can_view_task_row_ids(text, uuid[], uuid) to authenticated;
-grant execute on function public.can_create_task(text, uuid) to authenticated;
 grant execute on function public.can_create_task(text, uuid[]) to authenticated;
 grant execute on function public.get_my_access_state() to authenticated;
 grant execute on function public.set_task_creator() to authenticated;
@@ -1760,7 +1759,7 @@ create or replace function public.admin_delete_user(target_id uuid)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if not public.is_super_admin() then
@@ -2574,13 +2573,17 @@ language sql
 stable
 security definer
 set search_path = ''
-as $$
+as $
   select exists (
     select 1
     from public.library_document_versions v
+    join public.library_documents d on d.id = v.document_id
     where v.storage_path = p_storage_path
+      and d.id::text = split_part(p_storage_path, '/', 2)
+      and d.department = split_part(p_storage_path, '/', 1)
+      and public.can_manage_library_department(d.department)
   );
-$$;
+$;
 
 -- Una ruta solo es visible si esta registrada como version y su documento
 -- pertenece a un departamento que el usuario puede consultar.
