@@ -5164,7 +5164,7 @@
     const hasManualSummary = !!(doc && doc.profileOverrides &&
       Object.prototype.hasOwnProperty.call(doc.profileOverrides, 'summary'));
     const professionalSummary = !hasManualSummary && analysis && analysis.available && analysis.professionalSummary
-      ? cvProfessionalSummaryHTML(analysis)
+      ? cvProfessionalSummaryHTML(analysis, doc)
       : '';
     const summary = professionalSummary || (profile.summary
       ? CvCore.summaryParagraphs(profile.summary).map(function (paragraph) {
@@ -5625,7 +5625,7 @@
 
   function cvLegacySectionsHTML(doc, analysis) {
     const professionalSummary = analysis && analysis.available && analysis.professionalSummary
-      ? cvProfessionalSummaryHTML(analysis)
+      ? cvProfessionalSummaryHTML(analysis, doc)
       : '';
     const summary = professionalSummary || CvCore.summaryParagraphs(doc.summary).map(function (paragraph) {
       return '<p>' + esc(paragraph) + '</p>';
@@ -5634,7 +5634,7 @@
       ? summary
       : '<div class="cv-summary">' + summary + '</div>';
     // Los documentos sin perfil normalizado también muestran solo el resumen.
-    return '<section class="cv-section"><h3>Resumen ejecutivo del perfil profesional</h3>' +
+    return '<section class="cv-section"><h3>Resumen ejecutivo para Recursos Humanos</h3>' +
       summaryContent + '</section>';
   }
 
