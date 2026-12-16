@@ -414,9 +414,9 @@ Deno.serve(async (request) => {
     // El primer turno reutiliza ese resultado y no vuelve a procesar el archivo.
     const savedSummary = metadata.summary.trim();
     const answer = {
-      text: /^#{1,6}\\s*Resumen ejecutivo del perfil profesional/i.test(savedSummary)
+      text: /^#{1,6}\s*Resumen ejecutivo del perfil profesional/i.test(savedSummary)
         ? savedSummary
-        : '## Resumen ejecutivo del perfil profesional\\n\\n' + savedSummary,
+        : '## Resumen ejecutivo del perfil profesional\n\n' + savedSummary,
       model: typeof metadata.model === 'string' && metadata.model.trim()
         ? metadata.model
         : 'stored-analysis',
