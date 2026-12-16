@@ -64,8 +64,7 @@ export interface ProcessDeps {
   authorizeAi(id: string, attemptId: string, sha256: string): Promise<boolean>;
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(
-    document: ReconstructedDocument,
-    pdfBytes?: Uint8Array
+    document: ReconstructedDocument
   ): Promise<CvPipelineResult>;
   supportsVisualPdf?: boolean;
   extractVisualPdf?(
@@ -293,10 +292,7 @@ export async function processCvDocument(
 
     let pipeline: CvPipelineResult;
     try {
-      pipeline = await deps.analyzeDocument(
-        document,
-        doc.mimeType === MIME_PDF && deps.supportsVisualPdf ? bytes : undefined
-      );
+      pipeline = await deps.analyzeDocument(document);
     } catch (error) {
       if (isAiError(error)) throw error;
       throw new AiError('ai_request_failed');
