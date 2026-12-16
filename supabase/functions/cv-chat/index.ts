@@ -318,7 +318,7 @@ Deno.serve(async (request) => {
     if (!['history', 'initialize', 'message'].includes(action)) throw new HttpError(400, 'invalid_request');
 
     const auth = await requireCvHrViewer(request, env);
-    checkRateLimit('cv-chat:' + auth.userId, action === 'initialize' ? 5 : 20, 60_000);
+    checkRateLimit('cv-chat:' + auth.userId, 20, 60_000);
     // El análisis inicial usa initialize; el chat interactivo queda deshabilitado.
     if (action === 'history' || action === 'message') throw new HttpError(403, 'chat_disabled');
 
