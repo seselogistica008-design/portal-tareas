@@ -42,7 +42,7 @@ La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el
 - No regenerar automáticamente al refrescar, navegar, reintentar la carga de la vista ni volver a abrir el documento.
 - Una generación inicial por documento.
 - Regeneración solo por acción manual explícita de RH, con aviso de que consume API.
-- Evitar llamadas redundantes al proveedor. La extracción de hechos y el resumen deben salir en una sola llamada estructurada; en PDF con visión se permite una llamada previa de OCR visual para reconstruir evidencia, sin generar un segundo resumen.
+- Evitar llamadas redundantes al proveedor. La lectura visual del PDF, la extracción de hechos y el resumen deben salir en una sola llamada estructurada. No ejecutar OCR visual en una llamada independiente.
 - El JSON de extracción es transitorio: no descargarlo, no mostrarlo a RH y no persistirlo como archivo ni como resultado de análisis en la base de datos.
 - Persistir el resumen ejecutivo final y los metadatos mínimos de estado/trazabilidad necesarios. Conservar el currículum original en el almacenamiento privado.
 - No guardar texto completo extraído ni duplicados del CV salvo que exista una necesidad justificada y una política aprobada.

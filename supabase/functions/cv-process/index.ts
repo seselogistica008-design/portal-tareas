@@ -19,7 +19,6 @@ import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
 import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvDocument } from '../_shared/cv/extract.ts';
-import { reconstructPdfVisually } from '../_shared/cv/facts/ocr.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import {
   acquireCvHashReservation,
@@ -117,10 +116,9 @@ Deno.serve(async (request) => {
       download: (path) => downloadDocument(env, path),
       extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
       supportsVisualPdf: provider.supportsPdfVision === true,
-      extractVisualPdf: (bytes, pageCount) => reconstructPdfVisually(bytes, pageCount, provider),
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
-      analyzeDocument: (document) => runCvPipeline(document, provider),
+      analyzeDocument: (document, pdfBytes) => runCvPipeline(document, provider, { pdfBytes }),
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
