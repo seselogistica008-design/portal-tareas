@@ -4025,6 +4025,8 @@
       render();
 
       try {
+        // El procesador estructurado extrae y persiste nombre + perfil antes del chat.
+        await DB.processCvDocument(item.documentId);
         await DB.initializeCvChat(item.documentId);
         item.status = 'completed';
         processedCount += 1;
@@ -4090,11 +4092,8 @@
     render();
 
     try {
-      if (doc.isReplacement) {
-        await DB.processCvDocument(id);
-      } else {
-        await DB.initializeCvChat(id);
-      }
+      await DB.processCvDocument(id);
+      await DB.initializeCvChat(id);
       const notice = CvCore.cvBatchNotice(1, false);
       setCvNotice(notice.message, notice.type);
     } catch (error) {
@@ -4824,7 +4823,13 @@
     if (!container) return;
     Promise.resolve().then(async function () {
       let result = await DB.loadCvChat(documentId);
-      if (!result.turns.length) result = await DB.initializeCvChat(documentId);
+      if (!result.turns.length) {
+        const doc = DB.getCvDocument(documentId);
+        if (doc && doc.status !== 'completed') {
+          await DB.processCvDocument(documentId);
+        }
+        result = await DB.initializeCvChat(documentId);
+      }
       if (!container.isConnected) return;
       container.innerHTML = '';
       (result.turns || []).forEach(function (turn) {
@@ -4851,6 +4856,7 @@
       chat_not_initialized: 'No se ha iniciado una conversación para este currículum. Cierra y vuelve a abrir el asistente.',
       chat_conflict: 'La conversación recibió otro mensaje al mismo tiempo. Actualiza el chat e inténtalo de nuevo.',
       document_processing: 'Este CV ya está siendo procesado. Espera a que termine antes de iniciar el chat.',
+      document_not_processed: 'El CV debe terminar su análisis antes de iniciar la conversación.',
       extract_failed: 'No fue posible interpretar el documento. Revisa que el PDF o DOCX esté completo y sea legible.',
       ai_request_failed: 'El proveedor de IA no pudo completar la respuesta. El historial anterior se conserva.',
       ai_incomplete: 'La respuesta quedó incompleta. Puedes volver a intentarlo.',
