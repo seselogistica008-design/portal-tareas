@@ -17,6 +17,7 @@ import { logEvent } from '../_shared/log.ts';
 import { UUID_RE } from '../_shared/cv/constants.ts';
 import {
   deleteDocumentRow,
+  deleteCvConversation,
   findVisibleDocument,
   markDeleting,
   removeObject
@@ -55,6 +56,7 @@ Deno.serve(async (request) => {
         markDeleting(env, id, status, attempts, attemptId, code),
       removeObject: (path) => removeObject(env, path),
       deleteRow: (id) => deleteDocumentRow(env, id),
+      purgeConversation: (id) => deleteCvConversation(env, id),
       now: () => Date.now()
     });
 
