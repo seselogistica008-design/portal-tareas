@@ -3218,6 +3218,8 @@ create table if not exists public.hr_cv_filters (
   updated_at timestamptz not null default now()
 );
 create unique index if not exists hr_cv_filters_name_unique_idx on public.hr_cv_filters(lower(btrim(name)));
+create index if not exists hr_cv_filters_created_by_idx
+  on public.hr_cv_filters(created_by) where created_by is not null;
 drop trigger if exists hr_cv_filters_updated_at on public.hr_cv_filters;
 create trigger hr_cv_filters_updated_at before update on public.hr_cv_filters
   for each row execute function public.set_updated_at();
@@ -3253,6 +3255,8 @@ create trigger hr_candidates_updated_at
 
 create index if not exists hr_candidates_created_idx
   on public.hr_candidates(created_at desc);
+create index if not exists hr_candidates_created_by_idx
+  on public.hr_candidates(created_by) where created_by is not null;
 create index if not exists hr_candidates_filter_idx on public.hr_candidates(filter_id) where filter_id is not null;
 create index if not exists hr_candidates_merged_into_idx
   on public.hr_candidates(merged_into_candidate_id)
@@ -3296,6 +3300,8 @@ create index if not exists cv_candidate_merges_target_idx
   on public.cv_candidate_merges(target_candidate_id, merged_at desc);
 create index if not exists cv_candidate_merges_merged_at_idx
   on public.cv_candidate_merges(merged_at desc);
+create index if not exists cv_candidate_merges_merged_by_idx
+  on public.cv_candidate_merges(merged_by) where merged_by is not null;
 
 create table if not exists public.cv_documents (
   id uuid primary key default gen_random_uuid(),
@@ -3376,6 +3382,10 @@ create index if not exists cv_documents_status_idx
 
 create index if not exists cv_documents_candidate_idx
   on public.cv_documents(candidate_id);
+create index if not exists cv_documents_replaces_document_idx
+  on public.cv_documents(replaces_document_id) where replaces_document_id is not null;
+create index if not exists cv_documents_uploaded_by_idx
+  on public.cv_documents(uploaded_by) where uploaded_by is not null;
 
 create index if not exists cv_documents_file_sha256_idx
   on public.cv_documents(file_sha256)
@@ -3732,6 +3742,8 @@ create table if not exists public.hr_candidate_changes (
 
 create index if not exists hr_candidate_changes_candidate_idx
   on public.hr_candidate_changes(candidate_id, created_at desc);
+create index if not exists hr_candidate_changes_changed_by_idx
+  on public.hr_candidate_changes(changed_by) where changed_by is not null;
 create index if not exists hr_candidate_changes_merge_idx
   on public.hr_candidate_changes(merge_id)
   where merge_id is not null;
@@ -5633,7 +5645,7 @@ create policy "hr_cv_filters_select_hr" on public.hr_cv_filters for select to au
   using (public.is_cv_hr_viewer());
 drop policy if exists "hr_cv_filters_insert_hr" on public.hr_cv_filters;
 create policy "hr_cv_filters_insert_hr" on public.hr_cv_filters for insert to authenticated
-  with check (public.is_cv_hr_viewer() and (created_by is null or created_by = auth.uid()));
+  with check ((select public.is_cv_hr_viewer()) and (created_by is null or created_by = (select auth.uid())));
 drop policy if exists "hr_cv_filters_update_hr" on public.hr_cv_filters;
 create policy "hr_cv_filters_update_hr" on public.hr_cv_filters for update to authenticated
   using (public.is_cv_hr_viewer()) with check (public.is_cv_hr_viewer());
@@ -5874,6 +5886,8 @@ create table if not exists public.cv_conversations (
 
 create index if not exists cv_conversations_candidate_idx
   on public.cv_conversations(candidate_id, created_at desc);
+create index if not exists cv_conversations_created_by_idx
+  on public.cv_conversations(created_by) where created_by is not null;
 drop trigger if exists cv_conversations_updated_at on public.cv_conversations;
 create trigger cv_conversations_updated_at before update on public.cv_conversations
   for each row execute function public.set_updated_at();
