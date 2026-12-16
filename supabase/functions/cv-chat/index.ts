@@ -443,7 +443,7 @@ Deno.serve(async (request) => {
       answer = await callOpenAi(env, [{ role: 'user', content: firstContent }]);
     }
 
-    if (visible.status !== 'completed') {
+    if (!canReuseSavedSummary) {
       const { data: updatedDocument, error: updateError } = await client
         .from('cv_documents')
         .update({
