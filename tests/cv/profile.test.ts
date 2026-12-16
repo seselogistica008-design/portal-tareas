@@ -218,6 +218,28 @@ test('datos ausentes producen null y listas vacías', () => {
   });
 });
 
+test('el fallback no reintroduce información faltante en resúmenes históricos', () => {
+  const legacy = result([], [], {
+    summary: {
+      status: 'insufficient',
+      sections: [{
+        kind: 'missing_information',
+        heading: 'Información faltante o por verificar',
+        statements: [{
+          text: 'No se identificó información verificable sobre experiencia laboral.',
+          factIds: []
+        }]
+      }],
+      factIds: [],
+      excludedFactIds: []
+    }
+  });
+
+  const profile = buildCvProfile(legacy);
+  assert.equal(profile.summary, '');
+  assert.doesNotMatch(profile.summary, /información faltante|no se identificó/i);
+});
+
 test('la edad no se calcula ni se toma de una nota libre', () => {
   const withNote = result([
     fact('identity', 'full_name', 'Candidato Ficticio'),
