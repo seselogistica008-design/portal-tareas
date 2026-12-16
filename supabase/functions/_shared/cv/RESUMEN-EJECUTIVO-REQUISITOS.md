@@ -7,10 +7,11 @@ Convertir cada currículum PDF o DOCX en un resumen ejecutivo profesional, breve
 ## Experiencia de RH
 
 1. RH carga uno o varios currículums.
-2. El servidor extrae el texto del documento original.
-3. La IA organiza la información durante el procesamiento y redacta un resumen ejecutivo en español.
-4. El servidor valida y guarda el resumen asociado al documento/candidato.
-5. RH consulta posteriormente la ficha y el resumen guardado, sin volver a llamar al proveedor de IA.
+2. El servidor extrae el texto y reconstruye las páginas del documento original.
+3. Para PDF, si el modelo OpenAI configurado admite visión, la IA transcribe visualmente todas las páginas; el servidor reconstruye esa transcripción como bloques de evidencia.
+4. La IA organiza la información respaldada y redacta un resumen ejecutivo en español. La transcripción visual y la extracción estructurada son dos llamadas internas; el PDF se envía una sola vez. DOCX y proveedores sin visión conservan la ruta textual.
+5. El servidor valida y guarda el resumen asociado al documento/candidato.
+6. RH consulta posteriormente la ficha y el resumen guardado, sin volver a llamar al proveedor de IA.
 
 La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el acceso al CV original.
 
