@@ -1208,7 +1208,7 @@ El código de frontend con caché `portal-tareas-v94` está integrado en `main`.
 1. Revisar la procedencia de las 14 fichas vacías y los 2 objetos huérfanos de Storage. No eliminarlos automáticamente.
 2. Verificar flags y proveedor/modelo de IA sin revelar secretos, y obtener la aprobación corporativa de privacidad para procesar datos personales con el proveedor externo.
 3. Reactivar chat interactivo solo mediante cambio separado, con revisión de autorización, privacidad, rate limits y pruebas.
-4. Aplicar y verificar la migración de índices y optimización RLS pendiente, una vez integrada en `main`.
+4. Migración `cv_database_performance_hardening` aplicada en Supabase el 16 de diciembre de 2026; se verificaron los siete índices y la expresión `SELECT` de la policy. El linter dejó de reportar `auth_rls_initplan` y `unindexed_foreign_keys`.
 5. Confirmar GitHub Pages y realizar pruebas controladas con documentos sintéticos antes de cualquier CV real.
 
 No se procesaron CV reales durante esta auditoría. No se modificaron documentos, candidatos, objetos Storage, secretos ni flags de IA.
