@@ -48,6 +48,7 @@ El esquema de referencia se publica para mantenimiento. Las migraciones versiona
 12. `20261216131000_add_cv_chat_conversations.sql` (conversaciones persistentes por CV, turnos y RLS; requiere las fases de candidatos y reemplazo).
 13. `20261216150000_add_cv_candidate_filters.sql` (filtros compartidos de RH, clasificación exclusiva por candidato y RLS).
 14. `20261216230000_harden_security_definer_functions.sql` (fija `search_path` de funciones privilegiadas, retira un overload obsoleto de `can_create_task` y limita la comprobación de rutas de Storage a documentos administrables).
+15. `20261216235900_cv_database_performance_hardening.sql` (añade índices de cobertura para siete claves foráneas CV y optimiza la política RLS de inserción de filtros).
 
 Las migraciones CV están versionadas en el repositorio y sus versiones aplicadas se documentan en `supabase/functions/_shared/cv/DEPLOYMENT.md`. Las Edge Functions CV están desplegadas y GitHub Pages publicó el frontend. La IA permanece sin habilitar y no se han procesado CV reales. Consulta `supabase/functions/_shared/cv/DEPLOYMENT.md` para el estado operativo, los límites pendientes y la secuencia de verificación. El proyecto QA fue eliminado y no debe recrearse.
 
