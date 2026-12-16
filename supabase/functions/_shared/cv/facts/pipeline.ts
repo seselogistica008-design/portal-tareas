@@ -4,7 +4,7 @@
 import { buildDocument } from '../document.ts';
 import type { ExtractedPage, ReconstructedDocument } from '../document.ts';
 import { AiError } from '../../errors.ts';
-import { MAX_PDF_PAGES } from '../constants.ts';
+import { MAX_PDF_PAGES, MAX_TEXT_CHARS } from '../constants.ts';
 import type { StructuredProvider } from '../ai/types.ts';
 import { CV_FACTS_SCHEMA, CV_FACTS_SCHEMA_NAME } from './schema.ts';
 import { FACTS_SYSTEM_PROMPT, buildFactsUserPrompt } from './prompt.ts';
@@ -22,8 +22,9 @@ export interface ExtractFactsOptions {
   pdfFilename?: string;
 }
 
-function documentFromVisualPages(value: unknown, expectedPages: number): ReconstructedDocument {
-  if (!Array.isArray(value) || value.length !== expectedPages || expectedPages < 1 || expectedPages > MAX_PDF_PAGES) throw new AiError('ai_incomplete');
+function documentFromVisualPages(value: unknown, expectedPages?: number): ReconstructedDocument {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_PDF_PAGES ||
+    (expectedPages !== undefined && value.length !== expectedPages)) throw new AiError('ai_incomplete');
   const pages: ExtractedPage[] = [];
   for (let index = 0; index < value.length; index += 1) {
     const item = value[index] as { page?: unknown; lines?: unknown };
@@ -35,7 +36,8 @@ function documentFromVisualPages(value: unknown, expectedPages: number): Reconst
     pages.push({ number: index + 1, blocks });
   }
   const rebuilt = buildDocument(pages);
-  if (rebuilt.text.replace(/\\s+/g, ' ').trim().length < 40) throw new AiError('extract_failed');
+  if (rebuilt.text.length > MAX_TEXT_CHARS) throw new AiError('text_too_large');
+  if (rebuilt.text.replace(/\s+/g, ' ').trim().length < 40) throw new AiError('extract_failed');
   return rebuilt;
 }
 
@@ -57,7 +59,7 @@ export async function extractCvFacts(
   let evidenceDocument = document;
   if (options.pdfBytes) {
     const visual = response.json && typeof response.json === 'object' ? (response.json as Record<string, unknown>).visual_pages : null;
-    evidenceDocument = documentFromVisualPages(visual, options.pdfPageCount || document.pageCount);
+    evidenceDocument = documentFromVisualPages(visual, options.pdfPageCount || undefined);
   }
   const validated = validateFactsAndSummaryResponse(response.json, evidenceDocument);
   return {

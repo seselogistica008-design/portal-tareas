@@ -19,7 +19,7 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 
 - Asigna a cada hecho un \`source_id\` único y secuencial (\`x1\`, \`x2\`, etc.). El resumen debe citar esos identificadores en \`fact_ids\`; no inventes ni reutilices IDs.
 - Usa exclusivamente los identificadores existentes: unidades \`[uN]\` y bloques \`[bN|p.N]\`. No inventes identificadores, páginas ni citas.
-- No devuelvas el texto de la cita ni la página: solo \`block_ids\` y, cuando corresponda, \`unit_id\`. El servidor reconstruirá la evidencia desde el documento original.
+- No devuelvas el texto de la cita ni la página: solo \`block_ids\` y, cuando corresponda, \`unit_id\`. El servidor reconstruirá la evidencia desde visual_pages para PDF o desde el texto extraído localmente para DOCX.
 - Cada hecho debe tener entre 1 y ${MAX_FACT_BLOCK_REFS} bloques de evidencia existentes. Si no puedes citar al menos un bloque, omite el hecho.
 - No inventes empresas, instituciones, puestos, periodos, fechas, habilidades, certificaciones ni idiomas. No completes fechas ni datos ausentes.
 - Conserva el significado y el valor textual del bloque; no exageres ni parafrasees hechos.
@@ -46,7 +46,7 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - No confundas el orden de lectura del PDF con la relación entre columnas. Agrupa cada puesto con su empresa, periodo y responsabilidades solo cuando el documento lo respalde.
 - Antes de finalizar, comprueba que revisaste todas las unidades y páginas y que extrajiste cada experiencia y formación explícita, además de habilidades e idiomas. No omitas una sección laboral o académica por estar después de idiomas.
 - No proceses encabezados o pies repetitivos que no aporten información curricular. Para PDF, los bloques de evidencia se reconstruyen desde `visual_pages` de esta respuesta; para DOCX, usa los bloques recibidos.
-- Devuelve un objeto JSON con \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
+- Devuelve un objeto JSON con \`visual_pages\`, \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
 
 Categorías y campos permitidos:
 - identity: full_name, email, phone, location
@@ -66,7 +66,7 @@ export function buildFactsUserPrompt(document: ReconstructedDocument, pdfAttache
     .replace(/<<<CV_END>>>/g, '');
 
   const visualInstruction = pdfAttached
-    ? `Se adjunta el PDF original de ${document.pageCount} páginas. Léelo directamente, incluidas imágenes y páginas escaneadas. Devuelve en visual_pages una entrada por página y una línea por bloque en orden de lectura. Numera los bloques consecutivamente como b1, b2, etc.; usa esos IDs en los hechos. Las unidades se numeran u1, u2, etc., según las secciones. La lectura visual, los hechos y el resumen deben resolverse en esta única solicitud.`
+    ? 'Se adjunta el PDF original. Léelo directamente, incluidas imágenes y páginas escaneadas. Devuelve en visual_pages una entrada por página y una línea por bloque en orden de lectura. Numera los bloques consecutivamente como b1, b2, etc.; usa esos IDs en los hechos. Las unidades se numeran u1, u2, etc., según las secciones. La lectura visual, los hechos y el resumen deben resolverse en esta única solicitud.'
     : 'No se adjunta PDF; visual_pages debe ser un arreglo vacío.';
 
   return `Analiza la información de este CV y genera un resumen ejecutivo profesional para Recursos Humanos de entre 150 y 250 palabras. Utiliza exclusivamente la información proporcionada. No inventes experiencia, habilidades ni logros. Distingue los datos documentados de aquellos que necesitan confirmación. Redacta el resultado de manera natural, objetiva y profesional, evitando repetir innecesariamente los datos.

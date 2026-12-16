@@ -18,7 +18,8 @@ import {
 } from './types.ts';
 import type { CvFact, CvFactEvidence, FactCategory, FactStatus } from './types.ts';
 
-const TOP_LEVEL_KEYS = ['facts', 'professional_summary', 'visual_pages'];
+const TOP_LEVEL_KEYS = ['facts', 'professional_summary'];
+const VISUAL_TOP_LEVEL_KEYS = [...TOP_LEVEL_KEYS, 'visual_pages'];
 const REQUIRED_FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
 const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value', 'source_id'];
 
@@ -119,7 +120,7 @@ export function validateFactsResponse(
   value: unknown,
   document: ReconstructedDocument
 ): CvFact[] {
-  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS))) fail();
+  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS) && !hasExactKeys(value, VISUAL_TOP_LEVEL_KEYS))) fail();
   if (!Array.isArray(value.facts)) fail();
   if (value.facts.length > MAX_FACTS) fail();
 
@@ -295,7 +296,7 @@ export function validateFactsAndSummaryResponse(
   value: unknown,
   document: ReconstructedDocument
 ): ValidatedFactsResponse {
-  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS))) fail();
+  if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS) && !hasExactKeys(value, VISUAL_TOP_LEVEL_KEYS))) fail();
   if (!Array.isArray(value.facts) || value.facts.length > MAX_FACTS) fail();
 
   validateFactsResponse({ facts: [] }, document);

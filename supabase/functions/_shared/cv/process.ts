@@ -13,6 +13,7 @@ import { assertKindForMime, normalizeText } from './files.ts';
 import { AiError, ExtractError, isAiError, isExtractError } from '../errors.ts';
 import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
+import { buildDocument } from './document.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { CvPipelineResult } from './integration.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
@@ -207,21 +208,24 @@ export async function processCvDocument(
     }
     if (reservation.status !== 'acquired') throw new AiError('internal');
 
-    let document: ReconstructedDocument;
-    try {
-      document = await deps.extractDocument(bytes, doc.mimeType, doc.storagePath);
-    } catch (error) {
-      if (isExtractError(error)) throw error;
-      throw new ExtractError('extract_failed');
-    }
-
-    const text = normalizeText(document.text);
-    // El PDF original se adjunta a la misma solicitud de IA que extrae hechos
-    // y genera el resumen. No se realiza una llamada OCR previa. DOCX y
-    // proveedores sin visión conservan la extracción textual local.
+    // Con OpenAI visión no extraemos localmente el texto del PDF: enviamos
+    // el archivo original directamente a la IA. La lectura visual, los hechos
+    // y el resumen regresan juntos en una sola respuesta.
     const usePdfVision = doc.mimeType === MIME_PDF && deps.supportsVisualPdf === true;
-    if (text.length < 40 && !usePdfVision) throw new ExtractError('extract_failed');
-    if (!usePdfVision && text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+    let document: ReconstructedDocument;
+    if (usePdfVision) {
+      document = buildDocument([]);
+    } else {
+      try {
+        document = await deps.extractDocument(bytes, doc.mimeType, doc.storagePath);
+      } catch (error) {
+        if (isExtractError(error)) throw error;
+        throw new ExtractError('extract_failed');
+      }
+      const text = normalizeText(document.text);
+      if (text.length < 40) throw new ExtractError('extract_failed');
+      if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+    }
 
     // Autorización atómica inmediatamente antes de la llamada externa:
     // PostgreSQL valida en una sola transacción que el documento sigue en

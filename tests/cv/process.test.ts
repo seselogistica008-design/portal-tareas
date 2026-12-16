@@ -498,6 +498,7 @@ test('el PDF original se envía a una sola llamada visual antes de activar el re
   const { deps } = makeDeps({
     findVisible: async () => makeDoc({ replacesDocumentId: 'documento-anterior' }),
     supportsVisualPdf: true,
+    extractDocument: async () => { throw new Error('No debe extraerse localmente un PDF con visión.'); },
     authorizeAi: async () => {
       events.push('authorize');
       return true;

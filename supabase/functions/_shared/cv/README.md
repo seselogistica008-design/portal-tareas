@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes y reconstruye el contenido local. Para PDF con OpenAI visión, adjunta el PDF original a la misma solicitud estructurada que lee sus páginas e imágenes, extrae hechos y redacta el resumen. Valida referencias y guarda el resultado. No hay una llamada OCR previa ni una segunda llamada de extracción. DOCX y proveedores sin visión conservan la ruta textual. |
+| `cv-process` | `{ documentId }` | Reclama el documento y valida sus bytes. Para PDF con OpenAI visión, adjunta el PDF original a la misma solicitud estructurada que lee sus páginas e imágenes, extrae hechos y redacta el resumen. Valida referencias y guarda el resultado. No hay una llamada OCR previa ni una segunda llamada de extracción. DOCX y proveedores sin visión conservan la ruta textual. |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
