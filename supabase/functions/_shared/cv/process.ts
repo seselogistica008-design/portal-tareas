@@ -217,25 +217,17 @@ export async function processCvDocument(
       throw new ExtractError('extract_failed');
     }
 
-    let text = normalizeText(document.text);
-    if (text.length < 40) {
-      // Los PDFs escaneados pueden no contener capa de texto. Solo se permite
-      // continuar cuando el proveedor declara soporte visual y existe OCR PDF.
-      if (
+    const text = normalizeText(document.text);
+    const needsVisualOcr = text.length < 40;
+    if (
+      needsVisualOcr &&
+      (
         doc.mimeType !== MIME_PDF ||
         !deps.supportsVisualPdf ||
         !deps.extractVisualPdf
-      ) {
-        throw new ExtractError('extract_failed');
-      }
-      try {
-        document = await deps.extractVisualPdf(bytes, document.pageCount);
-      } catch (error) {
-        if (isAiError(error)) throw error;
-        throw new ExtractError('extract_failed');
-      }
-      text = normalizeText(document.text);
-      if (text.length < 40) throw new ExtractError('extract_failed');
+      )
+    ) {
+      throw new ExtractError('extract_failed');
     }
     if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
 
@@ -276,6 +268,29 @@ export async function processCvDocument(
       authorized = false;
     }
     if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
+
+    // En PDFs escaneados, la transcripción visual ocurre solo después de
+    // autorizar este intento. Después del OCR se vuelve a comprobar la reserva
+    // antes de enviar el contenido reconstruido a la extracción de hechos.
+    if (needsVisualOcr) {
+      try {
+        document = await deps.extractVisualPdf!(bytes, document.pageCount);
+      } catch (error) {
+        if (isAiError(error)) throw error;
+        throw new ExtractError('extract_failed');
+      }
+      const visualText = normalizeText(document.text);
+      if (visualText.length < 40) throw new ExtractError('extract_failed');
+      if (visualText.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+
+      let visualAuthorized = false;
+      try {
+        visualAuthorized = await deps.authorizeAi(doc.id, attemptId, sha256);
+      } catch {
+        visualAuthorized = false;
+      }
+      if (!visualAuthorized) return { status: 'conflict', reason: 'lease_lost' };
+    }
 
     let pipeline: CvPipelineResult;
     try {
