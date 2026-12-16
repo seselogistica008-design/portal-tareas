@@ -743,40 +743,6 @@ export function validateProfessionalSummaryResponse(
   return { sections, droppedCount };
 }
 
-function missingInformationSection(facts: CvFact[]): ProfessionalSummarySection | null {
-  const categories = new Set(facts.map((fact) => fact.category));
-  const hasField = (category: FactCategory, field: string) => facts.some((fact) =>
-    fact.category === category && fact.field === field
-  );
-  const statements: ProfessionalSummaryStatement[] = [];
-  const add = (text: string) => {
-    statements.push({ text, factIds: [] });
-  };
-
-  if (!categories.has('experience')) {
-    add('El currículum no aporta información verificable sobre trayectoria laboral; conviene confirmar si existe experiencia adicional no incluida en el documento.');
-  } else if (!hasField('experience', 'period')) {
-    add('Los periodos de la trayectoria laboral no están documentados de forma verificable y requieren validación.');
-  }
-
-  if (!categories.has('education')) {
-    add('El documento no permite identificar formación académica verificable; conviene confirmar el nivel de estudios.');
-  } else if (!hasField('education', 'period')) {
-    add('No se documentan periodos suficientes para confirmar la cronología o el estado de conclusión de los estudios.');
-  }
-
-  if (categories.has('language') && !hasField('language', 'level')) {
-    add('Se mencionan idiomas, pero el currículum no especifica niveles de dominio.');
-  }
-
-  if (!statements.length) return null;
-  return {
-    kind: 'missing_information',
-    heading: sectionHeading('missing_information'),
-    statements
-  };
-}
-
 function uniqueValues(values: string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -975,8 +941,6 @@ function deterministicSummary(
   const profile = deterministicProfileSection(facts);
   if (profile) sections.push(profile);
   sections.push(...deterministicSafeSections(result));
-  const missing = missingInformationSection(facts);
-  if (missing) sections.push(missing);
   const ordered = orderSections(sections);
   const factIds = summaryFactIds(ordered);
   return {
@@ -1051,11 +1015,7 @@ export function buildProfessionalSummaryFromResponse(
     ]);
   }
 
-  const missing = missingInformationSection(facts);
-  const allSections = orderSections([
-    ...validation.sections,
-    ...(missing ? [missing] : [])
-  ]);
+  const allSections = orderSections(validation.sections);
   const factIds = summaryFactIds(allSections);
   const unused = facts.filter((fact) => !factIds.includes(fact.id));
   const status: SummaryStatus =
