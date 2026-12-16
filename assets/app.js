@@ -2357,7 +2357,7 @@
     }
 
     const lines = text.split(/\r?\n/);
-    let title = lines.shift().trim();
+    let title = RichText.preview(lines.shift().trim());
     let body = lines.join('\n').trim();
     if (title.length > 160) {
       body = [title.slice(160).trim(), body].filter(Boolean).join('\n');
