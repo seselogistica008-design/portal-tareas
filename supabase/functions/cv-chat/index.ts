@@ -319,7 +319,7 @@ Deno.serve(async (request) => {
     const client = serviceClient(env);
     const { data: metadata, error: metadataError } = await client
       .from('cv_documents')
-      .select('id,candidate_id,original_file_name,storage_path,mime_type,status,summary')
+      .select('id,candidate_id,original_file_name,storage_path,mime_type,status,summary,model')
       .eq('id', documentId)
       .maybeSingle();
     if (metadataError || !metadata) throw new HttpError(404, 'not_found');
@@ -396,19 +396,40 @@ Deno.serve(async (request) => {
       return jsonResponse({ ok: true, conversation: currentConversation, turns: existingTurns }, 200, cors);
     }
 
-    const context = await readDocumentContext(
-      env,
-      String(metadata.storage_path),
-      String(metadata.mime_type),
-      String(metadata.original_file_name || 'curriculum')
-    );
-    const firstContent: Array<Record<string, unknown>> = [];
-    if (context.filePart) firstContent.push(context.filePart);
-    const firstText = context.text
-      ? INITIAL_PROMPT + '\n\nCONTENIDO EXTRAÍDO DEL CV (referencia complementaria; el archivo adjunto es la fuente principal):\n' + context.text
-      : INITIAL_PROMPT;
-    firstContent.push({ type: 'input_text', text: firstText });
-    const answer = await callOpenAi(env, [{ role: 'user', content: firstContent }]);
+    let answer: {
+      text: string;
+      model: string;
+      inputTokens: number;
+      outputTokens: number;
+    };
+
+    // Los CV que ya fueron procesados (por ejemplo, reemplazos) reutilizan
+    // el resumen persistido como primer mensaje. Evita pagar dos análisis del
+    // mismo archivo y conserva el historial del flujo anterior.
+    if (visible.status === 'completed' && typeof metadata.summary === 'string' && metadata.summary.trim()) {
+      answer = {
+        text: metadata.summary.trim(),
+        model: typeof metadata.model === 'string' && metadata.model.trim()
+          ? metadata.model
+          : 'stored-analysis',
+        inputTokens: 0,
+        outputTokens: 0
+      };
+    } else {
+      const context = await readDocumentContext(
+        env,
+        String(metadata.storage_path),
+        String(metadata.mime_type),
+        String(metadata.original_file_name || 'curriculum')
+      );
+      const firstContent: Array<Record<string, unknown>> = [];
+      if (context.filePart) firstContent.push(context.filePart);
+      const firstText = context.text
+        ? INITIAL_PROMPT + '\n\nCONTENIDO EXTRAÍDO DEL CV (referencia complementaria; el archivo adjunto es la fuente principal):\n' + context.text
+        : INITIAL_PROMPT;
+      firstContent.push({ type: 'input_text', text: firstText });
+      answer = await callOpenAi(env, [{ role: 'user', content: firstContent }]);
+    }
 
     const { data: inserted, error: insertError } = await client
       .from('cv_chat_turns')
