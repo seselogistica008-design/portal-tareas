@@ -5818,7 +5818,7 @@ comment on function public.cleanup_cv_orphan_candidates(uuid[]) is
 -- ============================================================
 create table if not exists public.cv_conversations (
   id uuid primary key default gen_random_uuid(),
-  document_id uuid references public.cv_documents(id) on delete set null,
+  document_id uuid unique references public.cv_documents(id) on delete set null,
   candidate_id uuid references public.hr_candidates(id) on delete set null,
   source_document_name text not null,
   created_by uuid references public.profiles(id) on delete set null,
