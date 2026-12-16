@@ -492,6 +492,70 @@ test('si la autorización atómica lanza un error se falla cerrado', async () =>
   assert.equal(analyzed, 0);
 });
 
+test('un reemplazo conserva el CV anterior hasta completar el OCR visual', async () => {
+  const events: string[] = [];
+  const { deps } = makeDeps({
+    findVisible: async () => makeDoc({ replacesDocumentId: 'documento-anterior' }),
+    supportsVisualPdf: true,
+    extractVisualPdf: async (_bytes, pageCount) => {
+      events.push('ocr');
+      assert.equal(pageCount, 1);
+      return makePipelineDocument();
+    },
+    authorizeAi: async () => {
+      events.push('authorize');
+      return true;
+    },
+    activateReplacement: async () => {
+      events.push('activate');
+      return {
+        status: 'ok',
+        replacedDocumentId: 'documento-anterior',
+        cleanup: 'pending'
+      };
+    },
+    analyzeDocument: async () => {
+      events.push('analyze');
+      return pipelineResult();
+    }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(events, ['authorize', 'ocr', 'authorize', 'activate', 'analyze']);
+});
+
+test('si falla el OCR visual, el reemplazo no activa ni retira el CV anterior', async () => {
+  let activations = 0;
+  let analyses = 0;
+  const { deps, calls } = makeDeps({
+    findVisible: async () => makeDoc({ replacesDocumentId: 'documento-anterior' }),
+    supportsVisualPdf: true,
+    extractVisualPdf: async () => {
+      throw new AiError('extract_failed');
+    },
+    activateReplacement: async () => {
+      activations += 1;
+      return {
+        status: 'ok',
+        replacedDocumentId: 'documento-anterior',
+        cleanup: 'pending'
+      };
+    },
+    analyzeDocument: async () => {
+      analyses += 1;
+      return pipelineResult();
+    }
+  });
+
+  const outcome = await processCvDocument(makeDoc().id, deps);
+  assert.equal(outcome.status, 'error');
+  assert.equal(outcome.status === 'error' ? outcome.code : '', 'extract_failed');
+  assert.equal(activations, 0);
+  assert.equal(analyses, 0);
+  assert.equal(calls.saves.length, 0);
+});
+
 interface FakeDocument extends CvDocumentState {
   candidateName: string | null;
 }
