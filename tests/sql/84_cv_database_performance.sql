@@ -60,7 +60,7 @@ begin
      and tablename = 'hr_cv_filters'
      and policyname = 'hr_cv_filters_insert_hr';
   if v_check is null
-     or position('SELECT public.is_cv_hr_viewer()' in v_check) = 0
+     or position('SELECT is_cv_hr_viewer()' in v_check) = 0
      or position('SELECT auth.uid()' in v_check) = 0 then
     raise exception 'CV-PERF-02: hr_cv_filters_insert_hr does not use init-plan wrappers: %', v_check;
   end if;
