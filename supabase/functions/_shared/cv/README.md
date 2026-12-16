@@ -358,7 +358,7 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 
 ## Fase 7 · interfaz RH del resumen ejecutivo
 
-- La ficha presenta **“Resumen ejecutivo del perfil profesional”** como contenido
+- La ficha presenta **“Resumen ejecutivo para Recursos Humanos”** como contenido
   principal, agrupado en 2–4 párrafos naturales y limitado localmente a 250
   palabras; no añade advertencias genéricas ni apartados de información faltante.
 - La ficha conserva por compatibilidad secciones estructuradas de contacto,
