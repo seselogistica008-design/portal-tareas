@@ -1128,3 +1128,23 @@ Esta rama no modifica secretos, configuración remota, Edge Functions ni el
 estado operativo. No se procesaron CV reales y no se ejecutaron pruebas en esta
 revisión. El estado remoto de las variables debe verificarse por separado antes
 de cualquier prueba o despliegue.
+
+## Filtros compartidos de candidatos · implementación pendiente
+
+La rama de filtros incorpora la migración
+`supabase/migrations/20261216150000_add_cv_candidate_filters.sql`.
+Esta migración **no está aplicada** en Supabase. Antes de publicar el frontend
+debe revisarse y aplicarse de forma controlada, después de confirmar que
+`hr_candidates` y `is_cv_hr_viewer()` existen en el esquema remoto.
+
+- `hr_cv_filters` contiene las categorías compartidas por RH.
+- `hr_candidates.filter_id` permite cero o una categoría por candidato.
+- Eliminar una categoría pone sus candidatos en `Sin clasificar`; no elimina
+  documentos, perfiles ni conversaciones.
+- RLS permite gestionar categorías y clasificar candidatos solo a perfiles
+  activos de RH. El navegador recibe UPDATE únicamente sobre la columna
+  `filter_id`, no sobre `profile_overrides`.
+- El frontend oculta los controles mientras detecta que falta la migración y
+  conserva compatibilidad de lectura con el esquema anterior.
+- No se ha aplicado SQL remoto ni se ha publicado/verificado GitHub Pages en
+  esta implementación.
