@@ -4008,7 +4008,6 @@
       return item.uploaded && item.documentId && item.status !== 'completed';
     });
     let processedCount = 0;
-    let firstProcessedId = '';
 
     for (const item of toProcess) {
       if (state.cv.processing[item.documentId]) continue;
@@ -4022,7 +4021,6 @@
         await DB.initializeCvChat(item.documentId);
         item.status = 'completed';
         processedCount += 1;
-        if (!firstProcessedId) firstProcessedId = item.documentId;
       } catch (error) {
         const info = CvCore.normalizeCvError(error);
         await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
@@ -4062,10 +4060,6 @@
     setCvNotice(notice.message, notice.type);
     state.cv.loaded = false;
     render();
-    if (firstProcessedId) {
-      const firstDocument = DB.getCvDocument(firstProcessedId);
-      if (firstDocument) openCvAssistantModal(firstDocument);
-    }
   }
 
   async function retryCvDocument(id) {
@@ -5688,7 +5682,6 @@
       '</div>' +
       '<div class="cv-result-foot">' +
         chainWarning +
-        '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-assistant" data-id="' + esc(doc.id) + '">' + icon('sparkles', 15) + ' Asistente de CV</button>' +
         (activeReplacement
           ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
           : '') +
