@@ -14,7 +14,6 @@ import type { CvFactsExtraction } from './types.ts';
 
 export interface ExtractFactsOptions {
   maxOutputTokens?: number;
-  pdfBytes?: Uint8Array;
 }
 
 export async function extractCvFacts(
@@ -28,10 +27,7 @@ export async function extractCvFacts(
     user: buildFactsUserPrompt(document),
     schema: CV_FACTS_SCHEMA,
     schemaName: CV_FACTS_SCHEMA_NAME,
-    maxOutputTokens: options.maxOutputTokens || FACTS_MAX_OUTPUT_TOKENS,
-    ...(provider.supportsPdfVision && options.pdfBytes
-      ? { pdfBytes: options.pdfBytes, pdfFilename: 'curriculum.pdf' }
-      : {})
+    maxOutputTokens: options.maxOutputTokens || FACTS_MAX_OUTPUT_TOKENS
   });
 
   const validated = validateFactsAndSummaryResponse(response.json, document);
