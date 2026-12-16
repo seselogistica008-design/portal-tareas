@@ -229,7 +229,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
     }
   }
 
-  const words = paragraphs.join('\n').split(/\\s+/).filter(Boolean);
+  const words = paragraphs.join('\n').split(/\s+/).filter(Boolean);
   return (words.length > 250
     ? words.slice(0, 250).join(' ').replace(/[.,;:]?$/, '') + '…'
     : paragraphs.join('\n')).slice(0, 5000);
