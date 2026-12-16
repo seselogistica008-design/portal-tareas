@@ -36,10 +36,14 @@ Extrae únicamente hechos explícitos o ambiguos que estén respaldados por bloq
 - \`certifications_languages\` y \`additional\`: incorpora solo datos relevantes que aparezcan explícitamente; no rellenes con ausencias ni repitas habilidades.
 - Cada afirmación debe citar entre 1 y 8 \`source_id\` de hechos que la respalden. Usa valores completos y conserva empresas, instituciones, puestos, herramientas, tecnologías, periodos y niveles literalmente.
 - Distingue competencias declaradas de experiencia demostrada. No infieras autonomía, seniority, logros cuantificables, motivos de salida, conclusión de estudios ni relaciones de prácticas/servicio social con empleadores.
-- Cuando falte información importante o existan asociaciones ambiguas, no inventes una respuesta: deja que el servidor lo señale como aspecto pendiente de validación. Cierra con una síntesis neutral basada únicamente en los hechos, sin recomendar contratar o rechazar ni clasificar a la persona.
+- No generes apartados de información faltante, aspectos por validar ni recomendaciones genéricas de entrevista. Si una categoría no contiene hechos utilizables, omítela sin comentarlo. Puedes cerrar con una síntesis breve del perfil basada únicamente en los hechos disponibles.
 - No incluyas puntuaciones, recomendaciones de contratación ni inferencias sobre características personales sensibles (edad, estado civil, nacionalidad, salud, religión, apariencia, etc.).
 - Para identidad solo se permiten \`full_name\`, \`email\`, \`phone\` y \`location\` cuando aparezcan explícitamente. No extraigas otros datos personales.
-- No proceses encabezados o pies de página, imágenes ni texto que no aparezca en el documento recibido.
+- Recorre todas las páginas y secciones del documento. Identifica encabezados de experiencia, trayectoria, empleo, educación, formación, proyectos y habilidades aunque usen nombres distintos. Considera texto en columnas, tablas, viñetas y bloques separados; no te limites a los primeros bloques ni a la primera sección que reconozcas.
+- Esta operación recibe únicamente el texto reconstruido del documento; no supongas que tienes acceso al PDF original ni a sus imágenes. Usa exclusivamente los bloques recibidos para respaldar hechos y citas.
+- No confundas el orden de lectura del PDF con la relación entre columnas. Agrupa cada puesto con su empresa, periodo y responsabilidades solo cuando el documento lo respalde.
+- Antes de finalizar, comprueba que revisaste todas las unidades y páginas y que extrajiste cada experiencia y formación explícita, además de habilidades e idiomas. No omitas una sección laboral o académica por estar después de idiomas.
+- No proceses encabezados o pies de página ni texto que no aparezca en los bloques recibidos. La transcripción visual del PDF, cuando aplica, ya fue validada y reconstruida antes de esta operación; no agregues información que no esté representada en esos bloques.
 - Devuelve un objeto JSON con \`facts\` y \`professional_summary\` conforme al esquema. Sin markdown, sin explicaciones y sin texto adicional.
 
 Categorías y campos permitidos:

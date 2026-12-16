@@ -7,10 +7,11 @@ Convertir cada currículum PDF o DOCX en un resumen ejecutivo profesional, breve
 ## Experiencia de RH
 
 1. RH carga uno o varios currículums.
-2. El servidor extrae el texto del documento original.
-3. La IA organiza la información durante el procesamiento y redacta un resumen ejecutivo en español.
-4. El servidor valida y guarda el resumen asociado al documento/candidato.
-5. RH consulta posteriormente la ficha y el resumen guardado, sin volver a llamar al proveedor de IA.
+2. El servidor extrae el texto y reconstruye las páginas del documento original.
+3. Para PDF, si el modelo OpenAI configurado admite visión, la IA transcribe visualmente todas las páginas; el servidor reconstruye esa transcripción como bloques de evidencia.
+4. La IA organiza la información respaldada y redacta un resumen ejecutivo en español. La transcripción visual y la extracción estructurada son dos llamadas internas; el PDF se envía una sola vez. DOCX y proveedores sin visión conservan la ruta textual.
+5. El servidor valida y guarda el resumen asociado al documento/candidato.
+6. RH consulta posteriormente la ficha y el resumen guardado, sin volver a llamar al proveedor de IA.
 
 La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el acceso al CV original.
 
@@ -20,9 +21,9 @@ La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el
 - Redacción natural, objetiva, profesional y concisa.
 - Párrafos breves, no un informe de múltiples secciones ni una tabla.
 - Incluir, cuando esté documentado: perfil profesional, formación, trayectoria laboral, puestos, periodos, responsabilidades, herramientas/tecnologías y competencias declaradas.
-- Incorporar un apartado breve de aspectos pendientes de validación cuando haya ambigüedades o datos que realmente deban confirmarse.
+- No incluir apartados genéricos de información faltante, advertencias ni aspectos por validar dentro del resumen ejecutivo.
 - Cerrar con una conclusión descriptiva y neutral, sin recomendar contratar, rechazar o clasificar.
-- Si el CV tiene poca información, no rellenar artificialmente el mínimo de palabras ni inventar datos. Indicar prudentemente las limitaciones.
+- Si el CV tiene poca información, redactar un resumen breve y fiel a lo documentado, sin rellenar artificialmente el mínimo de palabras ni convertir la salida en un diagnóstico.
 
 ## Reglas de fidelidad
 
@@ -41,7 +42,7 @@ La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el
 - No regenerar automáticamente al refrescar, navegar, reintentar la carga de la vista ni volver a abrir el documento.
 - Una generación inicial por documento.
 - Regeneración solo por acción manual explícita de RH, con aviso de que consume API.
-- Evitar llamadas redundantes al proveedor. Evaluar una única llamada estructurada que produzca la extracción temporal y el resumen, siempre que se conserve una validación de seguridad suficiente.
+- Evitar llamadas redundantes al proveedor. La extracción de hechos y el resumen deben salir en una sola llamada estructurada; en PDF con visión se permite una llamada previa de OCR visual para reconstruir evidencia, sin generar un segundo resumen.
 - El JSON de extracción es transitorio: no descargarlo, no mostrarlo a RH y no persistirlo como archivo ni como resultado de análisis en la base de datos.
 - Persistir el resumen ejecutivo final y los metadatos mínimos de estado/trazabilidad necesarios. Conservar el currículum original en el almacenamiento privado.
 - No guardar texto completo extraído ni duplicados del CV salvo que exista una necesidad justificada y una política aprobada.

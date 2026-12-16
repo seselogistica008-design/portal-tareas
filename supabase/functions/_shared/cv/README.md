@@ -8,7 +8,7 @@ Humanos. La interfaz visual se implementa en una fase posterior.
 | Función | Entrada | Responsabilidad |
 |---|---|---|
 | `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
-| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento, extrae hechos y borrador de resumen ejecutivo en una sola llamada estructurada, valida localmente las referencias y guarda el resumen final con el perfil normalizado compatible con la ficha RH. Si es un reemplazo validado, activa el nuevo como vigente y limpia el anterior |
+| `cv-process` | `{ documentId }` | Reclama el documento, valida bytes, reconstruye el documento y, para PDF con OpenAI visión, transcribe visualmente todas las páginas antes de extraer hechos y resumen. Valida referencias y guarda el resumen con el perfil normalizado. PDF con visión: dos llamadas estructuradas (OCR y extracción); DOCX y proveedores sin visión: ruta textual de una llamada. Un reemplazo solo se activa después de validar el OCR, si aplica, y antes del análisis de hechos |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
@@ -51,18 +51,20 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   cuerpo. Las cabeceras o pies a todo el ancho, los títulos centrados
   intercalados y las fechas en líneas propias se conservan en su posición. En
   caso contrario se mantiene el orden de lectura disponible.
-- `cv-process` realiza **una sola llamada estructurada** al proveedor por CV.
-  Esa respuesta contiene hechos con `source_id` y el resumen ejecutivo con
-  referencias a esos IDs. El servidor remapea las referencias a IDs internos y
-  valida cada afirmación contra hechos aceptados, evidencia documental y unidad;
-  una afirmación sin respaldo se descarta. No hay una segunda llamada para
-  redactar ni chat conversacional.
+- La extracción de hechos y el resumen ejecutivo se generan juntos en **una
+  sola llamada estructurada**. Para PDF con OpenAI visión se añade antes una
+  llamada de OCR visual que reconstruye el documento; por eso ese recorrido usa
+  dos llamadas en total. La respuesta de extracción contiene hechos con
+  `source_id` y el resumen con referencias a esos IDs. El servidor remapea las
+  referencias y valida cada afirmación contra hechos aceptados, evidencia y
+  unidad. No hay una llamada adicional para redactar ni chat conversacional.
 - Las etapas 3–5 (hechos con evidencia, relaciones y validación final) y la
-  redacción profesional están integradas en `cv-process`. Sigue sin haber OCR
-  ni visión artificial; los PDF escaneados sin texto seleccionable no se leen.
-- Limitaciones actuales: tablas PDF y documentos a dos columnas se conservan de
-  forma heurística; si ambas columnas comparten líneas base, se mantiene el
-  orden vertical y no se separan. Los PDF escaneados o imágenes no se leen.
+  redacción profesional están integradas en `cv-process`. La transcripción visual de PDF se realiza antes de la extracción de hechos cuando el proveedor OpenAI configurado admite visión; los proveedores sin visión no leen PDF escaneados sin capa de texto.
+- Limitaciones actuales: la transcripción visual puede omitir texto pequeño,
+  borroso o ilegible. Si el modelo no devuelve todas las páginas o no alcanza el
+  umbral mínimo de texto, el procesamiento falla de forma cerrada. Tablas PDF y
+  documentos a dos columnas todavía pueden requerir revisión si el orden visual
+  no queda claro. Los proveedores sin visión no leen PDF escaneados.
 - Los encabezados y pies DOCX (`word/header*.xml`, `word/footer*.xml`) no se
   extraen todavía: solo se procesa `word/document.xml`. Se pospone para resolver
   relaciones, duplicados por página y procedencia sin añadir riesgo ZIP.
@@ -318,10 +320,11 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   puestos adicionales quedan en el resumen, no en `experience`.
   `additional.languages` contiene solo nombres de idioma únicos; el nivel
   permanece en el resumen.
-- Duplicación: una sola llamada estructurada devuelve hechos y resumen; un solo
-  pipeline y un solo `saveCompleted`. No se llama a `generateProfessionalSummary`
-  ni al análisis legacy en paralelo. El reclamo y el estado `completed` existentes
-  siguen impidiendo reprocesar.
+- Duplicación: una sola llamada estructurada devuelve hechos y resumen; en PDF
+  con visión se permite una llamada previa de OCR visual. Se conserva un solo
+  pipeline y un solo `saveCompleted`. No se llama a
+  `generateProfessionalSummary` ni al análisis legacy en paralelo. El reclamo
+  y el estado `completed` existentes siguen impidiendo reprocesar.
 
 ## Fase 6 · persistencia mínima y compatibilidad
 
@@ -358,9 +361,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 
 ## Fase 7 · interfaz RH del resumen ejecutivo
 
-- La ficha presenta **“Resumen ejecutivo del perfil profesional”** como contenido
+- La ficha presenta **“Resumen ejecutivo para Recursos Humanos”** como contenido
   principal, agrupado en 2–4 párrafos naturales y limitado localmente a 250
-  palabras; incluye aspectos pendientes de validación cuando están documentados.
+  palabras; no añade advertencias genéricas ni apartados de información faltante.
 - La ficha conserva por compatibilidad secciones estructuradas de contacto,
   experiencia, formación, habilidades, certificaciones, idiomas e información
   adicional, además de edición e historial de cambios.
@@ -379,8 +382,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
 ## Fase 8 · pruebas y límites de validación
 
 - Las pruebas de pipeline cubren el contrato combinado `facts +
-  professional_summary`, la remap de `source_id` a IDs internos, la validación
-  de afirmaciones y el uso de una sola llamada al proveedor.
+  professional_summary`, la remap de `source_id` a IDs internos y la validación
+  de afirmaciones. Las pruebas de OCR visual verifican la reconstrucción de
+  páginas, el rechazo de páginas faltantes/duplicadas y el soporte del proveedor.
 - Las pruebas de persistencia comprueban que `analysis_result` no aparece en el
   payload de documentos nuevos, mientras `summary`, `analysis_status`,
   `analysis_profile` y hash siguen el contrato esperado.
@@ -950,8 +954,11 @@ ambos cambios requieren autorización expresa y validación previa.
 `AiProvider` es el contrato común (`_shared/cv/ai/types.ts`). Hay dos proveedores:
 `OpenAiProvider`, que usa la API Responses con Structured Outputs, `store:false`
 y un JSON Schema estricto; y `DeepSeekProvider`, que usa Chat Completions con
-JSON Output y validación local del esquema. `cv-process` no necesita conocer
-qué proveedor está activo.
+JSON Output y validación local del esquema. Para modelos OpenAI compatibles con
+visión (familias GPT-4o, GPT-4.1, GPT-5 y GPT-6), `cv-process` adjunta el PDF
+original una sola vez para transcribir visualmente todas sus páginas. La extracción
+de hechos y el resumen usa después esa transcripción reconstruida, sin volver a
+adjuntar el PDF. DeepSeek conserva la ruta textual.
 
 `store:false` desactiva el almacenamiento de la respuesta en OpenAI. **No** es
 Zero Data Retention ni sustituye al acuerdo de tratamiento de datos.
@@ -959,11 +966,10 @@ Zero Data Retention ni sustituye al acuerdo de tratamiento de datos.
 DeepSeek usa Chat Completions con `response_format: { type: 'json_object' }`.
 Ese modo garantiza JSON válido, pero no aplica un JSON Schema estricto; por eso
 la respuesta se valida con `validateCvAnalysis()` antes de persistirse. Se
-aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. El proveedor recibe
-solo el texto extraído localmente, nunca el PDF/DOCX original. El prompt le pide
-buscar empresas e instituciones en los encabezados textuales, las líneas
-anteriores y el contexto inmediato; no se le atribuye acceso a imágenes ni a
-encabezados o pies que no se hayan extraído.
+aceptan los modelos `deepseek-flash` y `deepseek-v4-pro`. OpenAI recibe el PDF original como archivo de entrada durante la transcripción
+visual y después recibe el texto reconstruido para extraer hechos. DeepSeek recibe
+solo el texto extraído localmente, nunca el PDF/DOCX original. La ruta DOCX sigue
+siendo textual incluso con OpenAI.
 
 El ejemplo de JSON del prompt muestra `experience` y `education` como `[]` y
 reserva `No especificado` para campos ausentes dentro de un registro real; no
@@ -1134,9 +1140,11 @@ probaron las comprobaciones de bytes, ZIP y XML que las rodean.
 - Al borrar un CV `completed`, primero se marca `delete_pending` y después se
   borra Storage. Si Storage falla, el resultado deja de mostrarse hasta que se
   complete el reintento; la fila y el objeto se conservan.
-- La extracción actual lee texto de PDF/DOCX con capa de texto. Un PDF
-  escaneado o una imagen no se OCR automáticamente; la lectura de imágenes
-  requiere una fase aparte con revisión de privacidad y coste.
+- Los PDF se transcriben visualmente cuando el proveedor OpenAI configurado
+  admite visión. DOCX y los proveedores sin visión conservan extracción textual;
+  un PDF escaneado sin capa de texto no se procesa con esos proveedores. La
+  lectura visual de PDF aumenta latencia y coste y requiere aprobación de
+  privacidad antes de procesar CV reales.
 - La comprobación de páginas del PDF ocurre después de abrirlo; un PDF muy
   complejo puede consumir CPU/memoria antes de rechazarse.
 - La verificación de formato real ocurre en `cv-process`; `cv-create` solo

@@ -312,7 +312,7 @@ function countFacts(result: CvAnalysisResult): CvPipelineCounts {
 
 export async function runCvPipeline(
   document: ReconstructedDocument,
-  provider: StructuredProvider
+  provider: StructuredProvider,
 ): Promise<CvPipelineResult> {
   if (!document || typeof document !== 'object' || !Array.isArray(document.blocks)) {
     throw new AiError('extract_failed');

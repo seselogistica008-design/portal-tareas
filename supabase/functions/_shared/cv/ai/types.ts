@@ -63,12 +63,15 @@ export interface AiProvider {
  *  de resumen comparten este contrato; cada proveedor aplica su propio modo de
  *  JSON y el llamador valida el resultado. */
 export interface StructuredRequest {
-  operation: 'facts' | 'summary';
+  operation: 'facts' | 'summary' | 'ocr';
   system: string;
   user: string;
   schema: unknown;
   schemaName: string;
   maxOutputTokens: number;
+  /** PDF original opcional; solo proveedores con visión deben consumirlo. */
+  pdfBytes?: Uint8Array;
+  pdfFilename?: string;
 }
 
 export interface StructuredResponse {
@@ -78,6 +81,8 @@ export interface StructuredResponse {
 }
 
 export interface StructuredProvider {
+  /** Indica que el modelo acepta PDFs con extracción visual de páginas. */
+  supportsPdfVision?: boolean;
   id: string;
   model: string;
   generate(request: StructuredRequest): Promise<StructuredResponse>;

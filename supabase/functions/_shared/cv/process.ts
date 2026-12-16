@@ -6,6 +6,7 @@ import {
   MAX_FILE_BYTES,
   MAX_TEXT_CHARS,
   STALE_PROCESSING_MS,
+  MIME_PDF,
   isDeletePendingCode
 } from './constants.ts';
 import { assertKindForMime, normalizeText } from './files.ts';
@@ -63,8 +64,13 @@ export interface ProcessDeps {
   authorizeAi(id: string, attemptId: string, sha256: string): Promise<boolean>;
   activateReplacement?(id: string): Promise<ActivateReplacementResult>;
   analyzeDocument(
-    document: ReconstructedDocument,
+    document: ReconstructedDocument
   ): Promise<CvPipelineResult>;
+  supportsVisualPdf?: boolean;
+  extractVisualPdf?(
+    bytes: Uint8Array,
+    expectedPageCount: number
+  ): Promise<ReconstructedDocument>;
   sha256?(bytes: Uint8Array): Promise<string>;
   acquireHashReservation(
     documentId: string,
@@ -211,14 +217,60 @@ export async function processCvDocument(
     }
 
     const text = normalizeText(document.text);
-    if (text.length < 40) throw new ExtractError('extract_failed');
-    if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+    // Si el proveedor admite visión, cada PDF se transcribe visualmente por
+    // página. Así no dependemos de que la capa de texto esté completa o bien
+    // ordenada. DOCX y proveedores sin visión conservan la extracción textual.
+    const useVisualOcr = doc.mimeType === MIME_PDF &&
+      Boolean(deps.supportsVisualPdf && deps.extractVisualPdf);
+    if (text.length < 40 && !useVisualOcr) {
+      throw new ExtractError('extract_failed');
+    }
+    if (!useVisualOcr && text.length > MAX_TEXT_CHARS) {
+      throw new ExtractError('text_too_large');
+    }
 
-    // Reemplazo: solo después de validar los bytes reales, el hash y la
-    // extracción se activa el nuevo documento como vigente y se deja el
-    // anterior en tumba para limpiarlo. Si algo de lo anterior falla, el
-    // documento anterior permanece intacto. Después de activarlo, un fallo de
-    // análisis conserva el nuevo documento vigente en estado error.
+    // Autorización atómica inmediatamente antes de la llamada externa:
+    // PostgreSQL valida en una sola transacción que el documento sigue en
+    // processing, sin error y con el mismo attempt_id, y que la reserva del
+    // SHA-256 sigue en processing y pertenece a este documento e intento. La
+    // tumba de eliminación, un intento posterior o la recuperación de la
+    // reserva por un propietario realmente obsoleto rechazan la autorización y
+    // evitan que este worker envíe el CV a la IA.
+    let authorized = false;
+    try {
+      authorized = await deps.authorizeAi(doc.id, attemptId, sha256);
+    } catch {
+      authorized = false;
+    }
+    if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
+
+    // La transcripción visual de todos los PDFs ocurre solo después de
+    // autorizar este intento. Después del OCR se vuelve a comprobar la reserva
+    // antes de enviar el contenido reconstruido a la extracción de hechos.
+    if (useVisualOcr) {
+      try {
+        document = await deps.extractVisualPdf!(bytes, document.pageCount);
+      } catch (error) {
+        if (isAiError(error)) throw error;
+        throw new ExtractError('extract_failed');
+      }
+      const visualText = normalizeText(document.text);
+      if (visualText.length < 40) throw new ExtractError('extract_failed');
+      if (visualText.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+
+      let visualAuthorized = false;
+      try {
+        visualAuthorized = await deps.authorizeAi(doc.id, attemptId, sha256);
+      } catch {
+        visualAuthorized = false;
+      }
+      if (!visualAuthorized) return { status: 'conflict', reason: 'lease_lost' };
+    }
+
+    // El reemplazo se activa únicamente después de que la transcripción visual
+    // (cuando aplica) terminó y fue validada. Si el OCR falla, el CV vigente
+    // anterior permanece intacto. Después de activar el reemplazo, un fallo
+    // del análisis de hechos conserva el comportamiento operativo existente.
     if (doc.replacesDocumentId) {
       let activation: ActivateReplacementResult;
       try {
@@ -236,21 +288,6 @@ export async function processCvDocument(
         cleanup: activation.cleanup
       };
     }
-
-    // Autorización atómica inmediatamente antes de la llamada externa:
-    // PostgreSQL valida en una sola transacción que el documento sigue en
-    // processing, sin error y con el mismo attempt_id, y que la reserva del
-    // SHA-256 sigue en processing y pertenece a este documento e intento. La
-    // tumba de eliminación, un intento posterior o la recuperación de la
-    // reserva por un propietario realmente obsoleto rechazan la autorización y
-    // evitan que este worker envíe el CV a la IA.
-    let authorized = false;
-    try {
-      authorized = await deps.authorizeAi(doc.id, attemptId, sha256);
-    } catch {
-      authorized = false;
-    }
-    if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
 
     let pipeline: CvPipelineResult;
     try {

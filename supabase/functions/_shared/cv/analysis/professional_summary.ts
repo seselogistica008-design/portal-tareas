@@ -172,7 +172,7 @@ Reglas obligatorias:
 - Cada afirmación debe usar los valores completos de los hechos que cita, sin recombinar fragmentos de hechos distintos ni crear asociaciones nuevas entre ellos. Si un hecho no puede reflejarse completo y con seguridad, omite la afirmación.
 - No inventes ni deduzcas empresas, instituciones, puestos, jerarquías, fechas, periodos, años de experiencia total, estudios, habilidades, herramientas, tecnologías, certificaciones, cursos, idiomas, niveles, logros, responsabilidades ni actividades.
 - Los logros solo pueden mencionarse si existe un hecho explícito de logro; no los infieras.
-- No menciones información ausente ni afirmes que la persona carece de algo. El servidor construirá la sección de información faltante.
+- No menciones información ausente ni afirmes que la persona carece de algo. Omite únicamente afirmaciones que no puedas respaldar; no generes avisos, diagnósticos ni apartados de información faltante.
 - Ten en cuenta las advertencias y contradicciones para no presentar como confirmado lo dudoso; no las conviertas en afirmaciones nuevas.
 - Cada hecho incluye \`value\` (texto factual original) y \`displayValue\` (valor de presentación validado; puede coincidir con \`value\`). Cuando \`displayValue\` difiera de \`value\`, usa \`displayValue\` como forma de presentación en español; no inventes traducciones. Conserva literalmente los términos protegidos y las denominaciones oficiales de empresas, instituciones, puestos, fechas, periodos, herramientas, tecnologías, certificaciones, cursos, idiomas y niveles. No sustituyas ni parafrasees esos valores. Si hay duda, omite la afirmación.
 - No incluyas datos de contacto, identidad, edad, estado civil, nacionalidad, salud, religión, apariencia ni características personales sensibles.
@@ -743,40 +743,6 @@ export function validateProfessionalSummaryResponse(
   return { sections, droppedCount };
 }
 
-function missingInformationSection(facts: CvFact[]): ProfessionalSummarySection | null {
-  const categories = new Set(facts.map((fact) => fact.category));
-  const hasField = (category: FactCategory, field: string) => facts.some((fact) =>
-    fact.category === category && fact.field === field
-  );
-  const statements: ProfessionalSummaryStatement[] = [];
-  const add = (text: string) => {
-    statements.push({ text, factIds: [] });
-  };
-
-  if (!categories.has('experience')) {
-    add('El currículum no aporta información verificable sobre trayectoria laboral; conviene confirmar si existe experiencia adicional no incluida en el documento.');
-  } else if (!hasField('experience', 'period')) {
-    add('Los periodos de la trayectoria laboral no están documentados de forma verificable y requieren validación.');
-  }
-
-  if (!categories.has('education')) {
-    add('El documento no permite identificar formación académica verificable; conviene confirmar el nivel de estudios.');
-  } else if (!hasField('education', 'period')) {
-    add('No se documentan periodos suficientes para confirmar la cronología o el estado de conclusión de los estudios.');
-  }
-
-  if (categories.has('language') && !hasField('language', 'level')) {
-    add('Se mencionan idiomas, pero el currículum no especifica niveles de dominio.');
-  }
-
-  if (!statements.length) return null;
-  return {
-    kind: 'missing_information',
-    heading: sectionHeading('missing_information'),
-    statements
-  };
-}
-
 function uniqueValues(values: string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -975,8 +941,6 @@ function deterministicSummary(
   const profile = deterministicProfileSection(facts);
   if (profile) sections.push(profile);
   sections.push(...deterministicSafeSections(result));
-  const missing = missingInformationSection(facts);
-  if (missing) sections.push(missing);
   const ordered = orderSections(sections);
   const factIds = summaryFactIds(ordered);
   return {
@@ -1051,11 +1015,7 @@ export function buildProfessionalSummaryFromResponse(
     ]);
   }
 
-  const missing = missingInformationSection(facts);
-  const allSections = orderSections([
-    ...validation.sections,
-    ...(missing ? [missing] : [])
-  ]);
+  const allSections = orderSections(validation.sections);
   const factIds = summaryFactIds(allSections);
   const unused = facts.filter((fact) => !factIds.includes(fact.id));
   const status: SummaryStatus =

@@ -201,7 +201,8 @@ test('el resumen de CV se presenta como narrativa y no como panel de categorías
   const app = read('assets/app.js');
   const styles = read('assets/styles.css');
   assert.match(app, /cv-summary-paragraph/);
-  assert.match(app, /Aspectos por validar/);
+  assert.match(app, /Resumen ejecutivo para Recursos Humanos/);
+  assert.doesNotMatch(app, /cv-summary-validation/);
   assert.match(styles, /cv-professional-summary \.cv-summary-paragraph/);
 });
 
