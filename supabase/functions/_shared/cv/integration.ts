@@ -313,13 +313,12 @@ function countFacts(result: CvAnalysisResult): CvPipelineCounts {
 export async function runCvPipeline(
   document: ReconstructedDocument,
   provider: StructuredProvider,
-  options: { pdfBytes?: Uint8Array } = {}
 ): Promise<CvPipelineResult> {
   if (!document || typeof document !== 'object' || !Array.isArray(document.blocks)) {
     throw new AiError('extract_failed');
   }
 
-  const extraction = await extractCvFacts(document, provider, { pdfBytes: options.pdfBytes });
+  const extraction = await extractCvFacts(document, provider);
   const baseResult = runCvAnalysis(extraction.facts, document);
   // El resumen llega en la misma respuesta que los hechos. Se valida contra
   // los hechos documentales aceptados; no se realiza una segunda llamada IA.
