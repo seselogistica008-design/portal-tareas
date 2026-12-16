@@ -4418,7 +4418,7 @@
         '<span class="cv-dropzone-icon">' + icon('upload', 24) + '</span>' +
         '<strong>' + (busy ? 'Procesando el lote…' : 'Arrastra tus CVs aquí') + '</strong>' +
         '<span>' + (busy ? 'Espera a que termine el lote actual.' : 'o haz clic para seleccionarlos') + '</span>' +
-        '<span class="hint">PDF o DOCX con texto · máximo 15 archivos · 10 MB por archivo. Las imágenes o PDFs escaneados aún no se leen.</span>' +
+        '<span class="hint">PDF o DOCX · máximo 15 archivos · 10 MB por archivo. Los PDF escaneados se interpretan con visión cuando la IA está habilitada.</span>' +
       '</div>' +
       '<input type="file" id="cv-file-input" data-cv-file-input accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>';
 
