@@ -20,7 +20,7 @@ La interfaz debe priorizar la selección de candidato, el resumen ejecutivo y el
 - Redacción natural, objetiva, profesional y concisa.
 - Párrafos breves, no un informe de múltiples secciones ni una tabla.
 - Incluir, cuando esté documentado: perfil profesional, formación, trayectoria laboral, puestos, periodos, responsabilidades, herramientas/tecnologías y competencias declaradas.
-- Incorporar un apartado breve de aspectos pendientes de validación cuando haya ambigüedades o datos que realmente deban confirmarse.
+- No incluir apartados genéricos de información faltante, advertencias ni aspectos por validar dentro del resumen ejecutivo.
 - Cerrar con una conclusión descriptiva y neutral, sin recomendar contratar, rechazar o clasificar.
 - Si el CV tiene poca información, no rellenar artificialmente el mínimo de palabras ni inventar datos. Indicar prudentemente las limitaciones.
 
