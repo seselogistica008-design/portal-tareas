@@ -8,6 +8,7 @@
   else root.InventoryImport=factory(root.InventoryWorkbook,root.InventoryPreview);
 })(typeof globalThis!=='undefined'?globalThis:this,function(workbook,preview){
   'use strict';
+  const resolvable=new Set(['brand','model','model_number','device_name']);
   const allowed=Object.freeze(['asset_tag','serial_number','brand','model','model_number','device_name']);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -93,16 +94,24 @@
         analysis=result;actor=user;return result;
       }finally{busy=false;}
     }
-    function prepare(keys){
+    function prepare(keys,resolutions={}){
       if(busy||!analysis||!actor||pending||!Array.isArray(keys)||keys.length<1||keys.length>100||new Set(keys).size!==keys.length)throw invalid();
+      if(!resolutions||typeof resolutions!=='object'||Array.isArray(resolutions)||Object.keys(resolutions).some(k=>!keys.includes(k)))throw invalid();
       const lookup=new Map(analysis.rows.map(r=>[r.key,r]));
       const rows=keys.map(k=>{
         const r=lookup.get(k);
-        if(!r||!['new_candidate','match_candidate'].includes(r.status))throw invalid();
+        if(!r||!['new_candidate','match_candidate','conflict'].includes(r.status))throw invalid();
         const match=r.match;
+        const chosen=own(resolutions,k)?resolutions[k]:{};
+        if(!chosen||typeof chosen!=='object'||Array.isArray(chosen))throw invalid();
+        const conflicts=r.comparison?r.comparison.decisions.filter(d=>d.action==='conflict'||d.action==='review'):[];
+        if(r.status==='conflict'&&(!match||!conflicts.length))throw invalid();
+        if(conflicts.some(d=>d.action!=='conflict'||!resolvable.has(d.field)||!own(chosen,d.field)))throw invalid();
+        if(Object.keys(chosen).some(field=>!conflicts.some(d=>d.field===field)||!['keep_local','accept_source'].includes(chosen[field])))throw invalid();
         return {action:match?'match':'new',source_key:r.sourceKey,source_row:r.row,
           asset_id:match?match.id:id(),expected_revision:match?match.revision:0,
-          expected_baseline_revision:match?match.baselineRevision:0,fields:sourceFields(r.fields)};
+          expected_baseline_revision:match?match.baselineRevision:0,fields:sourceFields(r.fields),
+          ...(conflicts.length?{resolutions:{...chosen}}:{})};
       });
       if(new Set(rows.map(r=>r.asset_id)).size!==rows.length)throw invalid();
       if(new TextEncoder().encode(JSON.stringify(rows)).length>500*1024)throw error('Lote demasiado grande','BATCH_LIMIT');
