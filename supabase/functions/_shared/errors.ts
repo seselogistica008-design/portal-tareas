@@ -35,6 +35,7 @@ export type CvErrorCode =
   | 'provider_unsupported'
   | 'chat_read_only'
   | 'chat_unavailable'
+  | 'invalid_special_image'
   | 'internal';
 
 export class HttpError extends Error {
