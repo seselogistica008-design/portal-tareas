@@ -1,0 +1,242 @@
+/* Experimental one-call pipeline. It is not invoked by cv-process yet.
+ * The original facts/summary pipeline remains authoritative for the profile.
+ * chat_initial is an additional response, not a replacement for validated facts.
+ * No persistence or network call is performed here except the injected provider. */
+
+import { AiError } from '../errors.ts';
+import { MIME_DOCX, MIME_PDF, MAX_FILE_BYTES, MAX_TEXT_CHARS } from './constants.ts';
+import { assertKindForMime, normalizeText } from './files.ts';
+import { CV_CHAT_INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT } from './chat-prompt.ts';
+import { CV_FACTS_SCHEMA } from './facts/schema.ts';
+import { validateFactsAndSummaryResponse } from './facts/validate.ts';
+import { runCvPipeline } from './integration.ts';
+import type { CvPipelineResult } from './integration.ts';
+import type { StructuredProvider } from './ai/types.ts';
+import type { ReconstructedDocument } from './document.ts';
+
+const MAX_PARAGRAPH_CHARS = 900;
+const MAX_REFS = 12;
+const HEADING = '## Resumen ejecutivo del perfil profesional';
+const PENDING_HEADING = '## Aspectos pendientes de validación';
+const CONCLUSION_HEADING = '## Conclusión';
+
+const referencedText = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['text', 'fact_ids'],
+  properties: {
+    text: { type: 'string', minLength: 1, maxLength: MAX_PARAGRAPH_CHARS },
+    fact_ids: {
+      type: 'array', minItems: 1, maxItems: MAX_REFS,
+      items: { type: 'string', pattern: '^x[1-9][0-9]*$', maxLength: 40 }
+    }
+  }
+};
+
+export const CV_UNIFIED_SCHEMA_NAME = 'cv_facts_unified_v1';
+export const CV_UNIFIED_SCHEMA = {
+  ...CV_FACTS_SCHEMA,
+  required: [...CV_FACTS_SCHEMA.required, 'chat_initial'],
+  properties: {
+    ...CV_FACTS_SCHEMA.properties,
+    chat_initial: {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['paragraphs', 'pending', 'conclusion'],
+          properties: {
+            paragraphs: { type: 'array', minItems: 1, maxItems: 4, items: referencedText },
+            pending: { type: 'array', maxItems: 3, items: referencedText },
+            conclusion: referencedText
+          }
+        },
+        { type: 'null' }
+      ]
+    }
+  }
+};
+
+const CHAT_FIELD_INSTRUCTIONS = [
+  'Devuelve los campos de extracción originales sin reducir los hechos, visual_pages ni el resumen profesional.',
+  'Las instrucciones siguientes aplican EXCLUSIVAMENTE a chat_initial, no alteran las reglas de professional_summary ni de facts.',
+  CV_CHAT_SYSTEM_PROMPT,
+  'El prompt inicial del chat es el siguiente, literalmente:',
+  CV_CHAT_INITIAL_PROMPT,
+  'Responde mediante el esquema JSON unificado, no con Markdown fuera del objeto.',
+  'En chat_initial devuelve paragraphs (de tres a cuatro párrafos cuando haya información suficiente; menos si el CV es breve), pending (solo pendientes concretos) y conclusion.',
+  'Cada texto será un párrafo natural, sin encabezados, listas, enlaces ni saltos de línea internos. El servidor agrega los encabezados originales.',
+  'Cada párrafo y conclusión debe citar los source_id de todos los hechos explícitos que lo sustentan. En pending cita los hechos concretos cuya interpretación se debe confirmar.',
+  'No uses datos de identidad excepto el nombre documentado, ni información personal sensible. No inventes fechas, relaciones, cifras ni hechos.',
+  'Solo devuelve chat_initial: null cuando no haya hechos documentados utilizables para redactar el chat con fidelidad. No rellenes palabras para alcanzar la longitud.',
+  'La longitud de todos los textos del chat debe procurar 150 a 250 palabras en total, cuando el CV lo permita.'
+].join('\n\n');
+
+type UnifiedInput =
+  | { kind: 'pdf'; bytes: Uint8Array }
+  | { kind: 'docx'; bytes: Uint8Array };
+
+export interface InitialChatDraft {
+  text: string;
+  /** Internal accepted fact IDs, never sent to the browser in the chat text. */
+  factIds: string[];
+}
+
+export interface UnifiedCvPipelineResult {
+  pipeline: CvPipelineResult;
+  chatInitial: InitialChatDraft | null;
+}
+
+function asRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  const actual = Object.keys(value);
+  return actual.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function fail(): never {
+  throw new AiError('schema_invalid');
+}
+
+function validateChatDraft(
+  raw: unknown,
+  factsResponse: Record<string, unknown>,
+  pipeline: CvPipelineResult
+): InitialChatDraft | null {
+  const document = pipeline.extraction.document;
+  if (!document) return fail();
+
+  // Reuse the exact existing xN -> fN remapping, including duplicate/rejected
+  // facts. This repeats local validation only, not an AI request.
+  const sourceIds = new Map<string, string>();
+  validateFactsAndSummaryResponse(factsResponse, document, sourceIds);
+  const blocked = new Set(pipeline.result.contradictions
+    .filter((item) => item.blocking).flatMap((item) => item.factIds));
+  const accepted = new Map(pipeline.result.facts
+    .filter(({ fact, validity }) =>
+      (validity === 'valid' || validity === 'ambiguous') &&
+      (fact.category !== 'identity' || fact.field === 'full_name'))
+    .map((entry) => [entry.fact.id, entry]));
+  const canAssert = (id: string) => {
+    const entry = accepted.get(id);
+    return entry?.validity === 'valid' && entry.fact.status === 'explicit' && !blocked.has(id);
+  };
+
+  if (raw === null) {
+    // No invented chat for an insufficient document; caller must use an
+    // explicitly reviewed recovery path. Never persist an empty turn.
+    if ([...accepted.keys()].some(canAssert)) return fail();
+    return null;
+  }
+  if (!asRecord(raw) || !hasKeys(raw, ['paragraphs', 'pending', 'conclusion'])) return fail();
+  if (!Array.isArray(raw.paragraphs) || raw.paragraphs.length < 1 || raw.paragraphs.length > 4 ||
+      !Array.isArray(raw.pending) || raw.pending.length > 3) return fail();
+
+  const used = new Set<string>();
+  const readText = (value: unknown, pending: boolean): string => {
+    if (!asRecord(value) || !hasKeys(value, ['text', 'fact_ids'])) return fail();
+    if (typeof value.text !== 'string' || /[\u0000-\u001f\u007f]/.test(value.text)) return fail();
+    const text = value.text.trim();
+    if (!text || text.length > MAX_PARAGRAPH_CHARS || /^#|^[-*]\s|https?:\/\/|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text)) return fail();
+    if (/\b(?:recomiendo\s+contratar|recomiendo\s+rechazar|no\s+apto|apto\s+para\s+contrataci[oó]n|ranking|puntuaci[oó]n)\b/i.test(text)) return fail();
+    if (!Array.isArray(value.fact_ids) || value.fact_ids.length < 1 || value.fact_ids.length > MAX_REFS) return fail();
+    const references = new Set<string>();
+    for (const rawId of value.fact_ids) {
+      if (typeof rawId !== 'string') return fail();
+      const id = sourceIds.get(rawId);
+      if (!id || !accepted.has(id) || (!pending && !canAssert(id))) return fail();
+      references.add(id);
+    }
+    // A numeric assertion must also occur in at least one cited fact. This
+    // is deliberately conservative and is not a complete semantic check.
+    const evidence = [...references].map((id) => {
+      const fact = accepted.get(id)!.fact;
+      return [fact.value, fact.profileValue || ''].join(' ');
+    }).join(' ');
+    const citedNumbers = new Set(evidence.match(/\d+/g) || []);
+    if ((text.match(/\d+/g) || []).some((number) => !citedNumbers.has(number))) return fail();
+
+    for (const id of references) used.add(id);
+    return text;
+  };
+
+  const paragraphs = raw.paragraphs.map((item) => readText(item, false));
+  const pending = raw.pending.map((item) => readText(item, true));
+  const conclusion = readText(raw.conclusion, false);
+  const text = [
+    HEADING,
+    ...paragraphs,
+    ...(pending.length ? [PENDING_HEADING, pending.map((item) => '- ' + item).join('\n')] : []),
+    CONCLUSION_HEADING,
+    conclusion
+  ].join('\n\n');
+  if (text.length > 20000) return fail();
+
+  // Existing references + numeric guard do NOT prove semantic equivalence.
+  // The pilot stays disconnected until synthetic quality comparisons pass.
+  return { text, factIds: [...used] };
+}
+
+/** Uses one provider.generate invocation in the successful path. The original
+ *  PDF is always sent in visual mode; DOCX retains file and local text.
+ *  No automatic second inference, no fallback that silently drops the chat.
+ *  The current output budget is retained pending measured provider limits.
+ */
+export async function runUnifiedCvPipeline(
+  document: ReconstructedDocument,
+  provider: StructuredProvider,
+  input: UnifiedInput
+): Promise<UnifiedCvPipelineResult> {
+  if (provider.id !== 'openai') throw new AiError('ai_config');
+  if (!input.bytes.length) throw new AiError('invalid_file');
+  if (input.bytes.length > MAX_FILE_BYTES) throw new AiError('file_too_large');
+  assertKindForMime(input.bytes, input.kind === 'pdf' ? MIME_PDF : MIME_DOCX);
+  if (input.kind === 'pdf' && provider.supportsPdfVision !== true) throw new AiError('ai_config');
+  if (input.kind === 'pdf' && document.blocks.length) {
+    // Match the existing PDF flow: the original file is the only input;
+    // evidence is reconstructed from the returned visual_pages.
+    throw new AiError('analysis_invalid');
+  }
+  if (input.kind === 'docx') {
+    const text = normalizeText(document.text);
+    if (text.length < 40) throw new AiError('extract_failed');
+    if (text.length > MAX_TEXT_CHARS) throw new AiError('text_too_large');
+  }
+
+  const captured: {
+    count: number;
+    factsResponse?: Record<string, unknown>;
+    rawChat?: unknown;
+  } = { count: 0 };
+
+  const unifiedProvider: StructuredProvider = {
+    id: provider.id,
+    model: provider.model,
+    supportsPdfVision: provider.supportsPdfVision,
+    async generate(request) {
+      if (captured.count !== 0 || request.operation !== 'facts') throw new AiError('analysis_invalid');
+      captured.count += 1;
+      const response = await provider.generate({
+        ...request,
+        system: request.system + '\n\n' + CHAT_FIELD_INSTRUCTIONS,
+        schema: CV_UNIFIED_SCHEMA,
+        schemaName: CV_UNIFIED_SCHEMA_NAME,
+        ...(input.kind === 'docx' ? { docxBytes: input.bytes, docxFilename: 'curriculum.docx' } : {})
+      });
+      if (!asRecord(response.json) || !Object.prototype.hasOwnProperty.call(response.json, 'chat_initial')) return fail();
+      const { chat_initial, ...factsResponse } = response.json;
+      captured.rawChat = chat_initial;
+      captured.factsResponse = factsResponse;
+      // The original validation receives its exact historical response shape.
+      return { ...response, json: factsResponse };
+    }
+  };
+  const pipeline = await runCvPipeline(document, unifiedProvider, {
+    ...(input.kind === 'pdf' ? { pdfBytes: input.bytes } : {})
+  });
+  if (captured.count !== 1 || !captured.factsResponse) throw new AiError('analysis_invalid');
+  const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline);
+  return { pipeline, chatInitial };
+}
