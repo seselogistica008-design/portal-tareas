@@ -329,7 +329,7 @@ Deno.serve(async (request) => {
     const client = serviceClient(env);
     const { data: metadata, error: metadataError } = await client
       .from('cv_documents')
-      .select('id,candidate_id,original_file_name,storage_path,mime_type,status,summary,model')
+      .select('id,candidate_id,original_file_name,storage_path,mime_type,status,summary,model,analysis_profile')
       .eq('id', documentId)
       .maybeSingle();
     if (metadataError || !metadata) throw new HttpError(404, 'not_found');
@@ -422,9 +422,12 @@ Deno.serve(async (request) => {
     };
     const input = buildInput([initialTurn], null, context.filePart, context.text);
     const answer = await callOpenAi(env, input);
+    const profile = asObject(metadata.analysis_profile) ? metadata.analysis_profile : null;
+    const summaryUpdate: Record<string, unknown> = { summary: answer.text, model: answer.model };
+    if (profile) summaryUpdate.analysis_profile = { ...profile, summary: answer.text };
     const { error: summaryError } = await client
       .from('cv_documents')
-      .update({ summary: answer.text, model: answer.model })
+      .update(summaryUpdate)
       .eq('id', documentId);
     if (summaryError) throw new HttpError(500, 'summary_save_failed');
 
