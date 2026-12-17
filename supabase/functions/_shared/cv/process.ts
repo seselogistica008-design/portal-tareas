@@ -17,7 +17,7 @@ import type { AiResult } from './ai/types.ts';
 import { buildDocument } from './document.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { CvPipelineResult } from './integration.ts';
-import type { InitialChatDraft, UnifiedCvPipelineResult, ChatFallbackReason } from './unified-analysis.ts';
+import type { InitialChatDraft, UnifiedCvPipelineResult, ChatFallbackReason, ChatValidationDetail } from './unified-analysis.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
@@ -124,6 +124,7 @@ export type ProcessOutcome =
       counts: CvPipelineResult['counts'];
       chatMode?: 'unified' | 'legacy_fallback';
       chatFallbackReason?: ChatFallbackReason;
+      chatFallbackDetail?: ChatValidationDetail;
       replacement?: ReplacementOutcome;
     }
   | { status: 'error'; code: CvErrorCode; attempts: number; replacement?: ReplacementOutcome }
@@ -279,6 +280,7 @@ export async function processCvDocument(
     let pipeline: CvPipelineResult;
     let chatInitial: InitialChatDraft | null = null;
     let chatFallbackReason: ChatFallbackReason | undefined;
+    let chatFallbackDetail: ChatValidationDetail | undefined;
     let usedUnified = false;
     try {
       // Only new, ordinary uploads qualify. Retries, replacement documents,
@@ -289,6 +291,7 @@ export async function processCvDocument(
         pipeline = unified.pipeline;
         chatInitial = unified.chatInitial;
         chatFallbackReason = unified.chatFallbackReason;
+        chatFallbackDetail = unified.chatFallbackDetail;
         usedUnified = true;
       } else {
         pipeline = await deps.analyzeDocument(document, usePdfVision ? bytes : undefined);
@@ -360,7 +363,8 @@ export async function processCvDocument(
       counts: pipeline.counts,
       ...(usedUnified ? {
         chatMode: chatInitial ? 'unified' as const : 'legacy_fallback' as const,
-        ...(chatFallbackReason ? { chatFallbackReason } : {})
+        ...(chatFallbackReason ? { chatFallbackReason } : {}),
+        ...(chatFallbackDetail ? { chatFallbackDetail } : {})
       } : {}),
       replacement
     };
