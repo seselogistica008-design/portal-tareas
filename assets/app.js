@@ -393,10 +393,90 @@
     }
   }
 
+
+  // A session-scoped count; no notification content is saved in localStorage.
+  let notificationState = {owner:null,available:false,count:0,last:0,loading:false};
+  function notificationCurrent(context) {
+    const me=DB.getSessionUser();
+    return context===notificationState && !!me && me.active && me.id===context.owner;
+  }
+  function resetNotifications(owner) {
+    notificationState={owner:owner||null,available:false,count:0,last:0,loading:false};
+    if (modalRoot.querySelector('.portal-notification-modal')) closeModal();
+  }
+  function notificationButton(mobile) {
+    const context=notificationState;
+    return '<button type="button" class="' + (mobile?'icon-btn':'nav-item') + ' portal-notification-button" data-action="portal-notifications" aria-label="Notificaciones" title="Notificaciones"' +
+      (context.available?'':' hidden') + '>' + icon('bell',18) + (mobile?'':'<span>Notificaciones</span>') +
+      '<span class="portal-notification-count" aria-live="polite"' + (context.count?'':' hidden') + '>' +
+      esc(context.count>99?'99+':context.count) + '</span></button>';
+  }
+  function paintNotificationCount() {
+    document.querySelectorAll('.portal-notification-button').forEach(function (button) {
+      button.hidden=!notificationState.available;
+      const count=button.querySelector('.portal-notification-count');
+      if (count) { count.hidden=!notificationState.count; count.textContent=notificationState.count>99?'99+':String(notificationState.count); }
+    });
+  }
+  async function refreshNotificationCount(force) {
+    const context=notificationState;
+    if (!notificationCurrent(context) || context.loading || (!force && Date.now()-context.last<20000)) return;
+    context.loading=true;context.last=Date.now();
+    try {
+      const count=await DB.portalNotificationCount();
+      if (!notificationCurrent(context)) return;
+      context.available=count!==null;context.count=count||0;
+      paintNotificationCount();
+    } catch (error) {
+      if (notificationCurrent(context)) { context.available=false;context.count=0;paintNotificationCount(); }
+    } finally { context.loading=false; }
+  }
+  function notificationTitle(item) {
+    if (item.kind==='private_space_message') return 'Nuevo mensaje en Mi espacio';
+    if (item.assignee_id===notificationState.owner) return 'Te asignaron una tarea';
+    return 'Tarea asignada a ' + (item.assignee && item.assignee.name || 'una persona');
+  }
+  function notificationDepartment(item) {
+    const area=item.task && item.task.department;
+    return area==='hr'?'Recursos Humanos':area==='it'?'Sistemas':area==='general'?'General':'';
+  }
+  function notificationHeader() {
+    return '<div class="modal-head"><h2>' + icon('bell',18) + ' Notificaciones</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x',18) + '</button></div>';
+  }
+  async function openNotificationCenter(page) {
+    const context=notificationState;
+    if (!notificationCurrent(context)||!context.available) return;
+    openModal(notificationHeader()+'<div class="modal-body"><p>Cargando…</p></div>',{className:'portal-notification-modal'});
+    const generation=modalGeneration;
+    try {
+      const data=await DB.portalNotificationPage(page);
+      if (!notificationCurrent(context)||generation!==modalGeneration) return;
+      const rows=data.rows.map(function (item) {
+        const read=Array.isArray(item.receipts)&&item.receipts.length>0;
+        const target=item.kind==='task_assigned'&&item.task_id?'#/tarea/'+encodeURIComponent(item.task_id):item.kind==='private_space_message'?'#/espacio':'';
+        const sub=item.kind==='task_assigned'&&item.task ? item.task.title + (notificationDepartment(item)?' · '+notificationDepartment(item):'') : '';
+        return '<button type="button" class="portal-notification-row'+(read?'':' is-unread')+'" data-action="portal-notification-open" data-id="'+esc(item.id)+'" data-target="'+esc(target)+'">' +
+          icon(item.kind==='task_assigned'?'list':'lock',18)+'<span><strong>'+esc(notificationTitle(item))+'</strong>' +
+          (sub?'<span>'+esc(sub)+'</span>':'')+'<small>'+esc(formatCreatedAt(item.created_at))+'</small></span>'+
+          (read?'':'<span class="portal-notification-dot" aria-label="Sin leer"></span>')+'</button>';
+      }).join('');
+      openModal(notificationHeader()+'<div class="modal-body">'+
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="portal-notifications-read-all">Marcar todas como leídas</button>'+
+        '<div class="portal-notification-list">'+(rows||'<p class="muted">No tienes notificaciones.</p>')+'</div></div>'+
+        '<div class="modal-foot">'+(page>0?'<button type="button" class="btn btn-ghost" data-action="portal-notifications" data-page="'+(page-1)+'">Anterior</button>':'')+
+        (data.more?'<button type="button" class="btn btn-ghost" data-action="portal-notifications" data-page="'+(page+1)+'">Siguiente</button>':'')+
+        '<button type="button" class="btn btn-primary" data-action="close-modal">Cerrar</button></div>',{className:'portal-notification-modal'});
+    } catch(error) {
+      if(notificationCurrent(context)&&generation===modalGeneration){closeModal();toast('No se pudieron cargar las notificaciones.','error');}
+    }
+  }
+
   function render() {
     if (emojiPickerEl) closeEmojiPicker();
     const previousUserId = state.user && state.user.id;
     state.user = DB.getSessionUser();
+    const notificationOwner=state.user&&state.user.active?state.user.id:null;
+    if(notificationState.owner!==notificationOwner) resetNotifications(notificationOwner);
 
     if (!state.user) {
       if (DB.isAuthenticated()) {
@@ -452,6 +532,7 @@
     const boardScroll = route.name === 'board' && location.hash === lastRenderedHash && previousUserId === state.user.id
       ? captureBoardScroll() : null;
     renderShell(route);
+    void refreshNotificationCount(false);
     if (boardScroll) restoreBoardScroll(boardScroll);
 
     if (location.hash !== lastRenderedHash) {
@@ -681,6 +762,7 @@
         '<nav class="nav">' +
           '<p class="nav-label">Principal</p>' +
           navItem('#/', 'Resumen', 'home', 'dashboard') +
+          notificationButton(false) +
           navItem('#/tablero', 'Tablero', 'board', 'board') +
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
@@ -709,6 +791,7 @@
       '<header class="mobile-bar">' +
         '<button type="button" class="icon-btn" data-action="toggle-nav" aria-label="Abrir menú">' + icon('menu', 22) + '</button>' +
         '<a class="mobile-brand" href="#/">' + productMark(16) + '<span class="mobile-product">Portal de tareas</span></a>' +
+        notificationButton(true) +
         '<button type="button" class="btn btn-primary btn-icon" data-action="new-task" aria-label="Nueva tarea">' + icon('plus', 20) + '</button>' +
       '</header>';
 
@@ -6358,6 +6441,32 @@
     const action = target.dataset.action;
 
     switch (action) {
+      case 'portal-notifications':
+        await openNotificationCenter(Math.max(0,Number(target.dataset.page)||0));
+        break;
+      case 'portal-notification-open': {
+        const context=notificationState,generation=modalGeneration,destination=target.dataset.target;
+        if (!notificationCurrent(context)) break;
+        try {
+          await DB.portalNotificationRead(target.dataset.id);
+          if (!notificationCurrent(context)||generation!==modalGeneration) break;
+          closeModal();void refreshNotificationCount(true);
+          if (destination==='#/espacio'&&isPrivateSpaceUser(state.user)) go(destination);
+          else if (/^#\/tarea\/[0-9a-f-]{36}$/i.test(destination)) go(destination);
+        } catch(error) { if(notificationCurrent(context)) toast('Notificación no disponible.','error'); }
+        break;
+      }
+      case 'portal-notifications-read-all': {
+        const context=notificationState,generation=modalGeneration;
+        if (!notificationCurrent(context)) break;
+        try {
+          await DB.portalNotificationsReadAll();
+          if (!notificationCurrent(context)||generation!==modalGeneration) break;
+          void refreshNotificationCount(true);
+          await openNotificationCenter(0);
+        } catch(error) { if(notificationCurrent(context)) toast('No se pudieron marcar como leídas.','error'); }
+        break;
+      }
       case 'cv-filter-new':
         cvFilterModal(null);
         break;
@@ -6795,6 +6904,7 @@
       }
 
       case 'logout':
+        resetNotifications(null);
         await DB.logout();
         if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
         state.user = null;
