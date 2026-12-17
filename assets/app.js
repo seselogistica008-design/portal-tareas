@@ -2352,7 +2352,7 @@
     const textarea = form.querySelector('textarea[name="body"]');
     const text = String(textarea && textarea.value || '').trim();
     if (!text) {
-      if (textarea) textarea.focus();
+      if (textarea) RichText.focusField(textarea);
       return;
     }
 
@@ -2384,7 +2384,7 @@
     const body = String(textarea && textarea.value || '').trim();
     if (!body) {
       showFormError(form, 'Escribe una respuesta antes de enviarla.');
-      if (textarea) textarea.focus();
+      if (textarea) RichText.focusField(textarea);
       return;
     }
 
@@ -3531,8 +3531,7 @@
     const section = document.querySelector('[data-replies-section="' + entryId + '"]');
     const textarea = section ? section.querySelector('textarea[data-space-reply-input]') : null;
     if (textarea) {
-      textarea.focus();
-      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      RichText.focusField(textarea, true);
     }
   }
 
@@ -5860,7 +5859,7 @@
     modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal' + (wide ? ' modal-wide' : '') + extraClass + '" role="dialog" aria-modal="true">' + html + '</div></div>';
     document.body.classList.add('modal-open');
     const first = modalRoot.querySelector('input:not([type="hidden"]), textarea, select');
-    if (first) setTimeout(function () { first.focus(); }, 40);
+    if (first) setTimeout(function () { if (first.isConnected) RichText.focusField(first); }, 40);
   }
 
   function clearPrivateSpacePhotoState() {
@@ -6247,6 +6246,10 @@
   function insertEmojiAtCursor(emoji) {
     const input = emojiTargetId ? document.getElementById(emojiTargetId) : null;
     if (!input) {
+      closeEmojiPicker();
+      return;
+    }
+    if (RichText.insertText(input, emoji)) {
       closeEmojiPicker();
       return;
     }
@@ -6929,6 +6932,7 @@
     if (!form) return;
     event.preventDefault();
     if (form.dataset.submitting === 'true') return;
+    if (!RichText.validateForm(form)) return;
     clearFormError(form);
 
     const kind = form.dataset.form;
@@ -7168,7 +7172,7 @@
     const body = String(data.get('body') || '').trim();
     if (!body) {
       const textarea = form.querySelector('textarea');
-      if (textarea) textarea.focus();
+      if (textarea) RichText.focusField(textarea);
       return;
     }
     try {
@@ -7736,7 +7740,8 @@
       return;
     }
 
-    if (event.target.matches('textarea[data-comment-input]') && event.key === 'Enter' && !event.shiftKey) {
+    const richSource = RichText.sourceFor(event.target);
+    if (richSource && richSource.matches('textarea[data-comment-input]') && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       const form = event.target.closest('form');
       if (form) form.requestSubmit();
