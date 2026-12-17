@@ -58,6 +58,13 @@ export function validSpecialImage(bytes: Uint8Array, mime: string): boolean {
   if(bytes.length<20||bytes.length>MAX_BYTES)return false;
   const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   try {
-    return mime==='image/png' ? png(bytes,d) : mime==='image/webp' ? webp(bytes,d) : false;
+    const type=String(mime||'').split(';')[0].trim().toLowerCase();
+    // Extensionless object paths may be served as generic binary. Only
+    // accept known containers after the same full structural checks;
+    // a conflicting explicit MIME type remains forbidden.
+    if(type==='image/png')return png(bytes,d);
+    if(type==='image/webp')return webp(bytes,d);
+    if(!type||type==='application/octet-stream')return png(bytes,d)||webp(bytes,d);
+    return false;
   } catch { return false; }
 }
