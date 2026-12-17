@@ -5119,7 +5119,9 @@
     const sections = profile.available
       ? editedNote + cvProfileSectionsHTML(doc, profile, analysis)
       : cvLegacySectionsHTML(doc, analysis);
-    const analysisDetails = analysis.available ? cvAnalysisHTML(doc, analysis) : '';
+    const analysisDetails = doc.promptVersion === 'cv-narrative-v1'
+      ? '<p class="cv-analysis-muted" role="note">Resumen narrativo generado por IA. Requiere revisión de Recursos Humanos contra el CV original; no incluye validación detallada de hechos.</p>'
+      : analysis.available ? cvAnalysisHTML(doc, analysis) : '';
 
     return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
       '<div class="cv-result-head">' +
