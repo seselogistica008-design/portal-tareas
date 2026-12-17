@@ -70,6 +70,7 @@
     { text: 'Eres una obra de Dios, creada con propósito para hacer cosas buenas que Él preparó para ti. 💕', kind: 'Reflexión', ref: 'Inspirada en Efesios 2:10 (NBLA)' }
   ];
   const EMOJI_GROUPS = window.EMOJI_GROUPS || [];
+  const EmojiShortcuts = window.EmojiShortcuts;
 
   const state = {
     user: null,
@@ -305,6 +306,9 @@
     document.addEventListener('submit', onSubmit);
     document.addEventListener('change', onChange);
     document.addEventListener('input', onInput);
+    document.addEventListener('portal-emoji-used', function (event) {
+      if (event.target.closest('.emoji-field') && event.detail) rememberEmoji(event.detail.emoji);
+    });
     document.addEventListener('dragstart', onDragStart);
     document.addEventListener('dragend', onDragEnd);
     document.addEventListener('dragover', onDragOver);
@@ -6658,6 +6662,33 @@
 
   // Eventos: clic
 
+  let recentEmojiOwner = null;
+  let recentEmojiMemory = [];
+  function recentEmojis() {
+    const user = DB.getSessionUser();
+    const owner = user && user.active ? user.id : null;
+    if (owner !== recentEmojiOwner) {
+      recentEmojiOwner = owner;
+      recentEmojiMemory = [];
+    }
+    if (!owner || !EmojiShortcuts) return [];
+    try {
+      const raw = localStorage.getItem('portal360:emoji-recent:v1:' + owner);
+      if (raw !== null) recentEmojiMemory = EmojiShortcuts.recent(JSON.parse(raw));
+    } catch (error) { /* Private mode or malformed local preferences. */ }
+    return recentEmojiMemory.slice();
+  }
+  function rememberEmoji(emoji) {
+    const values = recentEmojis();
+    if (!recentEmojiOwner || !EmojiShortcuts || !EmojiShortcuts.known(emoji)) return;
+    recentEmojiMemory = EmojiShortcuts.recent(values,emoji);
+    try { localStorage.setItem('portal360:emoji-recent:v1:' + recentEmojiOwner, JSON.stringify(recentEmojiMemory)); } catch(error) {}
+  }
+  function clearRecentEmojis() {
+    recentEmojis();
+    recentEmojiMemory=[];
+    if(recentEmojiOwner) try { localStorage.removeItem('portal360:emoji-recent:v1:' + recentEmojiOwner); } catch(error) {}
+  }
   function emojiPickerHTML() {
     return '<div class="emoji-picker" data-emoji-picker role="dialog" aria-label="Selector de emojis">' +
       '<div class="emoji-picker-head">' +
@@ -6665,11 +6696,13 @@
         '<button type="button" class="icon-btn" data-emoji-close aria-label="Cerrar selector de emojis">' + icon('x', 16) + '</button>' +
       '</div>' +
       '<div class="emoji-tabs" role="tablist" aria-label="Categorías de emojis">' +
-        EMOJI_GROUPS.map(function (group) {
+        [{id:'recent',label:'Recientes'}].concat(EMOJI_GROUPS).map(function (group) {
           return '<button type="button" class="emoji-tab' + (group.id === emojiCategoryId ? ' active' : '') + '" data-emoji-category="' + group.id + '" role="tab" aria-selected="' + (group.id === emojiCategoryId) + '">' + esc(group.label) + '</button>';
         }).join('') +
       '</div>' +
+      '<div class="emoji-recent-head" data-emoji-recent-head hidden><strong>Usados recientemente</strong><button type="button" class="btn btn-ghost btn-sm" data-emoji-clear>Limpiar</button></div>' +
       '<div class="emoji-grid" data-emoji-grid></div>' +
+      '<p class="emoji-shortcut-hint">Escribe <code>:sob:</code> para 😭 o <code>:heart:</code> para ❤️.</p>' +
     '</div>';
   }
 
@@ -6691,17 +6724,25 @@
     let items;
     if (query) {
       items = EMOJI_GROUPS.reduce(function (all, group) { return all.concat(group.items); }, []).filter(function (item) {
-        return emojiSearchValue(item[1]).indexOf(query) !== -1 || item[0].indexOf(query) !== -1;
+        return emojiSearchValue(item[1]).indexOf(query) !== -1 || item[0].indexOf(query) !== -1 ||
+          (EmojiShortcuts && EmojiShortcuts.aliases(item[0]).some(function(alias){return alias.indexOf(query.replace(/\s+/g,'_'))!==-1;}));
       });
+    } else if (emojiCategoryId === 'recent') {
+      const catalog = new Map(EMOJI_GROUPS.flatMap(function(group){return group.items;}).map(function(item){return [item[0],item];}));
+      items = recentEmojis().map(function(emoji){return catalog.get(emoji);}).filter(Boolean);
     } else {
       const group = EMOJI_GROUPS.find(function (entry) { return entry.id === emojiCategoryId; }) || EMOJI_GROUPS[0];
       items = group ? group.items : [];
     }
+    const recentHead=emojiPickerEl.querySelector('[data-emoji-recent-head]');
+    if(recentHead)recentHead.hidden=!!query||emojiCategoryId!=='recent';
     grid.innerHTML = items.length
       ? items.map(function (item) {
-          return '<button type="button" class="emoji-item" data-emoji-value="' + item[0] + '" title="' + esc(item[1]) + '" aria-label="' + esc(item[1]) + '">' + item[0] + '</button>';
+          const shortcut = EmojiShortcuts ? EmojiShortcuts.primary(item[0]) : '';
+          const description = item[1] + (shortcut ? ' · Atajo: :' + shortcut + ':' : '');
+          return '<button type="button" class="emoji-item" data-emoji-value="' + esc(item[0]) + '" title="' + esc(description) + '" aria-label="' + esc(description) + '">' + esc(item[0]) + '</button>';
         }).join('')
-      : '<p class="emoji-empty">Sin resultados.</p>';
+      : '<p class="emoji-empty">' + (!query&&emojiCategoryId==='recent'?'Aquí aparecerán los emojis que utilices.':'Sin resultados.') + '</p>';
     emojiPickerEl.querySelectorAll('[data-emoji-category]').forEach(function (tab) {
       const active = tab.getAttribute('data-emoji-category') === emojiCategoryId;
       tab.classList.toggle('active', active);
@@ -6726,7 +6767,7 @@
       const search = emojiPickerEl.querySelector('[data-emoji-search]');
       if (search) search.value = '';
     }
-    emojiCategoryId = 'caritas';
+    emojiCategoryId = recentEmojis().length ? 'recent' : 'caritas';
     renderEmojiGrid();
 
     const rect = button.getBoundingClientRect();
@@ -6760,13 +6801,16 @@
       closeEmojiPicker();
       return;
     }
-    if (RichText.insertText(input, emoji)) {
+    if (RichText.insertText(input, emoji, function(){rememberEmoji(emoji);})) {
       closeEmojiPicker();
       return;
     }
     const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
     const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
-    input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
+    const next=input.value.slice(0,start)+emoji+input.value.slice(end);
+    if(input.maxLength>=0&&next.length>input.maxLength){toast('El texto alcanzó su límite de caracteres.','info');return;}
+    input.value = next;
+    rememberEmoji(emoji);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.focus();
     const cursor = start + emoji.length;
@@ -6788,6 +6832,9 @@
       return;
     }
 
+    if(event.target.closest('[data-emoji-clear]')) {
+      clearRecentEmojis();renderEmojiGrid();return;
+    }
     if (event.target.closest('[data-emoji-close]')) {
       closeEmojiPicker();
       return;
@@ -8140,6 +8187,15 @@
 
   function onInput(event) {
     const el = event.target;
+    if (EmojiShortcuts && !event.isComposing && event.inputType==='insertText' && (event.data===':'||event.data===' ') &&
+        el.matches('.emoji-field input[type="text"], .emoji-field textarea:not(.rich-source)') &&
+        !el.readOnly && !el.disabled && el.selectionStart===el.selectionEnd) {
+      const match=EmojiShortcuts.replacement(el.value,el.selectionStart,event.data);
+      if(match && (el.maxLength<0 || el.value.length-match.end+match.start+match.value.length<=el.maxLength)) {
+        el.setRangeText(match.value,match.start,match.end,'end');
+        rememberEmoji(match.emoji);
+      }
+    }
     if (el.matches('[data-color-input]')) {
       updateAppearancePreview(el.form);
       return;
