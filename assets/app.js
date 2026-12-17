@@ -3937,6 +3937,10 @@
     }
 
     state.cv.busy = true;
+    const batchUserId = state.user.id;
+    const batchProcessing = state.cv.processing;
+    const batchStillCurrent = () => state.user && state.user.id === batchUserId &&
+      state.cv.processing === batchProcessing && state.cv.busy;
     clearCvNotice();
     state.cv.rejected = [];
     state.cv.error = '';
@@ -3951,6 +3955,7 @@
     if (fresh.length) {
       try {
         const created = await DB.createCvBatch(CvCore.buildCreatePayload(fresh));
+        if (!batchStillCurrent()) return;
         fresh.forEach(function (item, index) {
           const document = created[index];
           item.documentId = document.id;
@@ -3961,6 +3966,7 @@
         });
         render();
       } catch (error) {
+        if (!batchStillCurrent()) return;
         const info = CvCore.normalizeCvError(error);
         fresh.forEach(function (item) {
           item.status = 'error';
@@ -3973,6 +3979,7 @@
     }
 
     for (const item of fresh) {
+      if (!batchStillCurrent()) return;
       if (!item.documentId || !item.path || !item.token) {
         item.status = 'error';
         item.error = CvCore.errorMessage('upload_failed');
@@ -3980,9 +3987,11 @@
       }
       try {
         await DB.uploadCvFile(item.path, item.token, item.file, item.mimeType || item.meta.mimeType);
+        if (!batchStillCurrent()) return;
         item.uploaded = true;
         item.status = 'ready';
       } catch (error) {
+        if (!batchStillCurrent()) return;
         const info = CvCore.normalizeCvError(error);
         item.status = 'error';
         item.error = info.message;
@@ -3996,12 +4005,15 @@
     });
 
     for (const item of reupload) {
+      if (!batchStillCurrent()) return;
       try {
         await DB.uploadCvFile(item.path, item.token, item.file, item.mimeType || item.meta.mimeType);
+        if (!batchStillCurrent()) return;
         item.uploaded = true;
         item.status = 'ready';
         item.error = '';
       } catch (error) {
+        if (!batchStillCurrent()) return;
         const info = CvCore.normalizeCvError(error);
         item.status = 'error';
         item.error = info.message;
@@ -4009,14 +4021,11 @@
       render();
     }
 
+    if (!batchStillCurrent()) return;
     const toProcess = state.cv.queue.filter(function (item) {
       return item.uploaded && item.documentId && item.status !== 'completed';
     });
     let processedCount = 0;
-    const batchUserId = state.user.id;
-    const batchProcessing = state.cv.processing;
-    const batchStillCurrent = () => state.user && state.user.id === batchUserId &&
-      state.cv.processing === batchProcessing && state.cv.busy;
 
     // Run a bounded pair, not an unbounded Promise.all of the entire queue.
     // Each item still uses the complete original analysis + chat workflow.
@@ -4026,12 +4035,14 @@
       batchProcessing[item.documentId] = true;
       item.status = 'processing';
       item.error = '';
-      render();
       try {
-        await processCvAndInitializeChat(item.documentId);
+        render();
+        await processCvAndInitializeChat(item.documentId, batchStillCurrent);
+        if (!batchStillCurrent()) return;
         item.status = 'completed';
         processedCount += 1;
       } catch (error) {
+        if (!batchStillCurrent()) return;
         const info = CvCore.normalizeCvError(error);
         if (batchStillCurrent() && info.code !== 'session_expired') {
           await DB.reloadCvDocument(item.documentId).catch(function () { return null; });
@@ -4054,7 +4065,10 @@
     for (let offset = 0; offset < toProcess.length; offset += 2) {
       if (!batchStillCurrent() || stopInfo) break;
       const pair = toProcess.slice(offset, offset + 2);
-      await Promise.all(pair.map(processItem));
+      const outcomes = await Promise.allSettled(pair.map(processItem));
+      if (outcomes.some((result) => result.status === 'rejected') && !stopInfo) {
+        stopInfo = { code: 'request_failed', message: CvCore.errorMessage('request_failed') };
+      }
     }
 
     // Drain both in-flight requests before unlocking the UI or logging out.
@@ -4082,15 +4096,18 @@
 
   // Si la conexión del navegador se interrumpe al final de un análisis largo,
   // confirma el estado persistido antes de mostrar un error falso al usuario.
-  async function processCvAndInitializeChat(id) {
+  async function processCvAndInitializeChat(id, isCurrent = () => true) {
+    if (!isCurrent()) throw cvError('session_expired');
     let processed;
     try {
       processed = await DB.processCvDocument(id);
     } catch (error) {
+      if (!isCurrent()) throw error;
       const latest = await DB.reloadCvDocument(id).catch(function () { return null; });
       if (!latest || latest.status !== 'completed') throw error;
       processed = { document: latest, replacement: null };
     }
+    if (!isCurrent()) throw cvError('session_expired');
     if (!processed || !processed.document || processed.document.status !== 'completed') {
       const latest = await DB.reloadCvDocument(id).catch(function () { return null; });
       if (!latest || latest.status !== 'completed') throw cvError('invalid_response');
@@ -4099,6 +4116,7 @@
         replacement: processed && processed.replacement ? processed.replacement : null
       };
     }
+    if (!isCurrent()) throw cvError('session_expired');
     await DB.initializeCvChat(id);
     return processed;
   }
