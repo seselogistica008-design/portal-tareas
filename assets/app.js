@@ -4056,7 +4056,7 @@
       item.error = '';
       try {
         render();
-        await processCvAndInitializeChat(item.documentId, batchStillCurrent);
+        await processCvAndConfirm(item.documentId, batchStillCurrent);
         if (!batchStillCurrent()) return;
         item.status = 'completed';
         processedCount += 1;
@@ -4115,7 +4115,7 @@
 
   // Si la conexión del navegador se interrumpe al final de un análisis largo,
   // confirma el estado persistido antes de mostrar un error falso al usuario.
-  async function processCvAndInitializeChat(id, isCurrent = () => true) {
+  async function processCvAndConfirm(id, isCurrent = () => true) {
     if (!isCurrent()) throw cvError('session_expired');
     let processed;
     try {
@@ -4136,7 +4136,6 @@
       };
     }
     if (!isCurrent()) throw cvError('session_expired');
-    await DB.initializeCvChat(id);
     return processed;
   }
 
@@ -4158,7 +4157,7 @@
     render();
 
     try {
-      await processCvAndInitializeChat(id);
+      await processCvAndConfirm(id);
       const notice = CvCore.cvBatchNotice(1, false);
       setCvNotice(notice.message, notice.type);
     } catch (error) {
@@ -4674,45 +4673,18 @@
       : (emptyMessage ? '<p>' + esc(emptyMessage) + '</p>' : '');
   }
 
+  // Compatibility for stale navigation actions: display persisted analysis only.
   function openCvAssistantModal(doc) {
     if (!doc || !doc.id) return;
+    const profile = CvCore.normalizeProfile(doc);
+    const summary = (profile.available && profile.summary) || doc.summary || '';
     openModal(
-      '<div class="modal-head">' +
-        '<div><h2>Asistente de CV</h2><p class="modal-sub">' + esc(CvCore.resultTitle(doc)) + '</p></div>' +
-        '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button>' +
-      '</div>' +
-      '<div class="modal-body cv-agent-body">' +
-        '<div class="cv-agent-messages" data-cv-agent-messages aria-live="polite">' +
-          '<div class="cv-agent-message cv-agent-message-assistant"><div class="cv-agent-message-body">Cargando la conversación de este currículum…</div></div>' +
-        '</div>' +
-        '<div class="cv-agent-readonly-note">Conversación de solo lectura. El asistente genera el análisis inicial automáticamente; no se pueden enviar mensajes ni instrucciones adicionales.</div>' +
-        '<p class="cv-agent-hint">Esta conversación se guarda únicamente con este CV. El asistente solo responde sobre el documento y su revisión para Recursos Humanos.</p>' +
-      '</div>',
-      { wide: true, className: 'cv-agent-modal' }
+      '<div class="modal-head"><div><h2>Resumen ejecutivo</h2><p class="modal-sub">' + esc(CvCore.resultTitle(doc)) + '</p></div>' +
+      '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x', 18) + '</button></div>' +
+      '<div class="modal-body"><div class="cv-summary">' + (summary ? RichText.renderCvSummary(summary) : '<p>Sin resumen disponible.</p>') +
+      '</div><p class="cv-analysis-muted">Análisis guardado. No admite consultas adicionales a la IA.</p></div>',
+      { wide: true }
     );
-    loadCvAssistantConversation(doc.id);
-  }
-
-  function loadCvAssistantConversation(documentId) {
-    const container = modalRoot.querySelector('[data-cv-agent-messages]');
-    if (!container) return;
-    Promise.resolve().then(async function () {
-      let result = await DB.loadCvChat(documentId);
-      if (!result.turns.length) result = await DB.initializeCvChat(documentId);
-      if (!container.isConnected) return;
-      container.innerHTML = '';
-      (result.turns || []).forEach(function (turn) {
-        appendCvAssistantMessage(container, 'user', turn.user_message || '', false);
-        appendCvAssistantMessage(container, 'assistant', RichText.renderCvSummary(turn.assistant_message || ''), true);
-      });
-      if (!result.turns || !result.turns.length) {
-        appendCvAssistantMessage(container, 'assistant', 'Todavía no hay mensajes en esta conversación.', false);
-      }
-    }).catch(function (error) {
-      if (!container.isConnected) return;
-      container.innerHTML = '';
-      appendCvAssistantMessage(container, 'assistant', cvAssistantErrorMessage(error), false);
-    });
   }
 
   function cvAssistantErrorMessage(error) {
