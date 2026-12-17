@@ -60,9 +60,33 @@ export interface DocumentUnit {
   reliability: DocumentUnitReliability;
 }
 
+/** Transient evidence from the original PDF, never supplied by the AI. */
+export interface VerifiedSplitIdentity {
+  value: string;
+  blockIds: [string, string];
+}
+
 export interface ReconstructedDocument extends ExtractedDocument {
   sections: DocumentSection[];
   units: DocumentUnit[];
+  verifiedSplitIdentity?: VerifiedSplitIdentity;
+}
+
+export function supportsVerifiedSplitIdentity(
+  document: ReconstructedDocument, value: string, blockIds: string[]
+): boolean {
+  const proof = document.verifiedSplitIdentity;
+  if (!proof || blockIds.length !== 2 ||
+      proof.blockIds[0] !== blockIds[0] || proof.blockIds[1] !== blockIds[1]) return false;
+  const canonical = (text: string) => text.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('es');
+  const index = document.blocks.findIndex((block) => block.id === blockIds[0]);
+  const first = document.blocks[index], second = document.blocks[index + 1];
+  return index >= 0 && !!first && !!second && second.id === blockIds[1] &&
+    first.page === 1 && second.page === 1 &&
+    document.sections.some((section) => section.kind === 'profile' &&
+      section.blocks.includes(first) && section.blocks.includes(second)) &&
+    canonical(value) === canonical(proof.value) &&
+    canonical(first.text + ' ' + second.text) === canonical(proof.value);
 }
 
 export interface PdfTextItem {
