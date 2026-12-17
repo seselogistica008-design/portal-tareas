@@ -376,7 +376,7 @@
     if (!DB.isAuthenticated() || !DB.isReady() || document.hidden) return;
     if (modalRoot.querySelector('.modal-backdrop')) return;
     const active = document.activeElement;
-    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1) return;
+    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1 && parseRoute().name !== 'inventory') return;
 
     const result = await DB.refreshData();
     if (result.status === 'pending') {
@@ -417,6 +417,7 @@
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
     if (parts[0] === 'inventarios' && parts.length === 1) return { name: 'inventory', section: 'dashboard' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'activos') return { name: 'inventory', section: 'assets' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'importar') return { name: 'inventory', section: 'import' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
     const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace', cvs: 'cvs' };
