@@ -3392,7 +3392,71 @@
     if (result.error) fail(result.error);
   }
 
+
+  // Inventories use the existing client, only through a narrow actor-bound API.
+  // No inventory data enters the portal's shared synchronization cache.
+  function inventoryAccess(owner) {
+    const fingerprint = function (p) {
+      return p && p.active === true && (p.role === 'admin' || p.role === 'member')
+        && (p.department === 'it' || (p.role === 'admin' && p.isSuperAdmin === true))
+        ? JSON.stringify([p.id,p.role,p.department,p.isSuperAdmin === true]) : null;
+    };
+    const expected=fingerprint(profile);
+    if(!expected||!profile||profile.id!==owner)throw new Error('Acceso a inventarios denegado.');
+    const admin=profile.role==='admin';
+    function guard(requireAdmin) {
+      if(fingerprint(profile)!==expected||!session||session.user.id!==owner||requireAdmin&&!admin)
+        throw new Error('Acceso a inventarios cambió.');
+    }
+    async function who() {
+      guard(false);
+      const result=await client.auth.getUser();
+      guard(false);
+      if(result.error||result.data?.user?.id!==owner)throw new Error('Sesión de inventarios no disponible.');
+      return result;
+    }
+    async function rpc(name,payload) {
+      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import';
+      if(name!=='inventory_dashboard'&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      guard(requireAdmin);await who();guard(requireAdmin);
+      const result=await client.rpc(name,payload);
+      await who();guard(requireAdmin);
+      return result;
+    }
+    return Object.freeze({
+      dashboard:async function(){
+        const result=await rpc('inventory_dashboard');
+        if(result.error)throw new Error('No se pudo consultar inventarios.');
+        return result.data;
+      },
+      importFlow:function(){
+        guard(true);
+        if(!window.InventoryImport)throw new Error('Importador no disponible.');
+        return window.InventoryImport.createFlow({auth:{getUser:who},rpc:rpc});
+      },
+      lookupBatch:async function(id){
+        guard(true);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Identificador de lote inválido.');
+        await who();guard(true);
+        const result=await client.from('inventory_imports').select('id,row_count,committed_at').eq('id',id).maybeSingle();
+        await who();guard(true);
+        if(result.error)throw new Error('No se pudo consultar el lote.');
+        return result.data;
+      },
+      onInvalidated:function(callback){
+        guard(false);
+        const registration=client.auth.onAuthStateChange(function(event,next){
+          if(event==='SIGNED_OUT'||(next&&next.user&&next.user.id!==owner)){
+            callback();
+          }
+        });
+        return function(){registration.data.subscription.unsubscribe();};
+      }
+    });
+  }
+
   window.DB = {
+    inventoryAccess: inventoryAccess,
     specialMessagePair: specialMessagePair,
     specialMessageAction: specialMessageAction,
     deleteSpecialMessage: deleteSpecialMessage,
