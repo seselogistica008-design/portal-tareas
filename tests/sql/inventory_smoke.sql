@@ -185,3 +185,60 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();
+  loc uuid:=gen_random_uuid(); prod uuid:=gen_random_uuid(); stock uuid:=gen_random_uuid(); req uuid:=gen_random_uuid();
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,0,'{"category_code":"phone","operational_state":"operational"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"phone","operational_state":"operational"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',s,0,'{"category_code":"sim","operational_state":"operational"}');
+  if public.inventory_save_identifiers(req,a,1,'{"imei1":"000000000000001","imei2":"000000000000002"}')<>2 then raise exception 'identifier revision'; end if;
+  if public.inventory_save_identifiers(req,a,1,'{"imei1":"000000000000001","imei2":"000000000000002"}')<>2 then raise exception 'identifier retry'; end if;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),b,1,'{"imei2":"000000000000001"}');
+    raise exception 'duplicate IMEI across slots accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),a,2,'{"iccid":"00000000000000000001"}');
+    raise exception 'ICCID assigned directly to phone';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),a,2,'{"imei1":123456789012345}');
+    raise exception 'numeric identifier accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_save_identifiers(gen_random_uuid(),a,2,'{"imei1":"000000000000002","imei2":"000000000000001"}')<>3 then raise exception 'swap failed'; end if;
+  if public.inventory_save_identifiers(gen_random_uuid(),s,1,'{"iccid":"00000000000000000001","phone_number":"+520000000000"}')<>2 then raise exception 'sim save failed'; end if;
+  if not exists(select 1 from public.inventory_identifiers where asset_id=s and kind='iccid' and value='00000000000000000001') then raise exception 'leading zeros lost'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"brand":"Stale"}');
+    raise exception 'stale asset edit accepted after identifiers';
+  exception when serialization_failure then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'location',loc,0,'{"name":"Synthetic"}');
+  perform public.inventory_save_record(gen_random_uuid(),'product',prod,0,'{"category_code":"accessory","label":"Synthetic"}');
+  req:=gen_random_uuid();
+  if public.inventory_create_stock(req,stock,prod,loc) is distinct from stock then raise exception 'stock creation failed'; end if;
+  if public.inventory_create_stock(req,stock,prod,loc) is distinct from stock then raise exception 'stock retry failed'; end if;
+  if (select quantity from public.inventory_stock where id=stock)<>0 then raise exception 'opening stock not zero'; end if;
+  begin
+    perform public.inventory_create_stock(gen_random_uuid(),gen_random_uuid(),prod,loc);
+    raise exception 'duplicate stock row accepted';
+  exception when unique_violation then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'stock',stock,null,2,'receipt');
+  if (select quantity from public.inventory_stock where id=stock)<>2 then raise exception 'receipt failed'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_create_stock(gen_random_uuid(),gen_random_uuid(),prod,loc);
+    raise exception 'member stock creation accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  if exists(select 1 from public.inventory_identifiers) then raise exception 'identifier leaked'; end if;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),a,3,'{"part_number":"Synthetic"}');
+    raise exception 'HR identifier save accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
