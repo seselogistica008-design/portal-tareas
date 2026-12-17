@@ -541,7 +541,7 @@
       fieldHTML({label:'Título',name:'title',value:item ? item.title : '',required:true,maxlength:160}) +
       textareaFieldHTML({label:'Mensaje',name:'body',value:item ? item.body : '',rows:8,maxlength:20000,emoji:true,rich:true}) +
       selectFieldHTML({label:'Envío',name:'delivery',value:scheduled ? 'scheduled' : 'now',options:[{value:'now',label:'Inmediato'},{value:'scheduled',label:'Programado'}]}) +
-      '<div class="field"><label for="special-deliver-at">Fecha y hora programada (Monterrey)</label><input id="special-deliver-at" type="datetime-local" name="deliverAt" value="' + esc(scheduled ? specialLocalParts(new Date(item.deliver_at)) : '') + '"><p class="field-help">Solo se utiliza para envío programado.</p></div>' +
+      '<div class="field" data-special-schedule' + (scheduled ? '' : ' hidden') + '><label for="special-deliver-at">Fecha y hora programada (Monterrey)</label><input id="special-deliver-at" type="datetime-local" name="deliverAt" value="' + esc(scheduled ? specialLocalParts(new Date(item.deliver_at)) : '') + '"' + (scheduled ? ' required' : ' disabled') + '><p class="field-help">El detalle estará disponible a partir de esta fecha y hora.</p></div>' +
       (!item ? '<div class="field"><label for="special-images">Fotografías (máximo 6)</label><input type="file" id="special-images" name="photos" accept="image/png,image/jpeg,image/webp" multiple></div>' :
         '<p class="field-help">Las fotografías ya reservadas no se reemplazan. Si un borrador quedó incompleto, cancélalo y crea otro.</p>') +
       formErrorHTML() + '</div><div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="special-history">Volver</button>' +
@@ -551,12 +551,13 @@
 
   async function handleSpecialMessageForm(form) {
     const context = specialSession;
-    if (!specialCurrent(context) || context.role !== 'sender' || form.dataset.submitting === 'true') return;
+    if (!specialCurrent(context) || context.role !== 'sender') {
+      showFormError(form, 'La sesión ya no permite publicar detalles. Vuelve a iniciar sesión.');
+      return;
+    }
+    // onSubmit owns the busy flag and double-submit protection for every form.
     const generation = modalGeneration;
     const stillCurrent = function () { return specialCurrent(context) && generation === modalGeneration && form.isConnected; };
-    const submitButton = form.querySelector('button[type="submit"]');
-    form.dataset.submitting = 'true';
-    if (submitButton) setBusy(submitButton, true, 'Guardando…');
     try {
       const data = new FormData(form);
       const title = String(data.get('title') || '').trim(), body = String(data.get('body') || '').trim();
@@ -587,9 +588,6 @@
       await openSpecialHistory(0);
     } catch (error) {
       if (stillCurrent()) showFormError(form, form.dataset.id ? 'No se pudo completar la operación. Revisa el borrador en el historial antes de reintentar.' : (error.message || 'No se pudo guardar.'));
-    } finally {
-      delete form.dataset.submitting;
-      if (stillCurrent() && submitButton) setBusy(submitButton, false);
     }
   }
 
@@ -7339,6 +7337,7 @@
       preferences: 'Guardando preferencias…',
       resource: form.dataset.id ? 'Guardando recurso…' : 'Creando recurso…',
       'private-space': 'Guardando…',
+      'special-message': 'Publicando detalle…',
       'private-quick-note': 'Guardando…',
       'private-space-reply': 'Enviando…',
       'private-space-reply-edit': 'Guardando…',
@@ -7750,6 +7749,18 @@
 
   async function onChange(event) {
     const el = event.target;
+
+    if (el.matches('form[data-form="special-message"] select[name="delivery"]')) {
+      const field = el.form && el.form.querySelector('[data-special-schedule]');
+      const input = field && field.querySelector('input[name="deliverAt"]');
+      if (field && input) {
+        const scheduled = el.value === 'scheduled';
+        field.hidden = !scheduled;
+        input.disabled = !scheduled;
+        input.required = scheduled;
+      }
+      return;
+    }
 
     if (el.matches('[data-cv-candidate-filter]')) {
       const candidateId = el.dataset.candidateId;
