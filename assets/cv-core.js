@@ -379,10 +379,7 @@
     if (profile.available && profile.candidate.full_name) {
       return displayText(profile.candidate.full_name);
     }
-    if (profile.available && isPlainObject(doc.profileOverrides) &&
-        hasOwn(doc.profileOverrides, 'candidate.full_name')) {
-      return 'Candidato sin identificar';
-    }
+    // Un ajuste manual vacío no debe ocultar el nombre extraído del documento.
     var name = doc.candidateName || doc.candidate_name || '';
     if (name && String(name).trim().toLowerCase() !== FALLBACK.toLowerCase()) {
       return displayText(name);
