@@ -144,10 +144,11 @@
         const raw=row.getAttribute('r'),num=Number(raw);
         if(!/^[1-9]\d*$/.test(raw||'')||!Number.isSafeInteger(num)||num>spec.headerRow+10000||seenRows.has(num))fail();
         seenRows.add(num);if(num<spec.headerRow)continue;
-        const out=Object.create(null);
+        const out=Object.create(null),seenCells=new Set();
         for(const c of children(row,MAIN,'c')){
           const match=/^([A-Z]{1,3})([1-9]\d*)$/.exec(c.getAttribute('r')||'');
-          if(!match||Number(match[2])!==num||Object.prototype.hasOwnProperty.call(out,match[1]))fail();
+          if(!match||Number(match[2])!==num||seenCells.has(match[1]))fail();
+          seenCells.add(match[1]);
           // Decode only mapped columns; never return secret columns or raw rows.
           if(spec.columns.includes(match[1]))out[match[1]]=readCell(c,strings);
         }
