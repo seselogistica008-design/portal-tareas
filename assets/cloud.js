@@ -3206,6 +3206,24 @@
     return result.data;
   }
 
+  async function deleteSpecialMessage(id) {
+    const actor = specialActor();
+    const prepared = await specialMessageAction({p_action:'delete_prepare',p_message_id:id});
+    if (specialActor() !== actor || !prepared || prepared.ok !== true || !Array.isArray(prepared.paths)) {
+      throw new Error('No se pudo preparar la eliminación.');
+    }
+    if (prepared.paths.length > 6 || prepared.paths.some(function (path) {
+      return typeof path !== 'string' || !path.startsWith(id + '/') || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}$/i.test(path);
+    })) throw new Error('No se pudo validar la galería.');
+    if (prepared.paths.length) {
+      const removed = await client.storage.from('special-message-images').remove(prepared.paths);
+      if (specialActor() !== actor) throw new Error('La sesión cambió.');
+      if (removed.error) throw new Error('No se pudieron eliminar las fotografías. Puedes reintentar desde el historial.');
+    }
+    const finished = await specialMessageAction({p_action:'delete_finish',p_message_id:id});
+    if (!finished || finished.ok !== true) throw new Error('No se completó la eliminación.');
+  }
+
   async function specialMessageHistory(page) {
     const actor = specialActor();
     const start = Math.max(0, Number(page) || 0) * 20;
@@ -3305,6 +3323,7 @@
   window.DB = {
     specialMessagePair: specialMessagePair,
     specialMessageAction: specialMessageAction,
+    deleteSpecialMessage: deleteSpecialMessage,
     specialMessageHistory: specialMessageHistory,
     specialMessagePending: specialMessagePending,
     specialMessageGet: specialMessageGet,
