@@ -2,7 +2,7 @@
 
 ## Estado y alcance
 
-La rama prepara la unificación de una solicitud IA para nuevas cargas normales de OpenAI. No se ha ejecutado ninguna prueba, migración ni despliegue. No hay cambio de frontend, modelo, secretos, RLS, CV históricos ni conversaciones existentes.
+La rama prepara la unificación de una solicitud IA para nuevas cargas normales de OpenAI. Se aplicó y registró únicamente la migración aditiva de la RPC, versión 20261217014657, con permisos verificados por catálogo. No se ejecutaron pruebas funcionales ni se desplegaron Edge Functions. No hay cambio de frontend, modelo, secretos, RLS, CV históricos ni conversaciones existentes.
 
 La bandera servidor CV_UNIFIED_ANALYSIS_ENABLED debe estar ausente o false hasta que la migración y las pruebas de equivalencia se aprueben. Si se activa prematuramente, la RPC faltante impide completar la ruta unificada; no se debe activar como prueba en producción. Los reintentos (attempts > 0), reemplazos, filas sin ficha y proveedores no compatibles conservan la ruta anterior.
 
@@ -17,9 +17,9 @@ La bandera servidor CV_UNIFIED_ANALYSIS_ENABLED debe estar ausente o false hasta
 - El resumen visible de cv_documents y analysis_profile.summary debe ser idéntico al turno inicial, como en el flujo actual. El uso de tokens unificado se contabiliza únicamente en cv_documents; el turno tiene 0/0 como indicador de que no hubo una segunda llamada, no de que generar texto sea gratuito.
 - No registrar texto, evidencias, nombres ni rutas de archivos. Solo modo de procesamiento y códigos de fallback.
 
-## Borrador de RPC transaccional — NO ejecutar todavía
+## RPC transaccional — migración aplicada, optimización NO activa
 
-SQL revisado de la RPC aditiva. La CLI no está disponible; la migración registrada por Supabase deberá archivarse usando su versión real. No activar la ruta unificada sin verificar permisos y completar las pruebas de equivalencia.
+Migración aplicada mediante la API de migraciones de Supabase, ya que la CLI no está disponible. SQL versionado en supabase/migrations/20261217014657_cv_complete_with_initial_chat.sql y reflejado en schema.sql. El catálogo confirma SECURITY INVOKER, search_path vacío, EXECUTE denegado a anon y authenticated, concedido a service_role. No se han realizado pruebas de transacción ni equivalencia. No activar la ruta unificada hasta superarlas.
 
 ```sql
 -- Additive, server-only RPC. No existing rows or processing flags are modified.
@@ -151,7 +151,7 @@ grant execute on function public.complete_cv_with_initial_chat(uuid, uuid, uuid,
   to service_role;
 ```
 
-Security review: use SECURITY INVOKER with service_role-only EXECUTE, never grant browser users; confirm service_role table grants and API exposure in staging. The Edge Function already authenticates the HR administrator and checks visible access before claiming and authorizing the AI call. The caller-supplied actor is the server-verified auth.userId, never browser input. A failure during conversation/turn insert must undo document and hash-reservation changes. The transaction must not hold locks during AI calls.
+Security review: SECURITY INVOKER with service_role-only EXECUTE and explicit current_user guard; service_role table grants and function ACL verified in production metadata. API execution and rollback still require a disposable test environment. The Edge Function already authenticates the HR administrator and checks visible access before claiming and authorizing the AI call. The caller-supplied actor is the server-verified auth.userId, never browser input. A failure during conversation/turn insert must undo document and hash-reservation changes. The transaction must not hold locks during AI calls.
 
 ## Acceptance criteria before enabling
 
