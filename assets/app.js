@@ -518,7 +518,8 @@
           '<p class="muted">' + esc(specialDeliveryDisplay(item.deliver_at)) + (sender ? ' · ' + esc(status) : '') + '</p>' +
           '<div class="special-history-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="special-view" data-id="' + esc(item.id) + '">Ver</button>' +
           (editable ? '<button type="button" class="btn btn-ghost btn-sm" data-action="special-edit" data-id="' + esc(item.id) + '">Editar</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-action="special-cancel" data-id="' + esc(item.id) + '">Cancelar</button>' : '') + '</div></article>';
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="special-cancel" data-id="' + esc(item.id) + '">Cancelar</button>' : '') +
+          (sender ? '<button type="button" class="btn btn-danger btn-sm" data-action="special-delete" data-id="' + esc(item.id) + '">Eliminar</button>' : '') + '</div></article>';
       }).join('');
       openModal(specialHeader('Detalles especiales') + '<div class="modal-body">' +
         (sender ? '<button type="button" class="btn btn-primary" data-action="special-compose">Nuevo detalle</button>' :
@@ -6681,6 +6682,32 @@
             if (specialCurrent(context)) await openSpecialHistory(0);
           } catch (err) { if (specialCurrent(context)) toast('No se pudo cancelar.','error'); }
         }});
+        break;
+      }
+      case 'special-delete': {
+        const context = specialSession, id = target.dataset.id;
+        if (!specialCurrent(context) || context.role !== 'sender') break;
+        confirmDialog({
+          title:'Eliminar detalle',
+          message:'El detalle y sus fotos desaparecerán de ambos historiales. Si ya fue visto, no es posible deshacer lo que la destinataria haya leído o guardado. Esta acción no se puede deshacer.',
+          confirmLabel:'Eliminar definitivamente',
+          busyLabel:'Eliminando…',
+          onConfirm:async function () {
+            try {
+              if (!specialCurrent(context)) return;
+              await DB.deleteSpecialMessage(id);
+              if (specialCurrent(context)) {
+                toast('Detalle eliminado.','success');
+                await openSpecialHistory(0);
+              }
+            } catch (err) {
+              if (specialCurrent(context)) {
+                toast('No se completó la eliminación. Reintenta desde el historial.','error');
+                await openSpecialHistory(0);
+              }
+            }
+          }
+        });
         break;
       }
       case 'special-preference': {
