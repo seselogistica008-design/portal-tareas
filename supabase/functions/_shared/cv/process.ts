@@ -250,8 +250,7 @@ export async function processCvDocument(
 
       if (extracted) {
         const text = normalizeText(extracted.text);
-        if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
-        if (hasReliablePdfTextLayer(extracted)) {
+        if (text.length <= MAX_TEXT_CHARS && hasReliablePdfTextLayer(extracted)) {
           document = extracted;
         } else {
           usePdfVision = true;
