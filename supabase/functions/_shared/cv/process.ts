@@ -16,6 +16,7 @@ import type { CvErrorCode } from '../errors.ts';
 import type { AiResult } from './ai/types.ts';
 import { buildDocument } from './document.ts';
 import type { ReconstructedDocument } from './document.ts';
+import type { FastPdfPreparation, FastPdfReason } from './fast-pdf.ts';
 import type { CvPipelineResult } from './integration.ts';
 import type { InitialChatDraft, UnifiedCvPipelineResult, ChatFallbackReason, ChatValidationDetail } from './unified-analysis.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
@@ -74,6 +75,9 @@ export interface ProcessDeps {
   analyzeUnifiedDocument?(
     document: ReconstructedDocument, bytes: Uint8Array, mimeType: string
   ): Promise<UnifiedCvPipelineResult>;
+  /** Optional, opt-in local PDF pilot. Inspection does not send data to AI. */
+  prepareFastPdf?(bytes: Uint8Array): Promise<FastPdfPreparation>;
+  analyzeFastPdf?(document: ReconstructedDocument, bytes: Uint8Array): Promise<UnifiedCvPipelineResult>;
   /** El proveedor lee el PDF original (incluidas imágenes) en la misma
    *  solicitud estructurada que extrae los hechos y redacta el resumen. */
   supportsVisualPdf?: boolean;
@@ -125,6 +129,9 @@ export type ProcessOutcome =
       chatMode?: 'unified' | 'legacy_fallback';
       chatFallbackReason?: ChatFallbackReason;
       chatFallbackDetail?: ChatValidationDetail;
+      fastPdfReason?: FastPdfReason;
+      fastPdfMode?: 'local_compact' | 'visual_fallback';
+      fastPdfFallbackDetail?: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid';
       replacement?: ReplacementOutcome;
     }
   | { status: 'error'; code: CvErrorCode; attempts: number; replacement?: ReplacementOutcome }
@@ -226,6 +233,13 @@ export async function processCvDocument(
     // el archivo original directamente a la IA. La lectura visual, los hechos
     // y el resumen regresan juntos en una sola respuesta.
     const usePdfVision = doc.mimeType === MIME_PDF && deps.supportsVisualPdf === true;
+    const fastEligible = usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
+      !doc.replacesDocumentId && Boolean(deps.prepareFastPdf && deps.analyzeFastPdf && deps.saveUnifiedCompleted && deps.analyzeUnifiedDocument);
+    let fastPreparation: FastPdfPreparation | undefined;
+    if (fastEligible && deps.prepareFastPdf) {
+      try { fastPreparation = await deps.prepareFastPdf(bytes); }
+      catch { fastPreparation = { reason: 'inspection_failed' }; }
+    }
     let document: ReconstructedDocument;
     if (usePdfVision) {
       document = buildDocument([]);
@@ -282,12 +296,43 @@ export async function processCvDocument(
     let chatFallbackReason: ChatFallbackReason | undefined;
     let chatFallbackDetail: ChatValidationDetail | undefined;
     let usedUnified = false;
+    let fastPdfMode: 'local_compact' | 'visual_fallback' | undefined;
+    let fastPdfFallbackDetail: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid' | undefined;
     try {
       // Only new, ordinary uploads qualify. Retries, replacement documents,
       // historical rows and unsupported providers keep the original route.
       if (deps.analyzeUnifiedDocument && deps.saveUnifiedCompleted && attempts === 0 &&
           doc.candidateId && !doc.replacesDocumentId && (usePdfVision || doc.mimeType === MIME_DOCX)) {
-        const unified = await deps.analyzeUnifiedDocument(document, bytes, doc.mimeType);
+        let unified: UnifiedCvPipelineResult | undefined;
+        if (fastPreparation?.reason === 'eligible' && deps.analyzeFastPdf) {
+          let compact: UnifiedCvPipelineResult | undefined;
+          try {
+            compact = await deps.analyzeFastPdf(fastPreparation.document, bytes);
+          } catch (error) {
+            // A malformed or incomplete compact response may use the original
+            // route. Provider refusal, quota, transport and authorization
+            // errors are not retried automatically.
+            if (!isAiError(error) || !['schema_invalid', 'analysis_invalid', 'ai_invalid_json', 'ai_incomplete', 'summary_length'].includes(error.code)) throw error;
+            fastPdfFallbackDetail = 'compact_response_invalid';
+          }
+          if (compact?.chatInitial) {
+            unified = compact;
+            fastPdfMode = 'local_compact';
+          } else {
+            // Never persist the reduced route when its chat/coverage checks
+            // fail. Before another inference, re-check the same attempt/hash
+            // lease so a deleted or replaced CV cannot be sent again.
+            fastPdfMode = 'visual_fallback';
+            fastPdfFallbackDetail = fastPdfFallbackDetail || compact?.chatFallbackDetail || 'insufficient_facts';
+            let stillAuthorized = false;
+            try { stillAuthorized = await deps.authorizeAi(doc.id, attemptId, sha256); } catch { /* fail closed */ }
+            if (!stillAuthorized) return { status: 'conflict', reason: 'lease_lost' };
+          }
+        }
+        if (!unified) {
+          unified = await deps.analyzeUnifiedDocument(document, bytes, doc.mimeType);
+          if (fastPreparation) fastPdfMode = 'visual_fallback';
+        }
         pipeline = unified.pipeline;
         chatInitial = unified.chatInitial;
         chatFallbackReason = unified.chatFallbackReason;
@@ -366,6 +411,9 @@ export async function processCvDocument(
         ...(chatFallbackReason ? { chatFallbackReason } : {}),
         ...(chatFallbackDetail ? { chatFallbackDetail } : {})
       } : {}),
+      ...(fastPreparation ? { fastPdfReason: fastPreparation.reason } : {}),
+      ...(fastPdfMode ? { fastPdfMode } : {}),
+      ...(fastPdfFallbackDetail ? { fastPdfFallbackDetail } : {}),
       replacement
     };
   } catch (error) {

@@ -17,6 +17,7 @@ export interface FunctionEnv {
   CV_AI_PROVIDER?: string;
   CV_PROCESSING_PAUSED?: string;
   CV_UNIFIED_ANALYSIS_ENABLED?: string;
+  CV_FAST_ANALYSIS_ENABLED?: string;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
   DEEPSEEK_API_KEY?: string;
