@@ -63,7 +63,7 @@ const UNIFIED_EXTRACTION_INSTRUCTIONS = [
   'Asigna un source_id único a cada hecho; no repitas hechos idénticos con nuevos IDs.',
   'Si el CV identifica explícitamente a su titular, incluye identity/full_name con el nombre literal completo, profile_value: null y block_ids de las líneas que realmente contienen ese nombre. Nunca uses el nombre del archivo ni nombres de terceros, no completes apellidos ni resuelvas identidades contradictorias.',
   'Para identity/full_name usa unit_id: null: el servidor comprueba la categoría, ubicación y fiabilidad de los bloques asociados. Usa status: explicit solo si el documento identifica claramente a su titular; si no hay certeza, conserva la ambigüedad.',
-  'En PDF, visual_pages debe contener líneas no vacías en orden consecutivo de todas las páginas; cada value debe aparecer literalmente dentro de uno de sus block_ids. No combines partes de bloques para fabricar valores ni inventes unidades o bloques.'
+  'En PDF, visual_pages debe contener líneas no vacías en orden consecutivo de todas las páginas; cada value debe aparecer literalmente dentro de uno de sus block_ids. No combines partes de bloques para fabricar valores ni inventes unidades o bloques. Solo se permite la excepción literal de identity/full_name de dos líneas consecutivas del mismo encabezado indicada por el extractor de PDF visual, que se corroborará con el original.'
 ].join('\n\n');
 
 const CHAT_FIELD_INSTRUCTIONS = [
