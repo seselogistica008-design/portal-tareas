@@ -5,7 +5,7 @@ import { AiError } from '../errors.ts';
 import { MAX_TEXT_CHARS, MIME_PDF, MIME_DOCX } from './constants.ts';
 import { CV_CHAT_INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT } from './chat-prompt.ts';
 import { prepareFastPdf } from './fast-pdf.ts';
-import { extractPdfDocument, extractDocxText } from './extract.ts';
+import { extractPdfDocument, extractDocxText, inspectPdfPageCount } from './extract.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { StructuredProvider, AiResult } from './ai/types.ts';
 import { assertCvProfile } from './analysis/profile.ts';
@@ -62,6 +62,7 @@ export async function prepareNarrativeInput(bytes: Uint8Array, mime: string): Pr
       const text = rawPages(prepared.document);
       if (acceptableText(text)) return { mode: 'text', text, nameEvidence: text };
     }
+    if (await inspectPdfPageCount(bytes) === null) throw new AiError('extract_failed');
     let nameEvidence = '';
     try { nameEvidence = rawPages(await extractPdfDocument(bytes.slice())); } catch { /* scanned/unreadable */ }
     return { mode: 'visual', text: '', nameEvidence, pdfBytes: bytes };
@@ -122,6 +123,8 @@ export async function runNarrativeCv(input: PreparedInput, provider: StructuredP
     ...(pending.length ? ['## Aspectos pendientes de validación', pending.map(p => '- ' + p).join('\n')] : []),
     '## Conclusión', conclusion].join('\n\n');
   if (summary.length > 12000) throw new AiError('summary_length');
+  // Shape checks and a literal name match are not semantic verification.
+  // Do not claim factual validation of the free narrative.
   // No fabricated structured data. The new route must persist analysis_status
   // partial, with no detailed analysis_result, and disclose human review.
   const profile: CvProfileV2 = {
