@@ -691,7 +691,7 @@ export async function markError(
 
       return { error, data };
     },
-    (event) => logEvent('cv-process', event)
+    (event) => logEvent('cv-process', { ...event })
   );
 }
 
