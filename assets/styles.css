@@ -1,4 +1,4 @@
-/* Estilos del Portal de Tareas. */
+/* Estilos de Portal360. */
 
 .cv-filter-panel { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .cv-filter-panel-head, .cv-filter-chips, .cv-filter-manage, .cv-filter-manage-item { display: flex; align-items: center; gap: 8px; }

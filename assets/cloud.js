@@ -1834,11 +1834,13 @@
     }
   }
 
-  function resizePrivateSpaceImage(file) {
+  function resizePrivateSpaceImage(file, specialPng) {
     return new Promise(function (resolve, reject) {
       if (!file) return reject(new Error('Selecciona una foto.'));
-      if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
-        return reject(new Error('Usa una foto PNG, JPG o WebP.'));
+      const mime = String(file.type || '').toLowerCase();
+      const allowed = /^image\/(png|jpeg|webp)$/i.test(mime) || (specialPng && (mime === 'image/jpg' || ((!mime || mime === 'application/octet-stream') && /\.(png|jpe?g|webp)$/i.test(file.name || ''))));
+      if (!allowed) {
+        return reject(new Error('Usa una foto PNG, JPG, JPEG o WebP.'));
       }
       if (file.size > MAX_PRIVATE_SPACE_IMAGE_SIZE) {
         return reject(new Error('Cada foto puede pesar hasta 8 MB.'));
@@ -1859,11 +1861,25 @@
           const context = canvas.getContext('2d');
           if (!context) throw new Error('No se pudo procesar la foto.');
           context.drawImage(image, 0, 0, width, height);
-          canvas.toBlob(function (blob) {
-            URL.revokeObjectURL(objectUrl);
-            if (!blob) return reject(new Error('No se pudo procesar la foto.'));
-            resolve(blob);
-          }, 'image/webp', 0.84);
+          // Special details use canonical canvas PNG to avoid browser-specific WebP
+          // encodings being rejected by the private structural verifier. Bound
+          // the output to the existing bucket limit before reserving a slot.
+          function encode(remaining) {
+            canvas.toBlob(function (blob) {
+              if (!blob) { URL.revokeObjectURL(objectUrl); return reject(new Error('No se pudo procesar la foto.')); }
+              if (specialPng && blob.size > 5 * 1024 * 1024 && remaining > 0) {
+                canvas.width = Math.max(1, Math.floor(canvas.width * .78));
+                canvas.height = Math.max(1, Math.floor(canvas.height * .78));
+                context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                encode(remaining - 1);
+                return;
+              }
+              URL.revokeObjectURL(objectUrl);
+              if (specialPng && (blob.type !== 'image/png' || blob.size > 5 * 1024 * 1024)) return reject(new Error('No se pudo optimizar la foto dentro del límite de 5 MB.'));
+              resolve(blob);
+            }, specialPng ? 'image/png' : 'image/webp', 0.84);
+          }
+          encode(3);
         } catch (error) {
           URL.revokeObjectURL(objectUrl);
           reject(error);
@@ -3197,7 +3213,24 @@
   async function specialMessageAction(fields) {
     const actor = specialActor();
     if (fields && fields.p_action === 'publish') {
-      const checked = await invokeCvFunction('special-message-verify', { messageId: fields.p_message_id });
+      let checked;
+      try {
+        checked = await invokeCvFunction('special-message-verify', { messageId: fields.p_message_id });
+      } catch (error) {
+        const code = error && error.code;
+        const messages = {
+          invalid_special_image:'El servidor rechazó la estructura, formato o tamaño de una fotografía.',
+          invalid_file:'El servidor no pudo verificar una fotografía.',
+          rate_limited:'Se alcanzó el límite temporal de verificaciones. Intenta después de un minuto.',
+          session_expired:'Tu sesión expiró. Vuelve a iniciar sesión.',
+          forbidden:'No tienes permiso para verificar este detalle.',
+          network_error:'No hubo conexión con el verificador de fotografías.',
+          conflict:'Las fotografías del borrador cambiaron durante la verificación.'
+        };
+        const friendly = new Error(messages[code] || 'No se pudo verificar el detalle.');
+        friendly.specialPhotoMessage = friendly.message;
+        throw friendly;
+      }
       if (specialActor() !== actor || !checked || checked.ok !== true) throw new Error('No se pudo verificar el detalle.');
     }
     const result = await client.rpc('special_message_mutate', fields);
@@ -3268,11 +3301,23 @@
     return photos;
   }
 
-  async function uploadSpecialMessagePhoto(id,slot,file) {
+  async function prepareSpecialMessagePhoto(file) {
     const actor = specialActor();
-    const blob = await resizePrivateSpaceImage(file);
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (!/^image\/(png|jpeg|webp)$/i.test(blob.type) || blob.size > 5242880) throw new Error('La foto optimizada supera el límite o no es válida.');
+    try {
+      const blob = await resizePrivateSpaceImage(file,true);
+      if (specialActor() !== actor) throw new Error('La sesión cambió.');
+      if (blob.type !== 'image/png' || blob.size > 5242880 || !blob.size) throw new Error('La foto optimizada supera el límite o no es válida.');
+      return blob;
+    } catch (error) {
+      const friendly = new Error(error.message || 'No se pudo preparar la fotografía.');
+      friendly.specialPhotoMessage = friendly.message;
+      throw friendly;
+    }
+  }
+
+  async function uploadSpecialMessagePhoto(id,slot,blob) {
+    const actor = specialActor();
+    if (!blob || blob.type !== 'image/png' || !blob.size || blob.size > 5242880) throw new Error('La foto optimizada supera el límite o no es válida.');
     const reservation = await specialMessageAction({p_action:'reserve_image',p_message_id:id,p_slot:slot});
     if (specialActor() !== actor || !reservation || !reservation.path) throw new Error('No se pudo reservar la foto.');
     const upload = await client.storage.from('special-message-images').upload(reservation.path,blob,{
@@ -3355,6 +3400,7 @@
     specialMessagePending: specialMessagePending,
     specialMessageGet: specialMessageGet,
     specialMessagePhotos: specialMessagePhotos,
+    prepareSpecialMessagePhoto: prepareSpecialMessagePhoto,
     uploadSpecialMessagePhoto: uploadSpecialMessagePhoto,
     portalNotificationCount: portalNotificationCount,
     portalNotificationPage: portalNotificationPage,

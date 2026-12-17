@@ -1,4 +1,4 @@
-/* Service worker del Portal de Tareas.
+/* Service worker de Portal360.
    Cachea la interfaz para que el portal abra sin conexión. Los datos de
    Supabase no se cachean: son peticiones a otro origen y pueden contener
    información sensible o URLs firmadas que caducan. */
@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v114';
+const CACHE_VERSION = 'portal-tareas-v115';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
