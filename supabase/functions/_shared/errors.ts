@@ -32,6 +32,9 @@ export type CvErrorCode =
   | 'replacement_conflict'
   | 'replacement_failed'
   | 'replacement_unavailable'
+  | 'provider_unsupported'
+  | 'chat_read_only'
+  | 'chat_unavailable'
   | 'internal';
 
 export class HttpError extends Error {
