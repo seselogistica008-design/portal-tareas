@@ -3417,7 +3417,7 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import';
-      if(name!=='inventory_dashboard'&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3427,6 +3427,18 @@
       dashboard:async function(){
         const result=await rpc('inventory_dashboard');
         if(result.error)throw new Error('No se pudo consultar inventarios.');
+        return result.data;
+      },
+      assetPage:async function(filters){
+        const result=await rpc('inventory_asset_page',{
+          p_query:filters.query,p_category:filters.category||null,p_state:filters.state||null,p_after:filters.after||null
+        });
+        if(result.error)throw new Error('No se pudo consultar el catálogo.');
+        return result.data;
+      },
+      assetDetail:async function(id){
+        const result=await rpc('inventory_asset_detail',{p_asset:id});
+        if(result.error)throw new Error('No se pudo consultar el activo.');
         return result.data;
       },
       importFlow:function(){
