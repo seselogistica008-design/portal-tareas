@@ -6912,3 +6912,161 @@ $$;
 revoke all on function public.inventory_operation(uuid,text,uuid,uuid,integer,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.inventory_operation(uuid,text,uuid,uuid,integer,text) to authenticated;
+
+-- ============================================================
+-- Inventarios · fase 1C: altas y edición con control de versión.
+-- ============================================================
+alter table public.inventory_assets add column if not exists revision bigint not null default 1 check (revision>0);
+alter table public.inventory_people add column if not exists revision bigint not null default 1 check (revision>0);
+alter table public.inventory_locations add column if not exists revision bigint not null default 1 check (revision>0);
+alter table public.inventory_products add column if not exists revision bigint not null default 1 check (revision>0);
+
+-- Metadata only: do not replicate employee names or other field values in the
+-- audit. Payload hash enables an identical retry without storing its contents.
+create table if not exists public.inventory_record_audit (
+  request_id uuid primary key,
+  actor_id uuid not null,
+  entity text not null check (entity in ('asset','person','location','product')),
+  record_id uuid not null,
+  previous_revision bigint not null check (previous_revision>=0),
+  new_revision bigint not null check (new_revision=previous_revision+1),
+  changed_fields text[] not null,
+  payload_hash text not null check (payload_hash ~ '^[0-9a-f]{64}$'),
+  occurred_at timestamptz not null default clock_timestamp()
+);
+create index if not exists inventory_record_audit_lookup_idx on public.inventory_record_audit(entity,record_id,occurred_at desc);
+alter table public.inventory_record_audit enable row level security;
+revoke all on public.inventory_record_audit from public,anon,authenticated,service_role;
+drop policy if exists inventory_record_audit_read on public.inventory_record_audit;
+create policy inventory_record_audit_read on public.inventory_record_audit for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+-- Keep the request fingerprint out of the Data API read surface.
+grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at)
+  on public.inventory_record_audit to authenticated;
+
+create or replace function inventory_private.save_record(
+  p_request uuid,p_entity text,p_id uuid,p_expected bigint,p_fields jsonb
+) returns bigint
+language plpgsql security definer set search_path=''
+as $inventory_save$
+declare
+  v_actor uuid:=auth.uid();
+  v_table text;
+  v_allowed text[];
+  v_required text[];
+  v_key text;
+  v_val jsonb;
+  v_old jsonb;
+  v_next jsonb;
+  v_hash text;
+  v_audit public.inventory_record_audit%rowtype;
+  v_revision bigint;
+  v_changes text[];
+  v_columns text;
+  v_values text;
+begin
+  if v_actor is null or not (public.is_super_admin() or public.is_it()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  case p_entity
+    when 'asset' then
+      v_table:='inventory_assets';
+      v_allowed:=array['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','operational_state'];
+      v_required:=array['category_code','operational_state'];
+    when 'person' then
+      v_table:='inventory_people';v_allowed:=array['display_name','employee_code','company'];v_required:=array['display_name'];
+    when 'location' then
+      v_table:='inventory_locations';v_allowed:=array['name'];v_required:=array['name'];
+    when 'product' then
+      v_table:='inventory_products';v_allowed:=array['category_code','label','part_number'];v_required:=array['category_code','label'];
+    else raise exception using errcode='22023',message='Entidad inválida';
+  end case;
+  if p_entity in ('location','product') and not public.is_admin() then
+    raise exception using errcode='42501',message='Catálogos reservados a administradores';
+  end if;
+  if p_request is null or p_id is null or p_expected is null or p_expected<0
+     or p_fields is null or jsonb_typeof(p_fields)<>'object' or p_fields='{}'::jsonb
+     or octet_length(p_fields::text)>8192 then
+    raise exception using errcode='22023',message='Solicitud inválida';
+  end if;
+  for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) loop
+    if not (v_key=any(v_allowed)) or jsonb_typeof(v_val) not in ('string','null')
+       or (jsonb_typeof(v_val)='string' and (v_val#>>'{}'='' or v_val#>>'{}'<>btrim(v_val#>>'{}')))
+       or (v_key=any(v_required) and v_val='null'::jsonb) then
+      raise exception using errcode='22023',message='Campo inválido o no permitido';
+    end if;
+  end loop;
+  if p_expected=0 then
+    foreach v_key in array v_required loop
+      if not (p_fields ? v_key) then raise exception using errcode='22023',message='Falta campo obligatorio'; end if;
+    end loop;
+  end if;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_fields::text,'UTF8')),'hex');
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_audit from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_audit.actor_id=v_actor and v_audit.entity=p_entity and v_audit.record_id=p_id
+       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash then
+      return v_audit.new_revision;
+    end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  -- Per-record lock also serializes creation of the same UUID. Existing rows
+  -- share their row lock with assign/return/link/unlink.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record-row:'||p_entity||':'||p_id::text,0));
+  execute format('select to_jsonb(t) from public.%I t where id=$1 for update',v_table) into v_old using p_id;
+  if (v_old is null and p_expected<>0) or (v_old is not null and (v_old->>'revision')::bigint<>p_expected) then
+    raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo';
+  end if;
+  v_next:=coalesce(v_old,'{}'::jsonb)||p_fields;
+  -- Category is immutable after creation: links and stock depend on it.
+  if p_entity in ('asset','product') then
+    if v_old is not null and v_old->>'category_code' is distinct from v_next->>'category_code' then
+      raise exception using errcode='22023',message='No se permite reclasificar un registro existente';
+    end if;
+    if not exists(select 1 from public.inventory_categories where code=v_next->>'category_code' and active) then
+      raise exception 'Categoría no disponible';
+    end if;
+  end if;
+  if p_entity='asset' then
+    if v_next->>'location_id' is not null and not exists(
+      select 1 from public.inventory_locations where id=(v_next->>'location_id')::uuid and active
+    ) then raise exception 'Ubicación no disponible'; end if;
+    if v_next->>'operational_state'='retired' and (
+      exists(select 1 from public.inventory_assignments where asset_id=p_id and returned_at is null) or
+      exists(select 1 from public.inventory_asset_links where (parent_asset_id=p_id or child_asset_id=p_id) and unlinked_at is null)
+    ) then raise exception 'Devuelve y desvincula el activo antes de retirarlo'; end if;
+  end if;
+  -- The dynamic table is selected only from hard-coded branches. Columns
+  -- come exclusively from the whitelist validated above; values are bound.
+  select array_agg(key order by key) into v_changes
+    from pg_catalog.jsonb_each(p_fields)
+    where v_old is null or value is distinct from (v_old->key);
+  if v_changes is null then raise exception using errcode='22023',message='No hay cambios'; end if;
+  v_revision:=p_expected+1;
+  if v_old is null then
+    select string_agg(format('%I',key),',' order by key),
+           string_agg(format('r.%I',key),',' order by key)
+      into v_columns,v_values from pg_catalog.jsonb_each(p_fields);
+    execute format('insert into public.%I(id,revision,%s) select $1,$2,%s from pg_catalog.jsonb_populate_record(null::public.%I,$3) r',
+      v_table,v_columns,v_values,v_table) using p_id,v_revision,p_fields;
+  else
+    select string_agg(format('%I=r.%I',key,key),',' order by key)
+      into v_columns from pg_catalog.jsonb_each(p_fields);
+    execute format('update public.%I t set revision=$2,%s from pg_catalog.jsonb_populate_record(null::public.%I,$3) r where t.id=$1',
+      v_table,v_columns,v_table) using p_id,v_revision,p_fields;
+  end if;
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash)
+    values(p_request,v_actor,p_entity,p_id,p_expected,v_revision,v_changes,v_hash);
+  return v_revision;
+end
+$inventory_save$;
+revoke all on function inventory_private.save_record(uuid,text,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.save_record(uuid,text,uuid,bigint,jsonb) to authenticated;
+
+create or replace function public.inventory_save_record(
+  p_request uuid,p_entity text,p_id uuid,p_expected bigint,p_fields jsonb
+) returns bigint language sql security invoker set search_path=''
+as $$ select inventory_private.save_record(p_request,p_entity,p_id,p_expected,p_fields); $$;
+revoke all on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) to authenticated;
