@@ -16,7 +16,11 @@ Deno.test('special photo: structural format, dimensions and invalid input', () =
     [png,'image/png',true], [webp,'image/webp',true], [png,'image/webp',false],
     [corrupt,'image/png',false], [png.slice(0,-1),'image/png',false],
     [large,'image/png',false], [Uint8Array.from([...png,1]),'image/png',false],
-    [png,'image/jpeg',false]
+    [png,'image/jpeg',false], [png,'application/octet-stream',true],
+    [webp,'application/octet-stream',true], [png,'',true],
+    [webp,'IMAGE/WEBP; charset=binary',true], [corrupt,'application/octet-stream',false],
+    [png.slice(0,-1),'application/octet-stream',false],
+    [png,'image/svg+xml',false], [large,'application/octet-stream',false]
   ];
   for (const [data,mime,expected] of cases) check(validSpecialImage(data,mime)===expected, 'photo '+mime+' '+expected);
 });
