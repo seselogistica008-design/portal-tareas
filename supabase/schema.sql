@@ -6100,14 +6100,15 @@ create policy portal_notification_events_read on public.portal_notification_even
     (select public.is_active()) and (
       (kind='task_assigned' and exists (
         select 1 from public.tasks t
-        where t.id=task_id and assignee_id=any(t.assignee_ids)
+        where t.id=portal_notification_events.task_id
+          and portal_notification_events.assignee_id=any(t.assignee_ids)
           and ((select public.is_super_admin())
             or ((select public.is_area_admin()) and t.department=(select public.current_department()))
-            or assignee_id=(select auth.uid()))
+            or portal_notification_events.assignee_id=(select auth.uid()))
       ))
       or (kind='private_space_message' and (select public.is_private_space_member())
         and exists (select 1 from public.private_space_entries e
-          where e.id=entry_id and e.entry_type='mensaje' and e.author_id<>(select auth.uid())))
+          where e.id=portal_notification_events.entry_id and e.entry_type='mensaje' and e.author_id<>(select auth.uid())))
     )
   );
 
