@@ -569,6 +569,13 @@
       const photos = form.querySelector('input[type="file"]');
       const files = photos ? Array.from(photos.files || []) : [];
       if (files.length > 6) throw new Error('Puedes agregar hasta seis fotos.');
+      // Normalize and size-check the entire gallery before creating a draft.
+      const prepared = [];
+      for (const file of files) {
+        if (!stillCurrent()) return;
+        prepared.push(await DB.prepareSpecialMessagePhoto(file));
+      }
+      if (!stillCurrent()) return;
       const fields = {p_title:title,p_body:body,p_deliver_at:delivery};
       let id = form.dataset.id;
       if (id) {
@@ -582,7 +589,7 @@
       form.dataset.id = id;
       for (let i=0;i<files.length;i++) {
         if (!stillCurrent()) return;
-        await DB.uploadSpecialMessagePhoto(id,i+1,files[i]);
+        await DB.uploadSpecialMessagePhoto(id,i+1,prepared[i]);
       }
       if (!stillCurrent()) return;
       if (form.dataset.state !== 'published') await DB.specialMessageAction({p_action:'publish',p_message_id:id});
