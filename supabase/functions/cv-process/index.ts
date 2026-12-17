@@ -137,6 +137,8 @@ Deno.serve(async (request) => {
     // Independent, explicitly enabled pilot. No default routing change.
     const fastEnabled = unifiedEnabled && provider.supportsPdfVision === true &&
       String(env.CV_FAST_ANALYSIS_ENABLED || '').trim().toLowerCase() === 'true';
+    const visualCompactEnabled = unifiedEnabled && provider.supportsPdfVision === true &&
+      String(env.CV_VISUAL_COMPACT_ENABLED || '').trim().toLowerCase() === 'true';
 
     const outcome = await processCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
@@ -157,6 +159,9 @@ Deno.serve(async (request) => {
         : undefined,
       analyzeFastPdf: fastEnabled
         ? (document, bytes) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, { kind: 'local-pdf', bytes }))
+        : undefined,
+      analyzeCompactVisualPdf: visualCompactEnabled
+        ? (document, bytes) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, { kind: 'visual-compact-pdf', bytes }))
         : undefined,
       saveUnifiedCompleted: unifiedEnabled
         ? (id, result, attemptId, promptVersion, analysis, profile, sha256, chatInitial) =>
@@ -187,6 +192,8 @@ Deno.serve(async (request) => {
         fastPdfReason: outcome.fastPdfReason,
         fastPdfMode: outcome.fastPdfMode,
         fastPdfFallbackDetail: outcome.fastPdfFallbackDetail,
+        visualCompactFallbackDetail: outcome.visualCompactFallbackDetail,
+        visualUnitReferencesRecovered: outcome.visualUnitReferencesRecovered,
         timing,
         replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
         ms: Date.now() - started
