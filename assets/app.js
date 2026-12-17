@@ -4647,7 +4647,7 @@
       container.innerHTML = '';
       (result.turns || []).forEach(function (turn) {
         appendCvAssistantMessage(container, 'user', turn.user_message || '', false);
-        appendCvAssistantMessage(container, 'assistant', turn.assistant_message || '', false);
+        appendCvAssistantMessage(container, 'assistant', RichText.renderCvSummary(turn.assistant_message || ''), true);
       });
       if (!result.turns || !result.turns.length) {
         appendCvAssistantMessage(container, 'assistant', 'Todavía no hay mensajes en esta conversación.', false);
@@ -4962,7 +4962,7 @@
       ? cvProfessionalSummaryHTML(analysis, doc)
       : '';
     const summary = professionalSummary || (profile.summary
-      ? RichText.render(profile.summary)
+      ? RichText.renderCvSummary(profile.summary)
       : '<p class="cv-empty-line">Sin resumen disponible.</p>');
     const summaryContent = professionalSummary
       ? summary
@@ -5027,7 +5027,7 @@
     const professionalSummary = analysis && analysis.available && analysis.professionalSummary
       ? cvProfessionalSummaryHTML(analysis, doc)
       : '';
-    const summary = professionalSummary || RichText.render(doc.summary);
+    const summary = professionalSummary || RichText.renderCvSummary(doc.summary);
     const summaryContent = professionalSummary
       ? summary
       : '<div class="cv-summary">' + summary + '</div>';
