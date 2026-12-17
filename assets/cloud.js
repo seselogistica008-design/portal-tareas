@@ -3196,6 +3196,10 @@
 
   async function specialMessageAction(fields) {
     const actor = specialActor();
+    if (fields && fields.p_action === 'publish') {
+      const checked = await invokeCvFunction('special-message-verify', { messageId: fields.p_message_id });
+      if (specialActor() !== actor || !checked || checked.ok !== true) throw new Error('No se pudo verificar el detalle.');
+    }
     const result = await client.rpc('special_message_mutate', fields);
     if (specialActor() !== actor) throw new Error('La sesión cambió.');
     if (result.error) fail(result.error);
