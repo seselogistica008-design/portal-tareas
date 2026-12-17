@@ -34,3 +34,19 @@ test('invalid or incomplete summary fails closed, not fake zeros',()=>{
   assert.throws(()=>normalizeDashboard({...summary,repair:'1'}));
   assert.throws(()=>normalizeDashboard({...summary,categories:[...summary.categories,{...summary.categories[0],total:0}]}));
 });
+
+test('catalog route is permitted for IT members but not other areas',()=>{
+  assert.ok(contextKey(user('member','it'),'assets'));
+  assert.equal(contextKey(user('member','hr'),'assets'),null);
+  assert.notEqual(contextKey(user('admin','it'),'assets'),contextKey(user('admin','it'),'dashboard'));
+});
+test('asset page validates bounded rows and unique identities',()=>{
+  const {normalizeAssetPage}=require('../assets/inventory-workspace.js');
+  const a={id:'94000000-0000-4000-8000-000000000001',category_label:'Escáneres',operational_state:'operational'};
+  const p={rows:[a],more:false,categories:[{code:'scanner',label:'Escáneres'}]};
+  assert.deepEqual(normalizeAssetPage(p),p);
+  assert.throws(()=>normalizeAssetPage({...p,rows:[a,a]}));
+  assert.throws(()=>normalizeAssetPage({...p,more:true}));
+  assert.throws(()=>normalizeAssetPage({...p,rows:[{...a,operational_state:'assigned'}]}));
+  assert.throws(()=>normalizeAssetPage(null));
+});
