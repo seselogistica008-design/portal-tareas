@@ -76,6 +76,14 @@ export function safeMessage(code: string): string {
       return 'El procesamiento está temporalmente en pausa.';
     case 'ai_config':
       return 'La configuración del proveedor de IA no es válida.';
+    case 'provider_unsupported':
+      return 'El proveedor configurado no admite el análisis narrativo.';
+    case 'chat_read_only':
+      return 'El historial del CV es de solo lectura.';
+    case 'invalid_special_image':
+      return 'La fotografía no cumple el formato o los límites de seguridad. Vuelve a crear el detalle con una imagen válida.';
+    case 'chat_unavailable':
+      return 'No se pudo consultar el historial guardado.';
     case 'invalid_file':
       return 'El archivo no es un PDF o DOCX válido.';
     case 'file_too_large':

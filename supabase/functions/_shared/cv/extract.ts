@@ -22,9 +22,8 @@ import type { PdfTextItem, ReconstructedDocument } from './document.ts';
 export async function inspectPdfPageCount(bytes: Uint8Array): Promise<number | null> {
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
   try {
-    pdf = await getDocumentProxy(bytes.slice(), {
-      maxImageSize: MAX_PDF_IMAGE_BYTES, verbosity: 0, isEvalSupported: false, stopAtErrors: true
-    });
+    const options = { maxImageSize: MAX_PDF_IMAGE_BYTES, verbosity: 0, isEvalSupported: false, stopAtErrors: true };
+    pdf = await getDocumentProxy(bytes.slice(), options);
     const pages = Number(pdf.numPages);
     return Number.isInteger(pages) && pages >= 1 && pages <= MAX_PDF_PAGES ? pages : null;
   } catch {
@@ -40,11 +39,8 @@ export async function extractPdfDocument(bytes: Uint8Array): Promise<Reconstruct
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
 
   try {
-    pdf = await getDocumentProxy(bytes, {
-      maxImageSize: MAX_PDF_IMAGE_BYTES,
-      verbosity: 0,
-      isEvalSupported: false
-    });
+    const options = { maxImageSize: MAX_PDF_IMAGE_BYTES, verbosity: 0, isEvalSupported: false };
+    pdf = await getDocumentProxy(bytes, options);
   } catch {
     throw new ExtractError('extract_failed');
   }

@@ -141,12 +141,8 @@ export async function prepareFastPdf(bytes: Uint8Array): Promise<FastPdfPreparat
     const names = new Map<number, string>(Object.entries(OPS).map(([name, id]) => [Number(id), name]));
     if (!names.size) return { reason: 'inspection_failed' };
     // PDF.js may take ownership of its input. Always use a separate copy.
-    pdf = await getDocumentProxy(bytes.slice(), {
-      maxImageSize: MAX_PDF_IMAGE_BYTES,
-      verbosity: 0,
-      isEvalSupported: false,
-      stopAtErrors: true
-    });
+    const options = { maxImageSize: MAX_PDF_IMAGE_BYTES, verbosity: 0, isEvalSupported: false, stopAtErrors: true };
+    pdf = await getDocumentProxy(bytes.slice(), options);
     if (pdf.numPages < 1 || pdf.numPages > MAX_FAST_PDF_PAGES) return { reason: 'page_count' };
     const pageInputs: Array<{ page: number; items: PdfTextItem[] }> = [];
     const expectedPages: string[] = [];

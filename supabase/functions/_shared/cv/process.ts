@@ -23,6 +23,7 @@ import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
 import { sha256Hex } from './hash.ts';
+import type { NarrativeResult, PreparedInput } from './narrative-analysis.ts';
 
 export interface CvDocumentState {
   id: string;
@@ -83,6 +84,9 @@ export interface ProcessDeps {
   /** El proveedor lee el PDF original (incluidas imágenes) en la misma
    *  solicitud estructurada que extrae los hechos y redacta el resumen. */
   supportsVisualPdf?: boolean;
+  prepareNarrative?(bytes: Uint8Array, mime: string): Promise<PreparedInput>;
+  analyzeNarrative?(input: PreparedInput): Promise<NarrativeResult>;
+  saveNarrative?(id: string, attemptId: string, hash: string, result: NarrativeResult): Promise<void>;
   sha256?(bytes: Uint8Array): Promise<string>;
   acquireHashReservation(
     documentId: string,
@@ -128,7 +132,8 @@ export type ProcessOutcome =
       warningCodes: string[];
       contradictionCodes: string[];
       counts: CvPipelineResult['counts'];
-      chatMode?: 'unified' | 'legacy_fallback';
+      chatMode?: 'unified' | 'legacy_fallback' | 'narrative';
+      narrativeMode?: 'text' | 'visual';
       chatFallbackReason?: ChatFallbackReason;
       chatFallbackDetail?: ChatValidationDetail;
       fastPdfReason?: FastPdfReason;
@@ -237,7 +242,10 @@ export async function processCvDocument(
     // el archivo original directamente a la IA. La lectura visual, los hechos
     // y el resumen regresan juntos en una sola respuesta.
     const usePdfVision = doc.mimeType === MIME_PDF && deps.supportsVisualPdf === true;
-    const fastEligible = usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
+    const narrativeEligible = (usePdfVision || doc.mimeType === MIME_DOCX) && Boolean(doc.candidateId) &&
+      !doc.replacesDocumentId && Boolean(deps.prepareNarrative && deps.analyzeNarrative && deps.saveNarrative);
+    const narrativeInput = narrativeEligible && deps.prepareNarrative ? await deps.prepareNarrative(bytes, doc.mimeType) : null;
+    const fastEligible = !narrativeEligible && usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
       !doc.replacesDocumentId && Boolean(deps.prepareFastPdf && deps.analyzeFastPdf && deps.saveUnifiedCompleted && deps.analyzeUnifiedDocument);
     let fastPreparation: FastPdfPreparation | undefined;
     if (fastEligible && deps.prepareFastPdf) {
@@ -246,7 +254,7 @@ export async function processCvDocument(
     }
     // Inspect before the existing atomic authorization, not between that
     // authorization and the external request. A failed inspection stays on baseline.
-    const visualCompactEligible = usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
+    const visualCompactEligible = !narrativeEligible && usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
       !doc.replacesDocumentId && fastPreparation?.reason !== 'eligible' &&
       Boolean(deps.inspectCompactVisualPdf && deps.analyzeCompactVisualPdf && deps.saveUnifiedCompleted && deps.analyzeUnifiedDocument);
     let compactVisualPageCount: number | null = null;
@@ -254,7 +262,7 @@ export async function processCvDocument(
       try { compactVisualPageCount = await deps.inspectCompactVisualPdf(bytes); } catch { /* baseline */ }
     }
     let document: ReconstructedDocument;
-    if (usePdfVision) {
+    if (usePdfVision || narrativeInput) {
       document = buildDocument([]);
     } else {
       try {
@@ -304,6 +312,17 @@ export async function processCvDocument(
       };
     }
 
+    // This route replaces, rather than precedes, the structured inference.
+    // A malformed result fails visibly; it never triggers another AI request.
+    if (narrativeInput && deps.analyzeNarrative && deps.saveNarrative) {
+      const result = await deps.analyzeNarrative(narrativeInput);
+      await deps.saveNarrative(doc.id, attemptId, sha256, result);
+      return { status: 'completed', candidateName: result.analysis.analysis.candidateName,
+        attempts: nextAttempts, model: result.analysis.model, analysisStatus: 'partial',
+        warningCount: 1, warningCodes: ['narrative_review_required'], contradictionCodes: [],
+        counts: { valid: 0, ambiguous: 0, rejected: 0, notSummarizable: 0 },
+        chatMode: 'narrative', narrativeMode: result.mode, replacement };
+    }
     let pipeline: CvPipelineResult;
     let chatInitial: InitialChatDraft | null = null;
     let chatFallbackReason: ChatFallbackReason | undefined;

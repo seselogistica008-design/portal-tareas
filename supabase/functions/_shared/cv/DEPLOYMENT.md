@@ -1,3 +1,5 @@
+> **Borrador de integración v110:** la implementación de esta rama aún no está desplegada. El análisis inicial narrativo sustituye al procesamiento normal anterior; el resumen es de solo lectura, sin preguntas posteriores. `cv-chat` conserva únicamente acceso a historial guardado, sin nuevas solicitudes a IA. Las secciones históricas siguientes describen etapas anteriores. Ver `docs/integration-release-plan.md` antes de cualquier operación.
+
 > **ACTUALIZACIÓN OPERATIVA — 2026-12-16, posterior al PR #59**
 >
 > Esta actualización prevalece sobre el estado del 2026-12-15 descrito abajo.

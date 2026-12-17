@@ -14,7 +14,7 @@ import {
 } from '../_shared/http.ts';
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
-import { MIME_PDF, UUID_RE } from '../_shared/cv/constants.ts';
+import { MIME_DOCX, MIME_PDF, UUID_RE } from '../_shared/cv/constants.ts';
 import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
 import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
@@ -22,6 +22,7 @@ import { extractCvDocument, inspectPdfPageCount } from '../_shared/cv/extract.ts
 import { prepareFastPdf } from '../_shared/cv/fast-pdf.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import { runUnifiedCvPipeline } from '../_shared/cv/unified-analysis.ts';
+import { prepareNarrativeInput, runNarrativeCv, CV_NARRATIVE_PROMPT_VERSION } from '../_shared/cv/narrative-analysis.ts';
 import {
   acquireCvHashReservation,
   activateCvReplacement,
@@ -140,8 +141,28 @@ Deno.serve(async (request) => {
     const visualCompactEnabled = unifiedEnabled && provider.supportsPdfVision === true &&
       String(env.CV_VISUAL_COMPACT_ENABLED || '').trim().toLowerCase() === 'true';
 
+    const narrativeEnabled = String(env.CV_NARRATIVE_ENABLED || '').trim().toLowerCase() === 'true';
+    // When selected, fail closed instead of silently reverting to another provider.
+    if (narrativeEnabled && (provider.id !== 'openai' || !provider.supportsPdfVision)) {
+      throw new HttpError(503, 'provider_unsupported');
+    }
     const outcome = await processCvDocument(documentId, {
-      findVisible: (id) => findVisibleDocument(env, auth.token, id),
+      prepareNarrative: narrativeEnabled ? (bytes, mime) => measure('extractionMs', () => prepareNarrativeInput(bytes, mime)) : undefined,
+      analyzeNarrative: narrativeEnabled ? (input) => measure('pipelineMs', () => runNarrativeCv(input, timedProvider)) : undefined,
+      saveNarrative: narrativeEnabled ? (id, attemptId, sha256, result) =>
+        measure('persistenceMs', () => saveUnifiedCompleted(env, id, result.analysis, attemptId, CV_NARRATIVE_PROMPT_VERSION, 'partial', result.profile, sha256, auth.userId, result.chatInitial)) : undefined,
+      findVisible: async (id) => {
+        const doc = await findVisibleDocument(env, auth.token, id);
+        // Never fall back to the legacy pipeline for an ordinary CV in this release.
+        // Pending historical replacements are the only compatibility exception.
+        if (doc && doc.status !== 'completed' && !doc.replacesDocumentId) {
+          if (!narrativeEnabled) throw new HttpError(503, 'processing_paused');
+          if (!doc.candidateId || (doc.mimeType !== MIME_PDF && doc.mimeType !== MIME_DOCX)) {
+            throw new HttpError(409, 'conflict');
+          }
+        }
+        return doc;
+      },
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
       download: (path) => measure('downloadMs', () => downloadDocument(env, path)),
       extractDocument: (bytes, mime) => measure('extractionMs', () => extractCvDocument(bytes, mime)),
@@ -190,6 +211,7 @@ Deno.serve(async (request) => {
         warningCodes: outcome.warningCodes,
         contradictionCodes: outcome.contradictionCodes,
         chatMode: outcome.chatMode,
+        narrativeMode: outcome.narrativeMode,
         chatFallbackReason: outcome.chatFallbackReason,
         chatFallbackDetail: outcome.chatFallbackDetail,
         fastPdfReason: outcome.fastPdfReason,

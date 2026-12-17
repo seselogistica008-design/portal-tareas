@@ -1,0 +1,55 @@
+name: Integration release validation
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  edge-functions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: JavaScript syntax
+        run: |
+          node --check assets/app.js
+          node --check assets/cloud.js
+          node --check assets/icons.js
+          node --check sw.js
+      - name: Typecheck Edge Functions
+        run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts
+      - name: Synthetic unit tests (no real provider requests)
+        run: deno test --allow-env tests/integration/release_test.ts
+  sql-drafts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-local-only
+          POSTGRES_DB: integration_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d integration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply drafts to disposable fixture and run RLS smoke tests
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          for sql in tests/sql/integration_release_fixture.sql docs/cv-narrative-rpc-migration-draft.sql docs/special-messages-migration-draft.sql docs/portal-notifications-migration-draft.sql tests/sql/integration_release_smoke.sql; do
+            echo "Validating $sql"
+            docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d integration_test -v ON_ERROR_STOP=1 < "$sql"
+          done

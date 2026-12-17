@@ -3116,12 +3116,9 @@
     return { conversation: body.conversation || null, turns: body.turns };
   }
 
+  // Compatibility only: initialization must never request new inference.
   async function initializeCvChat(id) {
-    if (!id || typeof id !== 'string') throw cvError('invalid_request', 400);
-    const body = await invokeCvFunction('cv-chat', { action: 'initialize', documentId: id });
-    if (!body || body.ok !== true || !Array.isArray(body.turns)) throw cvError('invalid_response');
-    await reloadCvDocument(id).catch(function () { return null; });
-    return { conversation: body.conversation || null, turns: body.turns };
+    return loadCvChat(id);
   }
 
   async function deleteCvDocument(id) {
@@ -3178,7 +3175,145 @@
     }, null, 2);
   }
 
+
+  // Special messages use the caller's JWT; SQL enforces the configured pair.
+  // No private message bodies, photos or signed URLs are cached in DB globals.
+  function specialActor() {
+    if (!profile || !profile.active) throw new Error('Sesión no disponible.');
+    return profile.id;
+  }
+
+  async function specialMessagePair() {
+    const actor = specialActor();
+    const result = await client.from('special_message_pair').select('sender_id,recipient_id').maybeSingle();
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) {
+      if (['PGRST205','42P01'].includes(result.error.code)) return null;
+      fail(result.error);
+    }
+    return result.data ? { role: result.data.sender_id === actor ? 'sender' : 'recipient' } : null;
+  }
+
+  async function specialMessageAction(fields) {
+    const actor = specialActor();
+    if (fields && fields.p_action === 'publish') {
+      const checked = await invokeCvFunction('special-message-verify', { messageId: fields.p_message_id });
+      if (specialActor() !== actor || !checked || checked.ok !== true) throw new Error('No se pudo verificar el detalle.');
+    }
+    const result = await client.rpc('special_message_mutate', fields);
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) fail(result.error);
+    return result.data;
+  }
+
+  async function specialMessageHistory(page) {
+    const actor = specialActor();
+    const start = Math.max(0, Number(page) || 0) * 20;
+    const result = await client.from('special_messages')
+      .select('id,title,body,state,deliver_at,created_at').order('deliver_at',{ascending:false})
+      .order('id',{ascending:false}).range(start,start+20);
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) fail(result.error);
+    return { rows: result.data.slice(0,20), more: result.data.length > 20 };
+  }
+
+  async function specialMessageGet(id) {
+    const actor = specialActor();
+    const result = await client.from('special_messages')
+      .select('id,title,body,state,deliver_at,created_at').eq('id',id).maybeSingle();
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) fail(result.error);
+    if (!result.data) throw new Error('Mensaje no disponible.');
+    return result.data;
+  }
+
+  async function specialMessagePending() {
+    const actor = specialActor();
+    const result = await client.rpc('special_message_pending');
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) fail(result.error);
+    return Array.isArray(result.data) ? result.data[0] || null : null;
+  }
+
+  async function specialMessagePhotos(id) {
+    const actor = specialActor();
+    const result = await client.from('special_message_images').select('id,storage_path').eq('message_id',id).order('slot');
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) fail(result.error);
+    const photos = [];
+    for (const item of result.data) {
+      if (specialActor() !== actor) throw new Error('La sesión cambió.');
+      const downloaded = await client.storage.from('special-message-images').download(item.storage_path);
+      if (specialActor() !== actor) throw new Error('La sesión cambió.');
+      if (!downloaded.error && downloaded.data) photos.push(downloaded.data);
+    }
+    return photos;
+  }
+
+  async function uploadSpecialMessagePhoto(id,slot,file) {
+    const actor = specialActor();
+    const blob = await resizePrivateSpaceImage(file);
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (!/^image\/(png|jpeg|webp)$/i.test(blob.type) || blob.size > 5242880) throw new Error('La foto optimizada supera el límite o no es válida.');
+    const reservation = await specialMessageAction({p_action:'reserve_image',p_message_id:id,p_slot:slot});
+    if (specialActor() !== actor || !reservation || !reservation.path) throw new Error('No se pudo reservar la foto.');
+    const upload = await client.storage.from('special-message-images').upload(reservation.path,blob,{
+      contentType:blob.type || 'image/webp',upsert:false,cacheControl:'0'
+    });
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (upload.error) fail(upload.error);
+  }
+
+
+  // Notifications are queried with the caller's session, never a service key.
+  function notificationActor() {
+    if (!profile || !profile.active) throw new Error('Sesión no disponible.');
+    return profile.id;
+  }
+  async function portalNotificationCount() {
+    const actor=notificationActor();
+    const result=await client.rpc('portal_notification_unread');
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) {
+      if (['PGRST202','PGRST205','42883','42P01'].includes(result.error.code)) return null;
+      fail(result.error);
+    }
+    return Math.max(0,Number(result.data)||0);
+  }
+  async function portalNotificationPage(page) {
+    const actor=notificationActor(),start=Math.max(0,Number(page)||0)*25;
+    const result=await client.from('portal_notification_events')
+      .select('id,kind,task_id,entry_id,assignee_id,created_at,task:tasks(title,department),assignee:profiles(name),receipts:portal_notification_receipts(user_id)')
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+25);
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+    return {rows:result.data.slice(0,25),more:result.data.length>25};
+  }
+  async function portalNotificationRead(id) {
+    const actor=notificationActor();
+    const result=await client.from('portal_notification_receipts').upsert({event_id:id,user_id:actor},
+      {onConflict:'event_id,user_id',ignoreDuplicates:true});
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+  }
+  async function portalNotificationsReadAll() {
+    const actor=notificationActor(),result=await client.rpc('portal_notifications_read_all');
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+  }
+
   window.DB = {
+    specialMessagePair: specialMessagePair,
+    specialMessageAction: specialMessageAction,
+    specialMessageHistory: specialMessageHistory,
+    specialMessagePending: specialMessagePending,
+    specialMessageGet: specialMessageGet,
+    specialMessagePhotos: specialMessagePhotos,
+    uploadSpecialMessagePhoto: uploadSpecialMessagePhoto,
+    portalNotificationCount: portalNotificationCount,
+    portalNotificationPage: portalNotificationPage,
+    portalNotificationRead: portalNotificationRead,
+    portalNotificationsReadAll: portalNotificationsReadAll,
     STATUSES: STATUSES,
     PRIORITIES: PRIORITIES,
     AVATAR_COLORS: AVATAR_COLORS,

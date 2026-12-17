@@ -19,6 +19,7 @@ export interface FunctionEnv {
   CV_UNIFIED_ANALYSIS_ENABLED?: string;
   CV_FAST_ANALYSIS_ENABLED?: string;
   CV_VISUAL_COMPACT_ENABLED?: string;
+  CV_NARRATIVE_ENABLED?: string;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
   DEEPSEEK_API_KEY?: string;

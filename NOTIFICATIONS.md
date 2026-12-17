@@ -79,3 +79,6 @@ Si no llega nada:
 ## Correo (opcional)
 
 Si más adelante quieres correo, se puede usar Resend o Brevo por API, sin montar un servidor SMTP. Habría que añadir esa integración a `notify-teams`; por ahora la ruta activa es Teams.
+
+## Centro interno (borrador de integración)
+Independiente de Teams: los eventos nuevos de asignación y mensajes de Mi espacio se muestran en el portal según RLS y permisos de área. Cada usuario conserva sus propias lecturas. No hay push ni backfill. Ver `docs/portal-notifications-design.md` y `docs/integration-release-plan.md`.
