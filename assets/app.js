@@ -395,6 +395,7 @@
 
   function render() {
     if (emojiPickerEl) closeEmojiPicker();
+    const previousUserId = state.user && state.user.id;
     state.user = DB.getSessionUser();
 
     if (!state.user) {
@@ -447,7 +448,11 @@
 
     if (route.name === 'cvs') loadCvViewIfNeeded();
 
+    // The shell is rebuilt during cloud sync; keep each board column in place.
+    const boardScroll = route.name === 'board' && location.hash === lastRenderedHash && previousUserId === state.user.id
+      ? captureBoardScroll() : null;
     renderShell(route);
+    if (boardScroll) restoreBoardScroll(boardScroll);
 
     if (location.hash !== lastRenderedHash) {
       lastRenderedHash = location.hash;
@@ -1449,7 +1454,7 @@
   function viewBoard() {
     return viewHead({
       title: 'Tablero',
-      sub: 'Mueve las tareas entre columnas para actualizar su estado.',
+      sub: 'Mueve las tareas entre columnas para actualizar su estado. En escritorio, cada columna tiene su propio desplazamiento.',
       actions: '<button type="button" class="btn btn-primary" data-action="new-task">' + icon('plus', 17) + ' Nueva tarea</button>'
     }) +
     boardToolbarHTML() +
@@ -1490,7 +1495,7 @@
           '<span class="count-pill">' + column.length + '</span>' +
           (status.id === 'done' ? '' : '<button type="button" class="icon-btn board-add" data-action="new-task" data-status="' + status.id + '" title="Nueva tarea en ' + status.name + '" aria-label="Nueva tarea en ' + status.name + '">' + icon('plus', 16) + '</button>') +
         '</header>' +
-        '<div class="board-col-body" data-status="' + status.id + '">' +
+        '<div class="board-col-body" data-status="' + status.id + '" role="region" tabindex="0" aria-label="Tareas en ' + esc(status.name) + '">' +
           (column.length ? column.map(taskCardHTML).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
         '</div>' +
       '</section>';
@@ -1519,8 +1524,22 @@
     });
   }
 
+  function captureBoardScroll() {
+    return Array.from(appEl.querySelectorAll('#board-results .board-col-body')).map(function (el) {
+      return { status: el.dataset.status, top: el.scrollTop };
+    });
+  }
+
+  function restoreBoardScroll(positions) {
+    appEl.querySelectorAll('#board-results .board-col-body').forEach(function (el) {
+      const saved = positions.find(function (entry) { return entry.status === el.dataset.status; });
+      if (saved) el.scrollTop = saved.top;
+    });
+  }
+
   function refreshBoard() {
     const el = document.getElementById('board-results');
+    // Search/filter changes deliberately start each column from the top.
     if (el) el.innerHTML = boardResultsHTML();
   }
 
@@ -4269,11 +4288,18 @@
     const queue = state.cv.queue;
     const rejected = state.cv.rejected || [];
     const busy = state.cv.busy;
+    const completed = queue.filter(function (item) { return item.status === 'completed'; }).length;
+    const settled = queue.filter(function (item) { return item.status === 'completed' || item.status === 'error'; }).length;
+    const progressHTML = busy && queue.length
+      ? '<div class="cv-batch-progress"><div class="cv-batch-progress-label"><span role="status" aria-live="polite">' + completed + ' de ' + queue.length + ' completados · ' + settled + ' finalizados</span><span class="hint">Hasta 2 simultáneos</span></div>' +
+        '<progress aria-label="CV finalizados en el lote" max="' + queue.length + '" value="' + settled + '"></progress></div>'
+      : '';
 
     const dropzone =
       '<div class="cv-dropzone' + (busy ? ' is-disabled' : '') + '" data-cv-dropzone data-action="cv-pick" tabindex="' + (busy ? '-1' : '0') + '" role="button" aria-disabled="' + (busy ? 'true' : 'false') + '" aria-label="Seleccionar archivos PDF o DOCX">' +
         '<span class="cv-dropzone-icon">' + icon('upload', 24) + '</span>' +
-        '<strong>' + (busy ? 'Procesando el lote…' : 'Arrastra tus CVs aquí') + '</strong>' +
+        '<strong class="cv-dropzone-default">' + (busy ? 'Procesando el lote…' : 'Arrastra tus CVs aquí') + '</strong>' +
+        '<strong class="cv-dropzone-drag" aria-hidden="true">Suelta tus CVs aquí</strong>' +
         '<span>' + (busy ? 'Espera a que termine el lote actual.' : 'o haz clic para seleccionarlos') + '</span>' +
         '<span class="hint">PDF o DOCX · máximo 15 archivos · 10 MB por archivo. Los PDF escaneados se interpretan con visión cuando la IA está habilitada.</span>' +
       '</div>' +
@@ -4291,8 +4317,8 @@
     const list = queue.length
       ? '<div class="cv-file-list">' + queue.map(function (item) {
           const status = cvQueueStatus(item);
-          return '<div class="cv-file-row">' +
-            icon('fileText', 18) +
+          return '<div class="cv-file-row ' + status[1] + '">' +
+            '<span class="cv-file-symbol" aria-hidden="true">' + icon(item.status === 'completed' ? 'check' : item.status === 'error' ? 'alert' : 'fileText', 18) + '</span>' +
             '<div class="cv-file-main">' +
               '<strong title="' + esc(item.meta.name) + '">' + esc(item.meta.name) + '</strong>' +
               '<span>' + esc(item.meta.ext.toUpperCase()) + ' · ' + esc(CvCore.fileSizeLabel(item.meta.size)) +
@@ -4319,7 +4345,7 @@
       '<p class="cv-help">Se admiten PDF y DOCX. Se rechazan los .doc, los archivos vacíos y los que superan 10 MB. Cada CV se procesa por separado.</p>' +
       rejectedHTML +
       (queue.length
-        ? '<div class="cv-queue"><div class="cv-queue-head"><strong>' + queue.length + ' ' + plural(queue.length, 'archivo', 'archivos') + '</strong><span class="hint">Máximo ' + CvCore.MAX_BATCH + '</span></div>' + list + actions + '</div>'
+        ? '<div class="cv-queue"><div class="cv-queue-head"><strong>' + queue.length + ' ' + plural(queue.length, 'archivo', 'archivos') + '</strong><span class="hint">Máximo ' + CvCore.MAX_BATCH + '</span></div>' + progressHTML + list + actions + '</div>'
         : '<div class="cv-empty-hint">' + icon('inbox', 18) + '<span>Todavía no has seleccionado ningún CV.</span></div>') +
     '</div>';
   }
