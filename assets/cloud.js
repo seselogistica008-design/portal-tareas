@@ -3178,7 +3178,49 @@
     }, null, 2);
   }
 
+
+  // Notifications are queried with the caller's session, never a service key.
+  function notificationActor() {
+    if (!profile || !profile.active) throw new Error('Sesión no disponible.');
+    return profile.id;
+  }
+  async function portalNotificationCount() {
+    const actor=notificationActor();
+    const result=await client.rpc('portal_notification_unread');
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) {
+      if (['PGRST202','PGRST205','42883','42P01'].includes(result.error.code)) return null;
+      fail(result.error);
+    }
+    return Math.max(0,Number(result.data)||0);
+  }
+  async function portalNotificationPage(page) {
+    const actor=notificationActor(),start=Math.max(0,Number(page)||0)*25;
+    const result=await client.from('portal_notification_events')
+      .select('id,kind,task_id,entry_id,assignee_id,created_at,task:tasks(title,department),assignee:profiles(name),receipts:portal_notification_receipts(user_id)')
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+25);
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+    return {rows:result.data.slice(0,25),more:result.data.length>25};
+  }
+  async function portalNotificationRead(id) {
+    const actor=notificationActor();
+    const result=await client.from('portal_notification_receipts').upsert({event_id:id,user_id:actor},
+      {onConflict:'event_id,user_id',ignoreDuplicates:true});
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+  }
+  async function portalNotificationsReadAll() {
+    const actor=notificationActor(),result=await client.rpc('portal_notifications_read_all');
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+  }
+
   window.DB = {
+    portalNotificationCount: portalNotificationCount,
+    portalNotificationPage: portalNotificationPage,
+    portalNotificationRead: portalNotificationRead,
+    portalNotificationsReadAll: portalNotificationsReadAll,
     STATUSES: STATUSES,
     PRIORITIES: PRIORITIES,
     AVATAR_COLORS: AVATAR_COLORS,
