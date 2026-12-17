@@ -219,7 +219,7 @@ function summary(result: CvAnalysisResult, professionalSummary?: ProfessionalSum
     for (const section of result.summary.sections) {
       // Los resultados históricos pueden conservar esta categoría, pero no
       // debe reaparecer en el resumen narrativo nuevo mediante el fallback.
-      if (section.kind === 'missing_information') continue;
+      if (String(section.kind) === 'missing_information') continue;
       for (const statement of section.statements) {
         const text = clean(String(statement.text || '').replace(/\r?\n/g, ' '));
         if (text && !seen.has(text)) {
