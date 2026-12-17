@@ -85,6 +85,8 @@ function joinLeadingHeader(blocks: DocumentBlock[], rows: Row[]): DocumentBlock[
       blocks[0].kind !== 'heading' || blocks[1].kind !== 'heading') return blocks;
   const [a, b] = rows;
   const first = blocks[0].text.trim(), second = blocks[1].text.trim();
+  if (flat(a.items.map(({ item }) => item.str).join(' ')) !== first ||
+      flat(b.items.map(({ item }) => item.str).join(' ')) !== second) return blocks;
   const nameLike = /^[\p{Lu}\p{Lt}][\p{L}\p{M}'’-]*(?: [\p{Lu}\p{Lt}][\p{L}\p{M}'’-]*){0,2}$/u;
   if (!nameLike.test(first) || !nameLike.test(second)) return blocks;
   const combined = first + ' ' + second;
