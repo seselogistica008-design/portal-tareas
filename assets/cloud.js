@@ -3216,6 +3216,16 @@
     return { rows: result.data.slice(0,20), more: result.data.length > 20 };
   }
 
+  async function specialMessageGet(id) {
+    const actor = specialActor();
+    const result = await client.from('special_messages')
+      .select('id,title,body,state,deliver_at,created_at').eq('id',id).maybeSingle();
+    if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (result.error) fail(result.error);
+    if (!result.data) throw new Error('Mensaje no disponible.');
+    return result.data;
+  }
+
   async function specialMessagePending() {
     const actor = specialActor();
     const result = await client.rpc('special_message_pending');
@@ -3232,9 +3242,9 @@
     const photos = [];
     for (const item of result.data) {
       if (specialActor() !== actor) throw new Error('La sesión cambió.');
-      const signed = await client.storage.from('special-message-images').createSignedUrl(item.storage_path,60);
+      const downloaded = await client.storage.from('special-message-images').download(item.storage_path);
       if (specialActor() !== actor) throw new Error('La sesión cambió.');
-      if (!signed.error) photos.push(signed.data.signedUrl);
+      if (!downloaded.error && downloaded.data) photos.push(downloaded.data);
     }
     return photos;
   }
@@ -3243,6 +3253,7 @@
     const actor = specialActor();
     const blob = await resizePrivateSpaceImage(file);
     if (specialActor() !== actor) throw new Error('La sesión cambió.');
+    if (!/^image\/(png|jpeg|webp)$/i.test(blob.type) || blob.size > 5242880) throw new Error('La foto optimizada supera el límite o no es válida.');
     const reservation = await specialMessageAction({p_action:'reserve_image',p_message_id:id,p_slot:slot});
     if (specialActor() !== actor || !reservation || !reservation.path) throw new Error('No se pudo reservar la foto.');
     const upload = await client.storage.from('special-message-images').upload(reservation.path,blob,{
@@ -3257,6 +3268,7 @@
     specialMessageAction: specialMessageAction,
     specialMessageHistory: specialMessageHistory,
     specialMessagePending: specialMessagePending,
+    specialMessageGet: specialMessageGet,
     specialMessagePhotos: specialMessagePhotos,
     uploadSpecialMessagePhoto: uploadSpecialMessagePhoto,
     STATUSES: STATUSES,
