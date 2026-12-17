@@ -1,5 +1,5 @@
 /* Narrative-first analysis. One provider request, no fact extraction or
- * generated transcription. This module is not yet enabled in cv-process.
+ * generated transcription. Selected only by an explicit server opt-in.
  * Text is ephemeral and never returned or logged. */
 import { AiError } from '../errors.ts';
 import { MAX_TEXT_CHARS, MIME_PDF, MIME_DOCX } from './constants.ts';
@@ -23,7 +23,7 @@ const SCHEMA = {
     conclusion: { type: 'string', minLength: 1, maxLength: 900 }
   }
 };
-type PreparedInput = {
+export type PreparedInput = {
   mode: 'text' | 'visual';
   text: string;
   nameEvidence: string;
