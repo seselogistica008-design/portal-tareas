@@ -242,3 +242,72 @@ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Confirmed import batches: source baseline, server-side reconciliation,
+-- rollback on any bad row, permissions, and idempotence.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); batch uuid:=gen_random_uuid();
+  failed_batch uuid:=gen_random_uuid(); req jsonb; changed jsonb; new_b jsonb;
+  source constant text:='ESCANER.XLSX|RENTA';
+begin
+  req:=jsonb_build_array(jsonb_build_object('action','new','source_key',source,'source_row',3,
+    'asset_id',a,'expected_revision',0,'expected_baseline_revision',0,
+    'fields',jsonb_build_object('serial_number','000123','asset_tag','001','brand','Original','model','Original')));
+  if public.inventory_confirm_import(batch,req) is distinct from batch then raise exception 'import creation failed'; end if;
+  if public.inventory_confirm_import(batch,req) is distinct from batch then raise exception 'import retry failed'; end if;
+  if (select operational_state from public.inventory_assets where id=a)<>'unknown' then raise exception 'inferred availability'; end if;
+  if (select revision from public.inventory_import_baselines where asset_id=a)<>1 then raise exception 'baseline not saved'; end if;
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"brand":"Local"}');
+  changed:=jsonb_build_array(jsonb_build_object('action','match','source_key',source,'source_row',8,
+    'asset_id',a,'expected_revision',2,'expected_baseline_revision',1,
+    'fields',jsonb_build_object('serial_number','000123','brand','Original','model','Updated')));
+  perform public.inventory_confirm_import(gen_random_uuid(),changed);
+  if not exists(select 1 from public.inventory_assets where id=a and revision=3 and brand='Local' and model='Updated' and asset_tag='001') then
+    raise exception 'manual edit or absent field lost'; end if;
+  if not exists(select 1 from public.inventory_import_rows where asset_id=a and 'brand'=any(preserved_fields) and 'model'=any(applied_fields)) then
+    raise exception 'import audit incomplete'; end if;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),changed);
+    raise exception 'stale preview accepted';
+  exception when serialization_failure then null; end;
+  new_b:=jsonb_build_object('action','new','source_key',source,'source_row',4,
+    'asset_id',b,'expected_revision',0,'expected_baseline_revision',0,
+    'fields',jsonb_build_object('serial_number','000456'));
+  changed:=jsonb_build_array(new_b,jsonb_build_object('action','match','source_key',source,'source_row',8,
+    'asset_id',a,'expected_revision',3,'expected_baseline_revision',2,
+    'fields',jsonb_build_object('serial_number','000123','brand','Divergent')));
+  begin
+    perform public.inventory_confirm_import(failed_batch,changed);
+    raise exception 'divergent import accepted';
+  exception when invalid_parameter_value then null; end;
+  if exists(select 1 from public.inventory_assets where id=b) or exists(select id from public.inventory_imports where id=failed_batch) then
+    raise exception 'failed batch partially persisted'; end if;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(new_b||jsonb_build_object('fields',jsonb_build_object('serial_number','000123'))));
+    raise exception 'duplicate serial accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(new_b||jsonb_build_object('fields',jsonb_build_object('serial_number','000456','pin','dummy'))));
+    raise exception 'secret column accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_import(batch,jsonb_build_array(new_b));
+    raise exception 'changed batch retry accepted';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  if exists(select id from public.inventory_imports) or exists(select 1 from public.inventory_import_baselines) then
+    raise exception 'import metadata exposed to member'; end if;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(new_b));
+    raise exception 'member confirmed import';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(new_b));
+    raise exception 'HR admin confirmed import';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
