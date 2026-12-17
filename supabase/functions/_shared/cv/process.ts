@@ -242,7 +242,7 @@ export async function processCvDocument(
     // el archivo original directamente a la IA. La lectura visual, los hechos
     // y el resumen regresan juntos en una sola respuesta.
     const usePdfVision = doc.mimeType === MIME_PDF && deps.supportsVisualPdf === true;
-    const narrativeEligible = (usePdfVision || doc.mimeType === MIME_DOCX) && attempts === 0 && Boolean(doc.candidateId) &&
+    const narrativeEligible = (usePdfVision || doc.mimeType === MIME_DOCX) && Boolean(doc.candidateId) &&
       !doc.replacesDocumentId && Boolean(deps.prepareNarrative && deps.analyzeNarrative && deps.saveNarrative);
     const narrativeInput = narrativeEligible && deps.prepareNarrative ? await deps.prepareNarrative(bytes, doc.mimeType) : null;
     const fastEligible = !narrativeEligible && usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
