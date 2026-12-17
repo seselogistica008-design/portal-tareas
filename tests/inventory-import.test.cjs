@@ -46,7 +46,7 @@ test('analysis and explicit preparation never issue a mutation',async()=>{
   assert.equal(x.calls[1].name,'inventory_confirm_import');
   assert.throws(()=>x.flow.prepare([p.rows[0].key]));
 });
-test('conflicts cannot be selected; no automatic writes',async()=>{
+test('unresolved conflicts cannot be selected; no automatic writes',async()=>{
   const x=fixture({assets:[local()],baselines:[baseline()]},sheets(row(3,'0001',{brand:'Divergent'})));
   const p=await x.flow.analyze([]);
   assert.equal(p.rows[0].status,'conflict');
@@ -74,4 +74,29 @@ test('reject repeated selection and invalid snapshot',async()=>{
   const p=await x.flow.analyze([]);
   assert.throws(()=>x.flow.prepare([p.rows[0].key,p.rows[0].key]));
   assert.throws(()=>buildPreview([],{assets:[],baselines:[baseline()]}));
+});
+
+test('explicit choices must cover exactly the current descriptive conflicts',async()=>{
+  const x=fixture({assets:[local({model:'Local model'})],baselines:[baseline()]},sheets(row(3,'0001',{brand:'Source',model:'Source model'})));
+  const p=await x.flow.analyze([]),key=p.rows[0].key;
+  assert.equal(p.rows[0].status,'conflict');
+  assert.throws(()=>x.flow.prepare([key],{[key]:{brand:'keep_local'}}));
+  assert.throws(()=>x.flow.prepare([key],{[key]:{brand:'keep_local',model:'accept_source',serial_number:'accept_source'}}));
+  assert.throws(()=>x.flow.prepare([key],{[key]:{brand:'automatic',model:'accept_source'}}));
+  const choices={brand:'keep_local',model:'accept_source'};
+  const batch=x.flow.prepare([key],{[key]:choices});
+  choices.brand='accept_source';
+  assert.deepEqual(batch.rows[0].resolutions,{brand:'keep_local',model:'accept_source'});
+  assert.equal(x.calls.length,1);
+  await x.flow.confirm(batch);
+  assert.deepEqual(x.calls[1].payload.p_rows[0].resolutions,{brand:'keep_local',model:'accept_source'});
+});
+test('identity changes and unnecessary decisions remain blocked',async()=>{
+  const x=fixture({assets:[local({asset_tag:'0001'})],baselines:[baseline({asset_tag:'0001'})]},sheets(row(3,'0001',{asset_tag:'0002'})));
+  const p=await x.flow.analyze([]),key=p.rows[0].key;
+  assert.equal(p.rows[0].status,'conflict');
+  assert.throws(()=>x.flow.prepare([key],{[key]:{asset_tag:'accept_source'}}));
+  const y=fixture({assets:[],baselines:[]},sheets(row(3,'0003')));
+  const q=await y.flow.analyze([]),k=q.rows[0].key;
+  assert.throws(()=>y.flow.prepare([k],{[k]:{brand:'accept_source'}}));
 });
