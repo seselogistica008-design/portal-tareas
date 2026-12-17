@@ -28,7 +28,7 @@ grant select on public.profiles to service_role;
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets,name text,unique(bucket_id,name));
 alter table storage.objects enable row level security;
-grant select,insert on storage.objects to authenticated;
+grant select,insert,delete on storage.objects to authenticated;
 grant all on storage.objects,storage.buckets to service_role;
 
 create table public.hr_candidates(id uuid primary key,merged_into_candidate_id uuid,current_document_id uuid);
