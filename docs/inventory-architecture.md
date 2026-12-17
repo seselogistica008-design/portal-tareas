@@ -1,6 +1,6 @@
 # Portal360 · Inventarios — arquitectura y plan de entrega
 
-Estado: borrador Fase 1A. No desplegar ni ejecutar schema.sql completo. No contiene datos corporativos reales.
+Estado: borrador Fases 1A/1B y núcleo de Fase 2. No desplegar ni ejecutar schema.sql completo. No contiene datos corporativos reales.
 
 ## Decisiones de alcance
 
@@ -52,3 +52,20 @@ Con aprobación de TI y responsable de datos, evaluar acceso de mínimo privileg
 - Matriz RLS: admin general activo, admin IT activo, miembro IT activo pueden leer; admin RH, miembro RH, miembro general, admin de área general no superadmin, inactivos y anon no pueden leer filas. En esta subfase ninguna cuenta de cliente puede escribir.
 - Probar contra fixture aislada, no producción; verificar grants efectivos, permisos de funciones existentes y ausencia de exposición por vistas/RPC/Storage. Después revisar advisors en entorno de prueba.
 - Las tablas existentes no cambian. No aplicar schema.sql completo. Ninguna importación real ni datos personales hasta contar con autorización y controles validados. El propietario conserva autorización explícita de merge/despliegue.
+
+## Entrega técnica 1B y avance 2 — estado actual
+
+Se añadieron siete tablas de referencia: inventory_identifiers, inventory_assignments, inventory_asset_links, inventory_products, inventory_stock, inventory_stock_movements e inventory_audit. Son de lectura exclusiva para perfiles autorizados; las tablas 1A continúan sin mutaciones directas. La única API de mutación inicial es inventory_operation, invoker, con implementación privilegiada en inventory_private (obligatorio mantener este esquema fuera de Data API). La implementación verifica auth.uid() y perfil activo de IT o admin general; ajuste de stock exige además admin. No hay permisos de escritura directa desde clientes, ni función de borrado.
+
+Contrato de operaciones (UUID de solicitud nuevo por intención; reutilizar únicamente para reintento idéntico):
+- assign: subject activo individual operativo, related persona activa; una asignación vigente. Un accesorio vinculado no puede asignarse de forma independiente.
+- return: subject activo, related ID de asignación vigente esperada; no cierra una asignación posterior.
+- link: subject equipo principal, related accesorio individual operativo; pares de categorías permitidos explícitamente, un solo padre vigente por accesorio; sin cadenas ni ciclos.
+- unlink: subject equipo principal, related ID del vínculo vigente esperado; no cierra un vínculo posterior. La ficha deberá distinguir asignación propia de custodia derivada de un vínculo activo.
+- stock: subject fila de existencia, delta entero no cero, reason receipt/issue/adjustment, related nulo; no negativos, desbordamiento rechazado, movimiento con antes/después. No implementa transferencias ni entregas de existencias a personas todavía.
+
+Las operaciones bloquean filas involucradas, conservan historial y crean el registro de auditoría con actor y hora de servidor en la misma transacción. Reintentos idénticos devuelven el resultado anterior; reutilizar request_id con otro actor o parámetros se rechaza. No se permite crear/editar catálogos, personas, identificadores, activos ni existencias desde cliente todavía: queda pendiente RPC validada de alta/edición con concurrencia y auditoría, importación, desactivación y estados. No se ha ejecutado el esquema en Supabase. No hay firma ni documento generado por asignar.
+
+Fase 2 parcial: assets/inventory-reconcile.js contiene una función pura de comparación B/L/R por campo permitido. Devuelve keep, converged, propose, review o conflict sin mutar ni guardar. Ausente no equivale a null; borrado explícito y cambios de identidad requieren revisión; valor local existente sin baseline divergente se trata como conflicto. No interpreta números como identificadores, no procesa campos locales ni secretos. Aún no está cargado por index.html ni cacheado por sw.js. Pendientes: parseo XLSX/XLSM, mapeos validados, persistencia de lotes/baseline, deduplicación, resolución y commit transaccional con versión esperada. No se conecta a SharePoint.
+
+Validación añadida: tests/inventory-reconcile.test.cjs (Node sin dependencias), tests/sql/inventory_fixture.sql y tests/sql/inventory_smoke.sql (perfiles sintéticos, autorización, historial, stock y reintentos). El workflow integration-release-validation.yml extrae únicamente el bloque final de inventarios para probarlo en una instancia PostgreSQL 16 desechable; mantener dicho bloque al final o actualizar el extractor. No usa credenciales ni datos de producción. Estas pruebas no sustituyen revisión de permisos y advisors de Supabase real, pruebas de concurrencia multi-sesión ni aceptación manual. Mantener PR en borrador hasta resolver pendientes y aprobar migración incremental; no ejecutar schema.sql completo. El núcleo aislado no modifica la UI ni requiere cambio de caché hasta su integración.
