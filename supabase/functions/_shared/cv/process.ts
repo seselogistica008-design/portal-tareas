@@ -122,7 +122,7 @@ export type ProcessOutcome =
  *  conserva el PDF original para que el modelo pueda leerlo visualmente. */
 function hasReliablePdfTextLayer(document: ReconstructedDocument): boolean {
   if (!document.pageCount || !document.pages.length) return false;
-  const compactText = normalizeText(document.text).replace(/\\s+/g, ' ').trim();
+  const compactText = normalizeText(document.text).replace(/\s+/g, ' ').trim();
   const minimumChars = Math.max(120, document.pageCount * 60);
   if (compactText.length < minimumChars) return false;
 
@@ -131,12 +131,12 @@ function hasReliablePdfTextLayer(document: ReconstructedDocument): boolean {
       if (block.kind === 'list' && block.items) return block.items.join(' ');
       if (block.kind === 'table' && block.rows) return block.rows.map((row) => row.join(' ')).join(' ');
       return block.text;
-    }).join(' ').replace(/\\s+/g, ' ').trim();
+    }).join(' ').replace(/\s+/g, ' ').trim();
     return pageText.length >= 24;
   }).length;
   if (pagesWithText < Math.ceil(document.pageCount * 0.75)) return false;
 
-  const meaningfulChars = (compactText.match(/[\\p{L}\\p{N}]/gu) || []).length;
+  const meaningfulChars = (compactText.match(/[\p{L}\p{N}]/gu) || []).length;
   return meaningfulChars / compactText.length >= 0.5;
 }
 
