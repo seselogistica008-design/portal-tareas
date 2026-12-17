@@ -4980,52 +4980,6 @@
       summaryContent + '</section>';
   }
 
-  function cvEditTextFieldHTML(label, name, value) {
-    return fieldHTML({
-      label: label,
-      name: name,
-      value: value === null || value === undefined ? '' : String(value),
-      maxlength: CvCore.PROFILE_FIELD_MAX_CHARS
-    });
-  }
-
-  function cvEditAgeFieldHTML(value) {
-    const id = 'cv-edit-' + (++fieldSeq);
-    return '<div class="field">' +
-      '<label for="' + id + '">Edad</label>' +
-      '<input id="' + id + '" name="candidate.age" type="number" min="0" max="120" step="1" value="' +
-        esc(value === null || value === undefined ? '' : String(value)) + '">' +
-      '<p class="field-help">Déjala vacía si no deseas mostrar la edad.</p>' +
-    '</div>';
-  }
-
-  function cvEditTextareaHTML(label, name, value, rows, help, maxlength) {
-    const id = 'cv-edit-' + (++fieldSeq);
-    return '<div class="field">' +
-      '<label for="' + id + '">' + esc(label) + '</label>' +
-      '<textarea id="' + id + '" name="' + esc(name) + '" rows="' + (rows || 3) + '"' +
-        (maxlength ? ' maxlength="' + maxlength + '"' : '') + '>' +
-        esc(value || '') +
-      '</textarea>' +
-      (help ? '<p class="field-help">' + esc(help) + '</p>' : '') +
-    '</div>';
-  }
-
-  function cvEditListFieldHTML(label, name, values, rows, help) {
-    return cvEditTextareaHTML(label, name, (values || []).join('\n'), rows || 3, help || 'Un elemento por línea.');
-  }
-
-  function cvEditEmptyHTML(text) {
-    return '<p class="cv-empty-line">' + esc(text) + '</p>';
-  }
-
-  function cvEditEntryHTML(title, body) {
-    return '<div class="cv-edit-item">' +
-      '<div class="cv-edit-item-head"><strong>' + esc(title) + '</strong></div>' +
-      body +
-    '</div>';
-  }
-
   function openCvProfileEditModal(doc) {
     if (!CvCore.canManageCv(state.user)) { toast(CvCore.errorMessage('profile_forbidden'), 'error'); return; }
     if (!doc || !doc.candidateId || doc.isCurrent !== true) { toast(CvCore.errorMessage('profile_not_found'), 'error'); return; }
