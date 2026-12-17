@@ -108,3 +108,80 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Versioned record creation and edits; run inside a separate transaction.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare a constant uuid:='60000000-0000-4000-8000-000000000001';
+  p constant uuid:='70000000-0000-4000-8000-000000000001';
+  req uuid:=gen_random_uuid();
+  fields jsonb:='{"category_code":"scanner","operational_state":"operational","serial_number":"000123"}';
+begin
+  if public.inventory_save_record(req,'asset',a,0,fields)<>1 then raise exception 'create revision'; end if;
+  if public.inventory_save_record(req,'asset',a,0,fields)<>1 then raise exception 'create retry'; end if;
+  if public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"brand":"Synthetic"}')<>2 then raise exception 'edit revision'; end if;
+  if (select serial_number from public.inventory_assets where id=a)<>'000123' then raise exception 'patch lost serial'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"brand":"Stale"}');
+    raise exception 'stale edit accepted';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.inventory_save_record(req,'asset',a,0,'{"category_code":"phone","operational_state":"operational"}');
+    raise exception 'changed retry accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"category_code":"phone"}');
+    raise exception 'reclassification accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"serial_number":123}');
+    raise exception 'numeric identifier accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'person',p,0,'{"display_name":"Synthetic","pin":"dummy"}');
+    raise exception 'secret accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_save_record(gen_random_uuid(),'person',p,0,'{"display_name":"Synthetic","employee_code":"0001"}')<>1 then raise exception 'person creation'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'assign',a,p);
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"operational_state":"retired"}');
+    raise exception using errcode='XX000',message='retired assigned asset';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'location',gen_random_uuid(),0,'{"name":"Synthetic"}');
+    raise exception 'member created catalog';
+  exception when insufficient_privilege then null; end;
+  if (select count(request_id) from public.inventory_record_audit)<>3 then raise exception 'record audit count'; end if;
+  begin
+    perform payload_hash from public.inventory_record_audit;
+    raise exception 'fingerprint exposed';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.inventory_assets set revision=999 where id=a;
+    raise exception 'direct write accepted';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$ begin
+  if public.inventory_save_record(gen_random_uuid(),'location',gen_random_uuid(),0,'{"name":"Synthetic"}')<>1 then raise exception 'admin catalog'; end if;
+end; $$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $$ begin
+  if exists(select request_id from public.inventory_record_audit) then raise exception 'record audit leaked'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'person',gen_random_uuid(),0,'{"display_name":"Synthetic"}');
+    raise exception 'HR save accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+reset role;
+set local role anon;
+do $$ begin
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'person',gen_random_uuid(),0,'{"display_name":"Synthetic"}');
+    raise exception 'anonymous save accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
