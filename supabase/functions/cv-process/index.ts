@@ -14,7 +14,7 @@ import {
 } from '../_shared/http.ts';
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
-import { MIME_PDF, UUID_RE } from '../_shared/cv/constants.ts';
+import { MIME_DOCX, MIME_PDF, UUID_RE } from '../_shared/cv/constants.ts';
 import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
 import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
