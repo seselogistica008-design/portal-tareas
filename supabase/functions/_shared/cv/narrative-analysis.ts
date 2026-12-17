@@ -17,7 +17,7 @@ const SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['candidate_name', 'paragraphs', 'pending', 'conclusion'],
   properties: {
-    candidate_name: { type: ['string', 'null'], maxLength: 200 },
+    candidate_name: { type: ['string', 'null'], maxLength: 160 },
     paragraphs: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string', minLength: 1, maxLength: 1800 } },
     pending: { type: 'array', maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 600 } },
     conclusion: { type: 'string', minLength: 1, maxLength: 900 }
@@ -92,7 +92,7 @@ function candidateName(value: unknown, evidence: string): string | null {
   if (value === null) return null;
   if (typeof value !== 'string') throw new AiError('schema_invalid');
   const name = flat(value);
-  if (name.length > 200 || !/^\p{L}[\p{L}\p{M}'’.-]*(?: \p{L}[\p{L}\p{M}'’.-]*){1,7}$/u.test(name)) return null;
+  if (name.length > 160 || !/^\p{L}[\p{L}\p{M}'’.-]*(?: \p{L}[\p{L}\p{M}'’.-]*){1,7}$/u.test(name)) return null;
   // Exact complete line or adjacent lines near the beginning; never filename,
   // guessed spelling or a substring of a different person's name.
   const lines = evidence.split(/\r?\n/u).map(flat).filter(Boolean).slice(0, 12);
