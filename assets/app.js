@@ -98,7 +98,6 @@
       loading: false,
       loaded: false,
       processing: {},
-      replacing: '',
       highlight: '',
       merges: [],
       selectedFilterId: 'all'
@@ -3803,7 +3802,7 @@
   }
 
   function reloadCvView() {
-    if (state.cv.busy || state.cv.replacing) return;
+    if (state.cv.busy) return;
     state.cv.loaded = false;
     state.cv.loading = false;
     loadCvViewIfNeeded();
@@ -3830,7 +3829,7 @@
     state.cv.loading = false;
     state.cv.loaded = false;
     state.cv.processing = {};
-    state.cv.replacing = '';
+
     state.cv.highlight = '';
     state.cv.expanded = {};
     state.cv.merges = [];
@@ -3849,7 +3848,7 @@
   }
 
   function addCvFiles(fileList) {
-    if (state.cv.busy || state.cv.replacing) return;
+    if (state.cv.busy) return;
 
     const incoming = Array.prototype.slice.call(fileList || []);
     if (!incoming.length) return;
@@ -3923,7 +3922,7 @@
   }
 
   async function startCvBatch() {
-    if (state.cv.busy || state.cv.replacing) return;
+    if (state.cv.busy) return;
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede cargar y procesar CVs.', 'error');
       return;
@@ -4179,10 +4178,6 @@
     if (!doc || !doc.id) return;
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede eliminar CVs.', 'error');
-      return;
-    }
-    if (state.cv.replacing) {
-      toast('Espera a que termine el reemplazo en curso.', 'info');
       return;
     }
     const title = CvCore.displayText(doc.candidateName || doc.fileName);
@@ -5101,6 +5096,7 @@
     const profile = CvCore.normalizeProfile(doc);
     const canManage = CvCore.canManageCv(state.user);
     const candidates = DB.getCvCandidates();
+    const activeReplacement = CvCore.hasActiveCvReplacement(DB.getCvDocuments(), doc.candidateId, doc.id);
     const docCandidate = candidates.filter(function (candidate) { return candidate.id === doc.candidateId; })[0] || null;
     const lineage = doc.candidateId
       ? CvCore.collectCvMergeLineage(doc.candidateId, candidates, state.cv.merges || [])
@@ -5274,10 +5270,6 @@
       const replacingCurrent = doc.isCurrent === true && activeReplacement;
       const canRetry = canManage && CvCore.canRetryCv(doc) && !replacingCurrent;
       const staleProcessing = canRetry && CvCore.isCvProcessingStale(doc);
-      const docCandidate = DB.getCvCandidates().filter(function (candidate) { return candidate.id === doc.candidateId; })[0] || null;
-      const lineage = doc.candidateId
-        ? CvCore.collectCvMergeLineage(doc.candidateId, DB.getCvCandidates(), state.cv.merges || [])
-        : { ok: true };
       const canDownload = doc.isCurrent === true &&
         (doc.status === 'completed' || doc.status === 'error') && !deleting;
       const contextLabel = CvCore.cvDocumentLabel(doc);
@@ -6815,7 +6807,7 @@
         state.cv.loading = false;
         state.cv.loaded = false;
         state.cv.processing = {};
-        state.cv.replacing = '';
+    
         state.cv.highlight = '';
         state.library = { q: '', category: 'all', department: '', folderId: null };
         applyColorPreferences({});
