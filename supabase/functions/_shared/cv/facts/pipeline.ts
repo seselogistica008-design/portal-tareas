@@ -4,6 +4,7 @@
 import { buildDocument } from '../document.ts';
 import type { ExtractedPage, ReconstructedDocument } from '../document.ts';
 import { AiError } from '../../errors.ts';
+import { logEvent } from '../../log.ts';
 import { MAX_PDF_PAGES, MAX_TEXT_CHARS } from '../constants.ts';
 import type { StructuredProvider } from '../ai/types.ts';
 import { CV_FACTS_SCHEMA, CV_FACTS_SCHEMA_NAME } from './schema.ts';
@@ -59,7 +60,25 @@ export async function extractCvFacts(
   let evidenceDocument = document;
   if (options.pdfBytes) {
     const visual = response.json && typeof response.json === 'object' ? (response.json as Record<string, unknown>).visual_pages : null;
-    evidenceDocument = documentFromVisualPages(visual, options.pdfPageCount || undefined);
+    const expectedPages = options.pdfPageCount || undefined;
+    let visualFailure: string | null = null;
+    if (!Array.isArray(visual)) visualFailure = 'not_array';
+    else if (visual.length < 1) visualFailure = 'empty';
+    else if (visual.length > MAX_PDF_PAGES) visualFailure = 'too_many_pages';
+    else if (expectedPages !== undefined && visual.length !== expectedPages) visualFailure = 'page_count_mismatch';
+    if (visualFailure) {
+      logEvent('cv-process-ai', {
+        outcome: 'invalid_visual_pages',
+        reason: visualFailure,
+        expectedPages,
+        receivedPages: Array.isArray(visual) ? visual.length : undefined,
+        model: response.model,
+        outputTokens: response.usage.outputTokens,
+        maxOutputTokens: options.maxOutputTokens || FACTS_MAX_OUTPUT_TOKENS
+      });
+      throw new AiError('ai_incomplete');
+    }
+    evidenceDocument = documentFromVisualPages(visual, expectedPages);
   }
   const validated = validateFactsAndSummaryResponse(response.json, evidenceDocument);
   return {
