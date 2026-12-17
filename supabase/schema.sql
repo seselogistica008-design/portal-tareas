@@ -6661,3 +6661,245 @@ insert into public.inventory_categories(code,label) values
   ('accessory','Accesorios'),
   ('sim','Tarjetas SIM')
 on conflict (code) do nothing;
+
+-- ============================================================
+-- Inventarios · fase 1B: relaciones y operaciones controladas.
+-- Aplicar únicamente mediante migración incremental revisada.
+-- ============================================================
+
+create table if not exists public.inventory_identifiers (
+  id uuid primary key default gen_random_uuid(),
+  asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  kind text not null check (kind in ('imei1','imei2','iccid','phone_number','part_number')),
+  value text not null check (char_length(btrim(value)) between 1 and 180),
+  unique(asset_id,kind),
+  check (kind not in ('imei1','imei2') or value ~ '^[0-9]{15}$'),
+  check (kind <> 'iccid' or value ~ '^[0-9]{18,22}$')
+);
+-- No imponer unicidad cruzada de identificadores de origen sin reconciliar.
+create index if not exists inventory_identifiers_lookup_idx on public.inventory_identifiers(kind,value);
+
+create table if not exists public.inventory_assignments (
+  id uuid primary key default gen_random_uuid(),
+  asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  person_id uuid not null references public.inventory_people(id) on delete restrict,
+  assigned_at timestamptz not null default clock_timestamp(),
+  assigned_by uuid not null,
+  returned_at timestamptz,
+  returned_by uuid,
+  check ((returned_at is null) = (returned_by is null)),
+  check (returned_at is null or returned_at >= assigned_at)
+);
+create unique index if not exists inventory_assignment_current_idx on public.inventory_assignments(asset_id) where returned_at is null;
+create index if not exists inventory_assignment_person_idx on public.inventory_assignments(person_id,assigned_at desc);
+
+create table if not exists public.inventory_asset_links (
+  id uuid primary key default gen_random_uuid(),
+  parent_asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  child_asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  linked_at timestamptz not null default clock_timestamp(),
+  linked_by uuid not null,
+  unlinked_at timestamptz,
+  unlinked_by uuid,
+  check (parent_asset_id <> child_asset_id),
+  check ((unlinked_at is null) = (unlinked_by is null)),
+  check (unlinked_at is null or unlinked_at >= linked_at)
+);
+create unique index if not exists inventory_link_current_child_idx on public.inventory_asset_links(child_asset_id) where unlinked_at is null;
+create index if not exists inventory_link_parent_idx on public.inventory_asset_links(parent_asset_id,linked_at desc);
+
+create table if not exists public.inventory_products (
+  id uuid primary key default gen_random_uuid(),
+  category_code text not null references public.inventory_categories(code) on delete restrict,
+  label text not null check (char_length(btrim(label)) between 1 and 160),
+  part_number text check (part_number is null or char_length(btrim(part_number)) between 1 and 180),
+  active boolean not null default true
+);
+create table if not exists public.inventory_stock (
+  id uuid primary key default gen_random_uuid(),
+  product_id uuid not null references public.inventory_products(id) on delete restrict,
+  location_id uuid not null references public.inventory_locations(id) on delete restrict,
+  quantity integer not null default 0 check (quantity >= 0),
+  unique(product_id,location_id)
+);
+create table if not exists public.inventory_stock_movements (
+  id uuid primary key default gen_random_uuid(),
+  stock_id uuid not null references public.inventory_stock(id) on delete restrict,
+  delta integer not null check (delta <> 0),
+  quantity_before integer not null check (quantity_before >= 0),
+  quantity_after integer not null check (quantity_after >= 0),
+  reason text not null check (reason in ('receipt','issue','adjustment')),
+  actor_id uuid not null,
+  occurred_at timestamptz not null default clock_timestamp(),
+  check (quantity_before::bigint + delta::bigint = quantity_after::bigint),
+  check ((reason='receipt' and delta>0) or (reason='issue' and delta<0) or reason='adjustment')
+);
+create index if not exists inventory_stock_movements_stock_idx on public.inventory_stock_movements(stock_id,occurred_at desc);
+
+-- One request id per committed operation. Actor UUID intentionally has no
+-- cascading FK: deleting a portal account must not erase the audit trail.
+create table if not exists public.inventory_audit (
+  request_id uuid primary key,
+  actor_id uuid not null,
+  action text not null check (action in ('assign','return','link','unlink','stock')),
+  subject_id uuid not null,
+  related_id uuid,
+  delta integer,
+  reason text,
+  result_id uuid not null,
+  occurred_at timestamptz not null default clock_timestamp()
+);
+create index if not exists inventory_audit_subject_idx on public.inventory_audit(subject_id,occurred_at desc);
+
+-- Read access for active IT or global admins only. All writes through the
+-- narrow operations below; no client table mutation, including audit.
+do $inventory_rls$
+declare t text;
+begin
+  foreach t in array array['inventory_identifiers','inventory_assignments','inventory_asset_links',
+    'inventory_products','inventory_stock','inventory_stock_movements','inventory_audit']
+  loop
+    execute format('alter table public.%I enable row level security',t);
+    execute format('revoke all on public.%I from public, anon, authenticated, service_role',t);
+    execute format('drop policy if exists inventory_read on public.%I',t);
+    execute format('create policy inventory_read on public.%I for select to authenticated using ((select public.is_super_admin()) or (select public.is_it()))',t);
+    execute format('grant select on public.%I to authenticated',t);
+  end loop;
+end
+$inventory_rls$;
+
+-- Privileged implementation stays in an unexposed schema. Deployment
+-- prerequisite: inventory_private must not be an exposed Data API schema.
+-- The public wrapper is SECURITY INVOKER. The private implementation checks
+-- the real active profile itself, even when invoked directly by SQL.
+create schema if not exists inventory_private;
+revoke all on schema inventory_private from public,anon,authenticated,service_role;
+grant usage on schema inventory_private to authenticated;
+
+create or replace function inventory_private.perform_operation(
+  p_request uuid, p_action text, p_subject uuid, p_related uuid,
+  p_delta integer, p_reason text
+) returns uuid
+language plpgsql security definer set search_path=''
+as $inventory_op$
+declare
+  v_actor uuid := auth.uid();
+  v_old public.inventory_audit%rowtype;
+  v_a public.inventory_assets%rowtype;
+  v_b public.inventory_assets%rowtype;
+  v_stock public.inventory_stock%rowtype;
+  v_result uuid;
+  v_after bigint;
+  v_time timestamptz;
+begin
+  if v_actor is null or not (public.is_super_admin() or public.is_it()) then
+    raise exception using errcode='42501', message='Acceso a inventarios denegado';
+  end if;
+  if p_request is null or p_subject is null or p_action is null
+     or p_action not in ('assign','return','link','unlink','stock') then
+    raise exception using errcode='22023', message='Operación inválida';
+  end if;
+  if (p_action in ('assign','return','link','unlink') and (p_related is null or p_delta is not null or p_reason is not null))
+     or (p_action='stock' and (p_related is not null or p_delta is null or p_delta=0 or p_reason is null
+        or p_reason not in ('receipt','issue','adjustment')
+        or (p_reason='receipt' and p_delta<0) or (p_reason='issue' and p_delta>0))) then
+    raise exception using errcode='22023', message='Parámetros inválidos';
+  end if;
+  if p_action='stock' and p_reason='adjustment' and not public.is_admin() then
+    raise exception using errcode='42501', message='Ajustes reservados a administradores';
+  end if;
+
+  -- Serialize retries of the same request; hash collisions only serialize
+  -- unrelated requests. Never replay a different payload or actor.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:'||p_request::text,0));
+  select * into v_old from public.inventory_audit where request_id=p_request;
+  if found then
+    if v_old.actor_id=v_actor and v_old.action=p_action and v_old.subject_id=p_subject
+       and v_old.related_id is not distinct from p_related
+       and v_old.delta is not distinct from p_delta and v_old.reason is not distinct from p_reason then
+      return v_old.result_id;
+    end if;
+    raise exception using errcode='22023', message='Identificador de operación ya utilizado';
+  end if;
+
+  if p_action='stock' then
+    select * into v_stock from public.inventory_stock where id=p_subject for update;
+    if not found then raise exception 'Existencia no encontrada'; end if;
+    if not exists(select 1 from public.inventory_products where id=v_stock.product_id and active)
+       or not exists(select 1 from public.inventory_locations where id=v_stock.location_id and active) then
+      raise exception 'Producto o ubicación inactivos';
+    end if;
+    v_after := v_stock.quantity::bigint+p_delta::bigint;
+    if v_after<0 or v_after>2147483647 then raise exception 'Cantidad fuera de rango'; end if;
+    update public.inventory_stock set quantity=v_after::integer where id=p_subject;
+    insert into public.inventory_stock_movements(stock_id,delta,quantity_before,quantity_after,reason,actor_id)
+      values(p_subject,p_delta,v_stock.quantity,v_after::integer,p_reason,v_actor) returning id into v_result;
+  else
+    -- All asset operations lock involved assets in UUID order. The row lock
+    -- on the child serializes link vs direct assignment.
+    perform id from public.inventory_assets
+      where id=p_subject or (p_action in ('link','unlink') and id=p_related)
+      order by id for update;
+    select * into v_a from public.inventory_assets where id=p_subject;
+    if not found then raise exception 'Activo no encontrado'; end if;
+    v_time := clock_timestamp();
+    if p_action='assign' then
+      if v_a.operational_state<>'operational' then raise exception 'Activo no operativo'; end if;
+      perform id from public.inventory_people where id=p_related and active for update;
+      if not found then raise exception 'Responsable inexistente o inactivo'; end if;
+      if exists(select 1 from public.inventory_asset_links where child_asset_id=p_subject and unlinked_at is null) then
+        raise exception 'Desvincula primero el accesorio';
+      end if;
+      insert into public.inventory_assignments(asset_id,person_id,assigned_at,assigned_by)
+        values(p_subject,p_related,v_time,v_actor) returning id into v_result;
+    elsif p_action='return' then
+      -- p_related is the expected assignment id, not a person id.
+      update public.inventory_assignments set returned_at=v_time,returned_by=v_actor
+        where id=p_related and asset_id=p_subject and returned_at is null returning id into v_result;
+      if not found then raise exception 'Asignación vigente no coincide'; end if;
+    elsif p_action='link' then
+      if p_subject=p_related then raise exception 'No se permite vincular un activo consigo mismo'; end if;
+      select * into v_b from public.inventory_assets where id=p_related;
+      if not found then raise exception 'Accesorio no encontrado'; end if;
+      -- Only primary devices can be parents; children cannot be parents.
+      -- Conservative category pairs: additional pairs require explicit review.
+      if not (
+        (v_a.category_code='scanner' and v_b.category_code in ('battery','charger','sim','accessory')) or
+        (v_a.category_code in ('phone','tablet') and v_b.category_code in ('charger','sim','accessory')) or
+        (v_a.category_code='computer' and v_b.category_code in ('charger','battery','accessory')) or
+        (v_a.category_code='printer' and v_b.category_code in ('battery','charger','accessory'))
+      ) then raise exception 'Relación de categorías no permitida'; end if;
+      if v_a.operational_state in ('retired','lost') or v_b.operational_state<>'operational' then
+        raise exception 'Equipo o accesorio no apto';
+      end if;
+      if exists(select 1 from public.inventory_assignments where asset_id=p_related and returned_at is null) then
+        raise exception 'El accesorio tiene una asignación propia vigente';
+      end if;
+      insert into public.inventory_asset_links(parent_asset_id,child_asset_id,linked_at,linked_by)
+        values(p_subject,p_related,v_time,v_actor) returning id into v_result;
+    else
+      -- p_related identifies the child; do not unlink a different parent.
+      update public.inventory_asset_links set unlinked_at=v_time,unlinked_by=v_actor
+        where parent_asset_id=p_subject and child_asset_id=p_related and unlinked_at is null returning id into v_result;
+      if not found then raise exception 'Vínculo vigente no encontrado'; end if;
+    end if;
+  end if;
+  insert into public.inventory_audit(request_id,actor_id,action,subject_id,related_id,delta,reason,result_id)
+    values(p_request,v_actor,p_action,p_subject,p_related,p_delta,p_reason,v_result);
+  return v_result;
+end
+$inventory_op$;
+revoke all on function inventory_private.perform_operation(uuid,text,uuid,uuid,integer,text)
+  from public,anon,authenticated,service_role;
+grant execute on function inventory_private.perform_operation(uuid,text,uuid,uuid,integer,text) to authenticated;
+
+create or replace function public.inventory_operation(
+  p_request uuid,p_action text,p_subject uuid,p_related uuid default null,
+  p_delta integer default null,p_reason text default null
+) returns uuid language sql security invoker set search_path=''
+as $$
+  select inventory_private.perform_operation(p_request,p_action,p_subject,p_related,p_delta,p_reason);
+$$;
+revoke all on function public.inventory_operation(uuid,text,uuid,uuid,integer,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.inventory_operation(uuid,text,uuid,uuid,integer,text) to authenticated;
