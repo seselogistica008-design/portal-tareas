@@ -1,7 +1,7 @@
-# AGENTS.md · Portal de Tareas
+# AGENTS.md · Portal360
 
 ## Contexto
-Portal personal de tareas para un equipo pequeño. La interfaz es estática (GitHub Pages) y los datos viven en Supabase (Auth + Postgres + RLS + Storage). Hay dos administradores. ChatGPT es el único asistente encargado del desarrollo y mantenimiento del repositorio; el propietario conserva las decisiones finales de producción. La documentación de referencia está en `README.md`, `SECURITY.md` y `NOTIFICATIONS.md`.
+Portal360: plataforma modular de gestión interna para un equipo pequeño, anteriormente Portal de Tareas. La interfaz es estática (GitHub Pages) y los datos viven en Supabase (Auth + Postgres + RLS + Storage). Hay dos administradores. ChatGPT es el único asistente encargado del desarrollo y mantenimiento del repositorio; el propietario conserva las decisiones finales de producción. La documentación de referencia está en `README.md`, `SECURITY.md` y `NOTIFICATIONS.md`.
 
 ## Mapa rápido
 - `index.html`, `manifest.webmanifest`, `sw.js`, `offline.html`: entrada y PWA.
@@ -34,7 +34,7 @@ Portal personal de tareas para un equipo pequeño. La interfaz es estática (Git
 4. No correr pruebas del portal, navegador, E2E ni capturas salvo petición explícita. La usuaria prueba y reporta.
 5. Secretos: solo la `publishable key` puede estar en el navegador. Nunca `service_role`, contraseña de base de datos, `TEAMS_WEBHOOK_URL` ni SMTP. Se versionan `supabase/schema.sql` y `supabase/functions/**`; las migraciones y respaldos son locales. No versionar SQL con secretos.
 6. RLS es la fuente de verdad, no la interfaz. Roles `admin`/`member`; `admin` + `is_super_admin` distingue admin general de admin de área; `department` (`general`/`it`/`hr`); tareas con `department`; recursos con audiencia `all`/`hr`/`both`/`it`. No cambiar permisos sin revisar las migraciones.
-7. Identidad neutra: azul `#0066F9`, negro `#171717` y tipografía Aspekta. No hay logotipo corporativo; no introducir marcas de terceros sin pedirlo.
+7. Identidad Portal360: símbolo geométrico modular propio, azul `#0066F9`, negro `#171717` y tipografía Aspekta. No hay logotipo corporativo; no introducir marcas de terceros sin pedirlo.
 8. No editar `assets/vendor/**` ni los binarios de fuentes. Los iconos PWA solo se reemplazan con autorización de identidad. Si se cambia frontend, subir `CACHE_VERSION` en `sw.js`.
 9. Las migraciones del módulo CV se versionan en `supabase/migrations/` y sus pruebas SQL en `tests/sql/`; no se ejecutan automáticamente. Las migraciones operativas generales, hotfixes y respaldos SQL se mantienen fuera del repo. Se versionan `supabase/schema.sql` como referencia canónica y `supabase/functions/**`; ninguno contiene secretos. No reejecutar `schema.sql` sobre una base existente: los cambios futuros de estructura deben reflejarse ahí y aplicarse mediante migraciones ordenadas.
 
