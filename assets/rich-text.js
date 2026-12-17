@@ -3,14 +3,59 @@
 'use strict';
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
 function url(v){v=String(v||'').trim();return /^(https?:\/\/|mailto:)/i.test(v)?v:'';}
-function inline(v){
-var t=esc(v);
-t=t.replace(/`([^`\n]+)`/g,'<code>$1</code>');
-t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,function(_,label,href){var u=url(href);return u?'<a href="'+esc(u)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':label;});
-t=t.replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/__([^_\n]+)__/g,'<strong>$1</strong>');
-t=t.replace(/~~([^~\n]+)~~/g,'<del>$1</del>').replace(/\+\+([^+\n]+)\+\+/g,'<u>$1</u>');
-t=t.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>').replace(/(^|[^_])_([^_\n]+)_/g,'$1<em>$2</em>');
-return t;
+// Parse a constrained Markdown subset; escape each literal exactly once.
+// Do not perform replacements over generated HTML or link attributes.
+var delimiters=[['**','strong'],['__','strong'],['++','u'],['~~','del'],['*','em'],['_','em']];
+function escapedAt(text,index){
+var count=0;while(index>0&&text.charAt(--index)==='\\')count++;return count%2===1;
+}
+function findClose(text,marker,start){
+var i=text.indexOf(marker,start);
+while(i>=0){
+if(!escapedAt(text,i)){
+if(marker.length!==1||(text[i-1]!==marker&&text[i+1]!==marker))return i;
+}
+i=text.indexOf(marker,i+marker.length);
+}
+return -1;
+}
+function inline(value,depth){
+var text=String(value==null?'':value),out='',i=0;
+depth=depth||0;
+if(depth>12)return esc(text);
+while(i<text.length){
+var ch=text[i];
+if(ch==='\\'&&i+1<text.length&&/[\\*_\x60~+\[\]#>.)-]/.test(text[i+1])){out+=esc(text[i+1]);i+=2;continue;}
+if(ch==='\x60'){
+var codeEnd=findClose(text,'\x60',i+1);
+if(codeEnd>i+1&&text.slice(i+1,codeEnd).indexOf('\n')===-1){out+='<code>'+esc(text.slice(i+1,codeEnd).replace(/\\([\\\x60])/g,'$1'))+'</code>';i=codeEnd+1;continue;}
+}
+if(ch==='['){
+var labelEnd=findClose(text,'](',i+1);
+if(labelEnd>i+1){
+var linkEnd=text.indexOf(')',labelEnd+2);
+if(linkEnd>labelEnd+2){
+var href=url(text.slice(labelEnd+2,linkEnd));
+if(href&&!/\s/.test(href)&&text.slice(i+1,linkEnd).indexOf('\n')===-1){
+out+='<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+inline(text.slice(i+1,labelEnd),depth+1)+'</a>';i=linkEnd+1;continue;
+}
+}
+}
+}
+var found=false;
+for(var d=0;d<delimiters.length;d++){
+var marker=delimiters[d][0],tag=delimiters[d][1];
+if(text.slice(i,i+marker.length)!==marker)continue;
+if(marker==='_'&&i>0&&/[\p{L}\p{N}]/u.test(text[i-1]))continue;
+var j=findClose(text,marker,i+marker.length);
+if(j<=i+marker.length||text.slice(i+marker.length,j).indexOf('\n')!==-1)continue;
+var inner=text.slice(i+marker.length,j);
+if(!inner.trim())continue;
+out+='<'+tag+'>'+inline(inner,depth+1)+'</'+tag+'>';i=j+marker.length;found=true;break;
+}
+if(!found){out+=esc(ch);i++;}
+}
+return out;
 }
 function render(md){
 var lines=String(md==null?'':md).replace(/\r\n?/g,'\n').split('\n'),out=[],p=[],list='';
@@ -41,10 +86,12 @@ lines.forEach(function(line){
 var clean=line.trim().replace(/^#{1,6}\s*/,'');
 for(var i=0;i<labels.length;i++){
 var label=labels[i].label;
-var match=new RegExp('^(?:\\*\\*|__)?'+label+'(?:\\s*:)?(?:\\*\\*|__)?(?:\\s*:)?(?=\\s|$)\\s*(.*)$','i').exec(clean);
-if(match){
+var prefix='(?:\\*\\*'+label+'\\s*:\\*\\*|__'+label+'\\s*:__|\\*\\*'+label+'\\*\\*\\s*:|__'+label+'__\\s*:|'+label+'\\s*:)';
+var match=new RegExp('^'+prefix+'\\s*(.*)$','i').exec(clean);
+var standalone=new RegExp('^(?:\\*\\*|__)?'+label+'(?:\\*\\*|__)?\\s*$','i').test(clean);
+if(match||standalone){
 normalized.push('',(labels[i].key==='title'?'## ':'### ')+label,'');
-if(match[1])normalized.push(match[1]);
+if(match&&match[1])normalized.push(match[1]);
 return;
 }
 }
