@@ -18,6 +18,24 @@ import type { ZipEntryInfo } from './files.ts';
 import { buildDocument, buildPdfPages, documentToPromptText } from './document.ts';
 import type { PdfTextItem, ReconstructedDocument } from './document.ts';
 
+// Compact vision verifies the number of pages independently of the AI.
+export async function inspectPdfPageCount(bytes: Uint8Array): Promise<number | null> {
+  let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
+  try {
+    pdf = await getDocumentProxy(bytes.slice(), {
+      maxImageSize: MAX_PDF_IMAGE_BYTES, verbosity: 0, isEvalSupported: false, stopAtErrors: true
+    });
+    const pages = Number(pdf.numPages);
+    return Number.isInteger(pages) && pages >= 1 && pages <= MAX_PDF_PAGES ? pages : null;
+  } catch {
+    return null;
+  } finally {
+    if (pdf) {
+      try { await pdf.loadingTask.destroy(); } catch { /* best effort */ }
+    }
+  }
+}
+
 export async function extractPdfDocument(bytes: Uint8Array): Promise<ReconstructedDocument> {
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
 
