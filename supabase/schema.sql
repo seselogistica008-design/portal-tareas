@@ -7001,6 +7001,10 @@ begin
       if not (p_fields ? v_key) then raise exception using errcode='22023',message='Falta campo obligatorio'; end if;
     end loop;
   end if;
+  -- Serialize identity-changing manual asset writes with import confirmation.
+  if p_entity='asset' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  end if;
   v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_fields::text,'UTF8')),'hex');
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
   select * into v_audit from public.inventory_record_audit where request_id=p_request;
@@ -7211,3 +7215,212 @@ returns uuid language sql security invoker set search_path=''
 as $$ select inventory_private.create_stock(p_request,p_stock,p_product,p_location); $$;
 revoke all on function public.inventory_create_stock(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_create_stock(uuid,uuid,uuid,uuid) to authenticated;
+
+-- ============================================================
+-- Inventarios · fase 2B: persistencia de importaciones básicas.
+-- Only explicitly confirmed, non-conflicting asset rows; no raw workbooks.
+-- ============================================================
+create table if not exists public.inventory_imports (
+  id uuid primary key,
+  actor_id uuid not null,
+  row_count integer not null check (row_count between 1 and 100),
+  payload_hash text not null check (payload_hash ~ '^[0-9a-f]{64}$'),
+  committed_at timestamptz not null default clock_timestamp()
+);
+create table if not exists public.inventory_import_baselines (
+  asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  source_key text not null,
+  revision bigint not null check (revision>0),
+  fields jsonb not null check (jsonb_typeof(fields)='object'),
+  last_import_id uuid not null references public.inventory_imports(id) on delete restrict,
+  primary key(asset_id,source_key)
+);
+create index if not exists inventory_import_baseline_serial_idx
+  on public.inventory_import_baselines(lower(btrim(fields->>'serial_number')));
+create table if not exists public.inventory_import_rows (
+  import_id uuid not null references public.inventory_imports(id) on delete restrict,
+  source_key text not null,
+  source_row integer not null check(source_row between 1 and 10002),
+  asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  action text not null check(action in ('new','match')),
+  asset_revision bigint not null check(asset_revision>0),
+  baseline_revision bigint not null check(baseline_revision>0),
+  applied_fields text[] not null,
+  preserved_fields text[] not null,
+  primary key(import_id,source_key,source_row),
+  unique(import_id,asset_id)
+);
+do $inventory_import_rls$
+declare t text;
+begin
+  foreach t in array array['inventory_imports','inventory_import_baselines','inventory_import_rows'] loop
+    execute format('alter table public.%I enable row level security',t);
+    execute format('revoke all on public.%I from public,anon,authenticated,service_role',t);
+    execute format('drop policy if exists inventory_import_read on public.%I',t);
+    execute format('create policy inventory_import_read on public.%I for select to authenticated using ((select public.is_super_admin()) or ((select public.is_it()) and (select public.is_admin())))',t);
+  end loop;
+end
+$inventory_import_rls$;
+grant select(id,actor_id,row_count,committed_at) on public.inventory_imports to authenticated;
+grant select on public.inventory_import_baselines,public.inventory_import_rows to authenticated;
+
+create or replace function inventory_private.confirm_import(p_batch uuid,p_rows jsonb)
+returns uuid language plpgsql security definer set search_path=''
+as $inventory_confirm$
+declare
+  v_actor uuid:=auth.uid();
+  v_hash text;
+  v_prior public.inventory_imports%rowtype;
+  v_item jsonb;
+  v_fields jsonb;
+  v_asset public.inventory_assets%rowtype;
+  v_base public.inventory_import_baselines%rowtype;
+  v_base_fields jsonb;
+  v_patch jsonb;
+  v_local jsonb;
+  v_action text;
+  v_source text;
+  v_category text;
+  v_id uuid;
+  v_expected bigint;
+  v_expected_base bigint;
+  v_row integer;
+  v_key text;
+  v_val jsonb;
+  v_text text;
+  v_serial text;
+  v_tag text;
+  v_revision bigint;
+  v_preserved text[];
+  v_applied text[];
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
+  end if;
+  if p_batch is null or p_rows is null or jsonb_typeof(p_rows)<>'array'
+     or octet_length(p_rows::text)>524288 then
+    raise exception using errcode='22023',message='Lote inválido';
+  end if;
+  if jsonb_array_length(p_rows) not between 1 and 100 then
+    raise exception using errcode='22023',message='El lote debe tener entre 1 y 100 filas';
+  end if;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_rows::text,'UTF8')),'hex');
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  select * into v_prior from public.inventory_imports where id=p_batch;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.payload_hash=v_hash then return p_batch; end if;
+    raise exception using errcode='22023',message='Identificador de lote ya utilizado';
+  end if;
+  insert into public.inventory_imports(id,actor_id,row_count,payload_hash)
+    values(p_batch,v_actor,jsonb_array_length(p_rows),v_hash);
+  for v_item in select value from pg_catalog.jsonb_array_elements(p_rows) loop
+    if jsonb_typeof(v_item)<>'object' then raise exception using errcode='22023',message='Fila inválida'; end if;
+    if exists(select 1 from pg_catalog.jsonb_object_keys(v_item) k(key)
+      where key not in ('action','source_key','source_row','asset_id','expected_revision','expected_baseline_revision','fields'))
+      or not (v_item ?& array['action','source_key','source_row','asset_id','expected_revision','expected_baseline_revision','fields'])
+      or jsonb_typeof(v_item->'action')<>'string' or jsonb_typeof(v_item->'source_key')<>'string'
+      or jsonb_typeof(v_item->'asset_id')<>'string' or jsonb_typeof(v_item->'source_row')<>'number'
+      or jsonb_typeof(v_item->'expected_revision')<>'number' or jsonb_typeof(v_item->'expected_baseline_revision')<>'number'
+      or jsonb_typeof(v_item->'fields')<>'object' then
+      raise exception using errcode='22023',message='Campos de fila inválidos';
+    end if;
+    if (v_item->>'source_row') !~ '^[0-9]+$' or (v_item->>'expected_revision') !~ '^[0-9]+$'
+       or (v_item->>'expected_baseline_revision') !~ '^[0-9]+$' then
+      raise exception using errcode='22023',message='Revisión o fila inválida';
+    end if;
+    v_action:=v_item->>'action';v_source:=v_item->>'source_key';v_id:=(v_item->>'asset_id')::uuid;
+    v_expected:=(v_item->>'expected_revision')::bigint;v_expected_base:=(v_item->>'expected_baseline_revision')::bigint;
+    v_row:=(v_item->>'source_row')::integer;v_fields:=v_item->'fields';
+    v_category:=case
+      when v_source in ('ESCANER.XLSX|ESCANER','ESCANER.XLSX|RENTA','ESCANER.XLSX|PRUEBA') then 'scanner'
+      when v_source in ('TELEFONIA V2.XLSX|TELEFONIA','TELEFONIA V2.XLSX|APLICATIVOS') then 'phone'
+      when v_source='PC.XLSM|COMPUTO' then 'computer'
+      when v_source='TABLET.XLSX|TABLET' then 'tablet'
+      when v_source='IMPRESORA.XLSX|IMPRESORA' then 'printer'
+      when v_source='CARGADOR Y BATERIA ESCANER.XLSX|CARGADOR' then 'charger'
+      when v_source='CARGADOR Y BATERIA ESCANER.XLSX|BATERIA' then 'battery'
+      when v_source='CARGADOR Y BATERIA ESCANER.XLSX|ADAPTADORES DE CORRIENTE' then 'accessory'
+      else null end;
+    if v_category is null or v_action not in ('new','match') or v_row not between 3 and 10002
+      or octet_length(v_fields::text)>4096 or not(v_fields ? 'serial_number') then
+      raise exception using errcode='22023',message='Origen o identificación inválidos';
+    end if;
+    for v_key,v_val in select key,value from pg_catalog.jsonb_each(v_fields) loop
+      if v_key not in ('asset_tag','serial_number','brand','model','model_number','device_name')
+         or jsonb_typeof(v_val)<>'string' then
+        raise exception using errcode='22023',message='Campo de origen no permitido';
+      end if;
+      v_text:=v_val#>>'{}';
+      if v_text='' or btrim(v_text)<>v_text or v_text ~ '[[:cntrl:]]'
+        or char_length(v_text)>case v_key when 'asset_tag' then 120 when 'brand' then 120 when 'serial_number' then 180 else 160 end
+        or upper(v_text) in ('NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-') then
+        raise exception using errcode='22023',message='Valor de origen inválido';
+      end if;
+    end loop;
+    v_serial:=lower(v_fields->>'serial_number');v_tag:=lower(v_fields->>'asset_tag');
+    -- Revalidate identity server-side, including previous source serials.
+    if exists(select 1 from public.inventory_assets a where a.id<>v_id
+         and (lower(btrim(a.serial_number))=v_serial or
+         (v_tag is not null and a.category_code=v_category and lower(btrim(a.asset_tag))=v_tag)))
+       or exists(select 1 from public.inventory_import_baselines b where b.asset_id<>v_id
+         and lower(btrim(b.fields->>'serial_number'))=v_serial) then
+      raise exception using errcode='22023',message='Coincidencia ambigua: revisa serie o folio';
+    end if;
+    select * into v_asset from public.inventory_assets where id=v_id for update;
+    select * into v_base from public.inventory_import_baselines where asset_id=v_id and source_key=v_source for update;
+    v_base_fields:=coalesce(v_base.fields,'{}'::jsonb);
+    if coalesce(v_base.revision,0)<>v_expected_base then
+      raise exception using errcode='40001',message='El origen cambió; vuelve a generar la vista previa';
+    end if;
+    v_patch:='{}'::jsonb;v_preserved:='{}'::text[];
+    if v_action='new' then
+      if v_asset.id is not null or v_expected<>0 or v_expected_base<>0 then
+        raise exception using errcode='40001',message='El activo ya existe o la vista previa cambió';
+      end if;
+      -- Never infer physical availability from a basic Excel row.
+      v_patch:=v_fields||jsonb_build_object('category_code',v_category,'operational_state','unknown');
+      v_revision:=inventory_private.save_record(gen_random_uuid(),'asset',v_id,0,v_patch);
+    else
+      if v_asset.id is null or v_expected<1 or v_asset.revision<>v_expected then
+        raise exception using errcode='40001',message='Activo cambió; vuelve a generar la vista previa';
+      end if;
+      if v_asset.category_code<>v_category or lower(btrim(v_asset.serial_number)) is distinct from v_serial then
+        raise exception using errcode='22023',message='Identidad o categoría no coincide';
+      end if;
+      v_local:=to_jsonb(v_asset);
+      for v_key,v_val in select key,value from pg_catalog.jsonb_each(v_fields) loop
+        if (v_local->v_key) is not distinct from v_val then
+          continue; -- convergence
+        elsif (v_base_fields->v_key) is not distinct from v_val then
+          v_preserved:=array_append(v_preserved,v_key); -- manual edit wins
+        elsif v_key in ('asset_tag','serial_number') then
+          raise exception using errcode='22023',message='Cambio de identidad requiere revisión separada';
+        elsif v_base_fields ? v_key and (v_local->v_key) is not distinct from (v_base_fields->v_key) then
+          v_patch:=v_patch||jsonb_build_object(v_key,v_val);
+        else
+          raise exception using errcode='22023',message='Conflicto o base de origen ausente';
+        end if;
+      end loop;
+      v_revision:=v_asset.revision;
+      if v_patch<>'{}'::jsonb then
+        v_revision:=inventory_private.save_record(gen_random_uuid(),'asset',v_id,v_expected,v_patch);
+      end if;
+    end if;
+    select coalesce(array_agg(key order by key),'{}'::text[]) into v_applied
+      from pg_catalog.jsonb_object_keys(v_patch) k(key);
+    insert into public.inventory_import_baselines(asset_id,source_key,revision,fields,last_import_id)
+      values(v_id,v_source,v_expected_base+1,v_base_fields||v_fields,p_batch)
+      on conflict(asset_id,source_key) do update set revision=excluded.revision,fields=excluded.fields,last_import_id=excluded.last_import_id;
+    insert into public.inventory_import_rows(import_id,source_key,source_row,asset_id,action,asset_revision,baseline_revision,applied_fields,preserved_fields)
+      values(p_batch,v_source,v_row,v_id,v_action,v_revision,v_expected_base+1,v_applied,v_preserved);
+  end loop;
+  return p_batch;
+end
+$inventory_confirm$;
+revoke all on function inventory_private.confirm_import(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.confirm_import(uuid,jsonb) to authenticated;
+create or replace function public.inventory_confirm_import(p_batch uuid,p_rows jsonb)
+returns uuid language sql security invoker set search_path=''
+as $$ select inventory_private.confirm_import(p_batch,p_rows); $$;
+revoke all on function public.inventory_confirm_import(uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_confirm_import(uuid,jsonb) to authenticated;
