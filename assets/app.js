@@ -109,6 +109,32 @@
 
   let fieldSeq = 0;
   let lastRenderedHash = null;
+  let inventoryMount = null;
+  function destroyInventoryMount() {
+    if (inventoryMount) inventoryMount.view.destroy();
+    inventoryMount = null;
+  }
+  function inventoryRouteKey(route, user) {
+    return route.name === 'inventory' && window.InventoryWorkspace
+      ? window.InventoryWorkspace.contextKey(user, route.section) : null;
+  }
+  function mountInventory(route, user) {
+    const host = document.getElementById('inventory-workspace-root');
+    const key = inventoryRouteKey(route, user);
+    if (!host || !key) { destroyInventoryMount(); return; }
+    if (inventoryMount && inventoryMount.key === key) {
+      // Preserve selection, pending request and DOM across ordinary shell refreshes.
+      host.replaceWith(inventoryMount.host);
+      return;
+    }
+    destroyInventoryMount();
+    try {
+      const view = window.InventoryWorkspace.mount(host, user, route.section, DB.inventoryAccess(user.id));
+      inventoryMount = { key: key, host: host, view: view };
+    } catch (error) {
+      host.textContent = 'El módulo de inventarios no está disponible. Vuelve a consultar cuando tengas acceso.';
+    }
+  }
   let suppressOpenUntil = 0;
   let lastSyncAttempt = 0;
   let avatarPreviewUrl = null;
@@ -377,7 +403,12 @@
         return;
       }
       const routeName = parseRoute().name;
-      if (result.changed && routeName !== 'qr' && routeName !== 'splan') render();
+      if ((result.changed && routeName !== 'qr' && routeName !== 'splan') || (routeName === 'inventory' && !inventoryMount)) render();
+    } else if (parseRoute().name === 'inventory') {
+      // A failed refresh must not leave a potentially revoked profile's data on screen.
+      destroyInventoryMount();
+      const host = document.getElementById('inventory-workspace-root');
+      if (host) host.textContent = 'No se pudo verificar el acceso a inventarios. Actualiza el portal.';
     }
   }
 
@@ -385,6 +416,8 @@
     const raw = String(location.hash || '').replace(/^#\/?/, '');
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
+    if (parts[0] === 'inventarios' && parts.length === 1) return { name: 'inventory', section: 'dashboard' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'importar') return { name: 'inventory', section: 'import' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
     const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace', cvs: 'cvs' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
@@ -721,6 +754,8 @@
     if (emojiPickerEl) closeEmojiPicker();
     const previousUserId = state.user && state.user.id;
     state.user = DB.getSessionUser();
+    const currentInventoryKey = inventoryRouteKey(parseRoute(), state.user);
+    if (inventoryMount && inventoryMount.key !== currentInventoryKey) destroyInventoryMount();
     if (!state.user || state.user.id !== previousUserId || !CvCore.canManageCv(state.user)) {
       state.cv.selectedDeleteIds = [];
       state.cv.deletingBatch = null;
@@ -746,6 +781,10 @@
     }
 
     const route = parseRoute();
+    if (route.name === 'inventory' && !inventoryRouteKey(route, state.user)) {
+      location.hash = '#/';
+      return;
+    }
     if (route.name === 'admin' && state.user.role !== 'admin') {
       location.hash = '#/';
       return;
@@ -833,6 +872,7 @@
   }
 
   function renderAuth() {
+    destroyInventoryMount();
     const mode = state.authMode || 'login';
     if (!state.user) applyColorPreferences({});
     document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Portal360';
@@ -933,6 +973,7 @@
   }
 
   function renderPending() {
+    destroyInventoryMount();
     const me = state.user || DB.getSessionUser();
     document.title = 'Cuenta pendiente · Portal360';
     const name = me ? esc(me.name) : '';
@@ -954,6 +995,7 @@
   }
 
   function renderBoot() {
+    destroyInventoryMount();
     document.title = 'Conectando · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       productMark(24) +
@@ -964,6 +1006,7 @@
   }
 
   function renderBootError(message) {
+    destroyInventoryMount();
     document.title = 'Sin conexión · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       '<span class="boot-error-icon">' + icon('alert', 24) + '</span>' +
@@ -991,7 +1034,8 @@
       cvs: 'Resumir CVs',
       qr: 'QR a PDF',
       splan: 'Splan',
-      privateSpace: 'Mi espacio'
+      privateSpace: 'Mi espacio',
+      inventory: 'Inventarios'
     };
 
     const navItem = function (hash, label, iconName, key) {
@@ -1020,6 +1064,7 @@
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
           navItem('#/biblioteca', 'Biblioteca', 'folder', 'library') +
+          (window.InventoryWorkspace && window.InventoryWorkspace.access(me).read ? navItem('#/inventarios', 'Inventarios', 'database', 'inventory') : '') +
           (CvCore.canAccessCv(me) ? navItem('#/cvs', 'Resumir CVs', 'fileText', 'cvs') : '') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           ((isHrUser(me) || isSuperAdmin(me)) ? navItem('#/splan', 'Splan', 'mail', 'splan') : '') +
@@ -1062,6 +1107,7 @@
     else if (route.name === 'qr') content = viewQr();
     else if (route.name === 'splan') content = viewSplan();
     else if (route.name === 'privateSpace') content = viewPrivateSpace();
+    else if (route.name === 'inventory') content = '<div id="inventory-workspace-root"></div>';
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -1074,6 +1120,7 @@
       '</div>';
 
     document.title = (titles[route.name] || 'Tareas') + ' · Portal360';
+    if (route.name === 'inventory') mountInventory(route, me);
 
     if (route.name === 'qr' && window.QRTool) {
       window.QRTool.mount(document.getElementById('qr-tool-root'));
@@ -4206,6 +4253,7 @@
   }
 
   async function handleCvSessionExpired() {
+    destroyInventoryMount();
     closeModal();
     toast(CvCore.errorMessage('session_expired'), 'error');
     try {
@@ -7411,6 +7459,7 @@
       }
 
       case 'logout':
+        destroyInventoryMount();
         resetSpecialSession(null);
         resetNotifications(null);
         await DB.logout();
