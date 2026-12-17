@@ -116,7 +116,7 @@ values ('special-message-images', 'special-message-images', false, 5242880,
 on conflict (id) do nothing;
 
 -- Fail closed if a pre-existing bucket has unexpected access or limits.
-do $
+do $$
 begin
   if not exists (select 1 from storage.buckets b where b.id='special-message-images'
       and b.public=false and b.file_size_limit=5242880
@@ -125,7 +125,7 @@ begin
     raise exception 'unsafe_special_message_bucket';
   end if;
 end;
-$;
+$$;
 
 drop policy if exists special_message_objects_read on storage.objects;
 create policy special_message_objects_read on storage.objects
@@ -268,7 +268,7 @@ create or replace function public.special_message_verify_images(
 )
 returns boolean
 language plpgsql security invoker set search_path = ''
-as $
+as $$
 declare
   v_message public.special_messages%rowtype;
   v_pair public.special_message_pair%rowtype;
@@ -301,7 +301,7 @@ begin
   update public.special_message_images set verified_at=clock_timestamp() where message_id=p_message_id;
   return true;
 end;
-$;
+$$;
 revoke all on function public.special_message_verify_images(uuid,uuid,uuid[]) from public, anon, authenticated;
 grant execute on function public.special_message_verify_images(uuid,uuid,uuid[]) to service_role;
 
