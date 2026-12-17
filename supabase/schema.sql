@@ -7247,6 +7247,7 @@ create table if not exists public.inventory_import_rows (
   baseline_revision bigint not null check(baseline_revision>0),
   applied_fields text[] not null,
   preserved_fields text[] not null,
+  resolutions jsonb not null default '{}'::jsonb check (jsonb_typeof(resolutions)='object'),
   primary key(import_id,source_key,source_row),
   unique(import_id,asset_id)
 );
@@ -7293,6 +7294,8 @@ declare
   v_revision bigint;
   v_preserved text[];
   v_applied text[];
+  v_resolutions jsonb;
+  v_used_resolutions jsonb;
 begin
   if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
     raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
@@ -7316,7 +7319,7 @@ begin
   for v_item in select value from pg_catalog.jsonb_array_elements(p_rows) loop
     if jsonb_typeof(v_item)<>'object' then raise exception using errcode='22023',message='Fila inválida'; end if;
     if exists(select 1 from pg_catalog.jsonb_object_keys(v_item) k(key)
-      where key not in ('action','source_key','source_row','asset_id','expected_revision','expected_baseline_revision','fields'))
+      where key not in ('action','source_key','source_row','asset_id','expected_revision','expected_baseline_revision','fields','resolutions'))
       or not (v_item ?& array['action','source_key','source_row','asset_id','expected_revision','expected_baseline_revision','fields'])
       or jsonb_typeof(v_item->'action')<>'string' or jsonb_typeof(v_item->'source_key')<>'string'
       or jsonb_typeof(v_item->'asset_id')<>'string' or jsonb_typeof(v_item->'source_row')<>'number'
@@ -7331,6 +7334,20 @@ begin
     v_action:=v_item->>'action';v_source:=v_item->>'source_key';v_id:=(v_item->>'asset_id')::uuid;
     v_expected:=(v_item->>'expected_revision')::bigint;v_expected_base:=(v_item->>'expected_baseline_revision')::bigint;
     v_row:=(v_item->>'source_row')::integer;v_fields:=v_item->'fields';
+    v_resolutions:=coalesce(v_item->'resolutions','{}'::jsonb);
+    v_used_resolutions:='{}'::jsonb;
+    if jsonb_typeof(v_resolutions)<>'object' then
+      raise exception using errcode='22023',message='Resoluciones inválidas';
+    end if;
+    for v_key,v_val in select key,value from pg_catalog.jsonb_each(v_resolutions) loop
+      if v_key not in ('brand','model','model_number','device_name') or not(v_fields ? v_key)
+        or v_val not in ('"keep_local"'::jsonb,'"accept_source"'::jsonb) then
+        raise exception using errcode='22023',message='Decisión de conflicto no permitida';
+      end if;
+    end loop;
+    if v_action='new' and v_resolutions<>'{}'::jsonb then
+      raise exception using errcode='22023',message='Un alta no admite resolución de conflictos';
+    end if;
     v_category:=case
       when v_source in ('ESCANER.XLSX|ESCANER','ESCANER.XLSX|RENTA','ESCANER.XLSX|PRUEBA') then 'scanner'
       when v_source in ('TELEFONIA V2.XLSX|TELEFONIA','TELEFONIA V2.XLSX|APLICATIVOS') then 'phone'
@@ -7397,10 +7414,21 @@ begin
           raise exception using errcode='22023',message='Cambio de identidad requiere revisión separada';
         elsif v_base_fields ? v_key and (v_local->v_key) is not distinct from (v_base_fields->v_key) then
           v_patch:=v_patch||jsonb_build_object(v_key,v_val);
+        elsif v_resolutions ? v_key then
+          -- Only genuinely conflicting descriptive fields can be resolved.
+          v_used_resolutions:=v_used_resolutions||jsonb_build_object(v_key,v_resolutions->v_key);
+          if v_resolutions->>v_key='accept_source' then
+            v_patch:=v_patch||jsonb_build_object(v_key,v_val);
+          else
+            v_preserved:=array_append(v_preserved,v_key);
+          end if;
         else
           raise exception using errcode='22023',message='Conflicto o base de origen ausente';
         end if;
       end loop;
+      if v_used_resolutions<>v_resolutions then
+        raise exception using errcode='22023',message='La decisión no corresponde a un conflicto actual';
+      end if;
       v_revision:=v_asset.revision;
       if v_patch<>'{}'::jsonb then
         v_revision:=inventory_private.save_record(gen_random_uuid(),'asset',v_id,v_expected,v_patch);
@@ -7411,8 +7439,8 @@ begin
     insert into public.inventory_import_baselines(asset_id,source_key,revision,fields,last_import_id)
       values(v_id,v_source,v_expected_base+1,v_base_fields||v_fields,p_batch)
       on conflict(asset_id,source_key) do update set revision=excluded.revision,fields=excluded.fields,last_import_id=excluded.last_import_id;
-    insert into public.inventory_import_rows(import_id,source_key,source_row,asset_id,action,asset_revision,baseline_revision,applied_fields,preserved_fields)
-      values(p_batch,v_source,v_row,v_id,v_action,v_revision,v_expected_base+1,v_applied,v_preserved);
+    insert into public.inventory_import_rows(import_id,source_key,source_row,asset_id,action,asset_revision,baseline_revision,applied_fields,preserved_fields,resolutions)
+      values(p_batch,v_source,v_row,v_id,v_action,v_revision,v_expected_base+1,v_applied,v_preserved,v_used_resolutions);
   end loop;
   return p_batch;
 end
