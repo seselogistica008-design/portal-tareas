@@ -256,6 +256,54 @@ export function validateFactsResponse(
  * del CV. La evidencia de cada hecho aceptado sigue pasando por el validador
  * estricto original; los hechos inválidos se excluyen, nunca se "corrigen".
  */
+/**
+ * Compact visual pilot only. The provider guesses unit IDs before the server
+ * constructs them. Recover a wrong ID only when every cited block belongs
+ * to one unique reliable compatible unit, and the original strict validator
+ * accepts the unchanged literal and all evidence. Do not move facts that
+ * already pass validation, merge blocks, or guess a missing unit.
+ */
+export function reconcileVisualUnitReferences(
+  rawFacts: unknown, document: ReconstructedDocument
+): { facts: unknown; recovered: number } {
+  if (!Array.isArray(rawFacts) || rawFacts.length > MAX_FACTS) return { facts: rawFacts, recovered: 0 };
+  let recovered = 0;
+  const facts = rawFacts.map((raw: unknown) => {
+    if (!isRecord(raw) || !hasFactKeys(raw) ||
+        (raw.category !== 'experience' && raw.category !== 'education') ||
+        typeof raw.unit_id !== 'string' || !/^u[1-9][0-9]*$/.test(raw.unit_id)) return raw;
+    try {
+      if (validateFactsResponse({ facts: [raw] }, document).length === 1) return raw;
+    } catch (error) {
+      if (!(error instanceof AiError) || error.code !== 'schema_invalid') throw error;
+    }
+    if (!Array.isArray(raw.block_ids) || !raw.block_ids.length ||
+        raw.block_ids.some((id) => typeof id !== 'string')) return raw;
+    const blocks = raw.block_ids as string[];
+    const category = raw.category;
+    const matching = document.units.filter((unit) =>
+      FACT_COMPATIBLE_UNIT_KINDS[category].includes(unit.kind) &&
+      blocks.every((id) => unit.blockIds.includes(id))
+    );
+    if (matching.length !== 1 || matching[0].reliability !== 'reliable' ||
+        matching[0].id === raw.unit_id) return raw;
+    // Reject any competing compatible unit that shares a cited block.
+    if (document.units.some((unit) => unit.id !== matching[0].id &&
+        FACT_COMPATIBLE_UNIT_KINDS[category].includes(unit.kind) &&
+        blocks.some((id) => unit.blockIds.includes(id)))) return raw;
+    const corrected = { ...raw, unit_id: matching[0].id };
+    try {
+      if (validateFactsResponse({ facts: [corrected] }, document).length !== 1) return raw;
+    } catch (error) {
+      if (!(error instanceof AiError) || error.code !== 'schema_invalid') throw error;
+      return raw;
+    }
+    recovered += 1;
+    return corrected;
+  });
+  return { facts, recovered };
+}
+
 export interface ValidatedFactsResponse {
   facts: CvFact[];
   professionalSummary: unknown;

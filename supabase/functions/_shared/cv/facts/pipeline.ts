@@ -23,7 +23,7 @@ export interface ExtractFactsOptions {
   pdfFilename?: string;
 }
 
-function documentFromVisualPages(value: unknown, expectedPages?: number): ReconstructedDocument {
+export function documentFromVisualPages(value: unknown, expectedPages?: number): ReconstructedDocument {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_PDF_PAGES ||
     (expectedPages !== undefined && value.length !== expectedPages)) throw new AiError('ai_incomplete');
   const pages: ExtractedPage[] = [];
