@@ -308,14 +308,15 @@ export function validateFactsAndSummaryResponse(
   const seen = new Map<string, CvFact>();
   const aliases = new Map<string, string>();
   const occurrences = new Map<string, number>();
-  for (const entry of value.facts) {
-    if (isRecord(entry) && typeof entry.source_id === 'string') {
-      const id = entry.source_id.trim();
-      occurrences.set(id, (occurrences.get(id) || 0) + 1);
-    }
-  }
-
   const hasSummary = Object.prototype.hasOwnProperty.call(value, 'professional_summary');
+  for (let index = 0; index < value.facts.length; index += 1) {
+    const entry = value.facts[index];
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.source_id === 'string'
+      ? entry.source_id.trim()
+      : !hasSummary ? `x${index + 1}` : null;
+    if (id !== null) occurrences.set(id, (occurrences.get(id) || 0) + 1);
+  }
   for (let index = 0; index < value.facts.length; index += 1) {
     const original = value.facts[index];
     try {
@@ -339,8 +340,13 @@ export function validateFactsAndSummaryResponse(
       const prior = seen.get(duplicateKey);
       if (prior) {
         // Only alias an identical validated fact, never a conflicting ID.
-        if (occurrences.get(sourceId) === 1 && prior.value === validated.value &&
-            (prior.profileValue ?? null) === (validated.profileValue ?? null)) {
+        if (occurrences.get(sourceId) === 1 &&
+            prior.category === validated.category && prior.field === validated.field &&
+            prior.value === validated.value && prior.status === validated.status &&
+            prior.unitId === validated.unitId &&
+            (prior.profileValue ?? null) === (validated.profileValue ?? null) &&
+            prior.blockIds.length === validated.blockIds.length &&
+            prior.blockIds.every((id) => validated.blockIds.includes(id))) {
           aliases.set(sourceId, prior.id);
         }
         continue;
@@ -359,7 +365,7 @@ export function validateFactsAndSummaryResponse(
   // Optional in-memory mapping for additional outputs of the same request.
   // The historical return shape and validation are unchanged.
   for (const [sourceId, factId] of sourceToFact) {
-    if ((occurrences.get(sourceId) || 0) <= 1) acceptedSourceIds?.set(sourceId, factId);
+    if (occurrences.get(sourceId) === 1) acceptedSourceIds?.set(sourceId, factId);
   }
   // Only the unified chat mapping gets aliases. Facts and the original
   // professional_summary mapping retain exactly their historical behavior.
