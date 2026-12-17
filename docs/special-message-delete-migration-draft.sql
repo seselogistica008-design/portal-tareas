@@ -62,6 +62,7 @@ begin
   -- Deletion is two-phase: stop delivery before touching Storage, and keep
   -- metadata until all files have actually been removed via the Storage API.
   if p_action = 'delete_prepare' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_message.id::text,112));
     update public.special_messages set state='cancelled' where id=v_message.id;
     return jsonb_build_object('ok',true,'paths',coalesce((
       select jsonb_agg(i.storage_path order by i.slot)
@@ -69,6 +70,7 @@ begin
     ),'[]'::jsonb));
   end if;
   if p_action = 'delete_finish' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_message.id::text,112));
     if v_message.state <> 'cancelled' or exists (
       select 1 from storage.objects o where o.bucket_id='special-message-images'
         and split_part(o.name,'/',1)=v_message.id::text
@@ -124,6 +126,33 @@ end;
 $$;
 revoke all on function public.special_message_mutate(text,uuid,text,text,timestamptz,smallint,boolean) from public, anon;
 grant execute on function public.special_message_mutate(text,uuid,text,text,timestamptz,smallint,boolean) to authenticated;
+
+-- Coordinate object insertion with deletion using a per-message transaction lock.
+-- Invoker permissions preserve RLS, and only a visible reserved draft can lock.
+create or replace function public.special_message_upload_allowed(p_path text)
+returns boolean language plpgsql volatile security invoker set search_path=''
+as $upload$
+begin
+  if not exists (
+    select 1 from public.special_message_images i
+    join public.special_messages m on m.id=i.message_id
+    where i.storage_path=p_path and m.sender_id=(select auth.uid()) and m.state='draft'
+  ) then return false; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(split_part(p_path,'/',1),112));
+  return exists (
+    select 1 from public.special_message_images i
+    join public.special_messages m on m.id=i.message_id
+    where i.storage_path=p_path and m.sender_id=(select auth.uid()) and m.state='draft'
+  );
+end;
+$upload$;
+revoke all on function public.special_message_upload_allowed(text) from public,anon;
+grant execute on function public.special_message_upload_allowed(text) to authenticated;
+drop policy if exists special_message_objects_insert on storage.objects;
+create policy special_message_objects_insert on storage.objects
+  for insert to authenticated with check (
+    bucket_id='special-message-images' and public.special_message_upload_allowed(storage.objects.name)
+  );
 
 -- Only the sender may remove a reserved photo after the detail was cancelled.
 -- Storage API performs physical deletion; SQL never deletes storage.objects.
