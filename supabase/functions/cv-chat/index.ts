@@ -226,7 +226,7 @@ function buildInput(
     } else {
       input.push({ role: 'user', content: turn.user_message });
     }
-    input.push({ role: 'assistant', content: turn.assistant_message });
+    if (turn.assistant_message) input.push({ role: 'assistant', content: turn.assistant_message });
   });
 
   if (currentMessage) input.push({ role: 'user', content: currentMessage });
