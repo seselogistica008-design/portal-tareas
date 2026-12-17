@@ -7,6 +7,7 @@ import {
   MAX_TEXT_CHARS,
   STALE_PROCESSING_MS,
   MIME_PDF,
+  MIME_DOCX,
   isDeletePendingCode
 } from './constants.ts';
 import { assertKindForMime, normalizeText } from './files.ts';
@@ -16,6 +17,7 @@ import type { AiResult } from './ai/types.ts';
 import { buildDocument } from './document.ts';
 import type { ReconstructedDocument } from './document.ts';
 import type { CvPipelineResult } from './integration.ts';
+import type { InitialChatDraft, UnifiedCvPipelineResult, ChatFallbackReason } from './unified-analysis.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCvProfile } from './analysis/profile.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
@@ -68,6 +70,10 @@ export interface ProcessDeps {
     document: ReconstructedDocument,
     pdfBytes?: Uint8Array
   ): Promise<CvPipelineResult>;
+  /** Optional experimental route: receives the original bytes after the existing authorization. */
+  analyzeUnifiedDocument?(
+    document: ReconstructedDocument, bytes: Uint8Array, mimeType: string
+  ): Promise<UnifiedCvPipelineResult>;
   /** El proveedor lee el PDF original (incluidas imágenes) en la misma
    *  solicitud estructurada que extrae los hechos y redacta el resumen. */
   supportsVisualPdf?: boolean;
@@ -85,6 +91,11 @@ export interface ProcessDeps {
     analysis: CvAnalysisPersistence,
     profile: CvProfileV2,
     sha256: string
+  ): Promise<void>;
+  saveUnifiedCompleted?(
+    id: string, result: AiResult, attemptId: string, promptVersion: string,
+    analysis: CvAnalysisPersistence, profile: CvProfileV2, sha256: string,
+    chatInitial: InitialChatDraft
   ): Promise<void>;
   markError(id: string, code: CvErrorCode, attemptId: string, sha256?: string): Promise<void>;
   now(): number;
@@ -111,6 +122,8 @@ export type ProcessOutcome =
       warningCodes: string[];
       contradictionCodes: string[];
       counts: CvPipelineResult['counts'];
+      chatMode?: 'unified' | 'legacy_fallback';
+      chatFallbackReason?: ChatFallbackReason;
       replacement?: ReplacementOutcome;
     }
   | { status: 'error'; code: CvErrorCode; attempts: number; replacement?: ReplacementOutcome }
@@ -264,8 +277,22 @@ export async function processCvDocument(
     }
 
     let pipeline: CvPipelineResult;
+    let chatInitial: InitialChatDraft | null = null;
+    let chatFallbackReason: ChatFallbackReason | undefined;
+    let usedUnified = false;
     try {
-      pipeline = await deps.analyzeDocument(document, usePdfVision ? bytes : undefined);
+      // Only new, ordinary uploads qualify. Retries, replacement documents,
+      // historical rows and unsupported providers keep the original route.
+      if (deps.analyzeUnifiedDocument && deps.saveUnifiedCompleted && attempts === 0 &&
+          doc.candidateId && !doc.replacesDocumentId && (usePdfVision || doc.mimeType === MIME_DOCX)) {
+        const unified = await deps.analyzeUnifiedDocument(document, bytes, doc.mimeType);
+        pipeline = unified.pipeline;
+        chatInitial = unified.chatInitial;
+        chatFallbackReason = unified.chatFallbackReason;
+        usedUnified = true;
+      } else {
+        pipeline = await deps.analyzeDocument(document, usePdfVision ? bytes : undefined);
+      }
     } catch (error) {
       if (isAiError(error)) throw error;
       throw new AiError('ai_request_failed');
@@ -300,15 +327,20 @@ export async function processCvDocument(
     const persistenceStatus = pipeline.status === 'ok' ? 'ok' : 'partial';
 
     try {
-      await deps.saveCompleted(
-        doc.id,
-        pipeline.analysis,
-        attemptId,
-        pipeline.extraction.promptVersion,
-        { status: persistenceStatus, result: pipeline.persistedAnalysis },
-        profile,
-        sha256
-      );
+      if (chatInitial && deps.saveUnifiedCompleted) {
+        await deps.saveUnifiedCompleted(
+          doc.id, pipeline.analysis, attemptId, pipeline.extraction.promptVersion,
+          { status: persistenceStatus, result: pipeline.persistedAnalysis }, profile, sha256, chatInitial
+        );
+      } else {
+        // A rejected/insufficient chat draft never overwrites the original
+        // validated result. The browser's existing initialize call may recover
+        // the chat via the legacy provider route.
+        await deps.saveCompleted(
+          doc.id, pipeline.analysis, attemptId, pipeline.extraction.promptVersion,
+          { status: persistenceStatus, result: pipeline.persistedAnalysis }, profile, sha256
+        );
+      }
     } catch (error) {
       if (isAiError(error)) throw error;
       throw new AiError('save_failed');
@@ -326,6 +358,10 @@ export async function processCvDocument(
         pipeline.contradictions.map((contradiction) => contradiction.code)
       )),
       counts: pipeline.counts,
+      ...(usedUnified ? {
+        chatMode: chatInitial ? 'unified' as const : 'legacy_fallback' as const,
+        ...(chatFallbackReason ? { chatFallbackReason } : {})
+      } : {}),
       replacement
     };
   } catch (error) {

@@ -189,6 +189,7 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
   }
 
   async generate(request: StructuredRequest): Promise<StructuredResponse> {
+    if (request.pdfBytes && request.docxBytes) throw new AiError('invalid_file');
     const userContent = request.pdfBytes && this.supportsPdfVision
       ? [
           {
@@ -199,7 +200,16 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
           },
           { type: 'input_text', text: request.user }
         ]
-      : request.user;
+      : request.docxBytes
+        ? [
+            {
+              type: 'input_file',
+              filename: request.docxFilename || 'curriculum.docx',
+              file_data: 'data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,' + bytesToBase64(request.docxBytes)
+            },
+            { type: 'input_text', text: request.user }
+          ]
+        : request.user;
     const body = {
       model: this.model,
       store: false,

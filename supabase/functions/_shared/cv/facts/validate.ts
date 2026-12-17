@@ -294,7 +294,8 @@ function remapSummaryFactIds(value: unknown, sourceToFact: Map<string, string>):
  */
 export function validateFactsAndSummaryResponse(
   value: unknown,
-  document: ReconstructedDocument
+  document: ReconstructedDocument,
+  acceptedSourceIds?: Map<string, string>
 ): ValidatedFactsResponse {
   if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS) && !hasExactKeys(value, VISUAL_TOP_LEVEL_KEYS))) fail();
   if (!Array.isArray(value.facts) || value.facts.length > MAX_FACTS) fail();
@@ -303,6 +304,7 @@ export function validateFactsAndSummaryResponse(
 
   const facts: CvFact[] = [];
   const sourceToFact = new Map<string, string>();
+  acceptedSourceIds?.clear();
   const seen = new Set<string>();
 
   const hasSummary = Object.prototype.hasOwnProperty.call(value, 'professional_summary');
@@ -338,6 +340,9 @@ export function validateFactsAndSummaryResponse(
     }
   }
 
+  // Optional in-memory mapping for additional outputs of the same request.
+  // The historical return shape and validation are unchanged.
+  for (const [sourceId, factId] of sourceToFact) acceptedSourceIds?.set(sourceId, factId);
   return {
     facts,
     professionalSummary: Object.prototype.hasOwnProperty.call(value, 'professional_summary')

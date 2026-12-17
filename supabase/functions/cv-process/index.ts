@@ -14,12 +14,13 @@ import {
 } from '../_shared/http.ts';
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
-import { UUID_RE } from '../_shared/cv/constants.ts';
+import { MIME_PDF, UUID_RE } from '../_shared/cv/constants.ts';
 import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
 import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvDocument } from '../_shared/cv/extract.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
+import { runUnifiedCvPipeline } from '../_shared/cv/unified-analysis.ts';
 import {
   acquireCvHashReservation,
   activateCvReplacement,
@@ -28,7 +29,8 @@ import {
   downloadDocument,
   findVisibleDocument,
   markError,
-  saveCompleted
+  saveCompleted,
+  saveUnifiedCompleted
 } from '../_shared/cv/data.ts';
 import { processCvDocument } from '../_shared/cv/process.ts';
 import { sha256Hex } from '../_shared/cv/hash.ts';
@@ -109,6 +111,10 @@ Deno.serve(async (request) => {
     // Sin IA habilitada no se reclama ni se modifica el documento.
     if (!aiProvider) throw new HttpError(503, 'ai_disabled');
     const provider: StructuredProvider = aiProvider;
+    // Disabled unless explicitly configured. Do not enable until the RPC
+    // migration and synthetic equivalence checks have been reviewed.
+    const unifiedEnabled = String(env.CV_UNIFIED_ANALYSIS_ENABLED || '').trim().toLowerCase() === 'true' &&
+      provider.id === 'openai';
 
     const outcome = await processCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
@@ -119,6 +125,15 @@ Deno.serve(async (request) => {
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
       analyzeDocument: (document, pdfBytes) => runCvPipeline(document, provider, { pdfBytes }),
+      analyzeUnifiedDocument: unifiedEnabled
+        ? (document, bytes, mime) => runUnifiedCvPipeline(document, provider, {
+            kind: mime === MIME_PDF ? 'pdf' : 'docx', bytes
+          })
+        : undefined,
+      saveUnifiedCompleted: unifiedEnabled
+        ? (id, result, attemptId, promptVersion, analysis, profile, sha256, chatInitial) =>
+            saveUnifiedCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256, auth.userId, chatInitial)
+        : undefined,
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
@@ -138,6 +153,8 @@ Deno.serve(async (request) => {
         warningCount: outcome.warningCount,
         warningCodes: outcome.warningCodes,
         contradictionCodes: outcome.contradictionCodes,
+        chatMode: outcome.chatMode,
+        chatFallbackReason: outcome.chatFallbackReason,
         replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
         ms: Date.now() - started
       });

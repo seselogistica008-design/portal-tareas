@@ -10,6 +10,7 @@ import { logEvent } from '../log.ts';
 import {
   BUCKET,
   NON_TOMBSTONE_FILTER,
+  UUID_RE,
   isDeletePendingCode
 } from './constants.ts';
 import { persistMarkError } from './mark-error.ts';
@@ -22,6 +23,8 @@ import type { AiResult } from './ai/types.ts';
 import type { CvAnalysisPersistence } from './analysis/persistence.ts';
 import { buildCompletedUpdatePayload } from './analysis/persistence.ts';
 import type { CvProfileV2 } from './analysis/profile.ts';
+import type { InitialChatDraft } from './unified-analysis.ts';
+import { CV_CHAT_INITIAL_PROMPT } from './chat-prompt.ts';
 import type { CvDocumentInsert, CvReplacementDraft } from './validation.ts';
 
 interface CvRow {
@@ -580,6 +583,44 @@ export async function downloadDocument(
 
   const buffer = await data.arrayBuffer();
   return new Uint8Array(buffer);
+}
+
+/** Finalizes the existing analysis and initial chat in one database transaction.
+ * The RPC is server-only and must be migrated and verified before opt-in. */
+export async function saveUnifiedCompleted(
+  env: FunctionEnv,
+  documentId: string,
+  result: AiResult,
+  attemptId: string,
+  promptVersion: string,
+  analysis: CvAnalysisPersistence,
+  profile: CvProfileV2,
+  fileSha256: string,
+  actorId: string,
+  chatInitial: InitialChatDraft
+): Promise<void> {
+  if (!profile || !UUID_RE.test(documentId) || !UUID_RE.test(attemptId) || !UUID_RE.test(actorId) ||
+      !/^[0-9a-f]{64}$/.test(fileSha256) || !chatInitial.text.trim() || chatInitial.text.length > 12000) {
+    throw new HttpError(500, 'save_failed');
+  }
+  // Preserve the same final visible summary as the legacy chat, without
+  // changing any other field of the validated analysis/profile.
+  const payload = buildCompletedUpdatePayload(
+    { ...result, analysis: { ...result.analysis, summary: chatInitial.text } },
+    promptVersion, analysis, { ...profile, summary: chatInitial.text }, fileSha256
+  );
+  const client = serviceClient(env);
+  const { data, error } = await client.rpc('complete_cv_with_initial_chat', {
+    p_document_id: documentId,
+    p_attempt_id: attemptId,
+    p_actor_id: actorId,
+    p_file_sha256: fileSha256,
+    p_completed: payload,
+    p_initial_prompt: CV_CHAT_INITIAL_PROMPT
+  });
+  if (error || typeof data !== 'string' || !UUID_RE.test(data)) {
+    throw new HttpError(500, 'save_failed');
+  }
 }
 
 export async function saveCompleted(
