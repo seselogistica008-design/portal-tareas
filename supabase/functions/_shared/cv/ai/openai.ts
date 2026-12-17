@@ -41,6 +41,9 @@ interface OpenAiProviderError {
 
 interface OpenAiResponseBody {
   status?: string;
+  incomplete_details?: {
+    reason?: unknown;
+  };
   output?: OpenAiOutputItem[];
   model?: string;
   error?: OpenAiProviderError;
@@ -166,6 +169,21 @@ export class OpenAiProvider implements AiProvider, StructuredProvider {
         requestId: response.headers.get('x-request-id')
       });
       throw new AiError('ai_request_failed');
+    }
+
+    if (data.status === 'incomplete') {
+      const outputTokens = Number(data.usage?.output_tokens);
+      const maxOutputTokens = Number(body.max_output_tokens);
+      const requestId = response.headers.get('x-request-id');
+      logEvent('cv-openai', {
+        outcome: 'incomplete',
+        stage,
+        reason: safeProviderCode(data.incomplete_details?.reason),
+        model: safeProviderCode(data.model),
+        outputTokens: Number.isFinite(outputTokens) && outputTokens >= 0 ? outputTokens : undefined,
+        maxOutputTokens: Number.isFinite(maxOutputTokens) && maxOutputTokens > 0 ? maxOutputTokens : undefined,
+        requestId: requestId && /^[a-zA-Z0-9_.-]{1,128}$/.test(requestId) ? requestId : undefined
+      });
     }
     return data;
   }
