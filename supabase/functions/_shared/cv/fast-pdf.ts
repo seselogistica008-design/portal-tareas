@@ -6,7 +6,7 @@
 import { getDocumentProxy, getResolvedPDFJS } from 'npm:unpdf@3.0.0';
 import { MAX_PDF_IMAGE_BYTES, MAX_TEXT_CHARS } from './constants.ts';
 import { buildDocument, buildPdfPages, documentToEvidencePromptText } from './document.ts';
-import type { PdfTextItem, ReconstructedDocument } from './document.ts';
+import type { DocumentBlock, PdfTextItem, ReconstructedDocument } from './document.ts';
 
 export type FastPdfReason =
   | 'eligible' | 'file_size' | 'page_count' | 'visual_content'
@@ -75,6 +75,31 @@ function simpleRows(items: PdfTextItem[], view: number[]): Row[] | null {
   return rows;
 }
 
+// Only group a two-line typographical header when geometry and the literal
+// text both support it. This is a block boundary, not a candidate-name
+// inference: the existing evidence validator and the model still decide
+// whether it identifies the document's owner. Nothing is generated from a
+// filename, and the original bytes remain unchanged.
+function joinLeadingHeader(blocks: DocumentBlock[], rows: Row[]): DocumentBlock[] {
+  if (blocks.length !== rows.length || blocks.length < 8 ||
+      blocks[0].kind !== 'heading' || blocks[1].kind !== 'heading') return blocks;
+  const [a, b] = rows;
+  const first = blocks[0].text.trim(), second = blocks[1].text.trim();
+  const nameLike = /^[\p{Lu}\p{Lt}][\p{L}\p{M}'’-]*(?: [\p{Lu}\p{Lt}][\p{L}\p{M}'’-]*){0,2}$/u;
+  if (!nameLike.test(first) || !nameLike.test(second)) return blocks;
+  const combined = first + ' ' + second;
+  if (combined.length > 80 || combined.split(' ').length > 5 ||
+      /\b(?:curr[ií]culum|curr[ií]culo|vitae|perfil|profesional|experiencia|educaci[oó]n|formaci[oó]n|contacto|ingenier[ií]a|ingeniero|ingeniera|licenciado|licenciada|t[eé]cnico|t[eé]cnica|desarrollador|desarrolladora|director|directora|gerente|administrador|administradora|analista)\b/iu.test(combined)) return blocks;
+  const size = a.items[0].size;
+  const all = [...a.items, ...b.items];
+  if (size < 14 || all.some((item) => Math.abs(item.size - size) > 0.5)) return blocks;
+  const bodySizes = rows.slice(2).flatMap((row) => row.items.map((item) => item.size)).sort((x, y) => x - y);
+  const body = bodySizes[Math.floor(bodySizes.length / 2)];
+  if (!body || size < body * 1.3 || Math.abs(a.items[0].x - b.items[0].x) > 3 ||
+      a.y - b.y < size * 0.8 || a.y - b.y > size * 1.6) return blocks;
+  return [{ ...blocks[0], text: combined }, ...blocks.slice(2)];
+}
+
 export async function prepareFastPdf(bytes: Uint8Array): Promise<FastPdfPreparation> {
   if (!bytes.length || bytes.length > MAX_PILOT_BYTES) return { reason: 'file_size' };
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
@@ -127,6 +152,11 @@ export async function prepareFastPdf(bytes: Uint8Array): Promise<FastPdfPreparat
     // Reject order disagreement rather than silently reorganizing the CV.
     if (flat(source) !== expected) return { reason: 'layout_uncertain' };
     const pages = buildPdfPages([{ page: 1, items }]);
+    if (pages.length !== 1) return { reason: 'evidence_incomplete' };
+    // Verify reconstruction before grouping. The same literal text and
+    // reading order must still be present after grouping the header.
+    if (flat(pages[0].blocks.map((block) => block.text).join(' ')) !== expected) return { reason: 'evidence_incomplete' };
+    pages[0].blocks = joinLeadingHeader(pages[0].blocks, rows);
     const document = buildDocument(pages);
     if (flat(document.blocks.map((block) => block.text).join(' ')) !== expected) return { reason: 'evidence_incomplete' };
     const prompt = documentToEvidencePromptText(document);
