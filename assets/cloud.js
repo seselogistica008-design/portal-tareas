@@ -2951,27 +2951,6 @@
     return body.documents.map(mapCreatedCvDocument);
   }
 
-  async function createCvReplacement(documentId, payload) {
-    if (!documentId || typeof documentId !== 'string') {
-      throw cvError('invalid_request', 400);
-    }
-    const files = payload && Array.isArray(payload.files) ? payload.files : [];
-    const body = await invokeCvFunction('cv-create', {
-      replaceDocumentId: documentId,
-      files: files
-    });
-    if (
-      !body ||
-      body.ok !== true ||
-      body.replacement !== true ||
-      !Array.isArray(body.documents) ||
-      body.documents.length !== 1
-    ) {
-      throw cvError('invalid_response');
-    }
-    return mapCreatedCvDocument(body.documents[0]);
-  }
-
   async function uploadCvFile(path, token, file, mimeType) {
     if (!path || !token || !file) throw cvError('upload_failed');
 
@@ -3068,60 +3047,6 @@
       throw cvError('invalid_response');
     }
     return body;
-  }
-
-  function mapCvChangeRow(row) {
-    return {
-      id: row.id,
-      candidateId: row.candidate_id,
-      changedBy: row.changed_by || null,
-      fieldPath: row.field_path || '',
-      oldValue: row.old_value,
-      newValue: row.new_value,
-      createdAt: row.created_at || null,
-      mergeId: row.merge_id || null
-    };
-  }
-
-  async function getCvCandidateChangesForIds(candidateIds) {
-    const ids = Array.from(new Set((candidateIds || []).filter(function (id) {
-      return typeof id === 'string' && id.length > 0;
-    })));
-    if (!ids.length) return [];
-    const pageSize = 200;
-    const rows = [];
-    for (let page = 0; page < 200; page += 1) {
-      const from = page * pageSize;
-      const result = await client
-        .from('hr_candidate_changes')
-        .select('id,candidate_id,changed_by,field_path,old_value,new_value,created_at,merge_id')
-        .in('candidate_id', ids)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .range(from, from + pageSize - 1);
-      if (result.error) {
-        if (isMissingCvTableError(result.error)) return rows.map(mapCvChangeRow);
-        if (result.status === 401 || result.error.code === 'PGRST301') {
-          throw cvError('session_expired', 401);
-        }
-        if (result.status === 403) throw cvError('forbidden', 403);
-        throw cvError('request_failed', result.status || 0);
-      }
-      const batch = Array.isArray(result.data) ? result.data : [];
-      rows.push(...batch);
-      if (batch.length < pageSize) break;
-    }
-    const seen = {};
-    return rows.map(mapCvChangeRow).filter(function (row) {
-      if (!row.id || seen[row.id]) return false;
-      seen[row.id] = true;
-      return true;
-    });
-  }
-
-  async function getCvCandidateChanges(candidateId) {
-    if (!candidateId) return [];
-    return getCvCandidateChangesForIds([candidateId]);
   }
 
   async function getCvCandidateMerges() {
@@ -3353,7 +3278,6 @@
     setCvCandidateFilter: setCvCandidateFilter,
     loadCvDocuments: loadCvDocuments,
     createCvBatch: createCvBatch,
-    createCvReplacement: createCvReplacement,
     uploadCvFile: uploadCvFile,
     processCvDocument: processCvDocument,
     loadCvChat: loadCvChat,
@@ -3362,8 +3286,6 @@
     deleteCvDocument: deleteCvDocument,
     getCvDownloadUrl: getCvDownloadUrl,
     saveCvProfileOverrides: saveCvProfileOverrides,
-    getCvCandidateChanges: getCvCandidateChanges,
-    getCvCandidateChangesForIds: getCvCandidateChangesForIds,
     getCvCandidateMerges: getCvCandidateMerges,
 
     uploadAttachment: uploadAttachment,
