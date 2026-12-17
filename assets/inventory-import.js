@@ -79,6 +79,7 @@
     }
     async function analyze(files){
       if(busy)throw error('Ya hay una operación en curso','BUSY');
+      if(pending)throw error('Hay un lote preparado; confirma o descarta explícitamente antes de analizar','PENDING_BATCH');
       reset();busy=true;const current=generation;
       try{
         const user=await who();
@@ -116,12 +117,16 @@
       try{
         sessionCheck(expected,await who());
         if(current!==generation)throw invalid();
-        const result=await client.rpc('inventory_confirm_import',{p_batch:batch.batchId,p_rows:batch.rows});
+        let result;
+        try{result=await client.rpc('inventory_confirm_import',{p_batch:batch.batchId,p_rows:batch.rows});}
+        catch(_){throw error('No se confirmó el resultado del lote; revisa o reintenta el mismo lote','CONFIRM_UNVERIFIED');}
         if(!result||result.error||result.data!==batch.batchId){
           // A network failure may have committed. Preserve pending unless
           // invalidated by the caller; retry must use the identical object.
           throw error('No se confirmó el resultado del lote; revisa o reintenta el mismo lote','CONFIRM_UNVERIFIED');
         }
+        try{sessionCheck(expected,await who());}
+        catch(_){reset();throw error('Sesión invalidada; consulta historial antes de continuar','CONFIRM_UNVERIFIED');}
         if(current!==generation)throw error('Sesión o vista invalidada; consulta historial antes de continuar','CONFIRM_UNVERIFIED');
         reset();return {batchId:batch.batchId,count:batch.rows.length};
       }finally{busy=false;}
