@@ -23,8 +23,22 @@ const VISUAL_TOP_LEVEL_KEYS = [...TOP_LEVEL_KEYS, 'visual_pages'];
 const REQUIRED_FACT_KEYS = ['category', 'field', 'value', 'status', 'unit_id', 'block_ids'];
 const FACT_KEYS = [...REQUIRED_FACT_KEYS, 'profile_value', 'source_id'];
 
-function fail(): never {
-  throw new AiError('schema_invalid');
+// Closed diagnostic reasons, never evidence, source IDs or provider text.
+export type FactRejectionReason =
+  | 'shape' | 'source_id' | 'category' | 'field' | 'block_missing'
+  | 'unit_missing' | 'unit_required' | 'unit_kind' | 'unit_membership'
+  | 'empty_evidence' | 'literal_mismatch' | 'duplicate_conflict';
+
+class FactValidationError extends AiError {
+  readonly reason: FactRejectionReason;
+  constructor(reason: FactRejectionReason) {
+    super('schema_invalid');
+    this.reason = reason;
+  }
+}
+
+function fail(reason: FactRejectionReason = 'shape'): never {
+  throw new FactValidationError(reason);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -133,16 +147,16 @@ export function validateFactsResponse(
 
     if (raw.source_id !== undefined) {
       const sourceId = readString(raw.source_id, 40);
-      if (!/^x[1-9][0-9]*$/.test(sourceId)) fail();
+      if (!/^x[1-9][0-9]*$/.test(sourceId)) fail('source_id');
     }
     const category = raw.category;
     if (typeof category !== 'string' || !FACT_CATEGORIES.includes(category as FactCategory)) {
-      fail();
+      fail('category');
     }
     const factCategory = category as FactCategory;
 
     const field = readString(raw.field, 80);
-    if (!FACT_CATEGORY_FIELDS[factCategory].includes(field)) fail();
+    if (!FACT_CATEGORY_FIELDS[factCategory].includes(field)) fail('field');
 
     const factValue = readString(raw.value, MAX_FACT_VALUE_CHARS);
     const profileValue = Object.prototype.hasOwnProperty.call(raw, 'profile_value') &&
@@ -156,7 +170,7 @@ export function validateFactsResponse(
     const referenced: DocumentBlock[] = [];
     for (const blockId of blockIds) {
       const block = index.blocks.get(blockId);
-      if (!block) fail();
+      if (!block) fail('block_missing');
       referenced.push(block);
     }
 
@@ -164,14 +178,14 @@ export function validateFactsResponse(
 
     if (unitId !== null) {
       const unit = index.units.get(unitId);
-      if (!unit) fail();
-      if (!FACT_COMPATIBLE_UNIT_KINDS[factCategory].includes(unit.kind)) fail();
+      if (!unit) fail('unit_missing');
+      if (!FACT_COMPATIBLE_UNIT_KINDS[factCategory].includes(unit.kind)) fail('unit_kind');
       for (const blockId of blockIds) {
-        if (!unit.blockIds.includes(blockId)) fail();
+        if (!unit.blockIds.includes(blockId)) fail('unit_membership');
       }
       associatedUnitIds = [unitId];
     } else if (CATEGORIES_WITH_REQUIRED_UNIT.includes(factCategory)) {
-      fail();
+      fail('unit_required');
     } else {
       associatedUnitIds = Array.from(new Set(
         blockIds.flatMap((blockId) => index.blockUnits.get(blockId) || [])
@@ -181,7 +195,7 @@ export function validateFactsResponse(
       for (const id of associatedUnitIds) {
         const unit = index.units.get(id);
         if (unit && !FACT_COMPATIBLE_UNIT_KINDS[factCategory].includes(unit.kind)) {
-          fail();
+          fail('unit_kind');
         }
       }
     }
@@ -196,7 +210,7 @@ export function validateFactsResponse(
 
     const evidence: CvFactEvidence[] = referenced.map((block) => {
       const text = evidenceText(block);
-      if (!text) fail();
+      if (!text) fail('empty_evidence');
       return {
         blockId: block.id as string,
         page: block.page,
@@ -209,7 +223,7 @@ export function validateFactsResponse(
     // concatenan bloques: eso permitiría construir valores artificialmente.
     const normalizedValue = normalizeEvidence(factValue);
     if (!evidence.some((entry) => normalizeEvidence(entry.text).includes(normalizedValue))) {
-      fail();
+      fail('literal_mismatch');
     }
 
     const duplicateKey = [
@@ -343,7 +357,8 @@ function remapSummaryFactIds(value: unknown, sourceToFact: Map<string, string>):
 export function validateFactsAndSummaryResponse(
   value: unknown,
   document: ReconstructedDocument,
-  acceptedSourceIds?: Map<string, string>
+  acceptedSourceIds?: Map<string, string>,
+  rejectedSourceReasons?: Map<string, FactRejectionReason>
 ): ValidatedFactsResponse {
   if (!isRecord(value) || (!hasExactKeys(value, ['facts']) && !hasExactKeys(value, TOP_LEVEL_KEYS) && !hasExactKeys(value, VISUAL_TOP_LEVEL_KEYS))) fail();
   if (!Array.isArray(value.facts) || value.facts.length > MAX_FACTS) fail();
@@ -353,6 +368,7 @@ export function validateFactsAndSummaryResponse(
   const facts: CvFact[] = [];
   const sourceToFact = new Map<string, string>();
   acceptedSourceIds?.clear();
+  rejectedSourceReasons?.clear();
   const seen = new Map<string, CvFact>();
   const aliases = new Map<string, string>();
   const occurrences = new Map<string, number>();
@@ -367,12 +383,14 @@ export function validateFactsAndSummaryResponse(
   }
   for (let index = 0; index < value.facts.length; index += 1) {
     const original = value.facts[index];
+    let diagnosticSourceId: string | undefined;
     try {
       if (!isRecord(original)) continue;
       const raw = !hasSummary && typeof original.source_id !== 'string'
         ? { ...original, source_id: `x${index + 1}` }
         : original;
       const sourceId = readString(raw.source_id, 40);
+      diagnosticSourceId = sourceId;
       if (!/^x[1-9][0-9]*$/.test(sourceId) || sourceToFact.has(sourceId)) continue;
       const validated = validateFactsResponse({ facts: [raw] }, document)[0];
       if (!validated) continue;
@@ -396,6 +414,8 @@ export function validateFactsAndSummaryResponse(
             prior.blockIds.length === validated.blockIds.length &&
             prior.blockIds.every((id) => validated.blockIds.includes(id))) {
           aliases.set(sourceId, prior.id);
+        } else if (occurrences.get(sourceId) === 1) {
+          rejectedSourceReasons?.set(sourceId, 'duplicate_conflict');
         }
         continue;
       }
@@ -405,7 +425,12 @@ export function validateFactsAndSummaryResponse(
       seen.set(duplicateKey, fact);
       sourceToFact.set(sourceId, fact.id);
     } catch (error) {
-      if (error instanceof AiError && error.code === 'schema_invalid') continue;
+      if (error instanceof AiError && error.code === 'schema_invalid') {
+        if (diagnosticSourceId && occurrences.get(diagnosticSourceId) === 1) {
+          rejectedSourceReasons?.set(diagnosticSourceId, error instanceof FactValidationError ? error.reason : 'shape');
+        }
+        continue;
+      }
       throw error;
     }
   }

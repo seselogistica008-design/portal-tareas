@@ -9,6 +9,7 @@ import { assertKindForMime, normalizeText } from './files.ts';
 import { CV_CHAT_INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT } from './chat-prompt.ts';
 import { CV_FACTS_SCHEMA } from './facts/schema.ts';
 import { reconcileVisualUnitReferences, validateFactsAndSummaryResponse } from './facts/validate.ts';
+import type { FactRejectionReason } from './facts/validate.ts';
 import { documentFromVisualPages } from './facts/pipeline.ts';
 import { runCvPipeline } from './integration.ts';
 import { MAX_FAST_PDF_PAGES } from './fast-pdf.ts';
@@ -186,7 +187,8 @@ export type ChatValidationDetail =
   | 'reference_count' | 'reference_type' | 'reference_unmapped' | 'reference_rejected'
   | 'reference_missing_source' | 'reference_duplicate_source' | 'reference_fact_filtered'
   | 'reference_not_assertable' | 'number_not_supported' | 'summary_too_long' | 'mapping_validation'
-  | 'compact_fact_coverage' | 'compact_unit_coverage' | 'compact_insufficient';
+  | 'compact_fact_coverage' | 'compact_unit_coverage' | 'compact_insufficient'
+  | `reference_fact_filtered_${FactRejectionReason}`;
 export const CV_UNIFIED_PROMPT_VERSION = 'cv-facts-v6-unified-chat';
 
 export interface UnifiedCvPipelineResult {
@@ -231,7 +233,8 @@ function validateChatDraft(
   // Reuse the exact existing xN -> fN remapping, including duplicate/rejected
   // facts. This repeats local validation only, not an AI request.
   const sourceIds = new Map<string, string>();
-  validateFactsAndSummaryResponse(factsResponse, document, sourceIds);
+  const rejectedSourceReasons = new Map<string, FactRejectionReason>();
+  validateFactsAndSummaryResponse(factsResponse, document, sourceIds, rejectedSourceReasons);
   // Report only closed diagnostic codes, never the ID, value or CV text.
   const rawSourceCounts = new Map<string, number>();
   if (Array.isArray(factsResponse.facts)) {
@@ -305,8 +308,10 @@ function validateChatDraft(
       const id = sourceIds.get(rawId);
       if (!id) {
         const count = rawSourceCounts.get(rawId) || 0;
-        return fail(count === 0 ? 'reference_missing_source'
-          : count > 1 ? 'reference_duplicate_source' : 'reference_fact_filtered');
+        if (count === 0) return fail('reference_missing_source');
+        if (count > 1) return fail('reference_duplicate_source');
+        const reason = rejectedSourceReasons.get(rawId);
+        return fail(reason ? `reference_fact_filtered_${reason}` : 'reference_fact_filtered');
       }
       if (!accepted.has(id)) return fail('reference_rejected');
       if (!pending && !canAssert(id)) return fail('reference_not_assertable');
