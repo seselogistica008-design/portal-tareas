@@ -3417,7 +3417,7 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3439,6 +3439,20 @@
       assetDetail:async function(id){
         const result=await rpc('inventory_asset_detail',{p_asset:id});
         if(result.error)throw new Error('No se pudo consultar el activo.');
+        return result.data;
+      },
+      personPage:async function(filters){
+        const result=await rpc('inventory_person_page',{
+          p_query:filters.query,p_active:filters.active,p_after:filters.after||null
+        });
+        if(result.error)throw new Error('No se pudo consultar empleados.');
+        return result.data;
+      },
+      personDetail:async function(id,custodyOffset,historyOffset){
+        const result=await rpc('inventory_person_detail',{
+          p_person:id,p_custody_offset:custodyOffset,p_history_offset:historyOffset
+        });
+        if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
       },
       importFlow:function(){
