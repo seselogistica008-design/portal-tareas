@@ -57,6 +57,14 @@ export const CV_UNIFIED_SCHEMA = {
   }
 };
 
+const UNIFIED_EXTRACTION_INSTRUCTIONS = [
+  'Estas instrucciones complementan las reglas de extracción originales; no cambian sus validaciones ni el resumen profesional.',
+  'Asigna un source_id único a cada hecho; no repitas hechos idénticos con nuevos IDs.',
+  'Si el CV identifica explícitamente a su titular, incluye identity/full_name con el nombre literal completo, profile_value: null y block_ids de las líneas que realmente contienen ese nombre. Nunca uses el nombre del archivo ni nombres de terceros, no completes apellidos ni resuelvas identidades contradictorias.',
+  'Para identity/full_name usa unit_id: null: el servidor comprueba la categoría, ubicación y fiabilidad de los bloques asociados. Usa status: explicit solo si el documento identifica claramente a su titular; si no hay certeza, conserva la ambigüedad.',
+  'En PDF, visual_pages debe contener líneas no vacías en orden consecutivo de todas las páginas; cada value debe aparecer literalmente dentro de uno de sus block_ids. No combines partes de bloques para fabricar valores ni inventes unidades o bloques.'
+].join('\n\n');
+
 const CHAT_FIELD_INSTRUCTIONS = [
   'Devuelve los campos de extracción originales sin reducir los hechos, visual_pages ni el resumen profesional.',
   'Las instrucciones siguientes aplican EXCLUSIVAMENTE a chat_initial, no alteran las reglas de professional_summary ni de facts.',
@@ -67,6 +75,7 @@ const CHAT_FIELD_INSTRUCTIONS = [
   'En chat_initial devuelve paragraphs (de tres a cuatro párrafos cuando haya información suficiente; menos si el CV es breve), pending (solo pendientes concretos) y conclusion.',
   'Cada texto será un párrafo natural, sin encabezados, listas, enlaces ni saltos de línea internos. El servidor agrega los encabezados originales.',
   'Cada párrafo y conclusión debe citar los source_id de todos los hechos explícitos que lo sustentan. En pending cita los hechos concretos cuya interpretación se debe confirmar.',
+  'Comprueba que cada source_id citado existe exactamente una vez en facts; no uses IDs internos fN ni inventes referencias.',
   'No uses datos de identidad excepto el nombre documentado, ni información personal sensible. No inventes fechas, relaciones, cifras ni hechos.',
   'Solo devuelve chat_initial: null cuando no haya hechos documentados utilizables para redactar el chat con fidelidad. No rellenes palabras para alcanzar la longitud.',
   'La longitud de todos los textos del chat debe procurar 150 a 250 palabras en total, cuando el CV lo permita.'
@@ -87,6 +96,7 @@ export type ChatValidationDetail =
   | 'missing_document' | 'null_with_valid_facts' | 'draft_shape' | 'section_count'
   | 'paragraph_shape' | 'invalid_text' | 'text_format' | 'decision_language'
   | 'reference_count' | 'reference_type' | 'reference_unmapped' | 'reference_rejected'
+  | 'reference_missing_source' | 'reference_duplicate_source' | 'reference_fact_filtered'
   | 'reference_not_assertable' | 'number_not_supported' | 'summary_too_long' | 'mapping_validation';
 export const CV_UNIFIED_PROMPT_VERSION = 'cv-facts-v6-unified-chat';
 
@@ -130,6 +140,16 @@ function validateChatDraft(
   // facts. This repeats local validation only, not an AI request.
   const sourceIds = new Map<string, string>();
   validateFactsAndSummaryResponse(factsResponse, document, sourceIds);
+  // Report only closed diagnostic codes, never the ID, value or CV text.
+  const rawSourceCounts = new Map<string, number>();
+  if (Array.isArray(factsResponse.facts)) {
+    for (const entry of factsResponse.facts) {
+      if (asRecord(entry) && typeof entry.source_id === 'string') {
+        const id = entry.source_id.trim();
+        rawSourceCounts.set(id, (rawSourceCounts.get(id) || 0) + 1);
+      }
+    }
+  }
   const blocked = new Set(pipeline.result.contradictions
     .filter((item) => item.blocking).flatMap((item) => item.factIds));
   const accepted = new Map(pipeline.result.facts
@@ -164,7 +184,11 @@ function validateChatDraft(
     for (const rawId of value.fact_ids) {
       if (typeof rawId !== 'string') return fail('reference_type');
       const id = sourceIds.get(rawId);
-      if (!id) return fail('reference_unmapped');
+      if (!id) {
+        const count = rawSourceCounts.get(rawId) || 0;
+        return fail(count === 0 ? 'reference_missing_source'
+          : count > 1 ? 'reference_duplicate_source' : 'reference_fact_filtered');
+      }
       if (!accepted.has(id)) return fail('reference_rejected');
       if (!pending && !canAssert(id)) return fail('reference_not_assertable');
       references.add(id);
@@ -241,7 +265,7 @@ export async function runUnifiedCvPipeline(
       captured.count += 1;
       const response = await provider.generate({
         ...request,
-        system: request.system + '\n\n' + CHAT_FIELD_INSTRUCTIONS,
+        system: request.system + '\n\n' + UNIFIED_EXTRACTION_INSTRUCTIONS + '\n\n' + CHAT_FIELD_INSTRUCTIONS,
         schema: CV_UNIFIED_SCHEMA,
         schemaName: CV_UNIFIED_SCHEMA_NAME,
         ...(input.kind === 'docx' ? { docxBytes: input.bytes, docxFilename: 'curriculum.docx' } : {})
