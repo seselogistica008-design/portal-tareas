@@ -484,7 +484,7 @@ var node=document.createTextNode(String(value));range.insertNode(node);range.set
 selection.removeAllRanges();selection.addRange(range);
 }
 }
-sync(state);saveSelection(state);
+var accepted=sync(state);saveSelection(state);return accepted;
 }
 function applyVisual(state,command){
 if(state.composing)return;
@@ -512,6 +512,36 @@ document.execCommand('insertHTML',false,safeLink);
 if(state.editor.innerHTML!==before)sync(state);
 saveSelection(state);
 }
+// Only replace a just-typed shortcut inside one text node. Never rewrite
+// existing content, pasted text, links, formatting boundaries or IME input.
+function replaceVisualEmoji(state,ev){
+var shortcuts=root.EmojiShortcuts;
+if(!shortcuts||!state.source.closest('.emoji-field')||ev.inputType!=='insertText'||(ev.data!==':'&&ev.data!==' '))return '';
+var selection=window.getSelection();
+if(!selection||!selection.isCollapsed||!selection.rangeCount)return '';
+var range=selection.getRangeAt(0),node=range.startContainer;
+if(!rangeInside(state,range)||node.nodeType!==3||!node.parentElement||node.parentElement.closest('a,code,pre'))return '';
+// A token split across formatted nodes is intentionally left as text.
+var match=shortcuts.replacement(node.data,range.startOffset,ev.data);
+if(!match)return '';
+// When the text node begins inside an inline element, a preceding adjacent
+// text run could form a URL or identifier. Require a local boundary instead.
+if(match.start===0){
+  var preceding=document.createRange();preceding.selectNodeContents(state.editor);preceding.setEnd(node,0);
+  var prev=preceding.toString();
+  if(prev&&!/[\s([{¡¿]$/.test(prev))return '';
+}
+range.setStart(node,match.start);range.setEnd(node,match.end);
+selection.removeAllRanges();selection.addRange(range);
+state.replacingEmoji=true;
+try{
+  if(!document.execCommand('insertText',false,match.value)){
+    range.deleteContents();var inserted=document.createTextNode(match.value);range.insertNode(inserted);
+    range.setStartAfter(inserted);range.collapse(true);selection.removeAllRanges();selection.addRange(range);
+  }
+}finally{state.replacingEmoji=false;}
+return match.emoji;
+}
 function enhanceSource(source){
 if(sources.has(source))return sources.get(source);
 if(!source.closest('.rich-editor')||source.readOnly||source.disabled||typeof document.execCommand!=='function')return null;
@@ -532,7 +562,12 @@ sources.set(source,state);surfaces.set(editor,state);
 labels.forEach(function(item){item.addEventListener('click',function(ev){if(ev.target===item){ev.preventDefault();focusState(state,false);}});});
 editor.addEventListener('compositionstart',function(){state.composing=true;});
 editor.addEventListener('compositionend',function(){state.composing=false;sync(state);saveSelection(state);});
-editor.addEventListener('input',function(ev){if(!state.composing&&!ev.isComposing){sync(state);saveSelection(state);}});
+editor.addEventListener('input',function(ev){
+  if(state.composing||ev.isComposing||state.replacingEmoji)return;
+  var emoji=replaceVisualEmoji(state,ev);
+  var accepted=sync(state);saveSelection(state);
+  if(accepted&&emoji)source.dispatchEvent(new CustomEvent('portal-emoji-used',{bubbles:true,detail:{emoji:emoji}}));
+});
 editor.addEventListener('paste',function(ev){ev.preventDefault();if(ev.clipboardData)insertVisualText(state,ev.clipboardData.getData('text/plain'));});
 editor.addEventListener('drop',function(ev){ev.preventDefault();});
 editor.addEventListener('click',function(ev){if(ev.target.closest('a'))ev.preventDefault();});
@@ -557,10 +592,10 @@ var state=sources.get(field)||(field.tagName==='TEXTAREA'&&enhanceSource(field))
 if(state)focusState(state,!!end);
 else{field.focus();if(end&&typeof field.setSelectionRange==='function')field.setSelectionRange(field.value.length,field.value.length);}
 }
-function insertText(field,value){
+function insertText(field,value,onInserted){
 var state=sources.get(field)||(field&&field.tagName==='TEXTAREA'&&enhanceSource(field));
 if(!state)return false;
-insertVisualText(state,value);return true;
+var accepted=insertVisualText(state,value);if(accepted&&typeof onInserted==='function')onInserted();return true;
 }
 function validateForm(form){
 var valid=true;

@@ -101,3 +101,6 @@ Que este proyecto siga creciendo, que cada bug se deje encontrar (y corregir a l
 
 
 > Plan de integración pendiente de despliegue: `docs/integration-release-plan.md`.
+
+### Atajos de emojis
+Los campos con selector de emojis de Portal360 admiten `:sob:`, `:heart:`, `:corazon:` y un atajo único para cada uno de los 399 emojis del catálogo actual. El atajo aparece en el tooltip de cada emoji; la búsqueda admite nombres y alias. Las caritas clásicas (`:)`, `:D`, `<3`) se convierten al escribir un espacio. La pestaña Recientes guarda hasta 24 emojis insertados mediante el selector o los atajos, por cuenta y navegador, con opción Limpiar. No sincroniza el historial con Supabase. No convierte texto pegado ni enlaces en los editores enriquecidos.

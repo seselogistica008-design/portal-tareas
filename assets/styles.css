@@ -4896,3 +4896,12 @@ input[type="file"]:disabled::file-selector-button {
   .cv-delete-toolbar > .btn { width:100%; margin-left:0; }
   .avatar-preset-grid { grid-template-columns:repeat(auto-fill,minmax(90px,1fr)); gap:8px; }
 }
+/* Emoji shortcuts and per-account recent selections. */
+.emoji-picker { max-height:min(560px,calc(100dvh - 16px)); }
+.emoji-recent-head { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--text); }
+.emoji-recent-head[hidden] { display:none; }
+.emoji-recent-head .btn { font-size:11px;min-height:26px;padding:4px 8px; }
+.emoji-grid { min-height:0; }
+.emoji-item:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
+.emoji-shortcut-hint { font-size:11px;line-height:1.5;color:var(--muted);margin:0;padding:8px 2px 0;border-top:1px solid var(--line); }
+.emoji-shortcut-hint code { color:var(--text);font:inherit;font-weight:650; }

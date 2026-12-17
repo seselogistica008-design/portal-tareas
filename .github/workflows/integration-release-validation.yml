@@ -21,6 +21,9 @@ jobs:
           node --check assets/app.js
           node --check assets/cloud.js
           node --check assets/icons.js
+          node --check assets/emoji-data.js
+          node --check assets/rich-text.js
+          node --test tests/emoji-shortcuts.test.cjs
           node --check sw.js
       - name: Typecheck Edge Functions
         run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
