@@ -1,0 +1,219 @@
+/* Isolated import UI. Host must supply an authorized InventoryImport flow
+ * and destroy this view on route, account or permission changes.
+ * No global state, network calls, innerHTML, persistence or automatic writes.
+ */
+(function(root,factory){
+  'use strict';
+  const api=factory();
+  if(typeof module==='object'&&module.exports)module.exports=api;
+  else root.InventoryImportView=api;
+})(typeof globalThis!=='undefined'?globalThis:this,function(){
+  'use strict';
+  const LABELS=Object.freeze({new_candidate:'Nuevo',match_candidate:'Coincidencia',conflict:'Conflicto',review:'Revisión'});
+  const FIELDS=Object.freeze({asset_tag:'Folio',serial_number:'Número de serie',brand:'Marca',model:'Modelo',model_number:'Número de modelo',device_name:'Nombre del equipo',operational_state:'Estado'});
+  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Relaciones pendientes',sim_review:'SIM pendiente',history_review:'Histórico pendiente',intake_review:'Ingreso pendiente',stock_review:'Existencias pendientes'});
+  const resolvable=new Set(['brand','model','model_number','device_name']);
+  const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+  const decisions=row=>row.comparison?.decisions?.filter(d=>d.action==='conflict'||d.action==='review')||[];
+  function canSelect(row,choices={}){
+    if(!row||!choices||typeof choices!=='object'||Array.isArray(choices))return false;
+    const ds=decisions(row);
+    if(['new_candidate','match_candidate'].includes(row.status))return !ds.length&&!Object.keys(choices).length;
+    return row.status==='conflict'&&!!row.match&&ds.length>0&&
+      ds.every(d=>d.action==='conflict'&&resolvable.has(d.field)&&own(choices,d.field)&&['keep_local','accept_source'].includes(choices[d.field]))&&
+      Object.keys(choices).every(k=>ds.some(d=>d.field===k));
+  }
+  function filterRows(rows,status,query){
+    const term=String(query||'').trim().toLocaleLowerCase('es');
+    return rows.filter(r=>(status==='all'||r.status===status)&&(!term||
+      [r.sourceKey,r.row,r.category,...Object.values(r.fields||{})].some(v=>String(v??'').toLocaleLowerCase('es').includes(term))));
+  }
+  function selectedPayload(rows,keys,choices){
+    if(keys.size<1||keys.size>100)throw new Error('Selecciona entre 1 y 100 registros.');
+    const byKey=new Map(rows.map(r=>[r.key,r])),resolved=Object.create(null);
+    for(const k of keys){
+      const row=byKey.get(k),c=choices.get(k)||{};
+      if(!canSelect(row,c))throw new Error('La selección contiene registros sin resolver.');
+      if(Object.keys(c).length)resolved[k]={...c};
+    }
+    return {keys:[...keys],resolutions:resolved};
+  }
+  function mount(host,flow){
+    if(!host||!host.ownerDocument||!flow||['analyze','prepare','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
+    const doc=host.ownerDocument;
+    let alive=true,busy=false,files=[],analysis=null,prepared=null,attempted=false,completed=null;
+    let status='all',query='',page=0,selected=new Set(),choices=new Map(),message='',tone='info';
+    const pageSize=25;
+    const root=doc.createElement('section');root.className='inventory-import-view';host.replaceChildren(root);
+    const el=(tag,text,cls)=>{
+      const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;
+    };
+    const append=(p,...items)=>{for(const item of items)p.append(item);return p;};
+    const button=(label,action,disabled=false,primary=false)=>{
+      const b=el('button',label,'btn '+(primary?'btn-primary':'btn-ghost'));b.type='button';b.disabled=disabled;
+      b.addEventListener('click',action);return b;
+    };
+    const notify=(text,kind='info')=>{message=text;tone=kind;};
+    function clearPreview(){analysis=null;selected.clear();choices.clear();page=0;status='all';query='';}
+    function destroy(){if(!alive)return;alive=false;flow.reset();files=[];clearPreview();prepared=null;completed=null;message='';root.remove();}
+    async function analyze(){
+      if(busy||prepared||!files.length)return;
+      busy=true;clearPreview();completed=null;notify('Analizando archivos…');render();
+      try{
+        const result=await flow.analyze(files);
+        if(!alive)return;
+        analysis=result;notify('Revisa los resultados y selecciona únicamente los registros que deseas confirmar.');
+      }catch(_){if(alive)notify('No se pudo analizar. Comprueba permisos, archivos y conexión.','error');}
+      finally{if(alive){busy=false;render();}}
+    }
+    function prepare(){
+      if(busy||prepared||!analysis)return;
+      try{
+        const p=selectedPayload(analysis.rows,selected,choices);
+        prepared=flow.prepare(p.keys,p.resolutions);attempted=false;
+        notify('Revisa el lote antes de guardar. Esta acción aún no ha modificado el inventario.');
+      }catch(_){notify('No se pudo preparar el lote. Revisa la selección y los conflictos.','error');}
+      render();
+    }
+    async function confirm(){
+      if(!prepared||busy)return;
+      busy=true;attempted=true;notify('Confirmando lote…');render();
+      const batch=prepared;
+      try{
+        const result=await flow.confirm(batch);
+        if(!alive)return;
+        completed=result;prepared=null;attempted=false;clearPreview();
+        notify('Lote confirmado. Analiza nuevamente los archivos para preparar otro lote.','success');
+      }catch(e){
+        if(!alive)return;
+        if(e?.code==='SESSION_CHANGED'){
+          flow.reset();clearPreview();files=[];prepared=null;attempted=false;
+          notify('La sesión cambió. Los datos de esta vista se descartaron.','error');
+        }else{
+          notify('Resultado no verificado. Conserva el identificador del lote y consulta el historial antes de descartarlo. Puedes reintentar exactamente el mismo lote.','error');
+        }
+      }finally{if(alive){busy=false;render();}}
+    }
+    function cancelPrepared(){
+      if(busy||!prepared||attempted)return;
+      flow.reset();prepared=null;clearPreview();notify('Lote descartado antes de enviarse. Analiza nuevamente los archivos.');render();
+    }
+    function discardUncertain(){
+      if(busy||!prepared||!attempted)return;
+      // Deliberately separate from cancel before sending. Never infer failure.
+      const batchId=prepared.batchId;
+      flow.reset();prepared=null;attempted=false;clearPreview();files=[];
+      notify('Vista descartada. Verifica el resultado del lote '+batchId+' en el historial antes de volver a importar.','error');render();
+    }
+    function render(){
+      if(!alive)return;
+      const active=doc.activeElement;
+      const wasSearch=active&&root.contains(active)&&active.dataset.invSearch==='1';
+      const caret=wasSearch?active.selectionStart:null;
+      root.replaceChildren();root.setAttribute('aria-busy',String(busy));
+      append(root,el('h2','Importar inventarios'),el('p','Compara tus Excel con Portal360 sin modificar los archivos originales.','inv-muted'));
+      const picker=el('div',null,'inv-panel');
+      const label=el('label','Archivos XLSX o XLSM (hasta seis)');
+      const input=el('input');input.type='file';input.multiple=true;input.accept='.xlsx,.xlsm';input.disabled=busy||!!prepared;
+      label.append(input);picker.append(label);
+      input.addEventListener('change',()=>{
+        if(busy||prepared)return;
+        flow.reset();clearPreview();completed=null;
+        const picked=Array.from(input.files||[]);
+        if(picked.length>6){files=[];notify('Selecciona como máximo seis archivos.','error');}
+        else{files=picked;notify(files.length?'Archivos seleccionados. Analiza para continuar.':'Selecciona tus archivos.');}
+        render();
+      });
+      const list=el('ul',null,'inv-file-list');files.forEach(f=>list.append(el('li',f.name)));
+      append(picker,list,button('Analizar archivos',analyze,busy||!!prepared||!files.length,true));root.append(picker);
+      const banner=el('p',message,'inv-status');banner.dataset.tone=tone;banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');root.append(banner);
+      if(completed){
+        root.append(el('p','Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
+      }
+      if(!analysis)return;
+      const stats=el('div',null,'inv-stats');
+      Object.entries(LABELS).forEach(([k,label])=>{
+        const card=el('div',null,'inv-panel');append(card,el('strong',analysis.summary[k]||0),el('span',label,'inv-muted'));stats.append(card);
+      });root.append(stats);
+      const reports=el('details',null,'inv-panel');reports.append(el('summary','Hojas detectadas y pendientes'));
+      const reportsList=el('ul',null,'inv-file-list');
+      for(const sh of analysis.sheets)reportsList.append(el('li',sh.key+' — '+(SHEETS[sh.status]||'Revisión necesaria')+' · '+sh.count+' filas analizadas'));
+      reports.append(reportsList);root.append(reports);
+      const controls=el('div',null,'inv-controls');
+      const searchLabel=el('label','Buscar registros');const search=el('input');search.type='search';search.value=query;search.dataset.invSearch='1';search.disabled=busy||!!prepared;
+      search.addEventListener('input',()=>{query=search.value;page=0;render();});searchLabel.append(search);
+      const statusLabel=el('label','Resultado');const select=el('select');select.disabled=busy||!!prepared;
+      for(const [value,name] of [['all','Todos'],...Object.entries(LABELS)]){const option=el('option',name);option.value=value;select.append(option);}
+      select.value=status;select.addEventListener('change',()=>{status=select.value;page=0;render();});statusLabel.append(select);
+      append(controls,searchLabel,statusLabel);root.append(controls);
+      const filtered=filterRows(analysis.rows,status,query),pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages-1);
+      const rows=filtered.slice(page*pageSize,(page+1)*pageSize);
+      const selection=el('div',null,'inv-controls');
+      append(selection,el('span',selected.size+' / 100 seleccionados (incluye otras páginas)'),
+        button('Seleccionar elegibles de esta página',()=>{
+          for(const r of rows)if(selected.size<100&&canSelect(r,choices.get(r.key)||{}))selected.add(r.key);render();
+        },busy||!!prepared||selected.size>=100),
+        button('Limpiar selección',()=>{selected.clear();render();},busy||!!prepared||!selected.size));
+      root.append(selection);
+      const table=el('div',null,'inv-table-wrap');
+      const t=el('table',null,'inv-table'),head=el('thead'),hr=el('tr');
+      ['Seleccionar','Origen / fila','Equipo / serie','Resultado','Detalle'].forEach(label=>{const h=el('th',label);h.scope='col';hr.append(h);});head.append(hr);t.append(head);
+      const body=el('tbody');t.append(body);
+      for(const r of rows){
+        const tr=el('tr'),pick=el('td'),check=el('input');check.type='checkbox';check.checked=selected.has(r.key);
+        check.setAttribute('aria-label','Seleccionar '+r.sourceKey+' fila '+r.row);
+        check.disabled=busy||!!prepared||!canSelect(r,choices.get(r.key)||{})||(!check.checked&&selected.size>=100);
+        check.addEventListener('change',()=>{if(check.checked)selected.add(r.key);else selected.delete(r.key);render();});pick.append(check);
+        const equip=el('td');append(equip,el('strong',[r.fields.brand,r.fields.model].filter(Boolean).join(' ')||r.category),el('div',r.fields.serial_number||'Sin serie','inv-muted'));
+        const details=el('td'),detail=el('details');detail.append(el('summary','Ver comparación'));
+        for(const issue of r.issues||[])detail.append(el('p',(FIELDS[issue.field]||'Campo')+': '+issue.code,'inv-muted'));
+        for(const d of r.comparison?.decisions||[]){
+          if(d.reason==='source_missing')continue;
+          const group=el('fieldset',null,'inv-decision');group.append(el('legend',FIELDS[d.field]||d.field));
+          const display=v=>v?.present?(v.value??'Vacío'):'No disponible';
+          append(group,el('p','Origen anterior: '+display(d.base)),el('p','Portal360: '+display(d.local)),el('p','Excel nuevo: '+display(d.incoming)));
+          if(d.action==='conflict'&&resolvable.has(d.field)){
+            const choice=el('select');choice.setAttribute('aria-label','Resolución de '+(FIELDS[d.field]||d.field));
+            for(const [v,l] of [['','Selecciona una decisión'],['keep_local','Conservar Portal360'],['accept_source','Aceptar Excel']]){const o=el('option',l);o.value=v;choice.append(o);}
+            choice.value=(choices.get(r.key)||{})[d.field]||'';choice.disabled=busy||!!prepared;
+            choice.addEventListener('change',()=>{
+              const c={...(choices.get(r.key)||{})};if(choice.value)c[d.field]=choice.value;else delete c[d.field];
+              choices.set(r.key,c);if(!canSelect(r,c))selected.delete(r.key);
+              // Update the selection controls without destroying this open detail.
+              check.disabled=!canSelect(r,c)||(!check.checked&&selected.size>=100);
+              check.checked=selected.has(r.key);
+              notify('Decisión registrada en la vista previa; aún no se ha guardado.');
+              const opened=[...root.querySelectorAll('details[open]')].map(x=>x.dataset.rowKey||'reports');
+              render();for(const x of root.querySelectorAll('details'))if(opened.includes(x.dataset.rowKey||'reports'))x.open=true;
+            });group.append(choice);
+          }else group.append(el('p',d.action==='review'?'Requiere revisión de identidad':d.action==='keep'?'Conservar dato local':d.action==='propose'?'Proponer cambio':'Coincidencia','inv-muted'));
+          detail.append(group);
+        }
+        detail.dataset.rowKey=r.key;details.append(detail);
+        append(tr,pick,el('td',r.sourceKey+' / '+r.row),equip,el('td',LABELS[r.status]||'Revisión'),details);body.append(tr);
+      }
+      if(!rows.length){const tr=el('tr'),td=el('td','No hay registros con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
+      table.append(t);root.append(table);
+      const nav=el('div',null,'inv-controls');
+      append(nav,button('Anterior',()=>{page--;render();},busy||page===0),el('span','Página '+(page+1)+' de '+pages),button('Siguiente',()=>{page++;render();},busy||page>=pages-1));root.append(nav);
+      if(!prepared)root.append(button('Preparar lote',prepare,busy||!selected.size,true));
+      else{
+        const confirmPanel=el('div',null,'inv-panel');append(confirmPanel,el('h3','Confirmar lote'),el('p',prepared.rows.length+' registros · '+prepared.batchId),
+          el('p','Solo se enviarán los campos autorizados. La base volverá a validar permisos, identidad y revisiones.'));
+        append(confirmPanel,button(attempted?'Reintentar mismo lote':'Confirmar y guardar',confirm,busy,true));
+        if(!attempted)confirmPanel.append(button('Cancelar lote',cancelPrepared,busy));
+        else{
+          const acknowledge=el('label',' He consultado el historial y entiendo que descartar la vista no revierte el lote.');
+          const ack=el('input');ack.type='checkbox';ack.disabled=busy;acknowledge.prepend(ack);
+          const discard=button('Descartar vista pendiente',discardUncertain,true);
+          ack.addEventListener('change',()=>{discard.disabled=busy||!ack.checked;});
+          append(confirmPanel,acknowledge,discard);
+        }
+        root.append(confirmPanel);
+      }
+      if(wasSearch&&!search.disabled){search.focus();if(caret!==null)search.setSelectionRange(caret,caret);}
+    }
+    render();return Object.freeze({destroy});
+  }
+  return Object.freeze({canSelect,filterRows,selectedPayload,mount});
+});
