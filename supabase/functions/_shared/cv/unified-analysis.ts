@@ -1,4 +1,4 @@
-/* Experimental one-call pipeline. It is not invoked by cv-process yet.
+/* Experimental one-call pipeline, selected only by an explicit server-side opt-in.
  * The original facts/summary pipeline remains authoritative for the profile.
  * chat_initial is an additional response, not a replacement for validated facts.
  * No persistence or network call is performed here except the injected provider. */
@@ -82,9 +82,13 @@ export interface InitialChatDraft {
   factIds: string[];
 }
 
+export type ChatFallbackReason = 'insufficient_facts' | 'chat_validation';
+export const CV_UNIFIED_PROMPT_VERSION = 'cv-facts-v6-unified-chat';
+
 export interface UnifiedCvPipelineResult {
   pipeline: CvPipelineResult;
   chatInitial: InitialChatDraft | null;
+  chatFallbackReason?: ChatFallbackReason;
 }
 
 function asRecord(value: unknown): value is Record<string, unknown> {
@@ -172,7 +176,7 @@ function validateChatDraft(
     CONCLUSION_HEADING,
     conclusion
   ].join('\n\n');
-  if (text.length > 20000) return fail();
+  if (text.length > 12000) return fail();
 
   // Existing references + numeric guard do NOT prove semantic equivalence.
   // The pilot stays disconnected until synthetic quality comparisons pass.
@@ -181,7 +185,8 @@ function validateChatDraft(
 
 /** Uses one provider.generate invocation in the successful path. The original
  *  PDF is always sent in visual mode; DOCX retains file and local text.
- *  No automatic second inference, no fallback that silently drops the chat.
+ *  No automatic second inference here. A rejected chat draft leaves the
+ *  validated analysis available for the explicitly logged legacy chat route.
  *  The current output budget is retained pending measured provider limits.
  */
 export async function runUnifiedCvPipeline(
@@ -225,7 +230,7 @@ export async function runUnifiedCvPipeline(
         schemaName: CV_UNIFIED_SCHEMA_NAME,
         ...(input.kind === 'docx' ? { docxBytes: input.bytes, docxFilename: 'curriculum.docx' } : {})
       });
-      if (!asRecord(response.json) || !Object.prototype.hasOwnProperty.call(response.json, 'chat_initial')) return fail();
+      if (!asRecord(response.json)) return fail();
       const { chat_initial, ...factsResponse } = response.json;
       captured.rawChat = chat_initial;
       captured.factsResponse = factsResponse;
@@ -237,6 +242,17 @@ export async function runUnifiedCvPipeline(
     ...(input.kind === 'pdf' ? { pdfBytes: input.bytes } : {})
   });
   if (captured.count !== 1 || !captured.factsResponse) throw new AiError('analysis_invalid');
-  const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline);
-  return { pipeline, chatInitial };
+  const versionedPipeline = {
+    ...pipeline,
+    extraction: { ...pipeline.extraction, promptVersion: CV_UNIFIED_PROMPT_VERSION }
+  };
+  try {
+    const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline);
+    return chatInitial
+      ? { pipeline: versionedPipeline, chatInitial }
+      : { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'insufficient_facts' };
+  } catch (error) {
+    if (!(error instanceof AiError) || error.code !== 'schema_invalid') throw error;
+    return { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'chat_validation' };
+  }
 }
