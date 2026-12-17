@@ -23,7 +23,7 @@ jobs:
           node --check assets/icons.js
           node --check sw.js
       - name: Typecheck Edge Functions
-        run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts
+        run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
       - name: Synthetic unit tests (no real provider requests)
         run: deno test --allow-env tests/integration/release_test.ts
   sql-drafts:
