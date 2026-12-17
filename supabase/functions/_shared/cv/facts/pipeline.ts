@@ -10,6 +10,7 @@ import type { StructuredProvider } from '../ai/types.ts';
 import { CV_FACTS_SCHEMA, CV_FACTS_SCHEMA_NAME } from './schema.ts';
 import { FACTS_SYSTEM_PROMPT, buildFactsUserPrompt } from './prompt.ts';
 import { validateFactsAndSummaryResponse } from './validate.ts';
+import { corroboratePdfSplitIdentity } from '../pdf-split-identity.ts';
 import {
   FACTS_MAX_OUTPUT_TOKENS,
   FACTS_PROMPT_VERSION
@@ -51,7 +52,7 @@ export async function extractCvFacts(
   try {
     response = await provider.generate({
       operation: 'facts',
-      system: FACTS_SYSTEM_PROMPT,
+      system: FACTS_SYSTEM_PROMPT + (options.pdfBytes ? '\n\nExcepción exclusiva para PDF visual: si el nombre completo del titular está impreso en exactamente dos líneas consecutivas del mismo encabezado de la primera página, conserva cada línea en visual_pages, usa su unión literal con un espacio como identity/full_name y cita exactamente ambos block_ids en orden, con unit_id: null. Solo si es explícitamente el titular, no un cargo, título o tercero. El servidor corroborará ambos bloques con el PDF original; nunca combines bloques para otros hechos.' : ''),
       user: buildFactsUserPrompt(document, Boolean(options.pdfBytes)),
       schema: CV_FACTS_SCHEMA,
       schemaName: CV_FACTS_SCHEMA_NAME,
@@ -89,6 +90,8 @@ export async function extractCvFacts(
       throw new AiError('ai_incomplete');
     }
     evidenceDocument = documentFromVisualPages(visual, expectedPages);
+    const splitIdentity = await corroboratePdfSplitIdentity(options.pdfBytes, evidenceDocument, response.json);
+    if (splitIdentity) evidenceDocument.verifiedSplitIdentity = splitIdentity;
   }
   const validated = validateFactsAndSummaryResponse(response.json, evidenceDocument);
   return {
