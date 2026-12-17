@@ -6569,3 +6569,95 @@ $$;
 revoke all on function public.portal_notifications_read_all() from public,anon;
 grant execute on function public.portal_notifications_read_all() to authenticated;
 
+-- ============================================================
+-- Inventarios · fase 1A: referencia de la base de lectura
+-- No aplicar schema.sql completo a una base existente.
+-- Sin datos reales, mutaciones de cliente ni integración SharePoint.
+-- Ver docs/inventory-architecture.md.
+-- ============================================================
+
+create table if not exists public.inventory_categories (
+  code text primary key check (code ~ '^[a-z][a-z0-9_]{1,39}$'),
+  label text not null check (char_length(btrim(label)) between 1 and 80),
+  active boolean not null default true
+);
+
+create table if not exists public.inventory_locations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(btrim(name)) between 1 and 160),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- Las personas responsables no son cuentas del portal.
+-- No almacenar DNI, correo, PIN ni otros secretos en esta fase.
+create table if not exists public.inventory_people (
+  id uuid primary key default gen_random_uuid(),
+  display_name text not null check (char_length(btrim(display_name)) between 1 and 180),
+  employee_code text check (employee_code is null or char_length(btrim(employee_code)) between 1 and 80),
+  company text check (company is null or char_length(btrim(company)) between 1 and 160),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.inventory_assets (
+  id uuid primary key default gen_random_uuid(),
+  category_code text not null references public.inventory_categories(code) on delete restrict,
+  location_id uuid references public.inventory_locations(id) on delete restrict,
+  asset_tag text check (asset_tag is null or char_length(btrim(asset_tag)) between 1 and 120),
+  serial_number text check (serial_number is null or char_length(btrim(serial_number)) between 1 and 180),
+  brand text check (brand is null or char_length(btrim(brand)) between 1 and 120),
+  model text check (model is null or char_length(btrim(model)) between 1 and 160),
+  model_number text check (model_number is null or char_length(btrim(model_number)) between 1 and 160),
+  device_name text check (device_name is null or char_length(btrim(device_name)) between 1 and 160),
+  operational_state text not null default 'unknown'
+    check (operational_state in ('unknown','operational','repair','retired','lost')),
+  created_at timestamptz not null default now()
+);
+
+-- No asumir unicidad de folios/series hasta reconciliar fuentes.
+create index if not exists inventory_assets_category_idx on public.inventory_assets(category_code);
+create index if not exists inventory_assets_location_idx on public.inventory_assets(location_id);
+create index if not exists inventory_assets_serial_idx on public.inventory_assets(lower(btrim(serial_number)));
+create index if not exists inventory_assets_tag_idx on public.inventory_assets(lower(btrim(asset_tag)));
+create index if not exists inventory_people_code_idx on public.inventory_people(lower(btrim(employee_code)));
+
+-- RLS antes de cualquier permiso de API. Helpers ya existentes verifican
+-- el perfil activo desde BD y no datos de autorización editables del JWT.
+alter table public.inventory_categories enable row level security;
+alter table public.inventory_locations enable row level security;
+alter table public.inventory_people enable row level security;
+alter table public.inventory_assets enable row level security;
+
+revoke all on public.inventory_categories, public.inventory_locations,
+  public.inventory_people, public.inventory_assets from public, anon, authenticated, service_role;
+
+drop policy if exists inventory_categories_read on public.inventory_categories;
+create policy inventory_categories_read on public.inventory_categories for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+drop policy if exists inventory_locations_read on public.inventory_locations;
+create policy inventory_locations_read on public.inventory_locations for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+drop policy if exists inventory_people_read on public.inventory_people;
+create policy inventory_people_read on public.inventory_people for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+drop policy if exists inventory_assets_read on public.inventory_assets;
+create policy inventory_assets_read on public.inventory_assets for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+
+-- Sin INSERT/UPDATE/DELETE desde cliente hasta fase 1B (auditoría y RPC).
+grant select on public.inventory_categories, public.inventory_locations,
+  public.inventory_people, public.inventory_assets to authenticated;
+
+-- Solo categorías genéricas; no información de origen ni activos reales.
+insert into public.inventory_categories(code,label) values
+  ('computer','Equipos de cómputo'),
+  ('scanner','Escáneres'),
+  ('phone','Telefonía'),
+  ('tablet','Tablets'),
+  ('printer','Impresoras'),
+  ('battery','Baterías'),
+  ('charger','Cargadores'),
+  ('accessory','Accesorios'),
+  ('sim','Tarjetas SIM')
+on conflict (code) do nothing;
