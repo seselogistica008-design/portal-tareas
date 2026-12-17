@@ -6105,6 +6105,7 @@ create table if not exists public.special_message_images (
   message_id uuid not null references public.special_messages(id) on delete cascade,
   slot smallint not null check (slot between 1 and 6),
   storage_path text not null unique,
+  verified_at timestamptz,
   created_at timestamptz not null default now(),
   unique (message_id, slot),
   check (storage_path = message_id::text || '/' || id::text)
@@ -6309,10 +6310,10 @@ begin
   if p_action = 'publish' then
     -- No partially uploaded gallery is delivered.
     if exists (select 1 from public.special_message_images i
-      where i.message_id = v_message.id and not exists (
+      where i.message_id = v_message.id and (i.verified_at is null or not exists (
         select 1 from storage.objects o where o.bucket_id='special-message-images'
           and o.name=i.storage_path
-      )) then raise exception 'missing_image' using errcode = '22023'; end if;
+      ))) then raise exception 'unverified_image' using errcode = '22023'; end if;
     update public.special_messages set state='published', published_at=v_now,
       deliver_at=greatest(deliver_at,v_now) where id=v_message.id;
     return jsonb_build_object('ok',true);
@@ -6322,6 +6323,50 @@ end;
 $$;
 revoke all on function public.special_message_mutate(text,uuid,text,text,timestamptz,smallint,boolean) from public, anon;
 grant execute on function public.special_message_mutate(text,uuid,text,text,timestamptz,smallint,boolean) to authenticated;
+
+-- Only the trusted Edge Function can mark bytes checked. The row lock also
+-- serializes this operation against reserve_image, cancel and publish.
+create or replace function public.special_message_verify_images(
+  p_actor uuid, p_message_id uuid, p_image_ids uuid[]
+)
+returns boolean
+language plpgsql security invoker set search_path = ''
+as $
+declare
+  v_message public.special_messages%rowtype;
+  v_pair public.special_message_pair%rowtype;
+  v_actual uuid[];
+begin
+  if current_user <> 'service_role' or p_actor is null or p_image_ids is null
+     or cardinality(p_image_ids) > 6 then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  select * into v_pair from public.special_message_pair p
+    where p.singleton and p.enabled and p.sender_id=p_actor
+      and exists(select 1 from public.profiles u where u.id=p_actor and u.active)
+    for share;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+  select * into v_message from public.special_messages m
+    where m.id=p_message_id and m.sender_id=v_pair.sender_id
+      and m.recipient_id=v_pair.recipient_id and m.state='draft'
+    for update;
+  if not found then raise exception 'not_found' using errcode='42501'; end if;
+  select coalesce(array_agg(i.id order by i.id),'{}'::uuid[]) into v_actual
+    from public.special_message_images i where i.message_id=p_message_id;
+  if v_actual is distinct from (select coalesce(array_agg(x order by x),'{}'::uuid[])
+    from unnest(p_image_ids) x) then
+    raise exception 'image_set_changed' using errcode='40001';
+  end if;
+  if exists(select 1 from public.special_message_images i where i.message_id=p_message_id
+    and not exists(select 1 from storage.objects o where o.bucket_id='special-message-images' and o.name=i.storage_path)) then
+    raise exception 'missing_image' using errcode='22023';
+  end if;
+  update public.special_message_images set verified_at=clock_timestamp() where message_id=p_message_id;
+  return true;
+end;
+$;
+revoke all on function public.special_message_verify_images(uuid,uuid,uuid[]) from public, anon, authenticated;
+grant execute on function public.special_message_verify_images(uuid,uuid,uuid[]) to service_role;
 
 -- Only the configured sender may upload a reserved slot while it is a draft.
 -- No overwrite, no broad prefix grants, no client delete.
