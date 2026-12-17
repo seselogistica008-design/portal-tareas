@@ -7486,3 +7486,47 @@ end
 $inventory_snapshot$;
 revoke all on function public.inventory_import_snapshot() from public,anon,authenticated,service_role;
 grant execute on function public.inventory_import_snapshot() to authenticated;
+
+-- Fase 3B: aggregate dashboard, no personal data or unbounded asset list.
+create or replace function public.inventory_dashboard()
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_dashboard$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  with current_assignments as (
+    select asset_id from public.inventory_assignments where returned_at is null
+  ), current_links as (
+    select parent_asset_id,child_asset_id from public.inventory_asset_links where unlinked_at is null
+  ), custody as (
+    select asset_id from current_assignments
+    union
+    select l.child_asset_id from current_links l join current_assignments a on a.asset_id=l.parent_asset_id
+  ), counted as (
+    select a.category_code,a.operational_state,
+      exists(select 1 from custody c where c.asset_id=a.id) as in_custody,
+      exists(select 1 from current_links l where l.child_asset_id=a.id) as linked_child
+    from public.inventory_assets a
+  ), category_counts as (
+    select c.code,c.label,c.active,count(a.category_code) as total
+    from public.inventory_categories c left join counted a on a.category_code=c.code
+    group by c.code,c.label,c.active
+  )
+  select jsonb_build_object(
+    'total',count(*),
+    'in_custody',count(*) filter(where in_custody),
+    'available',count(*) filter(where operational_state='operational' and not in_custody and not linked_child),
+    'repair',count(*) filter(where operational_state='repair'),
+    'unknown',count(*) filter(where operational_state='unknown'),
+    'retired',count(*) filter(where operational_state='retired'),
+    'lost',count(*) filter(where operational_state='lost'),
+    'stock_units',(select coalesce(sum(quantity),0) from public.inventory_stock),
+    'categories',(select coalesce(jsonb_agg(to_jsonb(c) order by c.label,c.code),'[]'::jsonb) from category_counts c)
+  ) into v_data from counted;
+  return v_data;
+end
+$inventory_dashboard$;
+revoke all on function public.inventory_dashboard() from public,anon,authenticated,service_role;
+grant execute on function public.inventory_dashboard() to authenticated;
