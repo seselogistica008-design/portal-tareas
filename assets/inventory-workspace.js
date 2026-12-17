@@ -225,7 +225,7 @@
         const p=data.person;
         content.replaceChildren(btn('Volver al directorio',load),el('h3',p.display_name),el('p',p.active?'Registro activo':'Registro inactivo · La custodia pendiente permanece visible','inv-muted'));
         const stats=el('div',null,'inv-stats');
-        for(const [label,k] of [['Activos en custodia','custody_total'],['Asignaciones directas','direct_count'],['Accesorios vinculados','linked_count'],['Asignaciones históricas','history_total']]){
+        for(const [label,k] of [['Activos en custodia','custody_total'],['Asignaciones directas','direct_count'],['Accesorios vinculados','linked_count'],['Asignaciones registradas','history_total']]){
           const card=el('div',null,'inv-panel');card.append(el('strong',data[k].toLocaleString('es-MX')),el('span',label,'inv-muted'));stats.append(card);
         }content.append(stats);
         const info=section('Datos del responsable'),dl=el('dl',null,'inv-record-fields');
