@@ -11,7 +11,7 @@
   }
   function contextKey(user,route){
     const p=access(user);
-    if(!p.read||!user.id||!['dashboard','assets','import'].includes(route)||route==='import'&&!p.manage)return null;
+    if(!p.read||!user.id||!['dashboard','assets','people','import'].includes(route)||route==='import'&&!p.manage)return null;
     return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route]);
   }
   function normalizeDashboard(value){
@@ -130,6 +130,128 @@
     }
     void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
   }
+  function normalizePeoplePage(data){
+    if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||
+      (data.more&&data.rows.length!==25))throw new Error('Directorio inválido');
+    const ids=new Set();
+    for(const p of data.rows){
+      if(!p||!uuid.test(p.id)||ids.has(p.id)||typeof p.display_name!=='string'||typeof p.active!=='boolean')
+        throw new Error('Persona inválida');
+      ids.add(p.id);
+    }
+    return data;
+  }
+  function normalizePersonDetail(data,id){
+    if(!data||!data.person||data.person.id!==id||typeof data.person.display_name!=='string'||
+      typeof data.person.active!=='boolean'||!Number.isSafeInteger(data.person.revision)||data.person.revision<1)
+      throw new Error('Ficha no disponible');
+    for(const k of ['direct_count','linked_count','custody_total','history_total'])
+      if(!Number.isSafeInteger(data[k])||data[k]<0)throw new Error('Conteo inválido');
+    if(data.direct_count+data.linked_count!==data.custody_total||
+       !Array.isArray(data.custody)||!Array.isArray(data.history)||data.custody.length>25||data.history.length>25||
+       data.custody.length>data.custody_total||data.history.length>data.history_total)throw new Error('Ficha inconsistente');
+    const seen=new Set();
+    for(const a of data.custody){
+      if(!a||!uuid.test(a.asset_id)||seen.has(a.asset_id)||!['direct','linked'].includes(a.mode)||
+        !Object.hasOwn(states,a.operational_state)||!uuid.test(a.assignment_id)||
+        (a.mode==='linked'?!uuid.test(a.parent_asset_id):a.parent_asset_id!==null))throw new Error('Custodia inválida');
+      seen.add(a.asset_id);
+    }
+    seen.clear();
+    for(const a of data.history){
+      if(!a||!uuid.test(a.id)||seen.has(a.id)||!uuid.test(a.asset_id))throw new Error('Historial inválido');
+      seen.add(a.id);
+    }
+    return data;
+  }
+  function mountPeople(host,api){
+    const doc=host.ownerDocument,root=doc.createElement('section');
+    root.className='inventory-import-view';host.append(root);
+    let alive=true,seq=0,page=null,cursors=[null],filters={query:'',active:null},current=null,custodyOffset=0,historyOffset=0;
+    const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const form=el('form',null,'inv-panel'),controls=el('div',null,'inv-controls');
+    const searchLabel=el('label','Buscar empleado'),query=el('input');query.type='search';query.maxLength=180;query.placeholder='Nombre, número o empresa';searchLabel.append(query);
+    const statusLabel=el('label','Estado del registro'),status=el('select');
+    for(const [v,label] of [['','Todos'],['true','Activos'],['false','Inactivos']]){const o=el('option',label);o.value=v;status.append(o);}
+    statusLabel.append(status);
+    const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
+    controls.append(searchLabel,statusLabel,submit,btn('Limpiar filtros',()=>{query.value='';status.value='';search();}));
+    form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    root.append(el('h2','Empleados'),el('p','Directorio interno de responsables de equipos. No son cuentas de acceso a Portal360.','inv-muted'),form,content);
+    function search(){filters={query:query.value.trim(),active:status.value===''?null:status.value==='true'};cursors=[null];void load();}
+    function loading(){content.replaceChildren(el('p','Consultando…','inv-panel'));}
+    async function load(){
+      if(!alive)return;const token=++seq;current=null;form.hidden=false;loading();
+      try{
+        const data=normalizePeoplePage(await api.personPage({...filters,after:cursors[cursors.length-1]}));
+        if(!alive||token!==seq)return;page=data;
+        const wrap=el('div',null,'inv-table-wrap'),table=el('table',null,'inv-table'),thead=el('thead'),hr=el('tr');
+        for(const label of ['Nombre','Número de empleado','Empresa','Estado','Ficha']){const h=el('th',label);h.scope='col';hr.append(h);}thead.append(hr);table.append(thead);
+        const body=el('tbody');
+        for(const p of data.rows){
+          const tr=el('tr'),action=el('td');action.append(btn('Ver ficha',()=>open(p.id)));
+          tr.append(el('td',p.display_name),el('td',p.employee_code||'—'),el('td',p.company||'—'),el('td',p.active?'Activo':'Inactivo'),action);body.append(tr);
+        }
+        if(!data.rows.length){const tr=el('tr'),td=el('td','No hay empleados con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
+        table.append(body);wrap.append(table);
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+        prev.disabled=cursors.length===1;next.disabled=!data.more;
+        nav.append(prev,el('span','Página '+cursors.length),next);content.replaceChildren(wrap,nav);
+      }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar el directorio.','inv-status'),btn('Reintentar',load));}
+    }
+    function open(id){if(!uuid.test(id))return;current=id;custodyOffset=0;historyOffset=0;void detail();}
+    function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
+    function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
+    function pager(panel,offset,total,change){
+      const nav=el('div',null,'inv-controls');
+      const prev=btn('Anterior',()=>change(Math.max(0,offset-25))),next=btn('Siguiente',()=>change(offset+25));
+      prev.disabled=offset===0;next.disabled=offset+25>=total||offset+25>100000;
+      nav.append(prev,el('span',total?'Página '+(Math.floor(offset/25)+1)+' · '+total+' registros':'0 registros'),next);panel.append(nav);
+      if(offset+25>100000&&offset+25<total)panel.append(el('p','Se alcanzó el límite de consulta.','inv-muted'));
+    }
+    async function detail(){
+      if(!alive||!current)return;
+      const id=current,token=++seq,co=custodyOffset,ho=historyOffset;
+      form.hidden=true;loading();
+      try{
+        const data=normalizePersonDetail(await api.personDetail(id,co,ho),id);
+        if(!alive||token!==seq)return;
+        // If concurrent returns changed the total, move back to a valid page.
+        const lastCo=Math.max(0,Math.floor((data.custody_total-1)/25)*25);
+        const lastHo=Math.max(0,Math.floor((data.history_total-1)/25)*25);
+        if(co>lastCo||ho>lastHo){custodyOffset=Math.min(co,lastCo);historyOffset=Math.min(ho,lastHo);void detail();return;}
+        const p=data.person;
+        content.replaceChildren(btn('Volver al directorio',load),el('h3',p.display_name),el('p',p.active?'Registro activo':'Registro inactivo · La custodia pendiente permanece visible','inv-muted'));
+        const stats=el('div',null,'inv-stats');
+        for(const [label,k] of [['Activos en custodia','custody_total'],['Asignaciones directas','direct_count'],['Accesorios vinculados','linked_count'],['Asignaciones históricas','history_total']]){
+          const card=el('div',null,'inv-panel');card.append(el('strong',data[k].toLocaleString('es-MX')),el('span',label,'inv-muted'));stats.append(card);
+        }content.append(stats);
+        const info=section('Datos del responsable'),dl=el('dl',null,'inv-record-fields');
+        for(const [label,value] of [['Número de empleado',p.employee_code],['Empresa',p.company],['Estado',p.active?'Activo':'Inactivo']])dl.append(el('dt',label),el('dd',value??'—'));
+        info.append(dl);
+        const custody=section('Equipos y accesorios en custodia');
+        for(const a of data.custody){
+          const item=el('div',null,'inv-category-row'),details=el('div');
+          details.append(el('strong',nameOf(a)),el('p',(a.serial_number||'Sin serie')+' · '+(a.asset_tag||'Sin folio'),'inv-muted'),el('p',states[a.operational_state]+' · Desde '+date(a.assigned_at),'inv-muted'));
+          item.append(details,el('span',a.mode==='linked'?'Accesorio vinculado':'Directa','inv-muted'));custody.append(item);
+        }
+        if(!data.custody.length)custody.append(el('p','No hay equipos bajo custodia registrados.','inv-muted'));
+        pager(custody,co,data.custody_total,v=>{custodyOffset=v;void detail();});
+        const history=section('Historial de asignaciones directas');
+        for(const a of data.history){
+          const item=el('div',null,'inv-category-row'),details=el('div');
+          details.append(el('strong',nameOf(a)),el('p',a.serial_number||'Sin serie','inv-muted'),el('p','Entrega: '+date(a.assigned_at),'inv-muted'));
+          item.append(details,el('span',a.returned_at?'Devuelto: '+date(a.returned_at):'Vigente'));history.append(item);
+        }
+        if(!data.history.length)history.append(el('p','Sin asignaciones directas registradas.','inv-muted'));
+        pager(history,ho,data.history_total,v=>{historyOffset=v;void detail();});
+        content.append(el('p','El historial describe asignaciones registradas, no acredita una firma ni reconstruye la custodia histórica de accesorios.','inv-muted'));
+      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al directorio',load),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',detail));}
+    }
+    void load();return Object.freeze({destroy(){alive=false;seq++;page=null;current=null;cursors=[];root.replaceChildren();root.remove();}});
+  }
   function mount(host,user,route,api){
     const key=contextKey(user,route);
     if(!key||!host||!host.ownerDocument||!api)throw new Error('Acceso a inventarios denegado');
@@ -146,7 +268,7 @@
     try{
       unsubscribe=api.onInvalidated(function(){destroy();host.textContent='La sesión cambió. Vuelve a iniciar sesión.';});
       const nav=el('nav',null,'inv-controls');nav.setAttribute('aria-label','Inventarios');
-      nav.append(link('Resumen','#/inventarios'),link('Activos','#/inventarios/activos'));
+      nav.append(link('Resumen','#/inventarios'),link('Activos','#/inventarios/activos'),link('Empleados','#/inventarios/empleados'));
       if(access(user).manage)nav.append(link('Importaciones','#/inventarios/importar'));
       root.append(nav);
       if(route==='import'){
@@ -155,6 +277,8 @@
         child=globalThis.InventoryImportView.mount(node,api.importFlow());
       }else if(route==='assets'){
         child=mountCatalog(root,api);
+      }else if(route==='people'){
+        child=mountPeople(root,api);
       }else{
         root.append(el('h2','Inventarios'),el('p','Gestión interna de Sistemas · Consulta de activos y existencias.','inv-muted'));
         const content=el('div',null,'inv-dashboard-content');root.append(content);
@@ -196,5 +320,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,mount});
 });
