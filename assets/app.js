@@ -5710,6 +5710,7 @@
       '</div>' +
       '<div class="cv-result-foot">' +
         cvFilterSelectHTML(doc) +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="cv-assistant" data-id="' + esc(doc.id) + '">' + icon('sparkles', 15) + ' Asistente de CV</button>' +
         chainWarning +
         (activeReplacement
           ? '<span class="cv-replacement-note">' + icon('clock', 14) + ' Reemplazo en curso: el CV contiene el documento anterior hasta validar el nuevo.</span>'
