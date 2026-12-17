@@ -7424,3 +7424,37 @@ returns uuid language sql security invoker set search_path=''
 as $$ select inventory_private.confirm_import(p_batch,p_rows); $$;
 revoke all on function public.inventory_confirm_import(uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_confirm_import(uuid,jsonb) to authenticated;
+
+-- Fase 2C: consistent, bounded import snapshot. SECURITY INVOKER retains RLS.
+-- Only fields necessary for matching and source reconciliation; no people.
+create or replace function public.inventory_import_snapshot()
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_snapshot$
+declare v_result jsonb;
+begin
+  if auth.uid() is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
+  end if;
+  -- Both arrays are obtained by one statement at the same MVCC snapshot.
+  -- Fetch one beyond each cap, then reject instead of silently truncating.
+  with a as (
+    select id,category_code,revision,asset_tag,serial_number,brand,model,model_number,device_name
+      from public.inventory_assets order by id limit 10001
+  ), b as (
+    select asset_id,source_key,revision,fields
+      from public.inventory_import_baselines order by asset_id,source_key limit 30001
+  )
+  select jsonb_build_object(
+    'assets',coalesce((select jsonb_agg(to_jsonb(a) order by a.id) from a),'[]'::jsonb),
+    'baselines',coalesce((select jsonb_agg(to_jsonb(b) order by b.asset_id,b.source_key) from b),'[]'::jsonb)
+  ) into v_result;
+  if jsonb_array_length(v_result->'assets')>10000
+     or jsonb_array_length(v_result->'baselines')>30000
+     or octet_length(v_result::text)>12582912 then
+    raise exception using errcode='54000',message='Inventario excede límites de vista previa; requiere consulta especializada';
+  end if;
+  return v_result;
+end
+$inventory_snapshot$;
+revoke all on function public.inventory_import_snapshot() from public,anon,authenticated,service_role;
+grant execute on function public.inventory_import_snapshot() to authenticated;
