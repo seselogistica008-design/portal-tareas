@@ -667,7 +667,7 @@
     const request=String((Number(panel.dataset.request)||0)+1);panel.dataset.request=request;
     const current=function () {return notificationCurrent(context)&&panel.isConnected&&!panel.hidden&&panel.dataset.request===request;};
     const header='<div class="portal-notification-popover-head"><strong>Notificaciones</strong><button type="button" class="icon-btn" data-action="portal-notification-close" aria-label="Cerrar">'+icon('x',16)+'</button></div>';
-    const footer='<button type="button" class="portal-notification-all" data-action="portal-notifications">Mostrar todas las notificaciones '+icon('chevronRight',16)+'</button>';
+    const footer='<button type="button" class="portal-notification-all" data-action="portal-notifications">Mostrar todas las notificaciones '+icon('chevronDown',16)+'</button>';
     panel.innerHTML=header+'<p class="portal-notification-empty" role="status">Cargando…</p>'+footer;
     void refreshNotificationCount(true);
     try {
