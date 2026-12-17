@@ -593,7 +593,7 @@ export async function saveUnifiedCompleted(
   result: AiResult,
   attemptId: string,
   promptVersion: string,
-  analysis: CvAnalysisPersistence,
+  analysis: CvAnalysisPersistence | 'partial',
   profile: CvProfileV2,
   fileSha256: string,
   actorId: string,
