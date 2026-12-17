@@ -4637,7 +4637,8 @@
     const chosen = state.cv.selectedDeleteIds;
     const all = document.querySelector('[data-cv-delete-all]');
     if (all) {
-      all.checked = ids.length > 0 && ids.every(function (id) {return chosen.includes(id);});
+      const selectable=ids.slice(0,CV_DELETE_BATCH_LIMIT);
+      all.checked = selectable.length > 0 && selectable.every(function (id) {return chosen.includes(id);});
       all.indeterminate = chosen.length > 0 && !all.checked;
       all.disabled = !!state.cv.deletingBatch || state.cv.busy || !ids.length;
     }
@@ -4653,7 +4654,7 @@
     if (button) button.disabled = !chosen.length || !!state.cv.deletingBatch || state.cv.busy;
   }
   function askDeleteSelectedCvs() {
-    if (!CvCore.canManageCv(state.user) || state.cv.busy || state.cv.deletingBatch) return;
+    if (!CvCore.canManageCv(state.user) || state.cv.busy || state.cv.deletingBatch || Object.keys(state.cv.processing).length) return;
     const visible = cvVisibleDeleteIds();
     const ids = state.cv.selectedDeleteIds.filter(function (id) {return visible.includes(id);}).slice(0,CV_DELETE_BATCH_LIMIT);
     if (!ids.length) return;
@@ -4664,7 +4665,7 @@
       message:'Se eliminarán definitivamente los CVs seleccionados, sus documentos originales y sus resultados. Esta acción no se puede deshacer.<ul class="cv-delete-confirm-list">' + names.map(function (name) {return '<li>'+name+'</li>';}).join('') + '</ul>',
       confirmLabel:'Eliminar seleccionados',busyLabel:'Eliminando…',
       onConfirm:async function () {
-        if (!state.user || state.user.id!==actor || !CvCore.canManageCv(state.user) || state.cv.busy || state.cv.deletingBatch) return;
+        if (!state.user || state.user.id!==actor || !CvCore.canManageCv(state.user) || state.cv.busy || state.cv.deletingBatch || Object.keys(state.cv.processing).length) return;
         const batch={done:0,total:ids.length};
         state.cv.deletingBatch=batch;
         const current=function () {const me=DB.getSessionUser();return !!me&&me.id===actor&&CvCore.canManageCv(me)&&state.cv.deletingBatch===batch;};
@@ -5688,7 +5689,7 @@
     state.cv.selectedDeleteIds=state.cv.selectedDeleteIds.filter(function (id) {return eligible.includes(id);});
     const selectedCount=state.cv.selectedDeleteIds.length;
     const disabled=!!state.cv.deletingBatch||state.cv.busy;
-    const bulk=canManage&&eligible.length ? '<div class="card cv-delete-toolbar"><label class="cv-delete-check"><input type="checkbox" data-cv-delete-all'+(selectedCount===eligible.length?' checked':'')+(disabled?' disabled':'')+'> Seleccionar '+(eligible.length>CV_DELETE_BATCH_LIMIT?'hasta '+CV_DELETE_BATCH_LIMIT+' visibles':'todos los visibles')+'</label><span class="muted" data-cv-delete-count role="status">'+selectedCount+' seleccionados</span><button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete-selected"'+(!selectedCount||disabled?' disabled':'')+'>'+icon('trash',15)+' Eliminar seleccionados</button></div>' : '';
+    const bulk=canManage&&eligible.length ? '<div class="card cv-delete-toolbar"><label class="cv-delete-check"><input type="checkbox" data-cv-delete-all'+(selectedCount===Math.min(eligible.length,CV_DELETE_BATCH_LIMIT)?' checked':'')+(disabled?' disabled':'')+'> Seleccionar '+(eligible.length>CV_DELETE_BATCH_LIMIT?'hasta '+CV_DELETE_BATCH_LIMIT+' visibles':'todos los visibles')+'</label><span class="muted" data-cv-delete-count role="status">'+selectedCount+' seleccionados</span><button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete-selected"'+(!selectedCount||disabled?' disabled':'')+'>'+icon('trash',15)+' Eliminar seleccionados</button></div>' : '';
     return filterPanel + bulk + '<div class="cv-results">' + visible.map(cvResultCard).join('') + '</div>';
   }
 
