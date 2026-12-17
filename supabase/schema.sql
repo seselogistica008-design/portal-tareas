@@ -6061,3 +6061,127 @@ revoke all on function public.complete_cv_with_initial_chat(uuid, uuid, uuid, te
   from public, anon, authenticated;
 grant execute on function public.complete_cv_with_initial_chat(uuid, uuid, uuid, text, jsonb, text)
   to service_role;
+
+-- ============================================================
+-- Special messages: isolated read-only foundation.
+-- No pair is seeded. Only a separately reviewed privileged operation may
+-- configure the pair and enable it. The future write API must validate
+-- actor, state transitions, attachment contents, and schedule atomically.
+-- ============================================================
+
+create table if not exists public.special_message_pair (
+  singleton boolean primary key default true check (singleton),
+  sender_id uuid not null references public.profiles(id) on delete restrict,
+  recipient_id uuid not null references public.profiles(id) on delete restrict,
+  enabled boolean not null default false,
+  unique (sender_id, recipient_id),
+  check (sender_id <> recipient_id)
+);
+
+create table if not exists public.special_messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid not null,
+  recipient_id uuid not null,
+  title text not null check (char_length(btrim(title)) between 1 and 160),
+  body text not null check (char_length(btrim(body)) between 1 and 20000),
+  state text not null default 'draft' check (state in ('draft', 'published', 'cancelled')),
+  deliver_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  published_at timestamptz,
+  foreign key (sender_id, recipient_id) references public.special_message_pair(sender_id, recipient_id) on delete restrict,
+  check (state <> 'published' or published_at is not null)
+);
+
+create index if not exists special_messages_recipient_delivery_idx
+  on public.special_messages (recipient_id, deliver_at desc, id)
+  where state = 'published';
+create index if not exists special_messages_sender_created_idx
+  on public.special_messages (sender_id, created_at desc, id);
+
+create table if not exists public.special_message_images (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid not null references public.special_messages(id) on delete cascade,
+  slot smallint not null check (slot between 1 and 6),
+  storage_path text not null unique,
+  created_at timestamptz not null default now(),
+  unique (message_id, slot),
+  check (storage_path = message_id::text || '/' || id::text)
+);
+
+-- Local dismissal belongs to the recipient; it is not a response or a
+-- sender-visible read receipt. History remains available after dismissal.
+create table if not exists public.special_message_dismissals (
+  message_id uuid primary key references public.special_messages(id) on delete cascade,
+  dismissed_at timestamptz not null default now()
+);
+
+alter table public.special_message_pair enable row level security;
+alter table public.special_messages enable row level security;
+alter table public.special_message_images enable row level security;
+alter table public.special_message_dismissals enable row level security;
+
+revoke all on public.special_message_pair, public.special_messages,
+  public.special_message_images, public.special_message_dismissals from public, anon, authenticated;
+grant select on public.special_message_pair, public.special_messages,
+  public.special_message_images, public.special_message_dismissals to authenticated;
+grant select, insert, update, delete on public.special_message_pair, public.special_messages,
+  public.special_message_images, public.special_message_dismissals to service_role;
+
+drop policy if exists special_message_pair_read on public.special_message_pair;
+create policy special_message_pair_read on public.special_message_pair
+  for select to authenticated using (
+    enabled and (select public.is_active())
+    and (select auth.uid()) in (sender_id, recipient_id)
+  );
+
+drop policy if exists special_messages_read on public.special_messages;
+create policy special_messages_read on public.special_messages
+  for select to authenticated using (
+    (select public.is_active())
+    and exists (
+      select 1 from public.special_message_pair p
+      where p.enabled and p.sender_id = special_messages.sender_id
+        and p.recipient_id = special_messages.recipient_id
+    )
+    and (
+      sender_id = (select auth.uid())
+      or (recipient_id = (select auth.uid()) and state = 'published'
+        and published_at <= now() and deliver_at <= now())
+    )
+  );
+
+-- Parent visibility is evaluated with the caller's RLS permissions.
+drop policy if exists special_message_images_read on public.special_message_images;
+create policy special_message_images_read on public.special_message_images
+  for select to authenticated using (
+    exists (select 1 from public.special_messages m where m.id = message_id)
+  );
+
+drop policy if exists special_message_dismissals_read on public.special_message_dismissals;
+create policy special_message_dismissals_read on public.special_message_dismissals
+  for select to authenticated using (
+    exists (
+      select 1 from public.special_messages m
+      where m.id = message_id and m.recipient_id = (select auth.uid())
+        and m.state = 'published' and m.published_at <= now() and m.deliver_at <= now()
+    )
+  );
+
+-- Private bucket: no client upload, update or delete policies yet.
+-- Exact object names correspond to visible image metadata, never merely
+-- to a folder or to membership in another private module.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('special-message-images', 'special-message-images', false, 5242880,
+        array['image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+
+drop policy if exists special_message_objects_read on storage.objects;
+create policy special_message_objects_read on storage.objects
+  for select to authenticated using (
+    bucket_id = 'special-message-images'
+    and exists (
+      select 1 from public.special_message_images i
+      where i.storage_path = storage.objects.name
+    )
+  );
+
