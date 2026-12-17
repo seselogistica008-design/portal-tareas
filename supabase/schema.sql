@@ -7620,3 +7620,90 @@ end
 $inventory_asset_detail$;
 revoke all on function public.inventory_asset_detail(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_asset_detail(uuid) to authenticated;
+
+-- Fase 4A: employee directory and current custody / direct assignment history.
+create or replace function public.inventory_person_page(
+  p_query text default '',p_active boolean default null,p_after uuid default null
+) returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_person_page$
+declare v_data jsonb; v_query text:=lower(btrim(coalesce(p_query,'')));
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if char_length(v_query)>180 then raise exception using errcode='22023',message='Filtro inválido'; end if;
+  with candidates as (
+    select p.id,p.display_name,p.employee_code,p.company,p.active
+    from public.inventory_people p
+    where (p_after is null or p.id>p_after)
+      and (p_active is null or p.active=p_active)
+      and (v_query='' or exists(select 1 from unnest(array[p.display_name,p.employee_code,p.company]) s(value)
+        where strpos(lower(s.value),v_query)>0))
+    order by p.id limit 26
+  ), page as (select * from candidates order by id limit 25)
+  select jsonb_build_object(
+    'rows',coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from page p),'[]'::jsonb),
+    'more',(select count(*)>25 from candidates)
+  ) into v_data;
+  return v_data;
+end
+$inventory_person_page$;
+revoke all on function public.inventory_person_page(text,boolean,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_person_page(text,boolean,uuid) to authenticated;
+
+create or replace function public.inventory_person_detail(
+  p_person uuid,p_custody_offset integer default 0,p_history_offset integer default 0
+) returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_person_detail$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_person is null or p_custody_offset is null or p_history_offset is null
+     or p_custody_offset not between 0 and 100000 or p_history_offset not between 0 and 100000 then
+    raise exception using errcode='22023',message='Persona o página inválida';
+  end if;
+  with person as (
+    select id,display_name,employee_code,company,active,revision
+    from public.inventory_people where id=p_person
+  ), assigned as (
+    select id,asset_id,assigned_at from public.inventory_assignments
+    where person_id=p_person and returned_at is null
+  ), custody_raw as (
+    select a.asset_id,a.id as assignment_id,a.assigned_at,null::uuid as parent_asset_id,'direct'::text as mode
+    from assigned a
+    union all
+    select l.child_asset_id,a.id,greatest(a.assigned_at,l.linked_at),a.asset_id,'linked'::text
+    from assigned a join public.inventory_asset_links l on l.parent_asset_id=a.asset_id and l.unlinked_at is null
+  ), custody as (
+    select distinct on (r.asset_id) r.asset_id,r.assignment_id,r.assigned_at,r.parent_asset_id,r.mode,
+      a.brand,a.model,a.serial_number,a.asset_tag,a.operational_state,c.label as category_label
+    from custody_raw r join public.inventory_assets a on a.id=r.asset_id
+    join public.inventory_categories c on c.code=a.category_code
+    order by r.asset_id,r.mode,r.assignment_id
+  ), custody_page as (
+    select * from custody order by mode,asset_id offset p_custody_offset limit 25
+  ), history as (
+    select s.id,s.asset_id,s.assigned_at,s.returned_at,a.brand,a.model,a.serial_number,
+      c.label as category_label
+    from public.inventory_assignments s join public.inventory_assets a on a.id=s.asset_id
+    join public.inventory_categories c on c.code=a.category_code
+    where s.person_id=p_person
+  ), history_page as (
+    select * from history order by assigned_at desc,id desc offset p_history_offset limit 25
+  )
+  select jsonb_build_object(
+    'person',to_jsonb(p),
+    'direct_count',(select count(*) from custody where mode='direct'),
+    'linked_count',(select count(*) from custody where mode='linked'),
+    'custody_total',(select count(*) from custody),
+    'history_total',(select count(*) from history),
+    'custody',(select coalesce(jsonb_agg(to_jsonb(c) order by c.mode,c.asset_id),'[]'::jsonb) from custody_page c),
+    'history',(select coalesce(jsonb_agg(to_jsonb(h) order by h.assigned_at desc,h.id desc),'[]'::jsonb) from history_page h)
+  ) into v_data from person p;
+  return v_data;
+end
+$inventory_person_detail$;
+revoke all on function public.inventory_person_detail(uuid,integer,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_person_detail(uuid,integer,integer) to authenticated;
