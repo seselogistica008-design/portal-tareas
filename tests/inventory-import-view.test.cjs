@@ -1,0 +1,41 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {canSelect,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
+const row=(key,status,extra={})=>({key,status,sourceKey:'DEMO.XLSX|DEMO',row:3,category:'scanner',fields:{brand:'Zebra',serial_number:'0001'},...extra});
+const conflict=(field,action='conflict')=>({field,action});
+test('new and matching rows are selectable; review rows are not',()=>{
+  assert.equal(canSelect(row('a','new_candidate')),true);
+  assert.equal(canSelect(row('b','match_candidate')),true);
+  assert.equal(canSelect(row('c','review')),false);
+  assert.equal(canSelect(row('a','new_candidate'),{brand:'keep_local'}),false);
+});
+test('all and only descriptive conflicts require explicit decisions',()=>{
+  const r=row('a','conflict',{match:{id:'demo'},comparison:{decisions:[conflict('brand'),conflict('model')]}});
+  assert.equal(canSelect(r),false);
+  assert.equal(canSelect(r,{brand:'keep_local'}),false);
+  assert.equal(canSelect(r,{brand:'keep_local',model:'accept_source',serial_number:'accept_source'}),false);
+  assert.equal(canSelect(r,{brand:'keep_local',model:'accept_source'}),true);
+});
+test('identity review cannot be resolved in the descriptive editor',()=>{
+  const r=row('a','conflict',{match:{id:'demo'},comparison:{decisions:[conflict('asset_tag','review')]}});
+  assert.equal(canSelect(r,{asset_tag:'accept_source'}),false);
+});
+test('filter combines status and case-insensitive search, preserving input',()=>{
+  const rows=[row('a','new_candidate'),row('b','review',{fields:{brand:'Dell',serial_number:'0002'}})];
+  assert.deepEqual(filterRows(rows,'all',' ZEBRA ').map(x=>x.key),['a']);
+  assert.deepEqual(filterRows(rows,'review','0001'),[]);
+  assert.deepEqual(filterRows(rows,'review','0002').map(x=>x.key),['b']);
+  assert.equal(rows.length,2);
+});
+test('prepare only chosen eligible rows, copies decisions and enforces 100 limit',()=>{
+  const r=row('a','conflict',{match:{id:'demo'},comparison:{decisions:[conflict('brand')]}});
+  const choice={brand:'keep_local'},choices=new Map([['a',choice]]);
+  const p=selectedPayload([r,row('b','review')],new Set(['a']),choices);
+  choice.brand='accept_source';
+  assert.deepEqual(p.keys,['a']);
+  assert.deepEqual(p.resolutions.a,{brand:'keep_local'});
+  assert.throws(()=>selectedPayload([r],new Set(),choices));
+  assert.throws(()=>selectedPayload([r],new Set(['missing']),choices));
+  assert.throws(()=>selectedPayload([row('b','review')],new Set(['b']),choices));
+  assert.throws(()=>selectedPayload([],new Set(Array.from({length:101},(_,i)=>String(i))),choices));
+});
