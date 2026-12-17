@@ -4656,3 +4656,12 @@ select {
 .detail-description.rich-content,.private-entry-body.rich-content,.private-reply-body.rich-content { white-space:normal; }
 .comment-body .rich-content { margin-top:3px; }
 @media(max-width:600px) { .rich-toolbar { gap:2px; } .rich-toolbar button { min-width:28px; height:28px; } }
+
+/* Consistent presentation of AI-generated CV sections (no stored text changes). */
+.cv-summary h2, .cv-agent-message-body h2 { margin: 0 0 8px; color: var(--ink); font-size: 1.35em; font-weight: 700; line-height: 1.35; }
+.cv-summary h3, .cv-agent-message-body h3 { margin: 14px 0 7px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; line-height: 1.4; }
+.cv-summary ul, .cv-summary ol, .cv-agent-message-body ul, .cv-agent-message-body ol { padding-left: 22px; margin: 6px 0 10px; }
+.cv-summary ul, .cv-agent-message-body ul { list-style: disc; }
+.cv-summary ol, .cv-agent-message-body ol { list-style: decimal; }
+.cv-summary li, .cv-agent-message-body li { margin: 3px 0; line-height: 1.6; }
+.cv-summary u, .cv-agent-message-body u { text-decoration: underline; }
