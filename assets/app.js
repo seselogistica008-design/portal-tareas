@@ -1,4 +1,4 @@
-/* Portal de tareas: interfaz, vistas y eventos. Sin frameworks ni dependencias. */
+/* Portal360: interfaz, vistas y eventos. Sin frameworks ni dependencias. */
 (function () {
   'use strict';
 
@@ -590,7 +590,10 @@
       closeModal(); toast(delivery ? 'Detalle programado.' : 'Detalle disponible.', 'success');
       await openSpecialHistory(0);
     } catch (error) {
-      if (stillCurrent()) showFormError(form, form.dataset.id ? 'No se pudo completar la operación. Revisa el borrador en el historial antes de reintentar.' : (error.message || 'No se pudo guardar.'));
+      if (stillCurrent()) {
+        const message = error && error.specialPhotoMessage ? error.specialPhotoMessage : (!form.dataset.id ? (error.message || 'No se pudo guardar.') : 'No se pudo completar la operación.');
+        showFormError(form, message + (form.dataset.id ? ' Revisa el borrador en el historial antes de reintentar. Si hay fotos reservadas, elimínalo y crea uno nuevo.' : ''));
+      }
     }
   }
 
@@ -784,7 +787,7 @@
   // Autenticación
 
   function productMark(size) {
-    return '<span class="brand-mark">' + icon('board', size || 18) + '</span>';
+    return '<span class="brand-mark">' + icon('portal360', size || 18) + '</span>';
   }
 
   function authBrandHTML() {
@@ -792,18 +795,18 @@
       '<div class="brand-lockup">' +
         productMark(24) +
         '<span class="brand-divider"></span>' +
-        '<span class="brand-product">Portal de tareas</span>' +
+        '<span class="brand-product">Portal360</span>' +
       '</div>' +
       '<div class="auth-pitch">' +
-        '<h1>Todo el trabajo del equipo,<br><strong>en un solo lugar.</strong></h1>' +
-        '<p>Asigna tareas, sigue el avance y mantén a todos en la misma página, sin hojas de cálculo ni mensajes perdidos.</p>' +
+        '<h1>Todo tu entorno de trabajo,<br><strong>en un solo lugar.</strong></h1>' +
+        '<p>Gestiona actividades, recursos y documentos desde una plataforma conectada que crece con tu equipo.</p>' +
         '<ul class="auth-points">' +
-          '<li><span class="auth-point-icon">' + icon('board', 18) + '</span>Tablero visual por estado</li>' +
-          '<li><span class="auth-point-icon">' + icon('users', 18) + '</span>Tareas asignadas a cada persona</li>' +
-          '<li><span class="auth-point-icon">' + icon('flag', 18) + '</span>Prioridades y seguimiento</li>' +
+          '<li><span class="auth-point-icon">' + icon('board', 18) + '</span>Organización y seguimiento de tareas</li>' +
+          '<li><span class="auth-point-icon">' + icon('users', 18) + '</span>Colaboración entre departamentos</li>' +
+          '<li><span class="auth-point-icon">' + icon('folder', 18) + '</span>Documentos y recursos compartidos</li>' +
         '</ul>' +
       '</div>' +
-      '<p class="auth-note">' + icon('shield', 15) + ' Tus tareas se sincronizan de forma segura en la nube.</p>' +
+      '<p class="auth-note">' + icon('shield', 15) + ' Tu espacio de trabajo se sincroniza de forma segura en la nube.</p>' +
     '</aside>';
   }
 
@@ -811,9 +814,9 @@
     return '<div class="auth">' +
       authBrandHTML() +
       '<main class="auth-panel">' +
-        '<div class="auth-mobile-brand">' + productMark(16) + '<span class="brand-product">Portal de tareas</span></div>' +
+        '<div class="auth-mobile-brand">' + productMark(16) + '<span class="brand-product">Portal360</span></div>' +
         '<div class="auth-card">' + cardHTML + '</div>' +
-        '<p class="auth-copy">Portal de tareas</p>' +
+        '<p class="auth-copy">Portal360</p>' +
       '</main>' +
     '</div>';
   }
@@ -821,7 +824,7 @@
   function renderAuth() {
     const mode = state.authMode || 'login';
     if (!state.user) applyColorPreferences({});
-    document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Portal de tareas';
+    document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Portal360';
 
     let card;
     if (state.authNotice) card = authNoticeHTML(state.authNotice);
@@ -920,7 +923,7 @@
 
   function renderPending() {
     const me = state.user || DB.getSessionUser();
-    document.title = 'Cuenta pendiente · Portal de tareas';
+    document.title = 'Cuenta pendiente · Portal360';
     const name = me ? esc(me.name) : '';
     const email = me && me.email ? esc(me.email) : '';
 
@@ -940,7 +943,7 @@
   }
 
   function renderBoot() {
-    document.title = 'Conectando · Portal de tareas';
+    document.title = 'Conectando · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       productMark(24) +
       '<span class="boot-spinner" aria-hidden="true"></span>' +
@@ -950,7 +953,7 @@
   }
 
   function renderBootError(message) {
-    document.title = 'Sin conexión · Portal de tareas';
+    document.title = 'Sin conexión · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       '<span class="boot-error-icon">' + icon('alert', 24) + '</span>' +
       '<h1>No se pudo conectar</h1>' +
@@ -994,7 +997,7 @@
       '<aside class="sidebar" id="sidebar">' +
         '<a class="brand" href="#/">' +
           productMark(18) +
-          '<span class="brand-product">Portal de tareas</span>' +
+          '<span class="brand-product">Portal360</span>' +
         '</a>' +
         '<button type="button" class="btn btn-primary btn-block new-task-btn" data-action="new-task">' +
           icon('plus', 18) + ' Nueva tarea' +
@@ -1029,7 +1032,7 @@
     const mobileBar =
       '<header class="mobile-bar portal-global-bar">' +
         '<button type="button" class="icon-btn" data-action="toggle-nav" aria-label="Abrir menú">' + icon('menu', 22) + '</button>' +
-        '<a class="mobile-brand" href="#/">' + productMark(16) + '<span class="mobile-product">Portal de tareas</span></a>' +
+        '<a class="mobile-brand" href="#/">' + productMark(16) + '<span class="mobile-product">Portal360</span></a>' +
         '<button type="button" class="btn btn-primary btn-icon" data-action="new-task" aria-label="Nueva tarea">' + icon('plus', 20) + '</button>' +
         notificationButton() +
       '</header>';
@@ -1059,7 +1062,7 @@
         '</div>' +
       '</div>';
 
-    document.title = (titles[route.name] || 'Tareas') + ' · Portal de tareas';
+    document.title = (titles[route.name] || 'Tareas') + ' · Portal360';
 
     if (route.name === 'qr' && window.QRTool) {
       window.QRTool.mount(document.getElementById('qr-tool-root'));
