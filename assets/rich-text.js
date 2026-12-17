@@ -27,6 +27,31 @@ close();p.push(line);
 });
 flush();close();return out.join('');
 }
+// CV summaries share the same visual labels regardless of the provider's
+// Markdown spelling. Keep the stored text untouched; never interpret raw HTML.
+function renderCvSummary(md){
+var source=String(md==null?'':md).replace(/\r\n?/g,'\n');
+var labels=[
+{key:'title',label:'Resumen ejecutivo del perfil profesional'},
+{key:'pending',label:'Aspectos pendientes de validación'},
+{key:'conclusion',label:'Conclusión'}
+];
+var lines=source.split('\n'),normalized=[];
+lines.forEach(function(line){
+var clean=line.trim().replace(/^#{1,6}\s*/,'');
+for(var i=0;i<labels.length;i++){
+var label=labels[i].label;
+var match=new RegExp('^(?:\\*\\*|__)?'+label+'(?:\\s*:)?(?:\\*\\*|__)?(?:\\s*:)?(?=\\s|$)\\s*(.*)$','i').exec(clean);
+if(match){
+normalized.push('',(labels[i].key==='title'?'## ':'### ')+label,'');
+if(match[1])normalized.push(match[1]);
+return;
+}
+}
+normalized.push(line);
+});
+return render(normalized.join('\n'));
+}
 function toolbarHTML(){
 var items=[['bold','<strong>B</strong>','Negrita'],['italic','<em>I</em>','Cursiva'],['underline','<u>U</u>','Subrayado'],['strike','<s>S</s>','Tachado'],['sep','',''],['heading','H','Subtítulo'],['bullet','•','Viñetas'],['ordered','1.','Lista numerada'],['quote','❝','Cita'],['link','↗','Enlace']];
 return '<div class="rich-toolbar" role="toolbar" aria-label="Formato de texto">'+items.map(function(x){return x[0]==='sep'?'<span class="rich-toolbar-separator" aria-hidden="true"></span>':'<button type="button" data-rich-command="'+x[0]+'" aria-label="'+x[2]+'" title="'+x[2]+'">'+x[1]+'</button>';}).join('')+'</div>';
@@ -48,5 +73,5 @@ el.focus();el.setSelectionRange(cs,ce);el.dispatchEvent(new Event('input',{bubbl
 document.addEventListener('click',function(ev){var btn=ev.target.closest('[data-rich-command]');if(!btn)return;var wrap=btn.closest('.rich-editor');var area=wrap&&wrap.querySelector('textarea');if(!area){var parent=btn.parentElement&&btn.parentElement.parentElement;area=parent&&parent.querySelector('textarea');}if(area)apply(area,btn.dataset.richCommand);});
 document.addEventListener('keydown',function(ev){var el=ev.target;if(!el||el.tagName!=='TEXTAREA'||!el.closest('.rich-editor')||!(ev.ctrlKey||ev.metaKey))return;var k=ev.key.toLowerCase(),cmd=k==='b'?'bold':k==='i'?'italic':k==='u'?'underline':'';if(cmd){ev.preventDefault();apply(el,cmd);}});
 function preview(md){return String(md==null?'':md).replace(/\[([^\]]+)\]\((?:https?:\/\/[^)]+|mailto:[^)]+)\)/g,'$1').replace(/^\s{0,3}#{1,4}\s+/gm,'').replace(/^\s*>\s?/gm,'').replace(/^\s*(?:[-*+] |\d+[.)] )/gm,'').replace(/\*\*|__|~~|\+\+|[*_`]/g,'').replace(/\n+/g,' ').trim();}
-root.RichText={render:render,preview:preview,toolbarHTML:toolbarHTML};
+root.RichText={render:render,renderCvSummary:renderCvSummary,preview:preview,toolbarHTML:toolbarHTML};
 })(window);
