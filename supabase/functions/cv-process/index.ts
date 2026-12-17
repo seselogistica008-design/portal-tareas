@@ -18,7 +18,7 @@ import { MIME_PDF, UUID_RE } from '../_shared/cv/constants.ts';
 import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
 import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
-import { extractCvDocument } from '../_shared/cv/extract.ts';
+import { extractCvDocument, inspectPdfPageCount } from '../_shared/cv/extract.ts';
 import { prepareFastPdf } from '../_shared/cv/fast-pdf.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import { runUnifiedCvPipeline } from '../_shared/cv/unified-analysis.ts';
@@ -160,8 +160,11 @@ Deno.serve(async (request) => {
       analyzeFastPdf: fastEnabled
         ? (document, bytes) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, { kind: 'local-pdf', bytes }))
         : undefined,
+      inspectCompactVisualPdf: visualCompactEnabled
+        ? (bytes) => measure('extractionMs', () => inspectPdfPageCount(bytes))
+        : undefined,
       analyzeCompactVisualPdf: visualCompactEnabled
-        ? (document, bytes) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, { kind: 'visual-compact-pdf', bytes }))
+        ? (document, bytes, pageCount) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, { kind: 'visual-compact-pdf', bytes, pageCount }))
         : undefined,
       saveUnifiedCompleted: unifiedEnabled
         ? (id, result, attemptId, promptVersion, analysis, profile, sha256, chatInitial) =>
