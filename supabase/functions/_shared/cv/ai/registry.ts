@@ -47,9 +47,8 @@ export function createStructuredProvider(
 ): StructuredProvider | null {
   const provider = createAiProvider(env, fetchImpl);
   if (!provider) return null;
-  const candidate = provider as Partial<StructuredProvider>;
-  if (typeof candidate.generate !== 'function') {
+  if (!('generate' in provider) || typeof provider.generate !== 'function') {
     throw new AiError('ai_config');
   }
-  return provider as StructuredProvider;
+  return provider as AiProvider & StructuredProvider;
 }
