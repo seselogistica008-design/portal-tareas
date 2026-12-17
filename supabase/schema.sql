@@ -6789,6 +6789,7 @@ declare
   v_b public.inventory_assets%rowtype;
   v_stock public.inventory_stock%rowtype;
   v_result uuid;
+  v_child uuid;
   v_after bigint;
   v_time timestamptz;
 begin
@@ -6837,8 +6838,16 @@ begin
   else
     -- All asset operations lock involved assets in UUID order. The row lock
     -- on the child serializes link vs direct assignment.
+    v_child := p_related;
+    if p_action='unlink' then
+      -- Use the expected link id, not the child id: a stale request must
+      -- never close a newer link between the same two assets.
+      select child_asset_id into v_child from public.inventory_asset_links
+        where id=p_related and parent_asset_id=p_subject and unlinked_at is null;
+      if not found then raise exception 'Vínculo vigente no encontrado'; end if;
+    end if;
     perform id from public.inventory_assets
-      where id=p_subject or (p_action in ('link','unlink') and id=p_related)
+      where id=p_subject or (p_action in ('link','unlink') and id=v_child)
       order by id for update;
     select * into v_a from public.inventory_assets where id=p_subject;
     if not found then raise exception 'Activo no encontrado'; end if;
@@ -6878,9 +6887,9 @@ begin
       insert into public.inventory_asset_links(parent_asset_id,child_asset_id,linked_at,linked_by)
         values(p_subject,p_related,v_time,v_actor) returning id into v_result;
     else
-      -- p_related identifies the child; do not unlink a different parent.
+      -- p_related is the expected link id. Recheck after row locking.
       update public.inventory_asset_links set unlinked_at=v_time,unlinked_by=v_actor
-        where parent_asset_id=p_subject and child_asset_id=p_related and unlinked_at is null returning id into v_result;
+        where id=p_related and parent_asset_id=p_subject and child_asset_id=v_child and unlinked_at is null returning id into v_result;
       if not found then raise exception 'Vínculo vigente no encontrado'; end if;
     end if;
   end if;
