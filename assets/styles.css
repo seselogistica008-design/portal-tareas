@@ -4779,3 +4779,48 @@ button.nav-item.portal-notification-button { width:100%; border:0; background:tr
 .portal-notification-row small { color:var(--muted); }
 .portal-notification-dot { width:8px; height:8px; flex:0 0 8px; border-radius:50%; background:var(--primary); margin-top:6px; }
 .portal-notification-row:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+
+/* Native file selectors across the portal. Preserve existing custom/hidden
+   upload controls and the browser's selected-file label and keyboard behavior. */
+input[type="file"]:not([hidden]):not(.attachment-input) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 40px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+input[type="file"]::file-selector-button {
+  margin: 0 10px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--primary-line);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+input[type="file"]:not(:disabled)::file-selector-button:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+input[type="file"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+input[type="file"]:disabled::file-selector-button {
+  cursor: not-allowed;
+  opacity: .6;
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type="file"]::file-selector-button { transition: none; }
+}
