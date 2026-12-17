@@ -151,7 +151,18 @@ Deno.serve(async (request) => {
       analyzeNarrative: narrativeEnabled ? (input) => measure('pipelineMs', () => runNarrativeCv(input, timedProvider)) : undefined,
       saveNarrative: narrativeEnabled ? (id, attemptId, sha256, result) =>
         measure('persistenceMs', () => saveUnifiedCompleted(env, id, result.analysis, attemptId, CV_NARRATIVE_PROMPT_VERSION, 'partial', result.profile, sha256, auth.userId, result.chatInitial)) : undefined,
-      findVisible: (id) => findVisibleDocument(env, auth.token, id),
+      findVisible: async (id) => {
+        const doc = await findVisibleDocument(env, auth.token, id);
+        // Never fall back to the legacy pipeline for an ordinary CV in this release.
+        // Pending historical replacements are the only compatibility exception.
+        if (doc && doc.status !== 'completed' && !doc.replacesDocumentId) {
+          if (!narrativeEnabled) throw new HttpError(503, 'processing_paused');
+          if (!doc.candidateId || (doc.mimeType !== MIME_PDF && doc.mimeType !== MIME_DOCX)) {
+            throw new HttpError(409, 'conflict');
+          }
+        }
+        return doc;
+      },
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
       download: (path) => measure('downloadMs', () => downloadDocument(env, path)),
       extractDocument: (bytes, mime) => measure('extractionMs', () => extractCvDocument(bytes, mime)),
