@@ -24,6 +24,7 @@ create policy fixture_task_read on public.tasks for select to authenticated usin
 alter table public.private_space_entries enable row level security;
 create policy fixture_private_read on public.private_space_entries for select to authenticated using (public.is_private_space_member());
 grant select on public.profiles,public.tasks,public.private_space_entries to authenticated;
+grant select on public.profiles to service_role;
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets,name text,unique(bucket_id,name));
 alter table storage.objects enable row level security;
