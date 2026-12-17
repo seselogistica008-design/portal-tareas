@@ -2501,6 +2501,47 @@
     );
   }
 
+  // Catalog entries are repository-owned images; no external URLs or user paths.
+  const AVATAR_PRESET_CATALOG = './assets/avatar-presets.json';
+  async function openAvatarPresets() {
+    const actor=DB.getSessionUser();
+    if(!actor||!actor.active)return;
+    const head='<div class="modal-head"><div><h2>Fotos de perfil predeterminadas</h2><p class="modal-sub">Elige una imagen para personalizar tu perfil.</p></div><button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">'+icon('x',18)+'</button></div>';
+    const foot='<div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="close-modal">Cerrar</button></div>';
+    openModal(head+'<div class="modal-body"><p class="muted" role="status">Cargando galería…</p></div>'+foot);
+    const generation=modalGeneration;
+    const current=function(){const me=DB.getSessionUser();return me&&me.active&&me.id===actor.id&&generation===modalGeneration;};
+    try {
+      const response=await fetch(AVATAR_PRESET_CATALOG,{cache:'no-cache'});
+      if(!response.ok)throw new Error('Galería no disponible.');
+      const data=await response.json();
+      if(!Array.isArray(data))throw new Error('Galería inválida.');
+      const entries=data.filter(function(entry){return entry&&typeof entry.label==='string'&&typeof entry.file==='string'&&/^[a-zA-Z0-9_-]+\.(webp|png|jpe?g)$/i.test(entry.file);}).slice(0,200);
+      if(!current())return;
+      const cards=entries.map(function(entry){
+        return '<button type="button" class="avatar-preset-card" data-action="avatar-preset-select" data-file="'+esc(entry.file)+'" aria-label="Elegir '+esc(entry.label)+'"><img loading="lazy" decoding="async" src="./assets/avatars/'+esc(entry.file)+'" alt=""><span>'+esc(entry.label)+'</span></button>';
+      }).join('');
+      openModal(head+'<div class="modal-body">'+(cards?'<div class="avatar-preset-grid">'+cards+'</div>':'<div class="avatar-preset-empty">'+icon('image',32)+'<strong>Próximamente</strong><p class="muted">Todavía no hay fotos predeterminadas. Puedes seguir subiendo tu propia imagen.</p></div>')+formErrorHTML()+'</div>'+foot,{wide:true});
+    }catch(error){if(current())openModal(head+'<div class="modal-body"><p class="form-error">No se pudo cargar la galería.</p><button type="button" class="btn btn-ghost" data-action="avatar-presets">Reintentar</button></div>'+foot);}
+  }
+  async function selectAvatarPreset(button) {
+    const actor=DB.getSessionUser(),generation=modalGeneration;
+    const file=String(button.dataset.file||'');
+    if(!actor||!actor.active||!button.closest('.avatar-preset-grid')||!/^[a-zA-Z0-9_-]+\.(webp|png|jpe?g)$/i.test(file)||button.disabled)return;
+    button.disabled=true;
+    try{
+      const response=await fetch('./assets/avatars/'+file);
+      if(!response.ok)throw new Error('No se pudo cargar la imagen.');
+      const blob=await response.blob();
+      if(!/^image\/(png|jpeg|webp)$/i.test(blob.type)||!blob.size||blob.size>8*1024*1024)throw new Error('Imagen no válida.');
+      const me=DB.getSessionUser();
+      if(!me||!me.active||me.id!==actor.id||generation!==modalGeneration)return;
+      openAvatarPreview(new File([blob],file,{type:blob.type}),true);
+    }catch(error){
+      if(generation===modalGeneration&&button.isConnected)showFormError(modalRoot,error.message||'No se pudo cargar la imagen.');
+    }finally{if(button.isConnected)button.disabled=false;}
+  }
+
   function handleAvatarUpload(input) {
     const file = input.files && input.files[0];
     input.value = '';
@@ -2518,7 +2559,7 @@
     openAvatarPreview(file);
   }
 
-  function openAvatarPreview(file) {
+  function openAvatarPreview(file, fromPreset) {
     if (avatarPreviewUrl) URL.revokeObjectURL(avatarPreviewUrl);
     avatarPreviewUrl = URL.createObjectURL(file);
     pendingAvatarFile = file;
@@ -2535,7 +2576,7 @@
       '</div>' +
       '<div class="modal-foot">' +
         '<button type="button" class="btn btn-ghost" data-action="close-modal">Cancelar</button>' +
-        '<button type="button" class="btn btn-ghost" data-action="choose-avatar">Elegir otra</button>' +
+        '<button type="button" class="btn btn-ghost" data-action="' + (fromPreset?'avatar-presets':'choose-avatar') + '">Elegir otra</button>' +
         '<button type="button" class="btn btn-primary" data-action="save-avatar">Guardar foto</button>' +
       '</div>'
     );
@@ -6015,6 +6056,7 @@
           '<div><strong>Foto de perfil</strong><p class="field-help">PNG, JPG o WebP. Se recorta en cuadrado y se optimiza automáticamente.</p></div>' +
           '<div class="avatar-editor-actions">' +
             '<button type="button" class="btn btn-ghost btn-sm" data-action="choose-avatar">' + icon('upload', 15) + ' Cambiar foto</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="avatar-presets">' + icon('image',15) + ' Fotos de perfil predeterminadas</button>' +
             '<input id="avatar-input" type="file" accept="image/png,image/jpeg,image/webp" data-avatar-input hidden>' +
             (me.avatarUrl ? '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="remove-avatar">' + icon('trash', 15) + ' Quitar</button>' : '') +
           '</div>' +
@@ -7188,6 +7230,12 @@
         break;
       }
 
+      case 'avatar-presets':
+        await openAvatarPresets();
+        break;
+      case 'avatar-preset-select':
+        await selectAvatarPreset(target);
+        break;
       case 'choose-avatar': {
         const input = document.getElementById('avatar-input');
         if (input) input.click();
