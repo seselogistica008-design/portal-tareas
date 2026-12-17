@@ -141,8 +141,11 @@ Deno.serve(async (request) => {
     const visualCompactEnabled = unifiedEnabled && provider.supportsPdfVision === true &&
       String(env.CV_VISUAL_COMPACT_ENABLED || '').trim().toLowerCase() === 'true';
 
-    const narrativeEnabled = provider.id === 'openai' &&
-      String(env.CV_NARRATIVE_ENABLED || '').trim().toLowerCase() === 'true';
+    const narrativeEnabled = String(env.CV_NARRATIVE_ENABLED || '').trim().toLowerCase() === 'true';
+    // When selected, fail closed instead of silently reverting to another provider.
+    if (narrativeEnabled && (provider.id !== 'openai' || !provider.supportsPdfVision)) {
+      throw new HttpError(503, 'provider_unsupported');
+    }
     const outcome = await processCvDocument(documentId, {
       prepareNarrative: narrativeEnabled ? (bytes, mime) => measure('extractionMs', () => prepareNarrativeInput(bytes, mime)) : undefined,
       analyzeNarrative: narrativeEnabled ? (input) => measure('pipelineMs', () => runNarrativeCv(input, timedProvider)) : undefined,
