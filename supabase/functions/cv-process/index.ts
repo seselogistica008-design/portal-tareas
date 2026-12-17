@@ -19,6 +19,7 @@ import { requireAuthorizedProcessing } from '../_shared/cv/guard.ts';
 import { createStructuredProvider } from '../_shared/cv/ai/registry.ts';
 import type { StructuredProvider } from '../_shared/cv/ai/types.ts';
 import { extractCvDocument } from '../_shared/cv/extract.ts';
+import { prepareFastPdf } from '../_shared/cv/fast-pdf.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import { runUnifiedCvPipeline } from '../_shared/cv/unified-analysis.ts';
 import {
@@ -133,6 +134,9 @@ Deno.serve(async (request) => {
     // migration and synthetic equivalence checks have been reviewed.
     const unifiedEnabled = String(env.CV_UNIFIED_ANALYSIS_ENABLED || '').trim().toLowerCase() === 'true' &&
       provider.id === 'openai';
+    // Independent, explicitly enabled pilot. No default routing change.
+    const fastEnabled = unifiedEnabled && provider.supportsPdfVision === true &&
+      String(env.CV_FAST_ANALYSIS_ENABLED || '').trim().toLowerCase() === 'true';
 
     const outcome = await processCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
@@ -147,6 +151,12 @@ Deno.serve(async (request) => {
         ? (document, bytes, mime) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, {
             kind: mime === MIME_PDF ? 'pdf' : 'docx', bytes
           }))
+        : undefined,
+      prepareFastPdf: fastEnabled
+        ? (bytes) => measure('extractionMs', () => prepareFastPdf(bytes))
+        : undefined,
+      analyzeFastPdf: fastEnabled
+        ? (document, bytes) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, { kind: 'local-pdf', bytes }))
         : undefined,
       saveUnifiedCompleted: unifiedEnabled
         ? (id, result, attemptId, promptVersion, analysis, profile, sha256, chatInitial) =>
@@ -174,6 +184,9 @@ Deno.serve(async (request) => {
         chatMode: outcome.chatMode,
         chatFallbackReason: outcome.chatFallbackReason,
         chatFallbackDetail: outcome.chatFallbackDetail,
+        fastPdfReason: outcome.fastPdfReason,
+        fastPdfMode: outcome.fastPdfMode,
+        fastPdfFallbackDetail: outcome.fastPdfFallbackDetail,
         timing,
         replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
         ms: Date.now() - started
