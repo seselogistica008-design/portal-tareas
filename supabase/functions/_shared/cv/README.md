@@ -1,20 +1,26 @@
 # Resumir CVs · backend (fase 2)
 
 Edge Functions de la funcionalidad **Resumir CVs**, exclusiva de Recursos
-Humanos. La interfaz visual se implementa en una fase posterior.
+Humanos.
+
+**Estado actual de la interfaz:** «Editar perfil» permite modificar únicamente
+el nombre del candidato. Ya no se muestra el botón «Historial» de cambios del
+perfil ni se permite iniciar reemplazos de CV. `cv-create` rechaza solicitudes
+con `replaceDocumentId`; `cv-process` conserva la ruta de compatibilidad para
+completar de forma segura reemplazos que ya estuvieran pendientes. La auditoría
+SQL se conserva aunque no exista una vista de historial en la interfaz.
 
 ## Funciones
 
 | Función | Entrada | Responsabilidad |
 |---|---|---|
-| `cv-create` | `{ files: [{ name, mimeType, size }] }` o `{ replaceDocumentId, files: [un archivo] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Con `replaceDocumentId` registra un único reemplazo `pending` en el mismo candidato sin mover el documento vigente |
+| `cv-create` | `{ files: [{ name, mimeType, size }] }` | Valida el lote (1–15), crea una ficha de candidato y filas `pending`, y devuelve un token de subida por documento. Rechaza solicitudes antiguas con `replaceDocumentId` (`410 replacement_disabled`) |
 | `cv-process` | `{ documentId }` | Reclama el documento y valida sus bytes. Para PDF con OpenAI visión, adjunta el PDF original a la misma solicitud estructurada que lee sus páginas e imágenes, extrae hechos y redacta el resumen. Valida referencias y guarda el resultado. No hay una llamada OCR previa ni una segunda llamada de extracción. DOCX y proveedores sin visión conservan la ruta textual. |
 | `cv-delete` | `{ documentId }` | Solicita la eliminación: deja una tumba si pudo haber un worker vivo o una URL de subida vigente y purga objeto y fila tras el plazo de seguridad; también completa la limpieza posterior de un documento anterior reemplazado |
 | `cv-download` | `{ documentId }` | Devuelve una URL firmada de lectura de 60 segundos |
 
 Flujo: `cv-create` → subida directa con `uploadToSignedUrl` → `cv-process` por
-documento. Un fallo en un documento no detiene el resto del lote. El reemplazo
-usa el mismo flujo con un único archivo y `replaceDocumentId`.
+documento. Un fallo en un documento no detiene el resto del lote.
 
 ## Extracción estructurada (etapa 1)
 
@@ -527,9 +533,9 @@ usa el mismo flujo con un único archivo y `replaceDocumentId`.
   `search_path = ''`, exige `is_cv_hr_admin()` y revoca el UPDATE directo de
   `profile_overrides` para que no exista una vía sin auditoría. Un miembro RH
   viewer solo consulta el perfil y su historial, y descarga el original.
-- La UI ofrece «Editar perfil» (solo admin RH) e «Historial» (RH viewer/admin)
-  sin mostrar JSON ni detalles técnicos; los cambios persisten al recargar
-  porque `profile_overrides` se lee de `hr_candidates`.
+- La UI ofrece «Editar perfil» (solo admin RH) para corregir únicamente el nombre
+  del candidato. La auditoría se sigue registrando en SQL, pero ya no se muestra
+  el botón de historial de cambios del perfil.
 - `cv_documents.candidate_id` relaciona el documento con su ficha. La migración
   crea una ficha por cada documento histórico sin candidate_id.
 - `cv_documents.file_sha256` se calcula en el servidor sobre los bytes reales.
