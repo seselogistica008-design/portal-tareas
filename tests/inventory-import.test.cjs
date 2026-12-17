@@ -57,6 +57,7 @@ test('unknown response keeps same immutable batch for explicit retry',async()=>{
   const x=fixture({assets:[],baselines:[]},sheets(row(3,'0001')));
   const p=await x.flow.analyze([]),batch=x.flow.prepare([p.rows[0].key]);
   x.setFail(true);await assert.rejects(x.flow.confirm(batch),{code:'CONFIRM_UNVERIFIED'});
+  await assert.rejects(x.flow.analyze([]),{code:'PENDING_BATCH'});
   x.setFail(false);await assert.rejects(x.flow.confirm({...batch}),{code:'INVALID_PREVIEW'});
   await x.flow.confirm(batch);
   assert.deepEqual(x.calls[1].payload,x.calls[2].payload);
