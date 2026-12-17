@@ -432,3 +432,62 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Directory and detail are read only, bounded, and protected by RLS.
+begin;
+insert into public.inventory_people(id,display_name) values ('91000000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_assets(id,category_code,serial_number,brand,operational_state)
+select ('94000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'scanner','DEMO-'||i,'Synthetic','operational'
+from generate_series(1,26) as s(i);
+insert into public.inventory_assets(id,category_code,serial_number,operational_state)
+values ('95000000-0000-4000-8000-000000000001','battery','BAT-DEMO','operational');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare d jsonb; p jsonb;
+  a constant uuid:='94000000-0000-4000-8000-000000000001';
+  b constant uuid:='95000000-0000-4000-8000-000000000001';
+  person constant uuid:='91000000-0000-4000-8000-000000000001';
+  i integer;
+begin
+  perform public.inventory_operation(gen_random_uuid(),'assign',a,person);
+  perform public.inventory_operation(gen_random_uuid(),'link',a,b);
+  perform public.inventory_save_identifiers(gen_random_uuid(),a,1,'{"imei1":"000000000000001"}');
+  p:=public.inventory_asset_page('synthetic','scanner','operational',null);
+  if jsonb_array_length(p->'rows')<>25 or not (p->>'more')::boolean then raise exception 'first page incorrect'; end if;
+  p:=public.inventory_asset_page('synthetic','scanner','operational',(p#>>'{rows,24,id}')::uuid);
+  if jsonb_array_length(p->'rows')<>1 or (p->>'more')::boolean then raise exception 'cursor incorrect'; end if;
+  p:=public.inventory_asset_page('%',null,null,null);
+  if jsonb_array_length(p->'rows')<>0 then raise exception 'search wildcard interpreted'; end if;
+  p:=public.inventory_asset_page('DEMO-1','battery',null,null);
+  if jsonb_array_length(p->'rows')<>0 then raise exception 'category filter incorrect'; end if;
+  d:=public.inventory_asset_detail(a);
+  if d#>>'{asset,id}'<>a::text or d#>>'{custody,0,mode}'<>'direct'
+     or d#>>'{identifiers,0,value}'<>'000000000000001' or d#>>'{links,0,id}'<>b::text
+     or d#>>'{history,0,person_id}'<>person::text then raise exception 'direct detail incorrect'; end if;
+  d:=public.inventory_asset_detail(b);
+  if d#>>'{custody,0,mode}'<>'linked' or d#>>'{custody,0,person_id}'<>person::text
+     or d#>>'{links,0,direction}'<>'parent' or jsonb_array_length(d->'history')<>0 then
+    raise exception 'derived custody incorrect'; end if;
+  if public.inventory_asset_detail(gen_random_uuid()) is not null then raise exception 'unknown asset returned'; end if;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    if i in (1,3,5) then
+      if public.inventory_asset_detail(a) is null then raise exception 'authorized detail denied'; end if;
+    else
+      begin perform public.inventory_asset_page();raise exception 'unauthorized page accepted';
+      exception when insufficient_privilege then null; end;
+      begin perform public.inventory_asset_detail(a);raise exception 'unauthorized detail accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end; $$;
+reset role;
+set local role anon;
+do $$ begin
+  begin perform public.inventory_asset_page();raise exception 'anonymous page accepted';
+  exception when insufficient_privilege then null; end;
+  begin perform public.inventory_asset_detail(gen_random_uuid());raise exception 'anonymous detail accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
