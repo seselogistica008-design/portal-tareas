@@ -1,6 +1,6 @@
-# Portal de Tareas
+# Portal360
 
-Aplicación web para organizar el trabajo de un equipo pequeño: tareas con responsables, prioridad y estado, tablero visual, comentarios, adjuntos y recursos compartidos. Incluye tema claro/oscuro y se puede instalar como aplicación (PWA).
+Plataforma modular de gestión interna (anteriormente Portal de Tareas). Centraliza tareas, colaboración, Recursos Humanos, documentos, recursos y herramientas. Incluye tema claro/oscuro y se puede instalar como aplicación (PWA). Inventarios es una línea de evolución futura, no un módulo activo. El cambio de identidad conserva la URL, el ID de la PWA, las cuentas, los datos y los permisos.
 
 ## Tecnología
 
