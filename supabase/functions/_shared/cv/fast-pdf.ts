@@ -125,6 +125,9 @@ function darkColor(name: string, args: unknown): string | null {
     const channels = Array.from(values);
     if (channels.some((v) => typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 255)) return null;
     rgb = channels as number[];
+    // A nonzero 0..1 triple could be normalized RGB rather than bytes.
+    // Do not accept it without an unambiguous representation.
+    if (Math.max(...rgb) > 0 && Math.max(...rgb) <= 1) return null;
   } else return null;
   if (Math.max(...rgb) > 128) return null;
   return rgb.join(',');
