@@ -35,7 +35,7 @@ returns uuid
 language plpgsql
 security invoker
 set search_path = ''
-as $
+as $function$
 declare
   v_candidate_id uuid;
   v_doc public.cv_documents%rowtype;
@@ -154,7 +154,7 @@ Security review: use SECURITY INVOKER with service_role-only EXECUTE, never gran
 
   return v_conversation_id;
 end;
-$;
+$function$;
 
 revoke all on function public.complete_cv_with_initial_chat(uuid, uuid, uuid, text, jsonb, text)
   from public, anon, authenticated;
