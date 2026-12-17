@@ -5,7 +5,7 @@ function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){retur
 function url(v){v=String(v||'').trim();return /^(https?:\/\/|mailto:)/i.test(v)?v:'';}
 // Parse a constrained Markdown subset; escape each literal exactly once.
 // Do not perform replacements over generated HTML or link attributes.
-var delimiters=[['**','strong'],['__','strong'],['++','u'],['~~','del'],['*','em'],['_','em']];
+var delimiters=[['***','strong><em'],['___','strong><em'],['**','strong'],['__','strong'],['++','u'],['~~','del'],['*','em'],['_','em']];
 function escapedAt(text,index){
 var count=0;while(index>0&&text.charAt(--index)==='\\')count++;return count%2===1;
 }
@@ -51,7 +51,8 @@ var j=findClose(text,marker,i+marker.length);
 if(j<=i+marker.length||text.slice(i+marker.length,j).indexOf('\n')!==-1)continue;
 var inner=text.slice(i+marker.length,j);
 if(!inner.trim())continue;
-out+='<'+tag+'>'+inline(inner,depth+1)+'</'+tag+'>';i=j+marker.length;found=true;break;
+var content=inline(inner,depth+1);
+out+=tag==='strong><em'?'<strong><em>'+content+'</em></strong>':'<'+tag+'>'+content+'</'+tag+'>';i=j+marker.length;found=true;break;
 }
 if(!found){out+=esc(ch);i++;}
 }
@@ -62,10 +63,10 @@ var lines=String(md==null?'':md).replace(/\r\n?/g,'\n').split('\n'),out=[],p=[],
 function flush(){if(p.length){out.push('<p>'+inline(p.join('\n')).replace(/\n/g,'<br>')+'</p>');p=[];}}
 function close(){if(list){out.push('</'+list+'>');list='';}}
 lines.forEach(function(line){
-var h=/^(#{1,4})\s+(.+)$/.exec(line),b=/^\s*[-*+]\s+(.+)$/.exec(line),o=/^\s*\d+[.)]\s+(.+)$/.exec(line);
+var h=/^(#{1,6})\s+(.+)$/.exec(line)||/^(#{1,6})(?!#)([^#].*?)\1\s*$/.exec(line),b=/^\s*[-*+]\s+(.+)$/.exec(line),o=/^\s*\d+[.)]\s+(.+)$/.exec(line);
 if(!line.trim()){flush();close();return;}
 if(/^\s*([-*_])\1\1+\s*$/.test(line)){flush();close();out.push('<hr>');return;}
-if(h){flush();close();var n=h[1].length;out.push('<h'+n+'>'+inline(h[2])+'</h'+n+'>');return;}
+if(h){flush();close();var n=h[1].length;out.push('<h'+n+'>'+inline(h[2].replace(/\s+#+\s*$/,''))+'</h'+n+'>');return;}
 if(/^>\s?/.test(line)){flush();close();out.push('<blockquote>'+inline(line.replace(/^>\s?/,''))+'</blockquote>');return;}
 if(b||o){flush();var type=b?'ul':'ol';if(list!==type){close();out.push('<'+type+'>');list=type;}out.push('<li>'+inline((b||o)[1])+'</li>');return;}
 close();p.push(line);
@@ -83,7 +84,8 @@ var labels=[
 ];
 var lines=source.split('\n'),normalized=[];
 lines.forEach(function(line){
-var clean=line.trim().replace(/^#{1,6}\s*/,'');
+var clean=line.trim();
+if(/^#{1,6}/.test(clean))clean=clean.replace(/^#{1,6}\s*/,'').replace(/#+\s*$/,'').trim();
 for(var i=0;i<labels.length;i++){
 var label=labels[i].label;
 var prefix='(?:\\*\\*'+label+'\\s*:\\*\\*|__'+label+'\\s*:__|\\*\\*'+label+'\\*\\*\\s*:|__'+label+'__\\s*:|'+label+'\\s*:)';
@@ -362,7 +364,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 function preview(md){
 var node=document.createElement('div');node.innerHTML=render(md);
 node.querySelectorAll('br').forEach(function(br){br.replaceWith(document.createTextNode(' '));});
-node.querySelectorAll('p,h1,h2,h3,h4,li,blockquote,hr').forEach(function(block){block.append(document.createTextNode(' '));});
+node.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,hr').forEach(function(block){block.append(document.createTextNode(' '));});
 return (node.textContent||'').replace(/\s+/g,' ').trim();
 }
 root.RichText={render:render,renderCvSummary:renderCvSummary,preview:preview,toolbarHTML:toolbarHTML,
