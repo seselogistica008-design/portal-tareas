@@ -4675,7 +4675,7 @@
 
   // Compatibility for stale navigation actions: display persisted analysis only.
   function openCvAssistantModal(doc) {
-    if (!doc || !doc.id) return;
+    if (!doc || !doc.id || !CvCore.canAccessCv(state.user)) return;
     const profile = CvCore.normalizeProfile(doc);
     const summary = (profile.available && profile.summary) || doc.summary || '';
     openModal(
