@@ -1,0 +1,110 @@
+-- Run only after inventory_fixture.sql and the inventory reference block.
+begin;
+insert into public.inventory_people(id,display_name) values ('10000000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_locations(id,name) values ('20000000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('30000000-0000-4000-8000-000000000001','scanner','operational'),
+ ('30000000-0000-4000-8000-000000000002','battery','operational'),
+ ('30000000-0000-4000-8000-000000000003','scanner','operational');
+insert into public.inventory_products(id,category_code,label) values ('40000000-0000-4000-8000-000000000001','accessory','Synthetic');
+insert into public.inventory_stock(id,product_id,location_id,quantity) values
+ ('50000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',2);
+set local role authenticated;
+do $$
+declare n int; i int; expected int; t text; rows_seen bigint;
+begin
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    expected:=case when i in (1,3,5) then 3 else 0 end;
+    select count(*) into n from public.inventory_assets;
+    if n<>expected then raise exception 'asset RLS failure for profile %',i; end if;
+    foreach t in array array['inventory_categories','inventory_locations','inventory_people','inventory_products','inventory_stock'] loop
+      execute format('select count(*) from public.%I',t) into rows_seen;
+      if (expected=0 and rows_seen<>0) or (expected>0 and rows_seen=0) then raise exception 'RLS failure on % for profile %',t,i; end if;
+    end loop;
+    if i not in (1,3,5) then
+      begin
+        perform public.inventory_operation(gen_random_uuid(),'assign','30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001');
+        raise exception 'unauthorized RPC accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    update public.inventory_stock set quantity=999;
+    raise exception 'direct write accepted';
+  exception when insufficient_privilege then null; end;
+end;
+$$;
+do $$
+declare a uuid; b uuid; c uuid; r uuid; req uuid:=gen_random_uuid();
+  scanner constant uuid:='30000000-0000-4000-8000-000000000001';
+  battery constant uuid:='30000000-0000-4000-8000-000000000002';
+  scanner2 constant uuid:='30000000-0000-4000-8000-000000000003';
+  person constant uuid:='10000000-0000-4000-8000-000000000001';
+  stock constant uuid:='50000000-0000-4000-8000-000000000001';
+begin
+  a:=public.inventory_operation(req,'assign',scanner,person);
+  if public.inventory_operation(req,'assign',scanner,person) is distinct from a then raise exception 'retry not idempotent'; end if;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',scanner,person);
+    raise exception 'second active assignment accepted';
+  exception when unique_violation then null; end;
+  b:=public.inventory_operation(gen_random_uuid(),'link',scanner,battery);
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'link',scanner2,battery);
+    raise exception 'second active link accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',battery,person);
+    raise exception using errcode='XX000',message='linked child assignment accepted';
+  exception when raise_exception then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',scanner,b);
+  c:=public.inventory_operation(gen_random_uuid(),'link',scanner,battery);
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'unlink',scanner,b);
+    raise exception using errcode='XX000',message='stale unlink accepted';
+  exception when raise_exception then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'return',scanner,a);
+  r:=public.inventory_operation(gen_random_uuid(),'assign',scanner,person);
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'return',scanner,a);
+    raise exception using errcode='XX000',message='stale return accepted';
+  exception when raise_exception then null; end;
+  if not exists(select 1 from public.inventory_assignments where id=r and returned_at is null) then raise exception 'new assignment lost'; end if;
+  if not exists(select 1 from public.inventory_asset_links where id=c and unlinked_at is null) then raise exception 'new link lost'; end if;
+  req:=gen_random_uuid();
+  a:=public.inventory_operation(req,'stock',stock,null,-1,'issue');
+  if public.inventory_operation(req,'stock',stock,null,-1,'issue') is distinct from a then raise exception 'stock retry failure'; end if;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'stock',stock,null,-2,'issue');
+    raise exception using errcode='XX000',message='negative stock accepted';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'stock',stock,null,1,'adjustment');
+    raise exception 'member adjustment accepted';
+  exception when insufficient_privilege then null; end;
+  if (select quantity from public.inventory_stock where id=stock)<>1 then raise exception 'stock quantity incorrect'; end if;
+  if (select count(*) from public.inventory_stock_movements where stock_id=stock)<>1 then raise exception 'stock audit incorrect'; end if;
+  if (select count(*) from public.inventory_audit)<>7 then raise exception 'operation audit count incorrect'; end if;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $$ begin
+  if exists(select 1 from public.inventory_audit) or exists(select 1 from public.inventory_assignments)
+     or exists(select 1 from public.inventory_asset_links) or exists(select 1 from public.inventory_stock_movements)
+     then raise exception 'history leaked to HR'; end if;
+end; $$;
+reset role;
+set local role anon;
+do $$ begin
+  begin
+    perform count(*) from public.inventory_assets;
+    raise exception 'anon read accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign','30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001');
+    raise exception 'anon RPC accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
