@@ -27,3 +27,9 @@
 .inventory-import-view summary { cursor:pointer; font-weight:650; }
 @media(max-width:720px) { .inventory-import-view .inv-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .inventory-import-view .inv-controls { align-items:stretch; } .inventory-import-view .inv-table { min-width:640px; } }
 @media(max-width:400px) { .inventory-import-view .inv-panel { padding:12px; } .inventory-import-view .btn { white-space:normal; min-height:40px; height:auto; padding:9px 12px; } }
+
+.inventory-workspace .inv-dashboard-content { display:grid; gap:14px; }
+.inventory-workspace .inv-category-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+.inventory-workspace .inv-category-row:last-child { border-bottom:0; }
+.inventory-workspace > .btn { justify-self:start; }
+.inventory-workspace > .inventory-import-view, .inventory-workspace > div { min-width:0; }
