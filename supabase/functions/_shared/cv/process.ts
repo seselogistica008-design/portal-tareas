@@ -117,6 +117,29 @@ export type ProcessOutcome =
   | { status: 'conflict'; reason: ProcessConflictReason }
   | { status: 'not_found' };
 
+/** Solo omite la visión cuando el PDF ofrece una capa de texto amplia y
+ *  distribuida por sus páginas. Ante texto escaso o páginas sin texto,
+ *  conserva el PDF original para que el modelo pueda leerlo visualmente. */
+function hasReliablePdfTextLayer(document: ReconstructedDocument): boolean {
+  if (!document.pageCount || !document.pages.length) return false;
+  const compactText = normalizeText(document.text).replace(/\\s+/g, ' ').trim();
+  const minimumChars = Math.max(120, document.pageCount * 60);
+  if (compactText.length < minimumChars) return false;
+
+  const pagesWithText = document.pages.filter((page) => {
+    const pageText = page.blocks.map((block) => {
+      if (block.kind === 'list' && block.items) return block.items.join(' ');
+      if (block.kind === 'table' && block.rows) return block.rows.map((row) => row.join(' ')).join(' ');
+      return block.text;
+    }).join(' ').replace(/\\s+/g, ' ').trim();
+    return pageText.length >= 24;
+  }).length;
+  if (pagesWithText < Math.ceil(document.pageCount * 0.75)) return false;
+
+  const meaningfulChars = (compactText.match(/[\\p{L}\\p{N}]/gu) || []).length;
+  return meaningfulChars / compactText.length >= 0.5;
+}
+
 function isStale(doc: CvDocumentState, now: number): boolean {
   const updated = Date.parse(doc.updatedAt);
   if (!Number.isFinite(updated)) return false;
@@ -208,13 +231,36 @@ export async function processCvDocument(
     }
     if (reservation.status !== 'acquired') throw new AiError('internal');
 
-    // Con OpenAI visión no extraemos localmente el texto del PDF: enviamos
-    // el archivo original directamente a la IA. La lectura visual, los hechos
-    // y el resumen regresan juntos en una sola respuesta.
-    const usePdfVision = doc.mimeType === MIME_PDF && deps.supportsVisualPdf === true;
+    // Primero intentamos aprovechar la capa de texto del PDF. Solo usamos
+    // visión cuando la extracción local no encuentra texto suficiente o no
+    // cubre la mayoría de las páginas. Así se conserva la lectura visual para
+    // documentos escaneados y mixtos con una capa de texto deficiente.
+    let usePdfVision = false;
     let document: ReconstructedDocument;
-    if (usePdfVision) {
-      document = buildDocument([]);
+    const canUsePdfVision = doc.mimeType === MIME_PDF && deps.supportsVisualPdf === true;
+    if (canUsePdfVision) {
+      let extracted: ReconstructedDocument | null = null;
+      try {
+        extracted = await deps.extractDocument(bytes, doc.mimeType, doc.storagePath);
+      } catch (error) {
+        if (isExtractError(error) && error.code === 'pdf_too_many_pages') throw error;
+        // Un PDF que el extractor local no pueda interpretar aún puede ser
+        // legible por el proveedor visual; no se descarta por ese motivo.
+      }
+
+      if (extracted) {
+        const text = normalizeText(extracted.text);
+        if (text.length > MAX_TEXT_CHARS) throw new ExtractError('text_too_large');
+        if (hasReliablePdfTextLayer(extracted)) {
+          document = extracted;
+        } else {
+          usePdfVision = true;
+          document = buildDocument([]);
+        }
+      } else {
+        usePdfVision = true;
+        document = buildDocument([]);
+      }
     } else {
       try {
         document = await deps.extractDocument(bytes, doc.mimeType, doc.storagePath);
@@ -243,8 +289,8 @@ export async function processCvDocument(
     if (!authorized) return { status: 'conflict', reason: 'lease_lost' };
 
     // El reemplazo se activa después de validar el documento y autorizar la
-    // única solicitud externa. El PDF original se procesa junto con el prompt
-    // de análisis; no existe una llamada OCR separada.
+    // única solicitud externa. Cuando se requiere visión, el PDF original se
+    // procesa en esa misma solicitud; nunca se añade una llamada OCR aparte.
     if (doc.replacesDocumentId) {
       let activation: ActivateReplacementResult;
       try {
