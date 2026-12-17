@@ -6008,7 +6008,8 @@ begin
      or v_doc.attempt_id is distinct from p_attempt_id
      or v_doc.error_code is not null
      or v_doc.replaces_document_id is not null
-     or v_doc.attempts <> 1
+     or (p_completed->>'prompt_version' = 'cv-facts-v6-unified-chat' and v_doc.attempts <> 1)
+     or (p_completed->>'prompt_version' = 'cv-narrative-v1' and v_doc.attempts < 1)
   then raise exception 'completion_conflict' using errcode = '40001'; end if;
 
   -- Do not overwrite or append to an existing conversation. Any concurrent
