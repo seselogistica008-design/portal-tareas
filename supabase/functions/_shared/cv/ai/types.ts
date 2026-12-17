@@ -72,6 +72,9 @@ export interface StructuredRequest {
   /** PDF original opcional; solo proveedores con visión deben consumirlo. */
   pdfBytes?: Uint8Array;
   pdfFilename?: string;
+  /** Original DOCX for the experimental unified OpenAI request only. */
+  docxBytes?: Uint8Array;
+  docxFilename?: string;
 }
 
 export interface StructuredResponse {
