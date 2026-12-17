@@ -491,3 +491,75 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Employee directory: duplicate names are independent UUID records, inactive
+-- employees retain custody, and current/previous assignments are paginated.
+begin;
+insert into public.inventory_people(id,display_name,employee_code,company,active)
+select ('a1000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,
+  'Synthetic employee',lpad(i::text,4,'0'),'Synthetic company',i<>1
+from generate_series(1,26) s(i);
+insert into public.inventory_assets(id,category_code,serial_number,operational_state)
+select ('a2000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'scanner','DEMO-'||i,'operational'
+from generate_series(1,26) s(i);
+insert into public.inventory_assets(id,category_code,serial_number,operational_state)
+values ('a3000000-0000-4000-8000-000000000001','battery','BAT-DEMO','operational');
+insert into public.inventory_assignments(asset_id,person_id,assigned_at,assigned_by)
+select id,'a1000000-0000-4000-8000-000000000001','2026-01-02T12:00:00Z','00000000-0000-4000-8000-000000000001'
+from public.inventory_assets where category_code='scanner';
+insert into public.inventory_assignments(asset_id,person_id,assigned_at,assigned_by,returned_at,returned_by)
+values ('a2000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001',
+'2026-01-01T12:00:00Z','00000000-0000-4000-8000-000000000001','2026-01-01T13:00:00Z','00000000-0000-4000-8000-000000000001');
+insert into public.inventory_asset_links(parent_asset_id,child_asset_id,linked_at,linked_by)
+values ('a2000000-0000-4000-8000-000000000001','a3000000-0000-4000-8000-000000000001',
+'2026-01-03T12:00:00Z','00000000-0000-4000-8000-000000000001');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare d jsonb; p jsonb; i integer;
+  person constant uuid:='a1000000-0000-4000-8000-000000000001';
+begin
+  p:=public.inventory_person_page('synthetic employee',null,null);
+  if jsonb_array_length(p->'rows')<>25 or not (p->>'more')::boolean then raise exception 'people first page incorrect'; end if;
+  p:=public.inventory_person_page('synthetic employee',null,(p#>>'{rows,24,id}')::uuid);
+  if jsonb_array_length(p->'rows')<>1 or (p->>'more')::boolean then raise exception 'people cursor incorrect'; end if;
+  p:=public.inventory_person_page('0001',false,null);
+  if jsonb_array_length(p->'rows')<>1 or p#>>'{rows,0,id}'<>person::text then raise exception 'inactive filter incorrect'; end if;
+  p:=public.inventory_person_page('%',null,null);
+  if jsonb_array_length(p->'rows')<>0 then raise exception 'people search wildcard interpreted'; end if;
+  d:=public.inventory_person_detail(person);
+  if d#>>'{person,active}'<>'false' or (d->>'direct_count')::int<>26 or (d->>'linked_count')::int<>1
+    or (d->>'custody_total')::int<>27 or (d->>'history_total')::int<>27
+    or jsonb_array_length(d->'custody')<>25 or jsonb_array_length(d->'history')<>25 then
+    raise exception 'employee detail counts incorrect'; end if;
+  d:=public.inventory_person_detail(person,25,25);
+  if jsonb_array_length(d->'custody')<>2 or jsonb_array_length(d->'history')<>2
+    or d#>>'{custody,1,mode}'<>'linked' or d#>>'{custody,1,parent_asset_id}'<>'a2000000-0000-4000-8000-000000000001'
+    or (d#>>'{custody,1,assigned_at}')::timestamptz<>'2026-01-03T12:00:00Z'::timestamptz
+    or d#>>'{history,1,returned_at}' is null then raise exception 'employee detail second page incorrect'; end if;
+  d:=public.inventory_person_detail('a1000000-0000-4000-8000-000000000002');
+  if (d->>'custody_total')::int<>0 or (d->>'history_total')::int<>0 then raise exception 'different person mixed'; end if;
+  if public.inventory_person_detail(gen_random_uuid()) is not null then raise exception 'unknown person returned'; end if;
+  begin perform public.inventory_person_detail(person,-1,0);raise exception 'negative offset accepted';
+  exception when invalid_parameter_value then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    if i in (1,3,5) then
+      if public.inventory_person_detail(person) is null then raise exception 'authorized employee detail denied'; end if;
+    else
+      begin perform public.inventory_person_page();raise exception 'unauthorized directory accepted';
+      exception when insufficient_privilege then null; end;
+      begin perform public.inventory_person_detail(person);raise exception 'unauthorized employee detail accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end; $$;
+reset role;
+set local role anon;
+do $$ begin
+  begin perform public.inventory_person_page();raise exception 'anonymous directory accepted';
+  exception when insufficient_privilege then null; end;
+  begin perform public.inventory_person_detail(gen_random_uuid());raise exception 'anonymous employee detail accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
