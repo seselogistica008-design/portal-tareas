@@ -4,6 +4,7 @@
    documento reconstruido. */
 
 import type { DocumentBlock, DocumentUnit, ReconstructedDocument } from '../document.ts';
+import { supportsVerifiedSplitIdentity } from '../document.ts';
 import {
   CATEGORIES_WITH_REQUIRED_UNIT,
   FACT_CATEGORIES,
@@ -291,7 +292,9 @@ export function validateFacts(
     }
 
     if (value) {
-      const supported = evidence.some((entry) => supportedBy(value, entry?.text || ''));
+      const splitIdentity = category === 'identity' && field === 'full_name' && fact.unitId === null &&
+        supportsVerifiedSplitIdentity(document, value, blockIds);
+      const supported = splitIdentity || evidence.some((entry) => supportedBy(value, entry?.text || ''));
       if (!supported) add('unsupported_value');
     }
 
