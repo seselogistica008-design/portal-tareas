@@ -83,12 +83,18 @@ export interface InitialChatDraft {
 }
 
 export type ChatFallbackReason = 'insufficient_facts' | 'chat_validation';
+export type ChatValidationDetail =
+  | 'missing_document' | 'null_with_valid_facts' | 'draft_shape' | 'section_count'
+  | 'paragraph_shape' | 'invalid_text' | 'text_format' | 'decision_language'
+  | 'reference_count' | 'reference_type' | 'reference_unmapped' | 'reference_rejected'
+  | 'reference_not_assertable' | 'number_not_supported' | 'summary_too_long' | 'mapping_validation';
 export const CV_UNIFIED_PROMPT_VERSION = 'cv-facts-v6-unified-chat';
 
 export interface UnifiedCvPipelineResult {
   pipeline: CvPipelineResult;
   chatInitial: InitialChatDraft | null;
   chatFallbackReason?: ChatFallbackReason;
+  chatFallbackDetail?: ChatValidationDetail;
 }
 
 function asRecord(value: unknown): value is Record<string, unknown> {
@@ -100,8 +106,16 @@ function hasKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return actual.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
 }
 
-function fail(): never {
-  throw new AiError('schema_invalid');
+class ChatDraftValidationError extends AiError {
+  readonly detail: ChatValidationDetail;
+  constructor(detail: ChatValidationDetail) {
+    super('schema_invalid');
+    this.detail = detail;
+  }
+}
+
+function fail(detail: ChatValidationDetail = 'draft_shape'): never {
+  throw new ChatDraftValidationError(detail);
 }
 
 function validateChatDraft(
@@ -110,7 +124,7 @@ function validateChatDraft(
   pipeline: CvPipelineResult
 ): InitialChatDraft | null {
   const document = pipeline.extraction.document;
-  if (!document) return fail();
+  if (!document) return fail('missing_document');
 
   // Reuse the exact existing xN -> fN remapping, including duplicate/rejected
   // facts. This repeats local validation only, not an AI request.
@@ -131,26 +145,28 @@ function validateChatDraft(
   if (raw === null) {
     // No invented chat for an insufficient document; caller must use an
     // explicitly reviewed recovery path. Never persist an empty turn.
-    if ([...accepted.keys()].some(canAssert)) return fail();
+    if ([...accepted.keys()].some(canAssert)) return fail('null_with_valid_facts');
     return null;
   }
-  if (!asRecord(raw) || !hasKeys(raw, ['paragraphs', 'pending', 'conclusion'])) return fail();
+  if (!asRecord(raw) || !hasKeys(raw, ['paragraphs', 'pending', 'conclusion'])) return fail('draft_shape');
   if (!Array.isArray(raw.paragraphs) || raw.paragraphs.length < 1 || raw.paragraphs.length > 4 ||
-      !Array.isArray(raw.pending) || raw.pending.length > 3) return fail();
+      !Array.isArray(raw.pending) || raw.pending.length > 3) return fail('section_count');
 
   const used = new Set<string>();
   const readText = (value: unknown, pending: boolean): string => {
-    if (!asRecord(value) || !hasKeys(value, ['text', 'fact_ids'])) return fail();
-    if (typeof value.text !== 'string' || /[\u0000-\u001f\u007f]/.test(value.text)) return fail();
+    if (!asRecord(value) || !hasKeys(value, ['text', 'fact_ids'])) return fail('paragraph_shape');
+    if (typeof value.text !== 'string' || /[\u0000-\u001f\u007f]/.test(value.text)) return fail('invalid_text');
     const text = value.text.trim();
-    if (!text || text.length > MAX_PARAGRAPH_CHARS || /^#|^[-*]\s|https?:\/\/|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text)) return fail();
-    if (/\b(?:recomiendo\s+contratar|recomiendo\s+rechazar|no\s+apto|apto\s+para\s+contrataci[oó]n|ranking|puntuaci[oó]n)\b/i.test(text)) return fail();
-    if (!Array.isArray(value.fact_ids) || value.fact_ids.length < 1 || value.fact_ids.length > MAX_REFS) return fail();
+    if (!text || text.length > MAX_PARAGRAPH_CHARS || /^#|^[-*]\s|https?:\/\/|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text)) return fail('text_format');
+    if (/\b(?:recomiendo\s+contratar|recomiendo\s+rechazar|no\s+apto|apto\s+para\s+contrataci[oó]n|ranking|puntuaci[oó]n)\b/i.test(text)) return fail('decision_language');
+    if (!Array.isArray(value.fact_ids) || value.fact_ids.length < 1 || value.fact_ids.length > MAX_REFS) return fail('reference_count');
     const references = new Set<string>();
     for (const rawId of value.fact_ids) {
-      if (typeof rawId !== 'string') return fail();
+      if (typeof rawId !== 'string') return fail('reference_type');
       const id = sourceIds.get(rawId);
-      if (!id || !accepted.has(id) || (!pending && !canAssert(id))) return fail();
+      if (!id) return fail('reference_unmapped');
+      if (!accepted.has(id)) return fail('reference_rejected');
+      if (!pending && !canAssert(id)) return fail('reference_not_assertable');
       references.add(id);
     }
     // A numeric assertion must also occur in at least one cited fact. This
@@ -160,7 +176,7 @@ function validateChatDraft(
       return [fact.value, fact.profileValue || ''].join(' ');
     }).join(' ');
     const citedNumbers = new Set(evidence.match(/\d+/g) || []);
-    if ((text.match(/\d+/g) || []).some((number) => !citedNumbers.has(number))) return fail();
+    if ((text.match(/\d+/g) || []).some((number) => !citedNumbers.has(number))) return fail('number_not_supported');
 
     for (const id of references) used.add(id);
     return text;
@@ -176,7 +192,7 @@ function validateChatDraft(
     CONCLUSION_HEADING,
     conclusion
   ].join('\n\n');
-  if (text.length > 12000) return fail();
+  if (text.length > 12000) return fail('summary_too_long');
 
   // Existing references + numeric guard do NOT prove semantic equivalence.
   // The pilot stays disconnected until synthetic quality comparisons pass.
@@ -253,6 +269,9 @@ export async function runUnifiedCvPipeline(
       : { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'insufficient_facts' };
   } catch (error) {
     if (!(error instanceof AiError) || error.code !== 'schema_invalid') throw error;
-    return { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'chat_validation' };
+    return {
+      pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'chat_validation',
+      chatFallbackDetail: error instanceof ChatDraftValidationError ? error.detail : 'mapping_validation'
+    };
   }
 }
