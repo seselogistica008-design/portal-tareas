@@ -6073,6 +6073,7 @@ create table if not exists public.portal_notification_events (
   entry_id uuid references public.private_space_entries(id) on delete cascade,
   assignee_id uuid references public.profiles(id) on delete cascade,
   created_at timestamptz not null default now(),
+  revoked_at timestamptz,
   check ((kind='task_assigned' and task_id is not null and assignee_id is not null and entry_id is null)
       or (kind='private_space_message' and entry_id is not null and task_id is null and assignee_id is null))
 );
@@ -6097,7 +6098,7 @@ grant select,insert,update,delete on public.portal_notification_events,public.po
 drop policy if exists portal_notification_events_read on public.portal_notification_events;
 create policy portal_notification_events_read on public.portal_notification_events
   for select to authenticated using (
-    (select public.is_active()) and (
+    (select public.is_active()) and revoked_at is null and (
       (kind='task_assigned' and exists (
         select 1 from public.tasks t
         where t.id=portal_notification_events.task_id
@@ -6131,6 +6132,10 @@ begin
   if tg_op='UPDATE' then
     v_previous := coalesce(old.assignee_ids,'{}'::uuid[]);
     if new.assignee_ids is not distinct from old.assignee_ids then return new; end if;
+    -- A removed assignment must not reappear if the same person is assigned later.
+    update public.portal_notification_events e set revoked_at=clock_timestamp()
+    where e.kind='task_assigned' and e.task_id=new.id and e.revoked_at is null
+      and not (e.assignee_id=any(coalesce(new.assignee_ids,'{}'::uuid[])));
   end if;
   insert into public.portal_notification_events(kind,task_id,assignee_id)
   select 'task_assigned',new.id,a.uid
