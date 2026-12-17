@@ -7070,3 +7070,144 @@ create or replace function public.inventory_save_record(
 as $$ select inventory_private.save_record(p_request,p_entity,p_id,p_expected,p_fields); $$;
 revoke all on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) to authenticated;
+
+-- ============================================================
+-- Inventarios · fase 1D: identificadores y alta de existencias.
+-- ============================================================
+alter table public.inventory_record_audit drop constraint if exists inventory_record_audit_entity_check;
+alter table public.inventory_record_audit add constraint inventory_record_audit_entity_check
+  check (entity in ('asset','person','location','product','stock'));
+
+-- Exact identifiers, never inferred from numeric Excel cells. IMEI1 and IMEI2
+-- share one namespace; phone numbers and part numbers are not unique.
+create unique index if not exists inventory_imei_unique_idx
+  on public.inventory_identifiers(value) where kind in ('imei1','imei2');
+create unique index if not exists inventory_iccid_unique_idx
+  on public.inventory_identifiers(value) where kind='iccid';
+
+create or replace function inventory_private.save_identifiers(
+  p_request uuid,p_asset uuid,p_expected bigint,p_fields jsonb
+) returns bigint language plpgsql security definer set search_path=''
+as $inventory_ids$
+declare
+  v_actor uuid:=auth.uid();
+  v_asset public.inventory_assets%rowtype;
+  v_prior public.inventory_record_audit%rowtype;
+  v_hash text;
+  v_key text;
+  v_val jsonb;
+  v_before text;
+  v_after text;
+  v_changes text[]:='{}'::text[];
+begin
+  if v_actor is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_request is null or p_asset is null or p_expected is null or p_expected<1
+    or p_fields is null or jsonb_typeof(p_fields)<>'object' or p_fields='{}'::jsonb
+    or octet_length(p_fields::text)>4096 then
+    raise exception using errcode='22023',message='Solicitud inválida';
+  end if;
+  for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) loop
+    if v_key not in ('imei1','imei2','iccid','phone_number','part_number')
+      or jsonb_typeof(v_val) not in ('string','null') then
+      raise exception using errcode='22023',message='Identificador inválido';
+    end if;
+    if v_val='null'::jsonb then continue; end if;
+    v_after:=v_val#>>'{}';
+    if char_length(v_after) not between 1 and 180 or btrim(v_after)<>v_after
+      or v_after ~ '[[:cntrl:]]'
+      or (v_key in ('imei1','imei2') and v_after !~ '^[0-9]{15}$')
+      or (v_key='iccid' and v_after !~ '^[0-9]{18,22}$')
+      or (v_key='phone_number' and v_after !~ '^[+]?[0-9]{7,15}$') then
+      raise exception using errcode='22023',message='Formato de identificador inválido';
+    end if;
+  end loop;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('identifiers:'||p_fields::text,'UTF8')),'hex');
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_prior from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.entity='asset' and v_prior.record_id=p_asset
+       and v_prior.previous_revision=p_expected and v_prior.payload_hash=v_hash then return v_prior.new_revision; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  select * into v_asset from public.inventory_assets where id=p_asset for update;
+  if not found or v_asset.revision<>p_expected then
+    raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo';
+  end if;
+  for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) order by key loop
+    if (v_key in ('imei1','imei2') and v_asset.category_code not in ('scanner','phone','tablet'))
+       or (v_key in ('iccid','phone_number') and v_asset.category_code<>'sim') then
+      raise exception using errcode='22023',message='Identificador no corresponde a la categoría';
+    end if;
+    select value into v_before from public.inventory_identifiers where asset_id=p_asset and kind=v_key;
+    v_after:=v_val#>>'{}';
+    if v_before is distinct from v_after then
+      v_changes:=array_append(v_changes,'identifier.'||v_key);
+    end if;
+  end loop;
+  if cardinality(v_changes)=0 then raise exception using errcode='22023',message='No hay cambios'; end if;
+  -- Remove changed slots first, permitting an atomic swap of the IMEI slots.
+  delete from public.inventory_identifiers i
+    where i.asset_id=p_asset and ('identifier.'||i.kind)=any(v_changes);
+  for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) order by key loop
+    if ('identifier.'||v_key)=any(v_changes) and v_val<>'null'::jsonb then
+      insert into public.inventory_identifiers(asset_id,kind,value) values(p_asset,v_key,v_val#>>'{}');
+    end if;
+  end loop;
+  update public.inventory_assets set revision=revision+1 where id=p_asset;
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash)
+    values(p_request,v_actor,'asset',p_asset,p_expected,p_expected+1,v_changes,v_hash);
+  return p_expected+1;
+end
+$inventory_ids$;
+revoke all on function inventory_private.save_identifiers(uuid,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.save_identifiers(uuid,uuid,bigint,jsonb) to authenticated;
+create or replace function public.inventory_save_identifiers(p_request uuid,p_asset uuid,p_expected bigint,p_fields jsonb)
+returns bigint language sql security invoker set search_path=''
+as $$ select inventory_private.save_identifiers(p_request,p_asset,p_expected,p_fields); $$;
+revoke all on function public.inventory_save_identifiers(uuid,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_save_identifiers(uuid,uuid,bigint,jsonb) to authenticated;
+
+create or replace function inventory_private.create_stock(
+  p_request uuid,p_stock uuid,p_product uuid,p_location uuid
+) returns uuid language plpgsql security definer set search_path=''
+as $inventory_create_stock$
+declare
+  v_actor uuid:=auth.uid();
+  v_prior public.inventory_record_audit%rowtype;
+  v_hash text;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Alta de existencias reservada a administradores autorizados';
+  end if;
+  if p_request is null or p_stock is null or p_product is null or p_location is null then
+    raise exception using errcode='22023',message='Solicitud inválida';
+  end if;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('stock:'||p_product::text||':'||p_location::text,'UTF8')),'hex');
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_prior from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.entity='stock' and v_prior.record_id=p_stock
+      and v_prior.previous_revision=0 and v_prior.payload_hash=v_hash then return p_stock; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  perform id from public.inventory_products where id=p_product and active for share;
+  if not found then raise exception 'Producto no disponible'; end if;
+  perform id from public.inventory_locations where id=p_location and active for share;
+  if not found then raise exception 'Ubicación no disponible'; end if;
+  -- A newly registered stock row always starts at zero. All opening balances
+  -- must be recorded separately through an audited receipt or adjustment.
+  insert into public.inventory_stock(id,product_id,location_id,quantity) values(p_stock,p_product,p_location,0);
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash)
+    values(p_request,v_actor,'stock',p_stock,0,1,array['product_id','location_id'],v_hash);
+  return p_stock;
+end
+$inventory_create_stock$;
+revoke all on function inventory_private.create_stock(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.create_stock(uuid,uuid,uuid,uuid) to authenticated;
+create or replace function public.inventory_create_stock(p_request uuid,p_stock uuid,p_product uuid,p_location uuid)
+returns uuid language sql security invoker set search_path=''
+as $$ select inventory_private.create_stock(p_request,p_stock,p_product,p_location); $$;
+revoke all on function public.inventory_create_stock(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_create_stock(uuid,uuid,uuid,uuid) to authenticated;
