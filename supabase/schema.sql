@@ -7530,3 +7530,93 @@ end
 $inventory_dashboard$;
 revoke all on function public.inventory_dashboard() from public,anon,authenticated,service_role;
 grant execute on function public.inventory_dashboard() to authenticated;
+
+-- Fase 3C: bounded, read-only asset directory and individual detail.
+create or replace function public.inventory_asset_page(
+  p_query text default '',p_category text default null,p_state text default null,p_after uuid default null
+) returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_asset_page$
+declare v_data jsonb; v_query text:=lower(btrim(coalesce(p_query,'')));
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if char_length(v_query)>180 or (p_category is not null and char_length(p_category)>40)
+    or (p_state is not null and p_state not in ('unknown','operational','repair','retired','lost')) then
+    raise exception using errcode='22023',message='Filtros inválidos';
+  end if;
+  with candidates as (
+    select a.id,a.category_code,c.label as category_label,a.asset_tag,a.serial_number,a.brand,a.model,
+      a.model_number,a.device_name,a.operational_state
+    from public.inventory_assets a join public.inventory_categories c on c.code=a.category_code
+    where (p_after is null or a.id>p_after)
+      and (p_category is null or a.category_code=p_category)
+      and (p_state is null or a.operational_state=p_state)
+      and (v_query='' or exists(select 1 from unnest(array[a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name]) s(value)
+        where strpos(lower(s.value),v_query)>0))
+    order by a.id limit 26
+  ), page as (select * from candidates order by id limit 25)
+  select jsonb_build_object(
+    'rows',coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from page p),'[]'::jsonb),
+    'more',(select count(*)>25 from candidates),
+    'categories',(select coalesce(jsonb_agg(jsonb_build_object('code',code,'label',label) order by label,code),'[]'::jsonb)
+      from public.inventory_categories)
+  ) into v_data;
+  return v_data;
+end
+$inventory_asset_page$;
+revoke all on function public.inventory_asset_page(text,text,text,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_asset_page(text,text,text,uuid) to authenticated;
+
+create or replace function public.inventory_asset_detail(p_asset uuid)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_asset_detail$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_asset is null then raise exception using errcode='22023',message='Activo inválido'; end if;
+  with a as (
+    select x.id,x.category_code,c.label as category_label,x.asset_tag,x.serial_number,x.brand,x.model,
+      x.model_number,x.device_name,x.operational_state,x.revision,l.name as location_name
+    from public.inventory_assets x join public.inventory_categories c on c.code=x.category_code
+    left join public.inventory_locations l on l.id=x.location_id where x.id=p_asset
+  ), custody as (
+    select s.id as assignment_id,s.asset_id,s.person_id,p.display_name,s.assigned_at,'direct'::text as mode
+    from public.inventory_assignments s join public.inventory_people p on p.id=s.person_id
+    where s.asset_id=p_asset and s.returned_at is null
+    union all
+    select s.id,s.asset_id,s.person_id,p.display_name,s.assigned_at,'linked'::text
+    from public.inventory_asset_links l join public.inventory_assignments s on s.asset_id=l.parent_asset_id and s.returned_at is null
+    join public.inventory_people p on p.id=s.person_id
+    where l.child_asset_id=p_asset and l.unlinked_at is null
+  ), links as (
+    select l.id as link_id,x.id,x.category_code,x.brand,x.model,x.serial_number,
+      case when l.parent_asset_id=p_asset then 'child' else 'parent' end as direction,l.linked_at
+    from public.inventory_asset_links l join public.inventory_assets x
+      on x.id=case when l.parent_asset_id=p_asset then l.child_asset_id else l.parent_asset_id end
+    where (l.parent_asset_id=p_asset or l.child_asset_id=p_asset) and l.unlinked_at is null
+    order by l.linked_at desc,l.id desc limit 51
+  ), history as (
+    select s.id,s.person_id,p.display_name,s.assigned_at,s.returned_at
+    from public.inventory_assignments s join public.inventory_people p on p.id=s.person_id
+    where s.asset_id=p_asset order by s.assigned_at desc,s.id desc limit 26
+  )
+  select jsonb_build_object(
+    'asset',to_jsonb(a),
+    'identifiers',(select coalesce(jsonb_agg(jsonb_build_object('kind',kind,'value',value) order by kind),'[]'::jsonb)
+      from public.inventory_identifiers where asset_id=p_asset),
+    'custody',(select coalesce(jsonb_agg(to_jsonb(c) order by c.mode),'[]'::jsonb) from custody c),
+    'links',(select coalesce(jsonb_agg(to_jsonb(l) order by l.linked_at desc,l.link_id desc),'[]'::jsonb)
+      from (select * from links order by linked_at desc,link_id desc limit 50) l),
+    'links_more',(select count(*)>50 from links),
+    'history',(select coalesce(jsonb_agg(to_jsonb(h) order by h.assigned_at desc,h.id desc),'[]'::jsonb)
+      from (select * from history order by assigned_at desc,id desc limit 25) h),
+    'history_more',(select count(*)>25 from history)
+  ) into v_data from a;
+  return v_data;
+end
+$inventory_asset_detail$;
+revoke all on function public.inventory_asset_detail(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_asset_detail(uuid) to authenticated;
