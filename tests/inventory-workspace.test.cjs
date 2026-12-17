@@ -50,3 +50,33 @@ test('asset page validates bounded rows and unique identities',()=>{
   assert.throws(()=>normalizeAssetPage({...p,rows:[{...a,operational_state:'assigned'}]}));
   assert.throws(()=>normalizeAssetPage(null));
 });
+
+test('employee route is restricted to active IT and general administrators',()=>{
+  assert.ok(contextKey(user('member','it'),'people'));
+  assert.ok(contextKey(user('admin','general',true),'people'));
+  assert.equal(contextKey(user('admin','hr'),'people'),null);
+  assert.equal(contextKey(user('member','it',false,false),'people'),null);
+});
+test('employee directory preserves separate UUIDs and textual employee codes',()=>{
+  const {normalizePeoplePage}=require('../assets/inventory-workspace.js');
+  const a={id:'a1000000-0000-4000-8000-000000000001',display_name:'Synthetic',employee_code:'0001',active:false};
+  const b={...a,id:'a1000000-0000-4000-8000-000000000002',employee_code:'0002'};
+  const p={rows:[a,b],more:false};
+  assert.deepEqual(normalizePeoplePage(p),p);
+  assert.throws(()=>normalizePeoplePage({...p,rows:[a,a]}));
+  assert.throws(()=>normalizePeoplePage({...p,more:true}));
+});
+test('employee detail validates custody counts, identity and page bounds',()=>{
+  const {normalizePersonDetail}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',asset='a2000000-0000-4000-8000-000000000001';
+  const assignment='a3000000-0000-4000-8000-000000000001';
+  const a={asset_id:asset,assignment_id:assignment,mode:'direct',parent_asset_id:null,operational_state:'operational'};
+  const d={person:{id,display_name:'Synthetic',active:false,revision:1},direct_count:1,linked_count:0,custody_total:1,history_total:1,
+    custody:[a],history:[{id:assignment,asset_id:asset}]};
+  assert.deepEqual(normalizePersonDetail(d,id),d);
+  assert.throws(()=>normalizePersonDetail(d,asset));
+  assert.throws(()=>normalizePersonDetail({...d,linked_count:1},id));
+  assert.throws(()=>normalizePersonDetail({...d,custody:[{...a,mode:'linked'}]},id));
+  assert.throws(()=>normalizePersonDetail({...d,custody:[a,a],direct_count:2,custody_total:2},id));
+  assert.throws(()=>normalizePersonDetail({...d,history_total:0},id));
+});
