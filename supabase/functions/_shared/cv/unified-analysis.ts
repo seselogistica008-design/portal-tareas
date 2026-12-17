@@ -96,6 +96,20 @@ const COMPACT_SCHEMA = {
 };
 const COMPACT_SCHEMA_NAME = 'cv_facts_local_compact_v1';
 
+// Visual compact retains complete page evidence, but requests one narrative.
+// This mode is not connected to production routing until reviewed separately.
+const VISUAL_COMPACT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['visual_pages', 'facts', 'chat_initial'],
+  properties: {
+    visual_pages: CV_UNIFIED_SCHEMA.properties.visual_pages,
+    facts: CV_UNIFIED_SCHEMA.properties.facts,
+    chat_initial: CV_UNIFIED_SCHEMA.properties.chat_initial
+  }
+};
+const VISUAL_COMPACT_SCHEMA_NAME = 'cv_facts_visual_compact_v1';
+
 function compactSystemPrompt(original: string): string {
   // Keep the same extraction rules, except for rules requesting the two
   // outputs which the compact schema deliberately does not generate.
@@ -127,8 +141,33 @@ function compactSystemPrompt(original: string): string {
     chatRules;
 }
 
+// Retain the original visual extraction instructions and their page/block
+// numbering. Remove only the independent professional_summary request.
+// The original approved executive prompt remains verbatim in chatRules.
+function visualCompactSystemPrompt(original: string): string {
+  const summaryStart = original.indexOf('- Redacta ' + '\x60professional_summary\x60');
+  const summaryEnd = original.indexOf('- No incluyas puntuaciones', summaryStart);
+  if (summaryStart < 0 || summaryEnd <= summaryStart) throw new AiError('analysis_invalid');
+  const extraction = (original.slice(0, summaryStart) + original.slice(summaryEnd))
+    .split('\n')
+    .filter((line) => !line.startsWith('- Devuelve un objeto JSON'))
+    .join('\n');
+  const identityRules = UNIFIED_EXTRACTION_INSTRUCTIONS.split('\n\n')
+    .filter((line) => !line.startsWith('Estas instrucciones complementan')).join('\n\n');
+  const chatRules = CHAT_FIELD_INSTRUCTIONS.split('\n\n')
+    .filter((line) => !line.startsWith('Devuelve los campos de extracción originales') &&
+      !line.startsWith('Las instrucciones siguientes aplican EXCLUSIVAMENTE'))
+    .join('\n\n');
+  return extraction + '\n\n' + identityRules + '\n\n' +
+    'Conserva la transcripción completa de todas las páginas en visual_pages y todos los hechos documentados en facts. No omitas evidencias para reducir tokens. ' +
+    'Devuelve exactamente visual_pages, facts y chat_initial. Redacta un único resumen ejecutivo en chat_initial, no generes professional_summary. ' +
+    'Distingue las competencias declaradas de la experiencia demostrada. No infieras autonomía, seniority, logros, conclusión de estudios ni relaciones de prácticas y servicio social con empleadores. ' +
+    'Las instrucciones narrativas siguientes se aplican solo a chat_initial.\n\n' + chatRules;
+}
+
 type UnifiedInput =
   | { kind: 'pdf'; bytes: Uint8Array }
+  | { kind: 'visual-compact-pdf'; bytes: Uint8Array }
   | { kind: 'docx'; bytes: Uint8Array }
   | { kind: 'local-pdf'; bytes: Uint8Array };
 
@@ -321,9 +360,11 @@ export async function runUnifiedCvPipeline(
   if (!input.bytes.length) throw new AiError('invalid_file');
   if (input.bytes.length > MAX_FILE_BYTES) throw new AiError('file_too_large');
   const compact = input.kind === 'local-pdf';
+  const visualCompact = input.kind === 'visual-compact-pdf';
+  const withVisualEvidence = input.kind === 'pdf' || visualCompact;
   assertKindForMime(input.bytes, input.kind === 'docx' ? MIME_DOCX : MIME_PDF);
-  if (input.kind === 'pdf' && provider.supportsPdfVision !== true) throw new AiError('ai_config');
-  if (input.kind === 'pdf' && document.blocks.length) {
+  if (withVisualEvidence && provider.supportsPdfVision !== true) throw new AiError('ai_config');
+  if (withVisualEvidence && document.blocks.length) {
     // Match the existing PDF flow: the original file is the only input;
     // evidence is reconstructed from the returned visual_pages.
     throw new AiError('analysis_invalid');
@@ -350,25 +391,27 @@ export async function runUnifiedCvPipeline(
       captured.count += 1;
       const response = await provider.generate({
         ...request,
-        system: compact ? compactSystemPrompt(request.system)
+        system: visualCompact ? visualCompactSystemPrompt(request.system)
+          : compact ? compactSystemPrompt(request.system)
           : request.system + '\n\n' + UNIFIED_EXTRACTION_INSTRUCTIONS + '\n\n' + CHAT_FIELD_INSTRUCTIONS,
         ...(compact ? { user: request.user.replace(
           'No se adjunta PDF; visual_pages debe ser un arreglo vacío.',
           'Usa los bloques de texto extraídos por el servidor. Devuelve facts y chat_initial, sin transcribir páginas.'
         ) } : {}),
-        schema: compact ? COMPACT_SCHEMA : CV_UNIFIED_SCHEMA,
-        schemaName: compact ? COMPACT_SCHEMA_NAME : CV_UNIFIED_SCHEMA_NAME,
+        schema: visualCompact ? VISUAL_COMPACT_SCHEMA : compact ? COMPACT_SCHEMA : CV_UNIFIED_SCHEMA,
+        schemaName: visualCompact ? VISUAL_COMPACT_SCHEMA_NAME : compact ? COMPACT_SCHEMA_NAME : CV_UNIFIED_SCHEMA_NAME,
         ...(input.kind === 'docx' ? { docxBytes: input.bytes, docxFilename: 'curriculum.docx' } : {})
       });
       if (!asRecord(response.json)) return fail();
       if (compact && !hasKeys(response.json, ['facts', 'chat_initial'])) return fail();
+      if (visualCompact && !hasKeys(response.json, ['visual_pages', 'facts', 'chat_initial'])) return fail();
       const { chat_initial, ...rest } = response.json;
       // The existing structured pipeline derives its safe, deterministic
       // professional summary from facts when the AI draft is absent.
       // Only the validated chat_initial is persisted as the visible summary.
       const factsResponse = compact
         ? { ...rest, visual_pages: [], professional_summary: null }
-        : rest;
+        : visualCompact ? { ...rest, professional_summary: null } : rest;
       captured.rawChat = chat_initial;
       captured.factsResponse = factsResponse;
       // The original validation receives its exact historical response shape.
@@ -376,7 +419,7 @@ export async function runUnifiedCvPipeline(
     }
   };
   const pipeline = await runCvPipeline(document, unifiedProvider, {
-    ...(input.kind === 'pdf' ? { pdfBytes: input.bytes } : {})
+    ...(withVisualEvidence ? { pdfBytes: input.bytes } : {})
   });
   if (captured.count !== 1 || !captured.factsResponse) throw new AiError('analysis_invalid');
   const versionedPipeline = {
@@ -384,7 +427,7 @@ export async function runUnifiedCvPipeline(
     extraction: { ...pipeline.extraction, promptVersion: CV_UNIFIED_PROMPT_VERSION }
   };
   try {
-    const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline, compact);
+    const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline, compact || visualCompact);
     return chatInitial
       ? { pipeline: versionedPipeline, chatInitial }
       : { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'insufficient_facts' };
