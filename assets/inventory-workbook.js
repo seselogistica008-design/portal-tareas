@@ -160,5 +160,26 @@
     }
     return results;
   }
-  return Object.freeze({openZip,readWorkbook});
+  // Read sequentially, retaining only approved preview fields. Do not pass
+  // File objects or their bytes to the persistence layer.
+  async function readFiles(files){
+    if(!Array.isArray(files)||files.length<1||files.length>6)fail();
+    const names=new Set();let total=0;
+    for(const file of files){
+      if(!file||typeof file.name!=='string'||typeof file.arrayBuffer!=='function'||
+        !Number.isSafeInteger(file.size)||file.size<22||file.size>MAX_FILE)fail();
+      const key=file.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+      if(names.has(key))fail();names.add(key);
+      total+=file.size;if(total>40*1024*1024)fail();
+    }
+    const results=[];
+    for(const file of files){
+      const bytes=await file.arrayBuffer();
+      if(!(bytes instanceof ArrayBuffer)||bytes.byteLength!==file.size)fail();
+      results.push(...await readWorkbook(file.name,bytes));
+      if(results.length>100)fail();
+    }
+    return results;
+  }
+  return Object.freeze({openZip,readWorkbook,readFiles});
 });
