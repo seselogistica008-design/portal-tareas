@@ -85,6 +85,6 @@
     }
     return {status:'preview_only',rows:result};
   }
-  function describe(){return Object.entries(maps).map(([key,v])=>({key,category:v.category,mode:v.mode,headerRow:v.headerRow}));}
+  function describe(){return Object.entries(maps).map(([key,v])=>({key,category:v.category,mode:v.mode,headerRow:v.headerRow,columns:Object.values(v.columns).map(x=>x[0])}));}
   return Object.freeze({classify,describe});
 });
