@@ -339,3 +339,50 @@ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Explicit resolution: only descriptive conflicts, all decisions audited,
+-- baseline advances even when local is kept. No identity overrides.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); item jsonb; result_batch uuid:=gen_random_uuid();
+  src constant text:='ESCANER.XLSX|RENTA';
+begin
+  perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(jsonb_build_object(
+    'action','new','source_key',src,'source_row',3,'asset_id',a,'expected_revision',0,'expected_baseline_revision',0,
+    'fields',jsonb_build_object('serial_number','000999','asset_tag','0001','brand','Base','model','Base'))));
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"brand":"Local","model":"Local"}');
+  item:=jsonb_build_object('action','match','source_key',src,'source_row',3,'asset_id',a,
+    'expected_revision',2,'expected_baseline_revision',1,
+    'fields',jsonb_build_object('serial_number','000999','brand','Source','model','Source'));
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||'{"resolutions":{"brand":"keep_local"}}'));
+    raise exception 'incomplete decisions accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||'{"resolutions":{"brand":"keep_local","model":"accept_source","serial_number":"accept_source"}}'));
+    raise exception 'identity override accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_confirm_import(result_batch,jsonb_build_array(item||'{"resolutions":{"brand":"keep_local","model":"accept_source"}}'));
+  if not exists(select 1 from public.inventory_assets where id=a and revision=3 and brand='Local' and model='Source') then
+    raise exception 'wrong resolved asset'; end if;
+  if not exists(select 1 from public.inventory_import_baselines where asset_id=a and revision=2 and fields->>'brand'='Source') then
+    raise exception 'resolved baseline missing'; end if;
+  if not exists(select 1 from public.inventory_import_rows where import_id=result_batch and
+    resolutions='{"brand":"keep_local","model":"accept_source"}'::jsonb and 'brand'=any(preserved_fields) and 'model'=any(applied_fields)) then
+    raise exception 'resolution audit missing'; end if;
+  item:=item||'{"expected_revision":3,"expected_baseline_revision":2}';
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||'{"resolutions":{"brand":"accept_source"}}'));
+    raise exception 'unneeded resolution accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item));
+  if not exists(select 1 from public.inventory_assets where id=a and revision=3 and brand='Local') then
+    raise exception 'reimport undid local resolution'; end if;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||'{"expected_baseline_revision":3,"fields":{"serial_number":"000999","asset_tag":"0002"},"resolutions":{"asset_tag":"accept_source"}}'));
+    raise exception 'folio override accepted';
+  exception when invalid_parameter_value then null; end;
+end; $$;
+rollback;
