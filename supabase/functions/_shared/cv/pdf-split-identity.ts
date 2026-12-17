@@ -112,10 +112,10 @@ export async function corroboratePdfSplitIdentity(
   bytes: Uint8Array, document: ReconstructedDocument, response: unknown
 ): Promise<VerifiedSplitIdentity | undefined> {
   if (!bytes.length || bytes.length > MAX_HEADER_PDF_BYTES) return undefined;
-  const proposal = proposedPair(response, document);
-  if (!proposal) return undefined;
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
   try {
+    const proposal = proposedPair(response, document);
+    if (!proposal) return undefined;
     pdf = await getDocumentProxy(bytes.slice(), {
       maxImageSize: MAX_PDF_IMAGE_BYTES, isEvalSupported: false, stopAtErrors: true, verbosity: 0
     });
