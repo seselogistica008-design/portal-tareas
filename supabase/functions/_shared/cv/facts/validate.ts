@@ -3,6 +3,7 @@
 
 import { AiError } from '../../errors.ts';
 import type { DocumentBlock, DocumentSection, DocumentUnit, ReconstructedDocument } from '../document.ts';
+import { supportsVerifiedSplitIdentity } from '../document.ts';
 import {
   CATEGORIES_WITH_REQUIRED_UNIT,
   FACT_CATEGORIES,
@@ -208,7 +209,9 @@ export function validateFactsResponse(
     // El valor completo debe aparecer en al menos un bloque individual. No se
     // concatenan bloques: eso permitiría construir valores artificialmente.
     const normalizedValue = normalizeEvidence(factValue);
-    if (!evidence.some((entry) => normalizeEvidence(entry.text).includes(normalizedValue))) {
+    const splitIdentity = factCategory === 'identity' && field === 'full_name' && unitId === null &&
+      supportsVerifiedSplitIdentity(document, factValue, blockIds);
+    if (!splitIdentity && !evidence.some((entry) => normalizeEvidence(entry.text).includes(normalizedValue))) {
       fail();
     }
 
