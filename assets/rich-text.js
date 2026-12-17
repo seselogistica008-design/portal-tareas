@@ -43,7 +43,7 @@ i=text.indexOf(marker,i+marker.length);
 }
 return -1;
 }
-function cvInline(value,depth){
+function cvInline(value,depth,allowWhitespace){
 var text=String(value==null?'':value),out='',i=0;
 depth=depth||0;
 if(depth>12)return esc(text);
@@ -61,7 +61,7 @@ var linkEnd=text.indexOf(')',labelEnd+2);
 if(linkEnd>labelEnd+2){
 var href=url(text.slice(labelEnd+2,linkEnd));
 if(href&&!/\s/.test(href)&&text.slice(i+1,linkEnd).indexOf('\n')===-1){
-out+='<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+cvInline(text.slice(i+1,labelEnd),depth+1)+'</a>';i=linkEnd+1;continue;
+out+='<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+cvInline(text.slice(i+1,labelEnd),depth+1,allowWhitespace)+'</a>';i=linkEnd+1;continue;
 }
 }
 }
@@ -74,8 +74,8 @@ if(marker==='_'&&i>0&&/[\p{L}\p{N}]/u.test(text[i-1]))continue;
 var j=cvFindClose(text,marker,i+marker.length);
 if(j<=i+marker.length||text.slice(i+marker.length,j).indexOf('\n')!==-1)continue;
 var inner=text.slice(i+marker.length,j);
-if(!inner.trim())continue;
-var content=cvInline(inner,depth+1);
+if(!allowWhitespace&&!inner.trim())continue;
+var content=cvInline(inner,depth+1,allowWhitespace);
 out+=tag==='strong><em'?'<strong><em>'+content+'</em></strong>':'<'+tag+'>'+content+'</'+tag+'>';i=j+marker.length;found=true;break;
 }
 if(!found){out+=esc(ch);i++;}
@@ -179,7 +179,7 @@ if(!/^(font-weight|font-style|text-decoration|text-decoration-line|text-decorati
 }
 return m;
 }
-function inlineLines(nodes){
+function inlineLines(nodes,inherited){
 var lines=[[]];
 function add(text,marks){
 var parts=String(text).replace(/\u00a0/g,' ').split('\n');
@@ -199,7 +199,7 @@ if(node.tagName==='BR'){lines.push([]);return;}
 var next=marksForElement(node,marks);
 Array.from(node.childNodes).forEach(function(child){visit(child,next);});
 }
-nodes.forEach(function(node){visit(node,{});});
+nodes.forEach(function(node){visit(node,inherited||{});});
 // Chromium and other browsers leave a final BR as a caret placeholder.
 if(nodes.length&&nodes[nodes.length-1].nodeType===1&&nodes[nodes.length-1].tagName==='BR'&&lines.length>1&&!lines[lines.length-1].length)lines.pop();
 return lines;
@@ -208,16 +208,24 @@ function plainRuns(runs){return runs.map(function(run){return run.text;}).join('
 function lineRecord(kind,runs,extra){return Object.assign({kind:kind,runs:runs},extra||{});}
 function documentModel(editor){
 var out=[];
+// Block-level browser styles cannot be discarded without changing what is
+// visible. Reject unsupported block styling rather than losing it silently.
+function checkBlock(node){
+if(node.style&&node.style.length)rejectFormat();
+if(node.hasAttribute('align')||node.hasAttribute('reversed')||node.hasAttribute('type'))rejectFormat();
+}
 function linesFrom(nodes,kind,extra){
 inlineLines(nodes).forEach(function(runs){out.push(lineRecord(kind,runs,extra));});
 }
 function listFrom(node,depth){
 if(depth>MAX_LIST_DEPTH)rejectFormat();
+checkBlock(node);
 var ordered=node.tagName==='OL',number=Number(node.getAttribute('start')||1);
 if(ordered&&(!Number.isInteger(number)||number<0||number>999999999))rejectFormat();
 Array.from(node.childNodes).forEach(function(item){
 if(item.nodeType===3&&!item.nodeValue.trim())return;
 if(item.nodeType!==1||item.tagName!=='LI')rejectFormat();
+checkBlock(item);
 if(ordered&&item.hasAttribute('value'))number=Number(item.getAttribute('value'));
 if(ordered&&(!Number.isInteger(number)||number<0||number>999999999))rejectFormat();
 var prefix={depth:depth,ordered:ordered,number:ordered?number:0};
@@ -240,7 +248,7 @@ if(child.nodeType===3&&!child.nodeValue.trim())return;
 // This shape cannot be represented without changing the parent/child order.
 rejectFormat();
 }
-if(tag==='P'||tag==='DIV'){flush();itemLines.push.apply(itemLines,inlineLines(Array.from(child.childNodes)));return;}
+if(tag==='P'||tag==='DIV'){checkBlock(child);flush();itemLines.push.apply(itemLines,inlineLines(Array.from(child.childNodes)));return;}
 buffer.push(child);
 });
 emit();
@@ -253,12 +261,13 @@ function flush(){if(buffer.length){linesFrom(buffer,'text');buffer=[];}}
 Array.from(container.childNodes).forEach(function(node){
 var tag=node.nodeType===1?node.tagName:'';
 if(/^(P|DIV|H[1-6]|BLOCKQUOTE|UL|OL|HR)$/.test(tag)){
+checkBlock(node);
 flush();
 if(tag==='UL'||tag==='OL')listFrom(node,0);
 else if(tag==='HR')out.push(lineRecord('rule',[]));
 else if(/^H[1-6]$/.test(tag)){
 var lines=inlineLines(Array.from(node.childNodes));
-if(lines.length!==1||!plainRuns(lines[0]).trim())rejectFormat();
+if(lines.length!==1)rejectFormat();
 out.push(lineRecord('heading',lines[0],{level:Number(tag[1])}));
 }else if(tag==='BLOCKQUOTE')linesFrom(Array.from(node.childNodes),'quote');
 else if(node.querySelector('div,p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,hr'))scan(node);
@@ -295,7 +304,7 @@ return model.map(function(line){
 var content=encodeRuns(line.runs),indent='  '.repeat(line.depth||0);
 if(line.kind==='item')return indent+(line.ordered?line.number+'.':'-')+' '+content;
 if(line.kind==='continuation')return indent+'  '+content;
-if(line.kind==='heading')return '#'.repeat(line.level)+' '+content;
+if(line.kind==='heading')return '#'.repeat(line.level)+(content?' '+content:'');
 if(line.kind==='quote')return '> '+content;
 if(line.kind==='rule')return '---';
 return content;
@@ -311,7 +320,7 @@ return {indent:match[1].replace(/\t/g,'  ').length,ordered:/^\d/.test(match[2]),
 function renderRich(md){
 var lines=String(md==null?'':md).replace(/\r\n?/g,'\n').split('\n'),out=[];
 if(!lines.some(function(line){return line.trim();}))return '';
-function markup(text){return cvInline(text)||'<br>';}
+function markup(text){return cvInline(text,0,true)||'<br>';}
 function listAt(index,indent,ordered,depth){
 if(depth>MAX_LIST_DEPTH)throw new Error('unsupported_rich_format');
 var start=richListMatch(lines[index]),tag=ordered?'ol':'ul';
@@ -331,7 +340,7 @@ html+=child.html;index=child.index;continue;
 if(!nested){
 var spaces=/^[ \t]+/.exec(lines[index]);
 if(spaces&&spaces[0].replace(/\t/g,'  ').length>=indent+2){
-html+='<br>'+cvInline(lines[index].slice(Math.min(spaces[0].length,indent+2)));
+html+='<br>'+cvInline(lines[index].slice(Math.min(spaces[0].length,indent+2)),0,true);
 index++;continue;
 }
 }
@@ -342,13 +351,13 @@ html+='</li>';
 return {html:html+'</'+tag+'>',index:index};
 }
 for(var i=0;i<lines.length;){
-var line=lines[i],item=richListMatch(line),heading=/^(#{1,6})[ \t]+(.+)$/.exec(line);
+var line=lines[i],item=richListMatch(line),heading=/^(#{1,6})(?:[ \t]+(.*)|$)/.exec(line);
 if(/^\s*([-*_])\1\1+\s*$/.test(line)){out.push('<hr>');i++;continue;}
 if(item){
 try{var list=listAt(i,item.indent,item.ordered,0);out.push(list.html);i=list.index;continue;}
 catch(error){/* Display oversized legacy nesting as escaped text. */}
 }
-if(heading){var level=heading[1].length;out.push('<h'+level+'>'+markup(heading[2])+'</h'+level+'>');}
+if(heading){var level=heading[1].length;out.push('<h'+level+'>'+markup(heading[2]||'')+'</h'+level+'>');}
 else if(/^>\s?/.test(line))out.push('<blockquote>'+markup(line.replace(/^>\s?/,''))+'</blockquote>');
 else out.push('<div class="rich-line">'+markup(line)+'</div>');
 i++;
@@ -373,6 +382,7 @@ state.status.hidden=!(message&&show);
 return !message;
 }
 function sync(state){
+if(state.composing)return false;
 if(state.editor.innerHTML===state.lastGoodHTML)return true;
 try{
 var value=canonicalRoundTrip(state.editor),limit=state.source.maxLength;
@@ -426,6 +436,7 @@ selection.removeAllRanges();selection.addRange(range);
 sync(state);saveSelection(state);
 }
 function applyVisual(state,command){
+if(state.composing)return;
 focusState(state,false);
 var native={bold:'bold',italic:'italic',underline:'underline',strike:'strikeThrough',bullet:'insertUnorderedList',ordered:'insertOrderedList'};
 var before=state.editor.innerHTML;
@@ -466,10 +477,12 @@ editor.innerHTML=renderRich(source.value);
 status.className='rich-editor-status';status.setAttribute('role','status');status.hidden=true;
 source.before(editor);source.after(status);
 source.classList.add('rich-source');source.tabIndex=-1;source.setAttribute('aria-hidden','true');
-var state={source:source,editor:editor,status:status,range:null,lastGoodHTML:editor.innerHTML};
+var state={source:source,editor:editor,status:status,range:null,lastGoodHTML:editor.innerHTML,composing:false};
 sources.set(source,state);surfaces.set(editor,state);
 labels.forEach(function(item){item.addEventListener('click',function(ev){if(ev.target===item){ev.preventDefault();focusState(state,false);}});});
-editor.addEventListener('input',function(){sync(state);saveSelection(state);});
+editor.addEventListener('compositionstart',function(){state.composing=true;});
+editor.addEventListener('compositionend',function(){state.composing=false;sync(state);saveSelection(state);});
+editor.addEventListener('input',function(ev){if(!state.composing&&!ev.isComposing){sync(state);saveSelection(state);}});
 editor.addEventListener('paste',function(ev){ev.preventDefault();if(ev.clipboardData)insertVisualText(state,ev.clipboardData.getData('text/plain'));});
 editor.addEventListener('drop',function(ev){ev.preventDefault();});
 editor.addEventListener('click',function(ev){if(ev.target.closest('a'))ev.preventDefault();});
@@ -502,6 +515,10 @@ function validateForm(form){
 var valid=true;
 form.querySelectorAll('.rich-editor textarea').forEach(function(source){
 var state=sources.get(source)||enhanceSource(source);
+if(state&&state.composing){
+state.status.textContent='Termina de escribir antes de guardar.';state.status.hidden=false;
+valid=false;return;
+}
 if(state&&(!sync(state)||!validSource(state,true))){
 if(valid)focusState(state,false);
 valid=false;
@@ -535,7 +552,7 @@ document.addEventListener('reset',function(ev){
 var form=ev.target;
 queueMicrotask(function(){
 form.querySelectorAll('.rich-editor textarea').forEach(function(source){
-var state=sources.get(source);if(state){state.editor.innerHTML=renderRich(source.value);state.lastGoodHTML=state.editor.innerHTML;state.range=null;validSource(state,false);}
+var state=sources.get(source);if(state){state.editor.innerHTML=renderRich(source.value);state.lastGoodHTML=state.editor.innerHTML;state.range=null;state.composing=false;validSource(state,false);}
 });
 });
 });
