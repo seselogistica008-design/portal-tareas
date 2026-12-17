@@ -551,9 +551,12 @@
 
   async function handleSpecialMessageForm(form) {
     const context = specialSession;
-    if (!specialCurrent(context) || context.role !== 'sender') return;
+    if (!specialCurrent(context) || context.role !== 'sender' || form.dataset.submitting === 'true') return;
     const generation = modalGeneration;
     const stillCurrent = function () { return specialCurrent(context) && generation === modalGeneration && form.isConnected; };
+    const submitButton = form.querySelector('button[type="submit"]');
+    form.dataset.submitting = 'true';
+    if (submitButton) setBusy(submitButton, true, 'Guardando…');
     try {
       const data = new FormData(form);
       const title = String(data.get('title') || '').trim(), body = String(data.get('body') || '').trim();
@@ -584,6 +587,9 @@
       await openSpecialHistory(0);
     } catch (error) {
       if (stillCurrent()) showFormError(form, form.dataset.id ? 'No se pudo completar la operación. Revisa el borrador en el historial antes de reintentar.' : (error.message || 'No se pudo guardar.'));
+    } finally {
+      delete form.dataset.submitting;
+      if (stillCurrent() && submitButton) setBusy(submitButton, false);
     }
   }
 
