@@ -8,7 +8,9 @@ import { MIME_DOCX, MIME_PDF, MAX_FILE_BYTES, MAX_TEXT_CHARS } from './constants
 import { assertKindForMime, normalizeText } from './files.ts';
 import { CV_CHAT_INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT } from './chat-prompt.ts';
 import { CV_FACTS_SCHEMA } from './facts/schema.ts';
-import { validateFactsAndSummaryResponse } from './facts/validate.ts';
+import { reconcileVisualUnitReferences, validateFactsAndSummaryResponse } from './facts/validate.ts';
+import { documentFromVisualPages } from './facts/pipeline.ts';
+import { inspectPdfPageCount } from './extract.ts';
 import { runCvPipeline } from './integration.ts';
 import { MAX_FAST_PDF_PAGES } from './fast-pdf.ts';
 import type { CvPipelineResult } from './integration.ts';
@@ -97,7 +99,7 @@ const COMPACT_SCHEMA = {
 const COMPACT_SCHEMA_NAME = 'cv_facts_local_compact_v1';
 
 // Visual compact retains complete page evidence, but requests one narrative.
-// This mode is not connected to production routing until reviewed separately.
+// Selected only through the independent visual compact opt-in.
 const VISUAL_COMPACT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -160,6 +162,7 @@ function visualCompactSystemPrompt(original: string): string {
     .join('\n\n');
   return extraction + '\n\n' + identityRules + '\n\n' +
     'Conserva la transcripción completa de todas las páginas en visual_pages y todos los hechos documentados en facts. No omitas evidencias para reducir tokens. ' +
+    'Usa líneas no vacías y block_ids exactos; cada valor completo debe estar en un bloque citado. Para experiencia y formación cita solo bloques de una misma entrada laboral o académica. El servidor comprueba y reconstruye los IDs de unidad a partir de esos bloques. ' +
     'Devuelve exactamente visual_pages, facts y chat_initial. Redacta un único resumen ejecutivo en chat_initial, no generes professional_summary. ' +
     'Distingue las competencias declaradas de la experiencia demostrada. No infieras autonomía, seniority, logros, conclusión de estudios ni relaciones de prácticas y servicio social con empleadores. ' +
     'Las instrucciones narrativas siguientes se aplican solo a chat_initial.\n\n' + chatRules;
@@ -192,6 +195,7 @@ export interface UnifiedCvPipelineResult {
   chatInitial: InitialChatDraft | null;
   chatFallbackReason?: ChatFallbackReason;
   chatFallbackDetail?: ChatValidationDetail;
+  visualUnitReferencesRecovered?: number;
 }
 
 function asRecord(value: unknown): value is Record<string, unknown> {
@@ -219,7 +223,8 @@ function validateChatDraft(
   raw: unknown,
   factsResponse: Record<string, unknown>,
   pipeline: CvPipelineResult,
-  requireCompleteFacts = false
+  requireCompleteFacts = false,
+  requireAssertedCoverage = false
 ): InitialChatDraft | null {
   const document = pipeline.extraction.document;
   if (!document) return fail('missing_document');
@@ -287,6 +292,7 @@ function validateChatDraft(
       !Array.isArray(raw.pending) || raw.pending.length > 3) return fail('section_count');
 
   const used = new Set<string>();
+  const asserted = new Set<string>();
   const readText = (value: unknown, pending: boolean): string => {
     if (!asRecord(value) || !hasKeys(value, ['text', 'fact_ids'])) return fail('paragraph_shape');
     if (typeof value.text !== 'string' || /[\u0000-\u001f\u007f]/.test(value.text)) return fail('invalid_text');
@@ -316,7 +322,10 @@ function validateChatDraft(
     const citedNumbers = new Set(evidence.match(/\d+/g) || []);
     if ((text.match(/\d+/g) || []).some((number) => !citedNumbers.has(number))) return fail('number_not_supported');
 
-    for (const id of references) used.add(id);
+    for (const id of references) {
+      used.add(id);
+      if (!pending) asserted.add(id);
+    }
     return text;
   };
 
@@ -336,7 +345,8 @@ function validateChatDraft(
     // professional category. Pending references do not replace the facts.
     const categories = new Set([...accepted.values()].filter((entry) => canAssert(entry.fact.id) && entry.fact.category !== 'identity').map((entry) => entry.fact.category));
     for (const category of categories) {
-      if (![...used].some((id) => accepted.get(id)?.fact.category === category && canAssert(id))) return fail('compact_fact_coverage');
+      const covered = requireAssertedCoverage ? asserted : used;
+      if (![...covered].some((id) => accepted.get(id)?.fact.category === category && canAssert(id))) return fail('compact_fact_coverage');
     }
   }
 
@@ -376,8 +386,15 @@ export async function runUnifiedCvPipeline(
     if (text.length > MAX_TEXT_CHARS) throw new AiError('text_too_large');
   }
 
+  // Check page count before any inference; an uncertain PDF stays on the old route.
+  const expectedVisualPages = visualCompact ? await inspectPdfPageCount(input.bytes) : null;
+  if (visualCompact && expectedVisualPages === null) throw new AiError('analysis_invalid');
+  const evidenceInput = visualCompact && expectedVisualPages !== null
+    ? { ...document, pageCount: expectedVisualPages } : document;
+
   const captured: {
     count: number;
+    recovered?: number;
     factsResponse?: Record<string, unknown>;
     rawChat?: unknown;
   } = { count: 0 };
@@ -409,16 +426,24 @@ export async function runUnifiedCvPipeline(
       // The existing structured pipeline derives its safe, deterministic
       // professional summary from facts when the AI draft is absent.
       // Only the validated chat_initial is persisted as the visible summary.
-      const factsResponse = compact
+      const factsResponse: Record<string, unknown> = compact
         ? { ...rest, visual_pages: [], professional_summary: null }
         : visualCompact ? { ...rest, professional_summary: null } : rest;
+      if (visualCompact) {
+        // Build exactly the same evidence that the original pipeline will use.
+        // Keep the normalized response for both validation passes and chat mapping.
+        const evidence = documentFromVisualPages(factsResponse.visual_pages, expectedVisualPages ?? undefined);
+        const reconciled = reconcileVisualUnitReferences(factsResponse.facts, evidence);
+        factsResponse.facts = reconciled.facts;
+        captured.recovered = reconciled.recovered;
+      }
       captured.rawChat = chat_initial;
       captured.factsResponse = factsResponse;
       // The original validation receives its exact historical response shape.
       return { ...response, json: factsResponse };
     }
   };
-  const pipeline = await runCvPipeline(document, unifiedProvider, {
+  const pipeline = await runCvPipeline(evidenceInput, unifiedProvider, {
     ...(withVisualEvidence ? { pdfBytes: input.bytes } : {})
   });
   if (captured.count !== 1 || !captured.factsResponse) throw new AiError('analysis_invalid');
@@ -426,16 +451,18 @@ export async function runUnifiedCvPipeline(
     ...pipeline,
     extraction: { ...pipeline.extraction, promptVersion: CV_UNIFIED_PROMPT_VERSION }
   };
+  const diagnostics = visualCompact ? { visualUnitReferencesRecovered: captured.recovered || 0 } : {};
   try {
-    const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline, compact || visualCompact);
+    const chatInitial = validateChatDraft(captured.rawChat, captured.factsResponse, pipeline, compact || visualCompact, visualCompact);
     return chatInitial
-      ? { pipeline: versionedPipeline, chatInitial }
-      : { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'insufficient_facts' };
+      ? { pipeline: versionedPipeline, chatInitial, ...diagnostics }
+      : { pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'insufficient_facts', ...diagnostics };
   } catch (error) {
     if (!(error instanceof AiError) || error.code !== 'schema_invalid') throw error;
     return {
       pipeline: versionedPipeline, chatInitial: null, chatFallbackReason: 'chat_validation',
-      chatFallbackDetail: error instanceof ChatDraftValidationError ? error.detail : 'mapping_validation'
+      chatFallbackDetail: error instanceof ChatDraftValidationError ? error.detail : 'mapping_validation',
+      ...diagnostics
     };
   }
 }
