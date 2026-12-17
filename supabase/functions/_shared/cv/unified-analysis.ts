@@ -10,6 +10,7 @@ import { CV_CHAT_INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT } from './chat-prompt.ts'
 import { CV_FACTS_SCHEMA } from './facts/schema.ts';
 import { validateFactsAndSummaryResponse } from './facts/validate.ts';
 import { runCvPipeline } from './integration.ts';
+import { MAX_FAST_PDF_PAGES } from './fast-pdf.ts';
 import type { CvPipelineResult } from './integration.ts';
 import type { StructuredProvider } from './ai/types.ts';
 import type { ReconstructedDocument } from './document.ts';
@@ -328,7 +329,7 @@ export async function runUnifiedCvPipeline(
     throw new AiError('analysis_invalid');
   }
   if (input.kind === 'docx' || compact) {
-    if (compact && (document.pageCount !== 1 || !document.blocks.length)) throw new AiError('analysis_invalid');
+    if (compact && (document.pageCount < 1 || document.pageCount > MAX_FAST_PDF_PAGES || !document.blocks.length)) throw new AiError('analysis_invalid');
     const text = normalizeText(document.text);
     if (text.length < 40) throw new AiError('extract_failed');
     if (text.length > MAX_TEXT_CHARS) throw new AiError('text_too_large');
