@@ -1,35 +1,13 @@
-/* cv-chat: conversación persistente, privada y aislada por documento.
-   Los documentos se envían a OpenAI solo desde el servidor. El navegador nunca
-   recibe secretos ni puede escribir directamente en las tablas del chat. */
-
+/* Compatibility endpoint: read existing CV history only. No provider calls,
+   no document download, and no conversation/summary writes. */
 import { requireCvHrViewer } from '../_shared/auth.ts';
 import type { FunctionEnv } from '../_shared/auth.ts';
 import { HttpError } from '../_shared/errors.ts';
-import {
-  corsHeaders,
-  errorResponse,
-  jsonResponse,
-  optionsResponse,
-  readJson
-} from '../_shared/http.ts';
+import { corsHeaders, errorResponse, jsonResponse, optionsResponse, readJson } from '../_shared/http.ts';
 import { checkRateLimit } from '../_shared/limits.ts';
 import { logEvent } from '../_shared/log.ts';
-import { UUID_RE, MIME_PDF, MAX_FILE_BYTES } from '../_shared/cv/constants.ts';
-import {
-  downloadDocument,
-  findVisibleDocument,
-  serviceClient
-} from '../_shared/cv/data.ts';
-import { extractCvDocument } from '../_shared/cv/extract.ts';
-import { documentToPromptText } from '../_shared/cv/document.ts';
-
-import { CV_CHAT_INITIAL_PROMPT as INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT as SYSTEM_PROMPT } from '../_shared/cv/chat-prompt.ts';
-
-interface ChatBody {
-  action?: unknown;
-  documentId?: unknown;
-  message?: unknown;
-}
+import { UUID_RE } from '../_shared/cv/constants.ts';
+import { findVisibleDocument, serviceClient } from '../_shared/cv/data.ts';
 
 interface ChatTurn {
   turn_number: number;
@@ -43,167 +21,6 @@ interface ChatTurn {
 
 function asObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
-  }
-  return btoa(binary);
-}
-
-function responseText(data: Record<string, unknown>): string {
-  if (data.status === 'failed' || data.status === 'incomplete') {
-    throw new HttpError(502, 'ai_incomplete');
-  }
-  const output = Array.isArray(data.output) ? data.output : [];
-  let result = '';
-  for (const item of output) {
-    if (!asObject(item) || item.type !== 'message' || !Array.isArray(item.content)) continue;
-    for (const part of item.content) {
-      if (!asObject(part)) continue;
-      if (part.type === 'refusal') throw new HttpError(422, 'ai_refusal');
-      if (part.type === 'output_text' && typeof part.text === 'string') result += part.text;
-    }
-  }
-  const clean = result.trim();
-  if (!clean || clean.length > 20000) throw new HttpError(502, 'ai_invalid_output');
-  return clean;
-}
-
-async function callOpenAi(
-  env: FunctionEnv,
-  input: Array<Record<string, unknown>>
-): Promise<{ text: string; model: string; inputTokens: number; outputTokens: number }> {
-  if (String(env.CV_AI_ENABLED || '').toLowerCase() !== 'true') {
-    throw new HttpError(503, 'ai_disabled');
-  }
-  if (String(env.CV_PROCESSING_PAUSED || '').toLowerCase() !== 'false') {
-    throw new HttpError(503, 'processing_paused');
-  }
-  if (String(env.CV_AI_PROVIDER || 'openai').trim().toLowerCase() !== 'openai') {
-    throw new HttpError(503, 'provider_unsupported');
-  }
-
-  const apiKey = String(env.OPENAI_API_KEY || '').trim();
-  const model = String(env.OPENAI_MODEL || '').trim();
-  if (!apiKey || !/^[A-Za-z0-9][A-Za-z0-9._:-]{1,99}$/.test(model)) {
-    throw new HttpError(500, 'ai_config');
-  }
-
-  let response: Response;
-  try {
-    response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + apiKey,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        model,
-        store: false,
-        input: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          ...input
-        ],
-        max_output_tokens: 3000
-      }),
-      signal: AbortSignal.timeout(105000)
-    });
-  } catch {
-    throw new HttpError(502, 'ai_request_failed');
-  }
-
-  let data: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = await response.json();
-    if (asObject(parsed)) data = parsed;
-  } catch {
-    throw new HttpError(502, 'ai_request_failed');
-  }
-  if (!response.ok || data.error) throw new HttpError(502, 'ai_request_failed');
-
-  const usage = asObject(data.usage) ? data.usage : {};
-  return {
-    text: responseText(data),
-    model: typeof data.model === 'string' ? data.model : model,
-    inputTokens: Number.isFinite(Number(usage.input_tokens)) ? Math.max(0, Number(usage.input_tokens)) : 0,
-    outputTokens: Number.isFinite(Number(usage.output_tokens)) ? Math.max(0, Number(usage.output_tokens)) : 0
-  };
-}
-
-async function readDocumentContext(
-  env: FunctionEnv,
-  storagePath: string,
-  mimeType: string,
-  fileName: string
-): Promise<{ filePart?: Record<string, unknown>; text: string }> {
-  const bytes = await downloadDocument(env, storagePath);
-  if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new HttpError(413, 'file_too_large');
-
-  let reconstructed;
-  try {
-    reconstructed = await extractCvDocument(bytes, mimeType);
-  } catch {
-    throw new HttpError(422, 'extract_failed');
-  }
-  const extractedText = documentToPromptText(reconstructed).slice(0, 100000);
-
-  if (mimeType === MIME_PDF) {
-    return {
-      filePart: {
-        type: 'input_file',
-        filename: fileName || 'curriculum.pdf',
-        file_data: 'data:application/pdf;base64,' + bytesToBase64(bytes),
-        detail: 'high'
-      },
-      // Responses API ya incorpora texto extraído e imágenes de cada página PDF.
-      // No duplicamos el texto local en el contexto para contener tokens/costo.
-      text: ''
-    };
-  }
-
-  if (!extractedText.trim()) throw new HttpError(422, 'extract_failed');
-  return {
-    filePart: {
-      type: 'input_file',
-      filename: fileName || 'curriculum.docx',
-      file_data: 'data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,' + bytesToBase64(bytes)
-    },
-    text: extractedText
-  };
-}
-
-function buildInput(
-  turns: ChatTurn[],
-  currentMessage: string | null,
-  filePart: Record<string, unknown> | undefined,
-  documentText: string
-): Array<Record<string, unknown>> {
-  const selected = turns.length > 13
-    ? [turns[0], ...turns.slice(-12)]
-    : turns;
-  const input: Array<Record<string, unknown>> = [];
-
-  selected.forEach((turn, index) => {
-    if (index === 0) {
-      const content: Array<Record<string, unknown>> = [];
-      if (filePart) content.push(filePart);
-      const firstText = documentText
-        ? turn.user_message + '\n\nCONTENIDO EXTRAÍDO DEL CV (referencia complementaria; el archivo adjunto es la fuente principal):\n' + documentText
-        : turn.user_message;
-      content.push({ type: 'input_text', text: firstText });
-      input.push({ role: 'user', content });
-    } else {
-      input.push({ role: 'user', content: turn.user_message });
-    }
-    if (turn.assistant_message) input.push({ role: 'assistant', content: turn.assistant_message });
-  });
-
-  if (currentMessage) input.push({ role: 'user', content: currentMessage });
-  return input;
 }
 
 function mapTurn(row: Record<string, unknown>): ChatTurn {
@@ -242,42 +59,11 @@ async function loadTurns(
   return (Array.isArray(data) ? data : []).map((row) => mapTurn(row as Record<string, unknown>));
 }
 
-async function ensureConversation(
-  client: ReturnType<typeof serviceClient>,
-  documentId: string,
-  candidateId: string | null,
-  fileName: string,
-  userId: string
-) {
-  const existing = await loadConversation(client, documentId);
-  if (existing) return existing;
-
-  const { data, error } = await client
-    .from('cv_conversations')
-    .insert({
-      document_id: documentId,
-      candidate_id: candidateId,
-      source_document_name: fileName || 'Currículum',
-      created_by: userId
-    })
-    .select('id,document_id,candidate_id,source_document_name,last_turn,created_at,updated_at')
-    .single();
-
-  if (!error && data) return data;
-  if (error && error.code === '23505') {
-    const raced = await loadConversation(client, documentId);
-    if (raced) return raced;
-  }
-  throw new HttpError(500, 'chat_unavailable');
-}
-
 Deno.serve(async (request) => {
   const env = Deno.env.toObject() as FunctionEnv;
   const cors = corsHeaders(env.PORTAL_URL);
-  const started = Date.now();
   if (request.method === 'OPTIONS') return optionsResponse(cors);
   if (request.method !== 'POST') return errorResponse(new HttpError(405, 'invalid_request'), cors);
-
   let documentId = '';
   try {
     const raw = await readJson(request);
@@ -285,112 +71,23 @@ Deno.serve(async (request) => {
         typeof raw.documentId !== 'string' || !UUID_RE.test(raw.documentId)) {
       throw new HttpError(400, 'invalid_request');
     }
-    const body = raw as ChatBody;
-    documentId = body.documentId as string;
-    const action = body.action as string;
-    if (action === 'message') throw new HttpError(403, 'chat_read_only');
-    if (!['history', 'initialize'].includes(action)) throw new HttpError(400, 'invalid_request');
-
+    documentId = raw.documentId;
     const auth = await requireCvHrViewer(request, env);
+    if (raw.action === 'message') throw new HttpError(403, 'chat_read_only');
+    if (!['history', 'initialize'].includes(raw.action)) throw new HttpError(400, 'invalid_request');
     checkRateLimit('cv-chat:' + auth.userId, 20, 60_000);
-
     const visible = await findVisibleDocument(env, auth.token, documentId);
     if (!visible) throw new HttpError(404, 'not_found');
     if (visible.errorCode === 'delete_pending' || visible.errorCode === 'delete_pending_upload') {
       throw new HttpError(409, 'conflict');
     }
-
     const client = serviceClient(env);
-    const { data: metadata, error: metadataError } = await client
-      .from('cv_documents')
-      .select('id,candidate_id,original_file_name,storage_path,mime_type,status,summary,model,analysis_profile')
-      .eq('id', documentId)
-      .maybeSingle();
-    if (metadataError || !metadata) throw new HttpError(404, 'not_found');
-
     const conversation = await loadConversation(client, documentId);
-
-    if (action === 'history') {
-      if (!conversation) return jsonResponse({ ok: true, conversation: null, turns: [] }, 200, cors);
-      const turns = await loadTurns(client, String(conversation.id));
-      return jsonResponse({ ok: true, conversation, turns }, 200, cors);
-    }
-
-    // El análisis estructurado termina primero; el chat envía el prompt aprobado
-    // con el CV original para generar una respuesta ejecutiva en la conversación.
-    if (visible.status === 'processing') throw new HttpError(409, 'document_processing');
-    if (visible.status !== 'completed') throw new HttpError(409, 'document_not_processed');
-
-    const currentConversation = conversation || await ensureConversation(
-      client,
-      documentId,
-      typeof metadata.candidate_id === 'string' ? metadata.candidate_id : null,
-      String(metadata.original_file_name || 'Currículum'),
-      auth.userId
-    );
-    const existingTurns = await loadTurns(client, String(currentConversation.id));
-    if (existingTurns.length) {
-      return jsonResponse({ ok: true, conversation: currentConversation, turns: existingTurns }, 200, cors);
-    }
-
-    // Enviar automáticamente el prompt aprobado junto con el documento original.
-    const context = await readDocumentContext(
-      env,
-      String(metadata.storage_path || ''),
-      String(metadata.mime_type || ''),
-      String(metadata.original_file_name || 'curriculum')
-    );
-    const initialTurn: ChatTurn = {
-      turn_number: 1,
-      user_message: INITIAL_PROMPT,
-      assistant_message: '',
-      model: '',
-      tokens_in: 0,
-      tokens_out: 0,
-      created_at: ''
-    };
-    const input = buildInput([initialTurn], null, context.filePart, context.text);
-    const answer = await callOpenAi(env, input);
-    const profile = asObject(metadata.analysis_profile) ? metadata.analysis_profile : null;
-    const summaryUpdate: Record<string, unknown> = { summary: answer.text, model: answer.model };
-    if (profile) summaryUpdate.analysis_profile = { ...profile, summary: answer.text };
-    const { error: summaryError } = await client
-      .from('cv_documents')
-      .update(summaryUpdate)
-      .eq('id', documentId);
-    if (summaryError) throw new HttpError(500, 'summary_save_failed');
-
-    const { data: inserted, error: insertError } = await client
-      .from('cv_chat_turns')
-      .insert({
-        conversation_id: currentConversation.id,
-        turn_number: 1,
-        user_message: INITIAL_PROMPT,
-        assistant_message: answer.text,
-        model: answer.model,
-        tokens_in: answer.inputTokens,
-        tokens_out: answer.outputTokens
-      })
-      .select('turn_number,user_message,assistant_message,model,tokens_in,tokens_out,created_at')
-      .single();
-    if (insertError || !inserted) {
-      if (insertError && insertError.code === '23505') {
-        const raced = await loadTurns(client, String(currentConversation.id));
-        return jsonResponse({ ok: true, conversation: currentConversation, turns: raced }, 200, cors);
-      }
-      throw new HttpError(500, 'chat_save_failed');
-    }
-
-    await client.from('cv_conversations')
-      .update({ last_turn: 1 })
-      .eq('id', currentConversation.id);
-
-    const turns = [mapTurn(inserted as Record<string, unknown>)];
-    logEvent('cv-chat', { outcome: 'initialized', documentId, ms: Date.now() - started });
-    return jsonResponse({ ok: true, conversation: currentConversation, turns }, 200, cors);
+    const turns = conversation ? await loadTurns(client, String(conversation.id)) : [];
+    return jsonResponse({ ok: true, conversation, turns }, 200, cors);
   } catch (error) {
     const code = error instanceof HttpError ? error.code : 'internal';
-    logEvent('cv-chat', { outcome: 'error', documentId: documentId || undefined, code, ms: Date.now() - started });
+    logEvent('cv-chat', { outcome: 'error', documentId: documentId || undefined, code });
     return errorResponse(error, cors);
   }
 });
