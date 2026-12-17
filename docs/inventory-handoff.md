@@ -1,0 +1,61 @@
+# Portal360 · Inventarios — bitácora y continuidad
+
+**Última actualización: 2026-12-17.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
+
+## Punto de reanudación
+
+- Repo: seselogistica008-design/portal-tareas.
+- Rama de trabajo: chatgpt/inventory-phase-1-foundation.
+- PR abierto, borrador: [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base main. Verificar estado, SHA de cabeza y base en GitHub antes de escribir; los SHA de esta bitácora son hitos históricos, no instrucciones para reset.
+- Último hito de código de esta entrega: 66b9166612fc27656359149ae89b2b6ee30ad082 (pruebas JS de resolución). El commit de documentación posterior y el PR pueden tener otra cabeza.
+- Última validación confirmada antes de esta entrega: [ejecución 55](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50166517964), éxito, commit 21ea15da0ca9689f0083bae5002d1f5af3f33d51.
+- Fase 2D implementada en borrador; verificar CI de la nueva cabeza antes de seguir. Ninguna parte de inventarios está desplegada. Sin merge, migración de Supabase ni datos reales cargados.
+- Próximo bloque recomendado: resolver las ocho hojas especiales de Excel con reglas de revisión, o iniciar UI aislada del importador básico con datos sintéticos. No asumir que hay acceso a los archivos originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar sus encabezados, no guardar su contenido en Git.
+
+## Alcance aprobado y restricciones
+
+Portal360 es auxiliar de Sistemas, no reemplaza SharePoint corporativo. SharePoint y sus Excel/PDF son de solo lectura; no escribir, sincronizar en ambos sentidos, alterar permisos o eliminar automáticamente. Conservar cambios manuales al reimportar. Acceso: administradores generales activos y miembros/admin activos de IT; importaciones, resolución y catálogos reservados a administradores autorizados. RH, otros miembros e inactivos no acceden. RLS y RPC validan los permisos, no solo menú. No crear cuentas de acceso a partir de nombres de empleados. Responsivas: preservar plantillas corporativas aprobadas de escáner, celular y computadora, entrega/devolución y ambas páginas; guardar referencias privadas a PDF firmados en SharePoint, no copiar documentos indiscriminadamente. No publicar logos corporativos en la UI del portal.
+
+Entorno: no instalar programas ni alterar equipo corporativo, vendor o fuentes. No escribir main; autorización expresa para merge y despliegue, no repetir schema.sql en base existente. Migraciones operativas generales fuera del repo; schema.sql referencia. No ejecutar pruebas de navegador/E2E/capturas salvo petición explícita; CI sintético y fixture aislado sin producción. No subir Excel, PDF, plantillas reales, datos personales, PIN, PUK, secretos ni enlaces corporativos a repositorio público. No almacenar datos corporativos en Supabase hasta autorización correspondiente. Sin dependencias nuevas. Identidad visual: azul #0066F9, negro #171717, Aspekta, modos claro/oscuro. No montar datos privados en caché PWA; subir CACHE_VERSION cuando se integre frontend.
+
+## Estado de las siete fases
+
+| Fase | Estado verificable | Pendientes |
+|---|---|---|
+| 1 Arquitectura y seguridad | 1A–1D: 12 tablas base, RLS, altas versionadas, asignación/devolución, vínculos, stock, identificadores y auditoría | Bajas controladas, transferencias, concurrencia multi-sesión, revisión de esquema y advisors de Supabase autorizado |
+| 2 Importador | Lector OOXML, 19 hojas reconocidas (11 mapeos básicos), comparación B/L/R, vista previa, lotes atómicos de hasta 100, snapshot, coordinador y resolución descriptiva. 3 tablas de importación adicionales | Validación navegador, 8 hojas especiales, UI, revisión de identidad, fuente/fecha de descarga y pruebas completas |
+| 3 Interfaz | No integrada | Dashboard, navegación, filtros, fichas e importador |
+| 4 Asignaciones | Base de datos y operaciones iniciales | UI, ficha integral de empleado, custodia de accesorios, entregas/devoluciones y exportaciones |
+| 5 Responsivas | Diseño documentado | Generación PDF fiel al formato, versión, firma, vínculo y retención |
+| 6 Integración | Pendiente | Tareas/mantenimiento, notificaciones y QR privado |
+| 7 SharePoint | Pendiente; sin conexión ni permisos concedidos | Aprobación corporativa, acceso de mínimo privilegio de lectura y eventual indexación PDF |
+
+## Bitácora de entregas (acumulativa)
+
+Los commits son ejemplos de hitos por entrega; Git conserva el detalle de todos los commits. Los enlaces a CI corresponden exclusivamente a esa revisión.
+
+| Entrega | Hito | Cambio principal | Validación posterior |
+|---|---|---|---|
+| 1A | PR #104 abierto | docs/inventory-architecture.md y 4 tablas iniciales de solo lectura | Incluida en ejecución 23 |
+| 1B / inicio 2 | cb81add | Asignaciones, accesorios, stock, auditoría, reconciliador y fixtures | [23](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50162269215) éxito |
+| 1C / mapeos | 2b19f08 | Altas/edición con revision; adaptador de 19 hojas | [29](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50163389507) éxito |
+| 1D / preview | 98df9fa | IMEI/ICCID, apertura de stock, coincidencias cruzadas | [36](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50164207694) éxito |
+| 2A lector | a04d825 | Lector local ZIP32/OOXML y límites; sin macros | [43](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50165025249) éxito |
+| 2B | df5da89 | Baselines, lotes, filas y confirmación SQL transaccional | [47](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50165687296) éxito |
+| 2C | 21ea15d | Snapshot SQL y coordinador JS con selección y reintentos | [55](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50166517964) éxito |
+| 2D | e316c37 / 9af75cc / a921d74 / 66b9166 | Resolución descriptiva por campo, auditoría de decisiones, pruebas SQL y JS | Pendiente verificar CI de la nueva cabeza |
+
+## Mapa del código y validaciones
+
+- supabase/schema.sql: referencia canónica; bloque de inventarios comienza en el comentario "Inventarios · fase 1A:" y debe mantenerse al final mientras CI use ese extractor. 15 tablas y RPC/implementaciones privadas. Revisar permisos efectivos en ambiente autorizado, no ejecutar todo el archivo.
+- assets/inventory-reconcile.js: comparación por campo, sin I/O. inventory-source-map.js: encabezados y clasificación. inventory-workbook.js: lectura local. inventory-preview.js: detección cruzada. inventory-import.js: snapshot, preparación, confirmación y decisiones. No se cargan aún en index.html ni están integrados a cloud.js o app.js.
+- tests/inventory-*.test.cjs: pruebas Node puras/sintéticas. tests/sql/inventory_fixture.sql y inventory_smoke.sql: PostgreSQL 16 desechable. .github/workflows/integration-release-validation.yml: ejecuta esos casos además de los módulos existentes. CI no valida navegador real ni producción.
+- docs/inventory-architecture.md: contratos y decisiones por entrega. Este archivo: punto de reanudación y bitácora.
+
+## Actualizar en cada entrega
+
+Antes de finalizar un bloque de desarrollo, añadir una entrada con fecha, alcance, archivos y commits, cambios de comportamiento/seguridad, pruebas realizadas y resultado verificable o pendiente, pasos manuales, bloqueos y siguiente trabajo. Actualizar el punto de reanudación y el estado de fases; conservar el historial, no presentar un porcentaje estimado como aprobación. Si se necesita continuar en otro chat, leer primero este documento y AGENTS.md, consultar PR #104 y CI de la cabeza real, y respetar límites de autorización. No guardar información real de empleados/equipos ni contenido de chats privados aquí.
+
+## Mensaje de reanudación para un chat nuevo
+
+"Continuemos Portal360 Inventarios. Repositorio seselogistica008-design/portal-tareas; revisa el PR #104 y su rama actual, AGENTS.md, docs/inventory-handoff.md y docs/inventory-architecture.md. Verifica el SHA y CI actuales; retoma el siguiente pendiente documentado sin tocar producción, importar datos reales ni hacer merge sin mi autorización expresa. Documenta cada entrega en la bitácora."
