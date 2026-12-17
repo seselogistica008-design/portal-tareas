@@ -319,8 +319,6 @@ Deno.serve(async (request) => {
 
     const auth = await requireCvHrViewer(request, env);
     checkRateLimit('cv-chat:' + auth.userId, 20, 60_000);
-    // El análisis inicial usa initialize; el chat interactivo queda deshabilitado.
-    if (action === 'history' || action === 'message') throw new HttpError(403, 'chat_disabled');
 
     const visible = await findVisibleDocument(env, auth.token, documentId);
     if (!visible) throw new HttpError(404, 'not_found');
@@ -389,14 +387,10 @@ Deno.serve(async (request) => {
       return jsonResponse({ ok: true, turn: mapTurn(inserted as Record<string, unknown>) }, 200, cors);
     }
 
-    // La conversación solo se inicializa después del análisis estructurado de cv-process.
-    // Así candidate_name y analysis_profile ya están persistidos y el chat reutiliza
-    // el resumen sin ejecutar una segunda extracción independiente.
+    // El análisis estructurado termina primero; el chat envía el prompt aprobado
+    // con el CV original para generar una respuesta ejecutiva en la conversación.
     if (visible.status === 'processing') throw new HttpError(409, 'document_processing');
-    if (visible.status !== 'completed' ||
-        typeof metadata.summary !== 'string' || !metadata.summary.trim()) {
-      throw new HttpError(409, 'document_not_processed');
-    }
+    if (visible.status !== 'completed') throw new HttpError(409, 'document_not_processed');
 
     const currentConversation = conversation || await ensureConversation(
       client,
@@ -410,19 +404,29 @@ Deno.serve(async (request) => {
       return jsonResponse({ ok: true, conversation: currentConversation, turns: existingTurns }, 200, cors);
     }
 
-    // El análisis estructurado ya guardó el resumen en cv_documents.
-    // El primer turno reutiliza ese resultado y no vuelve a procesar el archivo.
-    const savedSummary = metadata.summary.trim();
-    const answer = {
-      text: /^#{1,6}\s*Resumen ejecutivo del perfil profesional/i.test(savedSummary)
-        ? savedSummary
-        : '## Resumen ejecutivo del perfil profesional\n\n' + savedSummary,
-      model: typeof metadata.model === 'string' && metadata.model.trim()
-        ? metadata.model
-        : 'stored-analysis',
-      inputTokens: 0,
-      outputTokens: 0
+    // Enviar automáticamente el prompt aprobado junto con el documento original.
+    const context = await readDocumentContext(
+      env,
+      String(metadata.storage_path || ''),
+      String(metadata.mime_type || ''),
+      String(metadata.original_file_name || 'curriculum')
+    );
+    const initialTurn: ChatTurn = {
+      turn_number: 1,
+      user_message: INITIAL_PROMPT,
+      assistant_message: '',
+      model: '',
+      tokens_in: 0,
+      tokens_out: 0,
+      created_at: ''
     };
+    const input = buildInput([initialTurn], null, context.filePart, context.text);
+    const answer = await callOpenAi(env, input);
+    const { error: summaryError } = await client
+      .from('cv_documents')
+      .update({ summary: answer.text, model: answer.model })
+      .eq('id', documentId);
+    if (summaryError) throw new HttpError(500, 'summary_save_failed');
 
     const { data: inserted, error: insertError } = await client
       .from('cv_chat_turns')
