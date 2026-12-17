@@ -315,7 +315,8 @@ Deno.serve(async (request) => {
     const body = raw as ChatBody;
     documentId = body.documentId as string;
     const action = body.action as string;
-    if (!['history', 'initialize', 'message'].includes(action)) throw new HttpError(400, 'invalid_request');
+    if (action === 'message') throw new HttpError(403, 'chat_read_only');
+    if (!['history', 'initialize'].includes(action)) throw new HttpError(400, 'invalid_request');
 
     const auth = await requireCvHrViewer(request, env);
     checkRateLimit('cv-chat:' + auth.userId, 20, 60_000);
@@ -340,51 +341,6 @@ Deno.serve(async (request) => {
       if (!conversation) return jsonResponse({ ok: true, conversation: null, turns: [] }, 200, cors);
       const turns = await loadTurns(client, String(conversation.id));
       return jsonResponse({ ok: true, conversation, turns }, 200, cors);
-    }
-
-    if (action === 'message') {
-      if (typeof body.message !== 'string' || !body.message.trim() || body.message.length > 2000) {
-        throw new HttpError(400, 'invalid_request');
-      }
-      if (!conversation) throw new HttpError(409, 'chat_not_initialized');
-      if (!String(metadata.storage_path || '')) throw new HttpError(404, 'not_found');
-
-      const turns = await loadTurns(client, String(conversation.id));
-      if (!turns.length) throw new HttpError(409, 'chat_not_initialized');
-
-      const context = await readDocumentContext(
-        env,
-        String(metadata.storage_path),
-        String(metadata.mime_type),
-        String(metadata.original_file_name || 'curriculum')
-      );
-      const input = buildInput(turns, body.message.trim(), context.filePart, context.text);
-      const answer = await callOpenAi(env, input);
-      const nextTurn = Math.max(...turns.map((turn) => turn.turn_number)) + 1;
-      const { data: inserted, error: insertError } = await client
-        .from('cv_chat_turns')
-        .insert({
-          conversation_id: conversation.id,
-          turn_number: nextTurn,
-          user_message: body.message.trim(),
-          assistant_message: answer.text,
-          model: answer.model,
-          tokens_in: answer.inputTokens,
-          tokens_out: answer.outputTokens
-        })
-        .select('turn_number,user_message,assistant_message,model,tokens_in,tokens_out,created_at')
-        .single();
-      if (insertError || !inserted) {
-        if (insertError && insertError.code === '23505') throw new HttpError(409, 'chat_conflict');
-        throw new HttpError(500, 'chat_save_failed');
-      }
-      await client.from('cv_conversations')
-        .update({ last_turn: nextTurn })
-        .eq('id', conversation.id)
-        .lt('last_turn', nextTurn);
-
-      logEvent('cv-chat', { outcome: 'message', documentId, turn: nextTurn, ms: Date.now() - started });
-      return jsonResponse({ ok: true, turn: mapTurn(inserted as Record<string, unknown>) }, 200, cors);
     }
 
     // El análisis estructurado termina primero; el chat envía el prompt aprobado
