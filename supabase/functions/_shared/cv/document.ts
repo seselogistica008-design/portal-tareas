@@ -617,7 +617,7 @@ export function buildPdfPages(
 
   return prepared.map((page) => ({
     number: page.page,
-    blocks: page.lines.map((line) => {
+    blocks: page.lines.map((line): DocumentBlock | null => {
       const text = line.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
       if (!text) return null;
       if (isListLine(text)) {
