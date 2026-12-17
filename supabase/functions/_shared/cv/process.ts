@@ -78,7 +78,8 @@ export interface ProcessDeps {
   /** Optional, opt-in local PDF pilot. Inspection does not send data to AI. */
   prepareFastPdf?(bytes: Uint8Array): Promise<FastPdfPreparation>;
   analyzeFastPdf?(document: ReconstructedDocument, bytes: Uint8Array): Promise<UnifiedCvPipelineResult>;
-  analyzeCompactVisualPdf?(document: ReconstructedDocument, bytes: Uint8Array): Promise<UnifiedCvPipelineResult>;
+  inspectCompactVisualPdf?(bytes: Uint8Array): Promise<number | null>;
+  analyzeCompactVisualPdf?(document: ReconstructedDocument, bytes: Uint8Array, pageCount: number): Promise<UnifiedCvPipelineResult>;
   /** El proveedor lee el PDF original (incluidas imágenes) en la misma
    *  solicitud estructurada que extrae los hechos y redacta el resumen. */
   supportsVisualPdf?: boolean;
@@ -132,7 +133,7 @@ export type ProcessOutcome =
       chatFallbackDetail?: ChatValidationDetail;
       fastPdfReason?: FastPdfReason;
       fastPdfMode?: 'local_compact' | 'visual_compact' | 'visual_fallback';
-      visualCompactFallbackDetail?: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid';
+      visualCompactFallbackDetail?: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid' | 'inspection_failed';
       visualUnitReferencesRecovered?: number;
       fastPdfFallbackDetail?: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid';
       replacement?: ReplacementOutcome;
@@ -243,6 +244,15 @@ export async function processCvDocument(
       try { fastPreparation = await deps.prepareFastPdf(bytes); }
       catch { fastPreparation = { reason: 'inspection_failed' }; }
     }
+    // Inspect before the existing atomic authorization, not between that
+    // authorization and the external request. A failed inspection stays on baseline.
+    const visualCompactEligible = usePdfVision && attempts === 0 && Boolean(doc.candidateId) &&
+      !doc.replacesDocumentId && fastPreparation?.reason !== 'eligible' &&
+      Boolean(deps.inspectCompactVisualPdf && deps.analyzeCompactVisualPdf && deps.saveUnifiedCompleted && deps.analyzeUnifiedDocument);
+    let compactVisualPageCount: number | null = null;
+    if (visualCompactEligible && deps.inspectCompactVisualPdf) {
+      try { compactVisualPageCount = await deps.inspectCompactVisualPdf(bytes); } catch { /* baseline */ }
+    }
     let document: ReconstructedDocument;
     if (usePdfVision) {
       document = buildDocument([]);
@@ -300,7 +310,8 @@ export async function processCvDocument(
     let chatFallbackDetail: ChatValidationDetail | undefined;
     let usedUnified = false;
     let fastPdfMode: 'local_compact' | 'visual_compact' | 'visual_fallback' | undefined;
-    let visualCompactFallbackDetail: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid' | undefined;
+    let visualCompactFallbackDetail: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid' | 'inspection_failed' | undefined =
+      visualCompactEligible && compactVisualPageCount === null ? 'inspection_failed' : undefined;
     let visualUnitReferencesRecovered: number | undefined;
     let attemptedLocalCompact = false;
     let fastPdfFallbackDetail: ChatValidationDetail | 'insufficient_facts' | 'compact_response_invalid' | undefined;
@@ -338,10 +349,10 @@ export async function processCvDocument(
         }
         // Never chain local compact -> visual compact -> original analysis.
         // Only one experimental route per attempt; the baseline is the fallback.
-        if (!unified && !attemptedLocalCompact && usePdfVision && deps.analyzeCompactVisualPdf) {
+        if (!unified && !attemptedLocalCompact && usePdfVision && compactVisualPageCount !== null && deps.analyzeCompactVisualPdf) {
           let visualCompact: UnifiedCvPipelineResult | undefined;
           try {
-            visualCompact = await deps.analyzeCompactVisualPdf(document, bytes);
+            visualCompact = await deps.analyzeCompactVisualPdf(document, bytes, compactVisualPageCount);
           } catch (error) {
             if (!isAiError(error) || !['schema_invalid', 'analysis_invalid', 'ai_invalid_json', 'ai_incomplete', 'summary_length', 'extract_failed'].includes(error.code)) throw error;
             visualCompactFallbackDetail = 'compact_response_invalid';
@@ -361,7 +372,7 @@ export async function processCvDocument(
         }
         if (!unified) {
           unified = await deps.analyzeUnifiedDocument(document, bytes, doc.mimeType);
-          if (fastPreparation) fastPdfMode = 'visual_fallback';
+          if (fastPreparation || visualCompactEligible) fastPdfMode = 'visual_fallback';
         }
         pipeline = unified.pipeline;
         chatInitial = unified.chatInitial;
