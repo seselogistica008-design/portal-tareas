@@ -127,7 +127,7 @@ return renderCvBlocks(normalized.join('\n'));
 }
 function toolbarHTML(){
 var items=[['bold','<strong>B</strong>','Negrita'],['italic','<em>I</em>','Cursiva'],['underline','<u>U</u>','Subrayado'],['strike','<s>S</s>','Tachado'],['sep','',''],['heading','H','Subtítulo'],['bullet','•','Viñetas'],['ordered','1.','Lista numerada'],['quote','❝','Cita'],['link','↗','Enlace']];
-return '<div class="rich-toolbar" role="toolbar" aria-label="Formato de texto">'+items.map(function(x){return x[0]==='sep'?'<span class="rich-toolbar-separator" aria-hidden="true"></span>':'<button type="button" data-rich-command="'+x[0]+'" aria-label="'+x[2]+'" title="'+x[2]+'">'+x[1]+'</button>';}).join('')+'</div>';
+return '<div class="rich-toolbar" role="toolbar" aria-label="Formato de texto">'+items.map(function(x){return x[0]==='sep'?'<span class="rich-toolbar-separator" aria-hidden="true"></span>':'<button type="button" data-rich-command="'+x[0]+'" aria-label="'+x[2]+'" title="'+x[2]+'"'+(x[0]==='link'?'':' aria-pressed="false"')+'>'+x[1]+'</button>';}).join('')+'</div>';
 }
 function apply(el,cmd){
 var s=el.selectionStart||0,e=el.selectionEnd||s,v=el.value,selected=v.slice(s,e),before=v.slice(0,s),after=v.slice(e),pair=null,insert=selected||'texto',cs=s,ce=s;
@@ -147,6 +147,8 @@ el.focus();el.setSelectionRange(cs,ce);el.dispatchEvent(new Event('input',{bubbl
 // Only a controlled Markdown subset is serialized; pasted HTML never enters
 // the editor. The existing textarea editor remains a compatibility fallback.
 var sources=new WeakMap(),surfaces=new WeakMap();
+var nativeFormats={bold:'bold',italic:'italic',underline:'underline',strike:'strikeThrough',bullet:'insertUnorderedList',ordered:'insertOrderedList'};
+var activeToolbarState=null;
 // The editor serializes logical lines with explicit formatting and list depth.
 // An edit is committed only if the saved Markdown reconstructs the same model.
 const MAX_LIST_DEPTH=12;
@@ -410,17 +412,66 @@ return false;
 function rangeInside(state,range){
 return range&&state.editor.contains(range.startContainer)&&state.editor.contains(range.endContainer);
 }
+function toolbarButtons(state){
+var wrap=state.source.closest('.rich-editor');
+return wrap?Array.from(wrap.querySelectorAll('[data-rich-command]')).filter(function(button){return button.closest('.rich-editor')===wrap;}):[];
+}
+function setToolbarButton(button,value){
+button.classList.toggle('is-active',value==='true');
+button.classList.toggle('is-mixed',value==='mixed');
+if(button.hasAttribute('aria-pressed'))button.setAttribute('aria-pressed',value);
+}
+function clearToolbar(state){
+if(!state)return;
+toolbarButtons(state).forEach(function(button){setToolbarButton(button,'false');});
+if(activeToolbarState===state)activeToolbarState=null;
+}
+function selectedAncestor(range,selector,editor){
+function ancestor(node){
+var element=node.nodeType===1?node:node.parentElement;
+var found=element&&element.closest(selector);
+return found&&editor.contains(found)?found:null;
+}
+var start=ancestor(range.startContainer),end=ancestor(range.endContainer);
+return start&&start===end;
+}
+function updateToolbar(state){
+var selection=window.getSelection();
+if(!state.editor.contains(document.activeElement)||!selection||!selection.rangeCount||!rangeInside(state,selection.getRangeAt(0)))return;
+if(activeToolbarState&&activeToolbarState!==state)clearToolbar(activeToolbarState);
+activeToolbarState=state;
+var range=selection.getRangeAt(0),block='';
+try{block=String(document.queryCommandValue('formatBlock')||'').replace(/[<>]/g,'').toLowerCase();}catch(error){}
+toolbarButtons(state).forEach(function(button){
+var command=button.dataset.richCommand,value='false';
+try{
+if(nativeFormats[command]){
+var native=nativeFormats[command];
+if(!range.collapsed&&typeof document.queryCommandIndeterm==='function'&&document.queryCommandIndeterm(native))value='mixed';
+else if(document.queryCommandState(native))value='true';
+}else if(command==='heading'&&( /^h[1-6]$/.test(block)||selectedAncestor(range,'h1,h2,h3,h4,h5,h6',state.editor)))value='true';
+else if(command==='quote'&&(block==='blockquote'||selectedAncestor(range,'blockquote',state.editor)))value='true';
+else if(command==='link'&&selectedAncestor(range,'a',state.editor))value='true';
+}catch(error){/* Unsupported browser command: do not show a false active state. */}
+setToolbarButton(button,value);
+});
+}
 function saveSelection(state){
 var selection=window.getSelection();
 if(selection&&selection.rangeCount&&rangeInside(state,selection.getRangeAt(0)))state.range=selection.getRangeAt(0).cloneRange();
+updateToolbar(state);
 }
 function focusState(state,end){
+var alreadyFocused=state.editor.contains(document.activeElement);
 state.editor.focus();
 var selection=window.getSelection();
 if(!selection)return;
+// Avoid resetting the native typing style at an already focused caret.
+if(!end&&alreadyFocused&&selection.rangeCount&&rangeInside(state,selection.getRangeAt(0))){saveSelection(state);return;}
 var range=!end&&rangeInside(state,state.range)?state.range.cloneRange():document.createRange();
 if(end||!rangeInside(state,range)){range.selectNodeContents(state.editor);range.collapse(false);}
 selection.removeAllRanges();selection.addRange(range);state.range=range.cloneRange();
+updateToolbar(state);
 }
 function insertVisualText(state,value){
 focusState(state,false);
@@ -438,10 +489,9 @@ sync(state);saveSelection(state);
 function applyVisual(state,command){
 if(state.composing)return;
 focusState(state,false);
-var native={bold:'bold',italic:'italic',underline:'underline',strike:'strikeThrough',bullet:'insertUnorderedList',ordered:'insertOrderedList'};
 var before=state.editor.innerHTML;
 document.execCommand('styleWithCSS',false,false);
-if(native[command])document.execCommand(native[command],false,null);
+if(nativeFormats[command])document.execCommand(nativeFormats[command],false,null);
 else if(command==='heading'||command==='quote'){
 var tag=command==='heading'?'h3':'blockquote';
 var current=String(document.queryCommandValue('formatBlock')||'').replace(/[<>]/g,'').toLowerCase();
@@ -486,6 +536,7 @@ editor.addEventListener('input',function(ev){if(!state.composing&&!ev.isComposin
 editor.addEventListener('paste',function(ev){ev.preventDefault();if(ev.clipboardData)insertVisualText(state,ev.clipboardData.getData('text/plain'));});
 editor.addEventListener('drop',function(ev){ev.preventDefault();});
 editor.addEventListener('click',function(ev){if(ev.target.closest('a'))ev.preventDefault();});
+editor.addEventListener('focus',function(){updateToolbar(state);});
 editor.addEventListener('blur',function(){saveSelection(state);});
 source.addEventListener('invalid',function(ev){ev.preventDefault();validSource(state,true);focusState(state,false);});
 return state;
@@ -532,6 +583,11 @@ var element=node&&(node.nodeType===1?node:node.parentElement);
 var editor=element&&element.closest('.rich-visual-editor'),state=editor&&surfaces.get(editor);
 if(state)saveSelection(state);
 });
+document.addEventListener('focusin',function(ev){
+if(!activeToolbarState)return;
+var wrap=activeToolbarState.source.closest('.rich-editor');
+if(!wrap||!wrap.contains(ev.target))clearToolbar(activeToolbarState);
+});
 document.addEventListener('mousedown',function(ev){
 if(ev.target.closest('[data-rich-command]'))ev.preventDefault();
 });
@@ -552,7 +608,7 @@ document.addEventListener('reset',function(ev){
 var form=ev.target;
 queueMicrotask(function(){
 form.querySelectorAll('.rich-editor textarea').forEach(function(source){
-var state=sources.get(source);if(state){state.editor.innerHTML=renderRich(source.value);state.lastGoodHTML=state.editor.innerHTML;state.range=null;state.composing=false;validSource(state,false);}
+var state=sources.get(source);if(state){state.editor.innerHTML=renderRich(source.value);state.lastGoodHTML=state.editor.innerHTML;state.range=null;state.composing=false;clearToolbar(state);validSource(state,false);}
 });
 });
 });

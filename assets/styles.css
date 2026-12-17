@@ -4688,3 +4688,8 @@ select {
 .rich-content .rich-line { min-height: 1.65em; line-height: 1.65; white-space: pre-wrap; }
 .rich-visual-editor .rich-line { min-height: 1.65em; }
 .rich-content li > ul, .rich-content li > ol { margin: 3px 0 3px 0; padding-left: 22px; }
+
+/* Persistent toolbar state, independent of hover and keyboard focus. */
+.rich-toolbar button.is-active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); box-shadow: inset 0 -2px 0 var(--primary); }
+.rich-toolbar button.is-mixed { border-color: var(--primary-line); background: var(--primary-soft); color: var(--primary); border-style: dashed; }
+[data-theme="dark"] .rich-toolbar button.is-active, [data-theme="dark"] .rich-toolbar button.is-mixed { color: var(--primary-light); }
