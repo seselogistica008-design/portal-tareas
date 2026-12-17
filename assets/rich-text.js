@@ -256,8 +256,10 @@ var href=url(raw);
 if(!href||/\s/.test(href)){state.status.textContent='Escribe una dirección https://, http:// o mailto: válida.';state.status.hidden=false;return;}
 focusState(state,false);
 var selection=window.getSelection();
-if(selection&&selection.isCollapsed)document.execCommand('insertText',false,href);
-else document.execCommand('createLink',false,href);
+if(selection&&selection.isCollapsed){
+var safeLink='<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(href)+'</a>';
+document.execCommand('insertHTML',false,safeLink);
+}else document.execCommand('createLink',false,href);
 }
 if(state.editor.innerHTML!==before)sync(state);
 saveSelection(state);
