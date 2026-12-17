@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Portal de Tareas",
-  "short_name": "Tareas",
-  "description": "Portal personal para organizar, asignar y dar seguimiento a las tareas del equipo.",
+  "name": "Portal360",
+  "short_name": "Portal360",
+  "description": "Tu entorno de trabajo en un solo lugar: tareas, personas, documentos y recursos.",
   "lang": "es",
   "dir": "ltr",
   "start_url": "./",
@@ -11,7 +11,10 @@
   "orientation": "any",
   "background_color": "#f4f6fa",
   "theme_color": "#171717",
-  "categories": ["productivity", "business"],
+  "categories": [
+    "productivity",
+    "business"
+  ],
   "icons": [
     {
       "src": "assets/pwa/icon-192.png",
@@ -37,19 +40,34 @@
       "name": "Tablero",
       "short_name": "Tablero",
       "url": "./#/tablero",
-      "icons": [{ "src": "assets/pwa/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "assets/pwa/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
       "name": "Mis tareas",
       "short_name": "Tareas",
       "url": "./#/tareas",
-      "icons": [{ "src": "assets/pwa/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "assets/pwa/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
       "name": "Recursos",
       "short_name": "Recursos",
       "url": "./#/recursos",
-      "icons": [{ "src": "assets/pwa/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "assets/pwa/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }
