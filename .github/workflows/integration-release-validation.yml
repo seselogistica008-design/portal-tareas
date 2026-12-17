@@ -28,6 +28,8 @@ jobs:
           node --test tests/inventory-reconcile.test.cjs
           node --check assets/inventory-source-map.js
           node --test tests/inventory-source-map.test.cjs
+          node --check assets/inventory-preview.js
+          node --test tests/inventory-preview.test.cjs
           node --check sw.js
       - name: Typecheck Edge Functions
         run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
