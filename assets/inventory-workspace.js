@@ -11,7 +11,7 @@
   }
   function contextKey(user,route){
     const p=access(user);
-    if(!p.read||!user.id||!['dashboard','import'].includes(route)||route==='import'&&!p.manage)return null;
+    if(!p.read||!user.id||!['dashboard','assets','import'].includes(route)||route==='import'&&!p.manage)return null;
     return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route]);
   }
   function normalizeDashboard(value){
@@ -32,6 +32,104 @@
       throw new Error('Resumen inconsistente');
     return out;
   }
+  const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',repair:'En reparación',retired:'Retirado',lost:'Extraviado'});
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const nameOf=a=>[a.brand,a.model].filter(Boolean).join(' ')||a.category_label||a.category_code||'Activo';
+  function normalizeAssetPage(data){
+    if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||!Array.isArray(data.categories)
+      ||(data.more&&data.rows.length!==25))throw new Error('Listado inválido');
+    const ids=new Set();
+    for(const a of data.rows){
+      if(!a||!uuid.test(a.id)||ids.has(a.id)||!Object.hasOwn(states,a.operational_state)||typeof a.category_label!=='string')
+        throw new Error('Activo inválido');
+      ids.add(a.id);
+    }
+    for(const c of data.categories)if(!c||typeof c.code!=='string'||typeof c.label!=='string')throw new Error('Categoría inválida');
+    return data;
+  }
+  function mountCatalog(host,api){
+    const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:''},cursors=[null],page=null;
+    const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
+    const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const form=el('form',null,'inv-panel'),controls=el('div',null,'inv-controls');
+    const field=(label,node)=>{const wrap=el('label',label);wrap.append(node);controls.append(wrap);return node;};
+    const query=field('Buscar equipo',el('input'));query.type='search';query.maxLength=180;query.placeholder='Serie, folio, marca o modelo';
+    const category=field('Categoría',el('select')),state=field('Estado físico',el('select'));
+    function options(node,items,value){node.replaceChildren();for(const [key,label] of items){const o=el('option',label);o.value=key;node.append(o);}node.value=value;}
+    options(category,[['','Todas']],'');options(state,[['','Todos'],...Object.entries(states)],'');
+    const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
+    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';search();}));
+    form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    root.append(el('h2','Catálogo de activos'),el('p','Busca equipos individuales. Las existencias por cantidad se gestionan por separado.','inv-muted'),form,content);
+    function search(){filters={query:query.value.trim(),category:category.value,state:state.value};cursors=[null];void load();}
+    const busy=()=>{content.replaceChildren(el('p','Consultando…','inv-panel'));};
+    async function load(){
+      if(!alive)return;const token=++seq;form.hidden=false;busy();
+      try{
+        const data=normalizeAssetPage(await api.assetPage({...filters,after:cursors[cursors.length-1]}));
+        if(!alive||token!==seq)return;page=data;
+        options(category,[['','Todas'],...data.categories.map(c=>[c.code,c.label])],filters.category);
+        renderList();
+      }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar el catálogo.','inv-status'),btn('Reintentar',load));}
+    }
+    function renderList(){
+      const wrap=el('div',null,'inv-table-wrap'),table=el('table',null,'inv-table'),thead=el('thead'),hr=el('tr');
+      for(const label of ['Equipo','Categoría','Serie / folio','Estado físico','Ficha']){const h=el('th',label);h.scope='col';hr.append(h);}thead.append(hr);table.append(thead);
+      const body=el('tbody');
+      for(const a of page.rows){
+        const tr=el('tr'),identity=el('td'),action=el('td');
+        identity.append(el('div',a.serial_number||'Sin serie'),el('div',a.asset_tag||'Sin folio','inv-muted'));
+        action.append(btn('Ver ficha',()=>void detail(a.id)));
+        tr.append(el('td',nameOf(a)),el('td',a.category_label),identity,el('td',states[a.operational_state]),action);body.append(tr);
+      }
+      if(!page.rows.length){const tr=el('tr'),td=el('td','No hay activos con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
+      table.append(body);wrap.append(table);
+      const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+      prev.disabled=cursors.length===1;next.disabled=!page.more;
+      nav.append(prev,el('span','Página '+cursors.length),next);
+      content.replaceChildren(wrap,nav);
+    }
+    function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
+    function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
+    async function detail(id){
+      if(!alive||!uuid.test(id))return;const token=++seq;form.hidden=true;busy();
+      try{
+        const data=await api.assetDetail(id);
+        if(!alive||token!==seq)return;
+        if(!data||!data.asset||data.asset.id!==id||!Object.hasOwn(states,data.asset.operational_state)||
+          !['identifiers','custody','links','history'].every(k=>Array.isArray(data[k])))throw new Error('Ficha no disponible');
+        const a=data.asset;
+        content.replaceChildren(btn('Volver al catálogo',load),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
+        const fields=section('Datos del equipo'),dl=el('dl',null,'inv-record-fields');
+        for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Ubicación',a.location_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
+          dl.append(el('dt',label),el('dd',value??'—'));
+        }
+        fields.append(dl);
+        const ids=section('Identificadores'),idList=el('dl',null,'inv-record-fields');
+        const idLabels={imei1:'IMEI 1',imei2:'IMEI 2',iccid:'ICCID',phone_number:'Número telefónico',part_number:'Número de parte'};
+        for(const item of data.identifiers)if(Object.hasOwn(idLabels,item.kind))idList.append(el('dt',idLabels[item.kind]),el('dd',item.value));
+        ids.append(data.identifiers.length?idList:el('p','Sin identificadores registrados.','inv-muted'));
+        const custody=section('Custodia actual');
+        for(const item of data.custody)custody.append(el('p',item.display_name+' · '+(item.mode==='linked'?'Por equipo principal vinculado':'Asignación directa')+' · '+date(item.assigned_at)));
+        if(!data.custody.length)custody.append(el('p','Sin custodia vigente registrada. Esto no implica disponibilidad.','inv-muted'));
+        const links=section('Equipos vinculados');
+        for(const item of data.links){
+          const row=el('div',null,'inv-category-row');
+          row.append(el('span',(item.direction==='parent'?'Equipo principal: ':'Accesorio: ')+nameOf(item)+' · '+(item.serial_number||'Sin serie')));
+          if(uuid.test(item.id))row.append(btn('Ver ficha',()=>void detail(item.id)));links.append(row);
+        }
+        if(!data.links.length)links.append(el('p','Sin vínculos vigentes.','inv-muted'));
+        if(data.links_more)links.append(el('p','Se muestran los 50 vínculos más recientes.','inv-muted'));
+        const history=section('Historial de asignaciones directas');
+        for(const item of data.history)history.append(el('p',item.display_name+' · Entrega: '+date(item.assigned_at)+' · '+(item.returned_at?'Devolución: '+date(item.returned_at):'Vigente')));
+        if(!data.history.length)history.append(el('p','Sin asignaciones directas registradas.','inv-muted'));
+        if(data.history_more)history.append(el('p','Se muestran las 25 asignaciones más recientes.','inv-muted'));
+      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',load),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
+    }
+    void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
+  }
   function mount(host,user,route,api){
     const key=contextKey(user,route);
     if(!key||!host||!host.ownerDocument||!api)throw new Error('Acceso a inventarios denegado');
@@ -48,13 +146,15 @@
     try{
       unsubscribe=api.onInvalidated(function(){destroy();host.textContent='La sesión cambió. Vuelve a iniciar sesión.';});
       const nav=el('nav',null,'inv-controls');nav.setAttribute('aria-label','Inventarios');
-      nav.append(link('Resumen','#/inventarios'));
+      nav.append(link('Resumen','#/inventarios'),link('Activos','#/inventarios/activos'));
       if(access(user).manage)nav.append(link('Importaciones','#/inventarios/importar'));
       root.append(nav);
       if(route==='import'){
         const node=el('div');root.append(node);
         if(!globalThis.InventoryImportView)throw new Error('Vista no disponible');
         child=globalThis.InventoryImportView.mount(node,api.importFlow());
+      }else if(route==='assets'){
+        child=mountCatalog(root,api);
       }else{
         root.append(el('h2','Inventarios'),el('p','Gestión interna de Sistemas · Consulta de activos y existencias.','inv-muted'));
         const content=el('div',null,'inv-dashboard-content');root.append(content);
@@ -96,5 +196,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,mount});
 });
