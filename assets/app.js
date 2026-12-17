@@ -100,7 +100,9 @@
       processing: {},
       highlight: '',
       merges: [],
-      selectedFilterId: 'all'
+      selectedFilterId: 'all',
+      selectedDeleteIds: [],
+      deletingBatch: null
     }
   };
 
@@ -705,6 +707,10 @@
     if (emojiPickerEl) closeEmojiPicker();
     const previousUserId = state.user && state.user.id;
     state.user = DB.getSessionUser();
+    if (!state.user || state.user.id !== previousUserId || !CvCore.canManageCv(state.user)) {
+      state.cv.selectedDeleteIds = [];
+      state.cv.deletingBatch = null;
+    }
     const specialOwner = state.user && state.user.active ? state.user.id : null;
     if (specialSession.owner !== specialOwner) resetSpecialSession(specialOwner);
     const notificationOwner=state.user&&state.user.active?state.user.id:null;
@@ -764,6 +770,7 @@
     const boardScroll = route.name === 'board' && location.hash === lastRenderedHash && previousUserId === state.user.id
       ? captureBoardScroll() : null;
     renderShell(route);
+    if(route.name==='cvs'&&state.cv.tab==='results')paintCvDeleteSelection();
     void loadSpecialLogin();
     void refreshNotificationCount(false);
     if (boardScroll) restoreBoardScroll(boardScroll);
@@ -4155,6 +4162,8 @@
     state.authMode = 'login';
     state.authNotice = null;
     state.cv.tab = 'upload';
+    state.cv.selectedDeleteIds=[];
+    state.cv.deletingBatch=null;
     state.cv.queue = [];
     state.cv.rejected = [];
     state.cv.busy = false;
@@ -4256,7 +4265,7 @@
   }
 
   async function startCvBatch() {
-    if (state.cv.busy || Object.keys(state.cv.processing).length) return;
+    if (state.cv.busy || state.cv.deletingBatch || Object.keys(state.cv.processing).length) return;
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede cargar y procesar CVs.', 'error');
       return;
@@ -4533,7 +4542,7 @@
   }
 
   function askDeleteCvDocument(doc) {
-    if (!doc || !doc.id) return;
+    if (!doc || !doc.id || state.cv.deletingBatch) return;
     if (!CvCore.canManageCv(state.user)) {
       toast('Solo un administrador de RH puede eliminar CVs.', 'error');
       return;
@@ -4566,6 +4575,95 @@
         } catch (error) {
           closeModal();
           handleCvError(error);
+        }
+      }
+    });
+  }
+
+  // Reuse the authorized per-document Edge Function; no direct table deletes.
+  const CV_DELETE_BATCH_LIMIT = 25;
+  function cvCanSelectDelete(doc) {
+    return CvCore.canManageCv(state.user) && !!doc && doc.status === 'completed' &&
+      doc.isCurrent === true && !CvCore.hasActiveCvReplacement(DB.getCvDocuments(), doc.candidateId, doc.id);
+  }
+  function cvVisibleDeleteIds() {
+    return Array.from(document.querySelectorAll('[data-cv-delete-select]')).map(function (el) { return el.value; })
+      .filter(function (id) { return cvCanSelectDelete(DB.getCvDocument(id)); });
+  }
+  function paintCvDeleteSelection() {
+    const ids = cvVisibleDeleteIds();
+    state.cv.selectedDeleteIds = state.cv.selectedDeleteIds.filter(function (id) {return ids.includes(id);});
+    const chosen = state.cv.selectedDeleteIds;
+    const all = document.querySelector('[data-cv-delete-all]');
+    if (all) {
+      all.checked = ids.length > 0 && ids.every(function (id) {return chosen.includes(id);});
+      all.indeterminate = chosen.length > 0 && !all.checked;
+      all.disabled = !!state.cv.deletingBatch || state.cv.busy || !ids.length;
+    }
+    document.querySelectorAll('[data-cv-delete-select]').forEach(function (el) {
+      el.checked = chosen.includes(el.value);
+      el.disabled = !!state.cv.deletingBatch || state.cv.busy;
+      const card = el.closest('.cv-result');
+      if (card) card.classList.toggle('is-selected',el.checked);
+    });
+    const count = document.querySelector('[data-cv-delete-count]');
+    if (count) count.textContent = state.cv.deletingBatch ? 'Eliminando ' + state.cv.deletingBatch.done + ' de ' + state.cv.deletingBatch.total + '…' : chosen.length + ' seleccionados';
+    const button = document.querySelector('[data-action="cv-delete-selected"]');
+    if (button) button.disabled = !chosen.length || !!state.cv.deletingBatch || state.cv.busy;
+  }
+  function askDeleteSelectedCvs() {
+    if (!CvCore.canManageCv(state.user) || state.cv.busy || state.cv.deletingBatch) return;
+    const visible = cvVisibleDeleteIds();
+    const ids = state.cv.selectedDeleteIds.filter(function (id) {return visible.includes(id);}).slice(0,CV_DELETE_BATCH_LIMIT);
+    if (!ids.length) return;
+    const actor = state.user.id;
+    const names = ids.map(function (id) {return esc(CvCore.resultTitle(DB.getCvDocument(id)));});
+    confirmDialog({
+      title:'Eliminar ' + ids.length + (ids.length===1?' CV':' CVs'),
+      message:'Se eliminarán definitivamente los CVs seleccionados, sus documentos originales y sus resultados. Esta acción no se puede deshacer.<ul class="cv-delete-confirm-list">' + names.map(function (name) {return '<li>'+name+'</li>';}).join('') + '</ul>',
+      confirmLabel:'Eliminar seleccionados',busyLabel:'Eliminando…',
+      onConfirm:async function () {
+        if (!state.user || state.user.id!==actor || !CvCore.canManageCv(state.user) || state.cv.busy || state.cv.deletingBatch) return;
+        const batch={done:0,total:ids.length};
+        state.cv.deletingBatch=batch;
+        const current=function () {const me=DB.getSessionUser();return !!me&&me.id===actor&&CvCore.canManageCv(me)&&state.cv.deletingBatch===batch;};
+        let deleted=0,pending=0,failed=0,skipped=0,stopCode='';
+        const remaining=[];
+        const generation=modalGeneration;
+        paintCvDeleteSelection();
+        try {
+          for (const id of ids) {
+            if (!current()) return;
+            if (!cvCanSelectDelete(DB.getCvDocument(id))) {skipped++;batch.done++;paintCvDeleteSelection();continue;}
+            try {
+              const result=await DB.deleteCvDocument(id);
+              if (!current()) return;
+              state.cv.queue=state.cv.queue.filter(function (item) {return item.documentId!==id;});
+              state.cv.expanded=CvCore.setCvResultExpanded(state.cv.expanded,id,false);
+              if (result && result.pending) pending++; else deleted++;
+            } catch (error) {
+              if (!current()) return;
+              failed++;remaining.push(id);
+              const info=CvCore.normalizeCvError(error);
+              if (['session_expired','forbidden','rate_limited'].includes(info.code)) stopCode=info.code;
+            }
+            batch.done++;
+            const progress=modalRoot.querySelector('[data-confirm]');
+            if (generation===modalGeneration&&progress) setBusy(progress,true,'Eliminando '+batch.done+' de '+batch.total+'…');
+            paintCvDeleteSelection();
+            if (stopCode) {skipped+=ids.length-batch.done;remaining.push(...ids.slice(batch.done));break;}
+          }
+          if (!current()) return;
+          if (stopCode==='session_expired') {await handleCvSessionExpired();return;}
+          try {await DB.loadCvDocuments(true);} catch (error) { /* Keep confirmed results. */ }
+          if (!current()) return;
+          state.cv.selectedDeleteIds=remaining;
+          if(generation===modalGeneration)closeModal();
+          const message=deleted+' eliminados · '+pending+' pendientes de eliminación · '+failed+' con error · '+skipped+' sin procesar.';
+          setCvNotice(message+(pending?' Completa los pendientes desde Historial.':'')+(stopCode==='rate_limited'?' Reintenta los restantes después de un minuto.':''),failed||skipped?'error':pending?'info':'success');
+          toast(message,failed||skipped?'error':pending?'info':'success');
+        } finally {
+          if(state.cv.deletingBatch===batch){state.cv.deletingBatch=null;render();}
         }
       }
     });
@@ -5413,11 +5511,13 @@
 
     return '<article class="card cv-result' + (state.cv.highlight === doc.id ? ' is-highlight' : '') + '" data-cv-result="' + esc(doc.id) + '">' +
       '<div class="cv-result-head">' +
+        '<div class="cv-result-identity">' +
+        (cvCanSelectDelete(doc) ? '<label class="cv-delete-check" title="Seleccionar CV"><input type="checkbox" data-cv-delete-select value="' + esc(doc.id) + '" aria-label="Seleccionar ' + esc(title) + '"' + (state.cv.selectedDeleteIds.includes(doc.id)?' checked':'') + ((state.cv.deletingBatch||state.cv.busy)?' disabled':'') + '></label>' : '') +
         '<div class="cv-result-title">' +
           '<h2>' + esc(title) + '</h2>' +
           '<p class="cv-result-meta">' + esc(doc.fileName || 'Archivo') + ' · ' + esc(formatDateShort(doc.processedAt || doc.createdAt)) + '</p>' +
           (role ? '<p class="cv-result-role">' + esc(role) + '</p>' : '') +
-        '</div>' +
+        '</div></div>' +
         '<div class="cv-result-head-actions">' +
           cvStatusChip(doc.status) +
           (analysis.available ? cvAnalysisStatusBadge(analysis) : '') +
@@ -5543,7 +5643,12 @@
       }) + '</div>' + filterPanel;
     }
     if (!visible.length) return filterPanel + '<div class="card">' + emptyState({ iconName: 'filter', title: 'No hay candidatos en este filtro', text: 'Asigna candidatos desde sus fichas o selecciona otra categoría.' }) + '</div>';
-    return filterPanel + '<div class="cv-results">' + visible.map(cvResultCard).join('') + '</div>';
+    const eligible=visible.filter(cvCanSelectDelete).map(function (doc) {return doc.id;});
+    state.cv.selectedDeleteIds=state.cv.selectedDeleteIds.filter(function (id) {return eligible.includes(id);});
+    const selectedCount=state.cv.selectedDeleteIds.length;
+    const disabled=!!state.cv.deletingBatch||state.cv.busy;
+    const bulk=canManage&&eligible.length ? '<div class="card cv-delete-toolbar"><label class="cv-delete-check"><input type="checkbox" data-cv-delete-all'+(selectedCount===eligible.length?' checked':'')+(disabled?' disabled':'')+'> Seleccionar '+(eligible.length>CV_DELETE_BATCH_LIMIT?'hasta '+CV_DELETE_BATCH_LIMIT+' visibles':'todos los visibles')+'</label><span class="muted" data-cv-delete-count role="status">'+selectedCount+' seleccionados</span><button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="cv-delete-selected"'+(!selectedCount||disabled?' disabled':'')+'>'+icon('trash',15)+' Eliminar seleccionados</button></div>' : '';
+    return filterPanel + bulk + '<div class="cv-results">' + visible.map(cvResultCard).join('') + '</div>';
   }
 
   function cvHistoryTab(documents) {
@@ -6770,10 +6875,14 @@
         break;
       }
       case 'cv-filter-select':
+        if(state.cv.deletingBatch)break;
+        state.cv.selectedDeleteIds=[];
         state.cv.selectedFilterId = target.dataset.filterId || 'all';
         render();
         break;
       case 'cv-tab': {
+        if(state.cv.deletingBatch)break;
+        state.cv.selectedDeleteIds=[];
         state.cv.tab = target.dataset.tab || 'upload';
         if (state.cv.tab === 'upload' && !CvCore.canManageCv(state.user)) {
           state.cv.tab = 'results';
@@ -6838,6 +6947,9 @@
         await downloadCvOriginal(target.dataset.id);
         break;
 
+      case 'cv-delete-selected':
+        askDeleteSelectedCvs();
+        break;
       case 'cv-delete': {
         const cvDoc = DB.getCvDocument(target.dataset.id);
         if (cvDoc) {
@@ -7206,6 +7318,8 @@
         state.privateRepliesOpen = {};
         state.privateReplyDrafts = {};
         state.cv.tab = 'upload';
+        state.cv.selectedDeleteIds=[];
+        state.cv.deletingBatch=null;
         state.cv.queue = [];
         state.cv.rejected = [];
         state.cv.busy = false;
@@ -7829,6 +7943,17 @@
         input.required = scheduled;
       }
       return;
+    }
+
+    if (el.matches('[data-cv-delete-select], [data-cv-delete-all]')) {
+      if (!CvCore.canManageCv(state.user)||state.cv.deletingBatch||state.cv.busy) {paintCvDeleteSelection();return;}
+      if (el.matches('[data-cv-delete-all]')) {
+        state.cv.selectedDeleteIds=el.checked?cvVisibleDeleteIds().slice(0,CV_DELETE_BATCH_LIMIT):[];
+      } else if(el.checked&&cvCanSelectDelete(DB.getCvDocument(el.value))) {
+        if(state.cv.selectedDeleteIds.length>=CV_DELETE_BATCH_LIMIT&&!state.cv.selectedDeleteIds.includes(el.value))toast('Selecciona hasta '+CV_DELETE_BATCH_LIMIT+' CVs por operación.','info');
+        else state.cv.selectedDeleteIds=Array.from(new Set(state.cv.selectedDeleteIds.concat(el.value)));
+      } else state.cv.selectedDeleteIds=state.cv.selectedDeleteIds.filter(function (id) {return id!==el.value;});
+      paintCvDeleteSelection();return;
     }
 
     if (el.matches('[data-cv-candidate-filter]')) {
