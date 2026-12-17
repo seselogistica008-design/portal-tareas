@@ -45,3 +45,4 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 4. Resumir con rutas y líneas. Entregar cambios pequeños y verificables.
 5. Toda respuesta final: qué cambió, archivos tocados, SQL/pasos manuales y qué debe probar la usuaria. Sin pruebas propias.
 6. Si hay duda de permisos o secretos, preguntar antes de tocar nada.
+7. Inventarios: al iniciar o retomar trabajo, leer `docs/inventory-handoff.md` y `docs/inventory-architecture.md` en la rama del PR de inventarios. Actualizar ambos al cerrar cada entrega, con alcance, archivos, commits, pruebas verificadas o pendientes, decisiones, bloqueos y siguiente paso. No guardar datos corporativos reales ni contenido de conversaciones en la bitácora.
