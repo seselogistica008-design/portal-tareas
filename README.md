@@ -16,7 +16,9 @@ Aplicación web para organizar el trabajo de un equipo pequeño: tareas con resp
 - Búsqueda, filtros y vistas de resumen.
 - Directorio de recursos compartidos.
 - Biblioteca documental con ámbito General, categorías, carpetas, búsqueda, versiones, ZIP y vista previa/impresión de PDF.
-- Asistente conversacional de CV para Recursos Humanos: una conversación persistente por documento, prompt inicial automático, historial aislado, consultas de seguimiento y lectura visual de PDF (incluidos documentos escaneados) más extracción de texto DOCX. Conserva candidatos, perfiles y el historial documental. La ficha permite corregir únicamente el nombre del candidato; no se ofrece reemplazo de CV. RH puede crear filtros compartidos y clasificar cada candidato en una sola categoría; los no asignados quedan en “Sin clasificar”. La IA permanece desactivada por defecto hasta contar con aprobación empresarial/privacidad y configuración operativa. Ver `supabase/functions/_shared/cv/README.md`.
+- Analizador narrativo de CV para Recursos Humanos (borrador de integración): extracción conservadora de texto para PDF fiables, archivo original para PDF complejos/escaneados, texto y adjunto para DOCX. Una solicitud inicial, resumen ejecutivo guardado y revisión humana; sin consultas posteriores. Conserva documentos e historial, permite corregir únicamente el nombre. Activación sujeta a aprobación y migración.
+- Detalles especiales privados y programados, con fotos verificadas antes de publicar; pareja deshabilitada hasta revisión y configuración privada (borrador).
+- Centro de notificaciones internas según asignaciones, permisos de área y mensajes privados; lecturas individuales (borrador).
 - Herramienta local de QR a PDF y lector de correos Splan `.eml` para generar pases de visitante, sin subir archivos. Ver `SPLAN.md`.
 - Modo claro y oscuro, diseño responsive y uso sin conexión de la interfaz.
 
@@ -96,3 +98,6 @@ Con cariño a Luis, el dueño de esta repo. ❤️
 Que este proyecto siga creciendo, que cada bug se deje encontrar (y corregir a la primera, si se puede JAJAJA), y que nunca falten las ganas de aprender, construir y mejorar.
 
 **Hecho con buena vibra y un poquito de código.** <3
+
+
+> Plan de integración pendiente de despliegue: `docs/integration-release-plan.md`.
