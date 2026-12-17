@@ -80,6 +80,8 @@ export function safeMessage(code: string): string {
       return 'El proveedor configurado no admite el análisis narrativo.';
     case 'chat_read_only':
       return 'El historial del CV es de solo lectura.';
+    case 'invalid_special_image':
+      return 'La fotografía no cumple el formato o los límites de seguridad. Vuelve a crear el detalle con una imagen válida.';
     case 'chat_unavailable':
       return 'No se pudo consultar el historial guardado.';
     case 'invalid_file':
