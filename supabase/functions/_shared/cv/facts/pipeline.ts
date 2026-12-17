@@ -47,15 +47,25 @@ export async function extractCvFacts(
   provider: StructuredProvider,
   options: ExtractFactsOptions = {}
 ): Promise<CvFactsExtraction> {
-  const response = await provider.generate({
-    operation: 'facts',
-    system: FACTS_SYSTEM_PROMPT,
-    user: buildFactsUserPrompt(document, Boolean(options.pdfBytes)),
-    schema: CV_FACTS_SCHEMA,
-    schemaName: CV_FACTS_SCHEMA_NAME,
-    maxOutputTokens: options.maxOutputTokens || FACTS_MAX_OUTPUT_TOKENS,
-    ...(options.pdfBytes ? { pdfBytes: options.pdfBytes, pdfFilename: options.pdfFilename || 'curriculum.pdf' } : {})
-  });
+  let response: Awaited<ReturnType<StructuredProvider['generate']>>;
+  try {
+    response = await provider.generate({
+      operation: 'facts',
+      system: FACTS_SYSTEM_PROMPT,
+      user: buildFactsUserPrompt(document, Boolean(options.pdfBytes)),
+      schema: CV_FACTS_SCHEMA,
+      schemaName: CV_FACTS_SCHEMA_NAME,
+      maxOutputTokens: options.maxOutputTokens || FACTS_MAX_OUTPUT_TOKENS,
+      ...(options.pdfBytes ? { pdfBytes: options.pdfBytes, pdfFilename: options.pdfFilename || 'curriculum.pdf' } : {})
+    });
+  } catch (error) {
+    logEvent('cv-process-ai', {
+      outcome: 'provider_error',
+      stage: 'facts',
+      code: error instanceof AiError ? error.code : 'unknown'
+    });
+    throw error;
+  }
 
   let evidenceDocument = document;
   if (options.pdfBytes) {
