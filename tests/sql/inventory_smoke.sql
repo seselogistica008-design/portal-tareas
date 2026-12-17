@@ -386,3 +386,49 @@ begin
   exception when invalid_parameter_value then null; end;
 end; $$;
 rollback;
+
+-- Dashboard: current direct and inherited custody; linked but unassigned
+-- accessories are not independent available units; stock counted separately.
+begin;
+insert into public.inventory_people(id,display_name) values ('81000000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_locations(id,name) values ('82000000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_products(id,category_code,label) values ('83000000-0000-4000-8000-000000000001','accessory','Synthetic');
+insert into public.inventory_stock(product_id,location_id,quantity) values ('83000000-0000-4000-8000-000000000001','82000000-0000-4000-8000-000000000001',20);
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('84000000-0000-4000-8000-000000000001','scanner','operational'),
+ ('84000000-0000-4000-8000-000000000002','battery','operational'),
+ ('84000000-0000-4000-8000-000000000003','scanner','operational'),
+ ('84000000-0000-4000-8000-000000000004','battery','operational'),
+ ('84000000-0000-4000-8000-000000000005','scanner','repair'),
+ ('84000000-0000-4000-8000-000000000006','scanner','unknown');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare d jsonb; i integer;
+begin
+  perform public.inventory_operation(gen_random_uuid(),'assign','84000000-0000-4000-8000-000000000001','81000000-0000-4000-8000-000000000001');
+  perform public.inventory_operation(gen_random_uuid(),'link','84000000-0000-4000-8000-000000000001','84000000-0000-4000-8000-000000000002');
+  perform public.inventory_operation(gen_random_uuid(),'link','84000000-0000-4000-8000-000000000003','84000000-0000-4000-8000-000000000004');
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    if i in (1,3,5) then
+      d:=public.inventory_dashboard();
+      if (d->>'total')::int<>6 or (d->>'in_custody')::int<>2 or (d->>'available')::int<>1
+        or (d->>'repair')::int<>1 or (d->>'unknown')::int<>1 or (d->>'stock_units')::int<>20
+        or (select sum((value->>'total')::int) from jsonb_array_elements(d->'categories'))<>6 then
+        raise exception 'dashboard counts incorrect';
+      end if;
+    else
+      begin
+        perform public.inventory_dashboard();raise exception 'unauthorized dashboard accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end; $$;
+reset role;
+set local role anon;
+do $$ begin
+  begin perform public.inventory_dashboard();raise exception 'anonymous dashboard accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
