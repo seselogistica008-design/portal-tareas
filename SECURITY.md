@@ -78,3 +78,6 @@ La `publishable key` está diseñada para el navegador. **Nunca** se debe poner 
 ## Datos personales
 
 El respaldo JSON de Administración incluye correos y datos de las personas. Guárdalo en un lugar cifrado y con acceso restringido. No lo subas al repositorio.
+
+## Integración v110 (pendiente de despliegue)
+El nuevo CV falla cerrado si la ruta narrativa no está autorizada; no hay consultas posteriores a la IA. Los detalles especiales requieren pareja activa configurada fuera de Git, RLS y verificación de fotos desde el servidor; no se consideran cifrado de extremo a extremo. Las notificaciones no amplían permisos de las tareas ni de Mi espacio. Consultar `docs/integration-release-plan.md`; no aplicar SQL ni habilitar el módulo privado sin la revisión y aceptación previstas.
