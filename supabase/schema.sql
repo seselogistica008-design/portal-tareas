@@ -5963,7 +5963,8 @@ begin
      or p_completed is null or jsonb_typeof(p_completed) <> 'object'
      or p_completed->>'status' is distinct from 'completed'
      or p_completed->>'file_sha256' is distinct from p_file_sha256
-     or p_completed->>'prompt_version' is distinct from 'cv-facts-v6-unified-chat'
+     or coalesce(p_completed->>'prompt_version', '') not in ('cv-facts-v6-unified-chat', 'cv-narrative-v1')
+     or (p_completed->>'prompt_version' = 'cv-narrative-v1' and p_completed->>'analysis_status' is distinct from 'partial')
      or p_initial_prompt is distinct from 'Analiza la información de este CV y genera un resumen ejecutivo profesional para Recursos Humanos de entre 150 y 250 palabras. Utiliza exclusivamente la información proporcionada. No inventes experiencia, habilidades ni logros. Distingue los datos documentados de aquellos que necesitan confirmación. Redacta el resultado de manera natural, objetiva y profesional, evitando repetir innecesariamente los datos.'
   then raise exception 'invalid_completion' using errcode = '22023'; end if;
 
