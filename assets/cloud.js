@@ -3298,14 +3298,41 @@
     }
     return Math.max(0,Number(result.data)||0);
   }
-  async function portalNotificationPage(page) {
-    const actor=notificationActor(),start=Math.max(0,Number(page)||0)*25;
+  async function portalNotificationPage(page, pageSize) {
+    const actor=notificationActor(), size=Math.max(1,Math.min(25,Number(pageSize)||25)), start=Math.max(0,Number(page)||0)*size;
+    // Explicit independent reads avoid PostgREST's ambiguous embedded relationships.
+    // All queries retain the caller's JWT and RLS. Never fetch private message text.
     const result=await client.from('portal_notification_events')
-      .select('id,kind,task_id,entry_id,assignee_id,created_at,task:tasks(title,department),assignee:profiles(name),receipts:portal_notification_receipts(user_id)')
-      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+25);
+      .select('id,kind,task_id,entry_id,assignee_id,created_at')
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+size);
     if (notificationActor() !== actor) throw new Error('Sesión cambió.');
     if (result.error) fail(result.error);
-    return {rows:result.data.slice(0,25),more:result.data.length>25};
+    const rows=(result.data||[]).slice(0,size);
+    if (!rows.length) return {rows:[],more:false};
+    const ids=rows.map(function (r) { return r.id; });
+    const taskIds=Array.from(new Set(rows.map(function (r) { return r.task_id; }).filter(Boolean)));
+    const peopleIds=Array.from(new Set(rows.map(function (r) { return r.assignee_id; }).filter(Boolean)));
+    const empty=function () { return Promise.resolve({data:[],error:null}); };
+    const results=await Promise.all([
+      taskIds.length?client.from('tasks').select('id,title,department').in('id',taskIds):empty(),
+      peopleIds.length?client.from('profiles').select('id,name').in('id',peopleIds):empty(),
+      client.from('portal_notification_receipts').select('event_id,user_id').eq('user_id',actor).in('event_id',ids)
+    ]);
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    // Names are optional (some roles cannot see the assignee's profile).
+    if (results[0].error) fail(results[0].error);
+    if (results[2].error) fail(results[2].error);
+    const tasks=new Map((results[0].data||[]).map(function (t) {return [t.id,t];}));
+    const people=new Map((results[1].error?[]:results[1].data||[]).map(function (p) {return [p.id,p];}));
+    const read=new Set((results[2].data||[]).map(function (r) {return r.event_id;}));
+    // Recheck event visibility after enrichment in case the assignment changed.
+    const visible=await client.from('portal_notification_events').select('id').in('id',ids);
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (visible.error) fail(visible.error);
+    const allowed=new Set((visible.data||[]).map(function (r) {return r.id;}));
+    return {rows:rows.filter(function (r) {return allowed.has(r.id);}).map(function (r) {
+      return Object.assign({},r,{task:tasks.get(r.task_id)||null,assignee:people.get(r.assignee_id)||null,receipts:read.has(r.id)?[{user_id:actor}]:[]});
+    }),more:(result.data||[]).length>size};
   }
   async function portalNotificationRead(id) {
     const actor=notificationActor();
