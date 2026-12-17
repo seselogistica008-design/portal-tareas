@@ -109,7 +109,7 @@ Deno.serve(async (request) => {
     // Sin IA habilitada no se reclama ni se modifica el documento.
     if (!aiProvider) throw new HttpError(503, 'ai_disabled');
     const provider: StructuredProvider = aiProvider;
-    const timings = { downloadMs: 0, extractionMs: 0, pipelineMs: 0, persistenceMs: 0 };
+    const timings = { downloadMs: 0, extractionMs: 0, providerMs: 0, pipelineMs: 0, persistenceMs: 0 };
     const measure = async <T>(key: keyof typeof timings, operation: () => Promise<T>): Promise<T> => {
       const stageStarted = Date.now();
       try {
@@ -117,6 +117,14 @@ Deno.serve(async (request) => {
       } finally {
         timings[key] += Date.now() - stageStarted;
       }
+    };
+
+    // providerMs is a subset of pipelineMs; both measure the original call.
+    const timedProvider: StructuredProvider = {
+      id: provider.id,
+      model: provider.model,
+      supportsPdfVision: provider.supportsPdfVision,
+      generate: (request) => measure('providerMs', () => provider.generate(request))
     };
 
     const outcome = await processCvDocument(documentId, {
@@ -129,7 +137,7 @@ Deno.serve(async (request) => {
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
       analyzeDocument: (document, pdfBytes) =>
-        measure('pipelineMs', () => runCvPipeline(document, provider, { pdfBytes })),
+        measure('pipelineMs', () => runCvPipeline(document, timedProvider, { pdfBytes })),
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
