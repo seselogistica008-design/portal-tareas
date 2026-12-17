@@ -311,3 +311,31 @@ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Import snapshot: complete typed arrays and admin-only access.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare a uuid:=gen_random_uuid(); snap jsonb;
+begin
+  perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(jsonb_build_object(
+    'action','new','source_key','ESCANER.XLSX|RENTA','source_row',3,'asset_id',a,
+    'expected_revision',0,'expected_baseline_revision',0,'fields',jsonb_build_object('serial_number','000789','brand','Synthetic'))));
+  snap:=public.inventory_import_snapshot();
+  if jsonb_array_length(snap->'assets')<>1 or jsonb_array_length(snap->'baselines')<>1
+    or snap#>>'{assets,0,id}'<>a::text or snap#>>'{baselines,0,fields,serial_number}'<>'000789'
+    or (snap#>>'{baselines,0,revision}')::integer<>1 then
+    raise exception 'snapshot incomplete'; end if;
+  if (snap->'assets'->0) ? 'location_id' or (snap->'baselines'->0) ? 'last_import_id' then
+    raise exception 'snapshot excess fields'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_import_snapshot();raise exception 'member snapshot accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_import_snapshot();raise exception 'HR snapshot accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;
