@@ -67,6 +67,9 @@ const CHAT_FIELD_INSTRUCTIONS = [
   'En chat_initial devuelve paragraphs (de tres a cuatro párrafos cuando haya información suficiente; menos si el CV es breve), pending (solo pendientes concretos) y conclusion.',
   'Cada texto será un párrafo natural, sin encabezados, listas, enlaces ni saltos de línea internos. El servidor agrega los encabezados originales.',
   'Cada párrafo y conclusión debe citar los source_id de todos los hechos explícitos que lo sustentan. En pending cita los hechos concretos cuya interpretación se debe confirmar.',
+  'Comprueba que cada source_id citado existe exactamente una vez en facts; no uses IDs internos fN ni inventes referencias. No repitas hechos idénticos con nuevos IDs.',
+  'Si el CV identifica explícitamente a su titular, incluye el hecho identity/full_name con su nombre literal completo, profile_value: null y block_ids de las líneas que realmente contienen ese nombre. No uses el nombre de archivo ni nombres de terceros, no completes apellidos ni resuelvas identidades contradictorias. Para identidad usa unit_id: null cuando no tengas una unidad inequívoca.',
+  'En PDF, visual_pages debe contener líneas no vacías en orden consecutivo de todas las páginas; cada value debe aparecer literalmente dentro de uno de sus block_ids. No combines partes de bloques para fabricar valores ni inventes unidades o bloques.',
   'No uses datos de identidad excepto el nombre documentado, ni información personal sensible. No inventes fechas, relaciones, cifras ni hechos.',
   'Solo devuelve chat_initial: null cuando no haya hechos documentados utilizables para redactar el chat con fidelidad. No rellenes palabras para alcanzar la longitud.',
   'La longitud de todos los textos del chat debe procurar 150 a 250 palabras en total, cuando el CV lo permita.'
