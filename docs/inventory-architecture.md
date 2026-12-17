@@ -1,6 +1,6 @@
 # Portal360 · Inventarios — arquitectura y plan de entrega
 
-Estado: borrador Fases 1A/1B/1C/1D y vista previa de Fase 2. No desplegar ni ejecutar schema.sql completo. No contiene datos corporativos reales.
+Estado: borrador Fases 1A/1B/1C/1D y lector local/vista previa de Fase 2. No desplegar ni ejecutar schema.sql completo. No contiene datos corporativos reales.
 
 ## Decisiones de alcance
 
@@ -95,3 +95,13 @@ Se contrastaron nuevamente los encabezados de los seis libros originales en lect
 El motor presupone un snapshot completo, no una página parcial. La UI/servidor deberá garantizarlo, comprobar identidad de origen y volver a validar coincidencias, revisión y permisos al confirmar; no aceptar la salida del cliente como autorización. Aún faltan lector de archivos XLSX/XLSM, tratamiento de hojas especiales, persistencia de orígenes/lotes/baselines y RPC de confirmación. No se realiza ninguna importación automática ni se escribe SharePoint. Los módulos JS siguen aislados de index.html y PWA.
 
 Pruebas de IMEI/ICCID, revisiones compartidas y stock inicial, así como ocho casos de preview, añadidas al CI. Los tres trabajos de la ejecución 29 del commit 2b19f08 terminaron con éxito; los nuevos commits necesitan su propia validación. No se hicieron pruebas de navegador ni despliegue. El PR sigue en borrador.
+
+## Fase 2 — lector binario local
+
+assets/inventory-workbook.js añade un lector de XLSX/XLSM ZIP32 + OOXML transicional, sin nuevas dependencias. Usa APIs nativas del navegador (DOMParser, TextDecoder, Blob, DecompressionStream deflate-raw). No utiliza JSZip ni ejecuta código VBA. Lee workbook, relaciones internas de hojas, sharedStrings y XML de las once hojas básicas; decodifica solo columnas autorizadas, conserva filas y celdas textuales, y marca fórmulas para revisión sin ejecutar ni usar su caché. Las hojas especiales se clasifican sin leer su contenido. No abre imágenes, macros, vínculos externos, XML con DTD ni entidades definidas por el documento; no hace peticiones de red, subidas ni escrituras. Los sharedStrings se procesan en memoria y no se devuelven como lista; nunca guardar archivos originales o sus bytes. Los valores numéricos se conservan como tipo numérico para revisión y no se convierten en identificadores de texto.
+
+Límites conservadores: hasta 6 archivos, 20 MiB por archivo y 40 MiB por lote comprimido; hasta 512 partes ZIP, 8 MiB por parte y 48 MiB declarados por libro expandido; 100 hojas, 100000 cadenas compartidas y 10000 filas de datos por hoja mapeada. Rechaza ZIP64, cifrado, archivos multipartes, métodos distintos de store/deflate, nombres repetidos o traversal y regiones de entrada superpuestas. La descompresión verifica tamaño real y CRC antes de parsear XML; los fallos de integridad o límites abortan la lectura. La extensión no basta: se verifica estructura OOXML. readFiles(files) devuelve resultados tipados para inventory-preview.plan; no confirma ni persiste operaciones.
+
+Revisión local de los seis archivos suministrados: sus contenedores ZIP usan métodos y flags admitidos y no presentan errores de CRC; los encabezados de las once hojas mapeadas coinciden. Esto no equivale a haber ejecutado el lector completo sobre ellos en navegador. No se publicaron datos ni archivos originales. Los libros renombrados pueden requerir selección explícita del tipo de origen en una interfaz futura; no se adivina la identidad de un archivo desconocido.
+
+tests/inventory-workbook.test.cjs valida ZIP sintético almacenado/deflate, integridad, límites, rutas y lotes sin dependencias. CI amplía la validación Node. La ruta XML real con DOMParser y los seis archivos debe probarse manualmente en un navegador compatible antes de publicar; Node no proporciona DOMParser. El código no está cargado en index.html, por lo que no se modifica la caché PWA. La ejecución 36 del commit 98df9fa terminó con éxito; los nuevos commits tienen validación independiente. Pendientes persistencia de lotes/baselines, confirmación transaccional, hojas especiales y UI; no merge ni migración de producción.
