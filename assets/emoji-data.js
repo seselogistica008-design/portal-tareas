@@ -426,4 +426,95 @@
       ['⏰', 'reloj alarma']
     ] }
   ];
+
+  // One stable, unique Spanish shortcode for every catalog entry. Familiar
+  // aliases are reserved first, so ambiguous keywords never overwrite them.
+  const aliases = new Map();
+  const primary = new Map();
+  const items = window.EMOJI_GROUPS.flatMap(group => group.items);
+  const known = new Set(items.map(item => item[0]));
+  const normalize = value => String(value || '').toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9_+-]+/g, '_').replace(/^_+|_+$/g, '');
+  const common = [
+    ['😀','grinning feliz'],['😄','smile sonrisa'],['😆','laughing'],['😅','sweat_smile'],
+    ['🤣','rofl'],['😂','joy risa'],['🙂','slightly_smiling_face'],['🙃','upside_down_face'],
+    ['😉','wink guino'],['😊','blush'],['😇','innocent'],['🥰','smiling_face_with_hearts'],
+    ['😍','heart_eyes enamorado'],['🤩','star_struck'],['😘','kissing_heart beso'],
+    ['😋','yum'],['😜','stuck_out_tongue_winking_eye'],['🤪','zany_face'],
+    ['🤗','hugging_face abrazo'],['🤭','hand_over_mouth'],['🤔','thinking pensando'],
+    ['🤫','shushing_face'],['😐','neutral_face'],['😏','smirk'],['🙄','roll_eyes'],
+    ['😴','sleeping'],['😎','sunglasses'],['🥳','partying_face'],['🥺','pleading_face ojitos'],
+    ['😢','cry triste'],['😭','sob llanto llorar'],['😱','scream'],['😡','rage'],['😠','angry'],
+    ['💀','skull'],['🤡','clown_face'],['👻','ghost'],['🤖','robot'],
+    ['👋','wave hola'],['👌','ok_hand'],['✌️','v peace'],['👍','thumbsup +1 like pulgar_arriba'],
+    ['👎','thumbsdown -1'],['👏','clap aplauso'],['🙌','raised_hands'],['🙏','pray gracias'],
+    ['💪','muscle'],['🫶','heart_hands'],['👀','eyes'],['🤝','handshake'],
+    ['❤️','heart corazon amor'],['🧡','orange_heart'],['💛','yellow_heart'],['💚','green_heart'],
+    ['💙','blue_heart'],['💜','purple_heart'],['🖤','black_heart'],['🤍','white_heart'],
+    ['🤎','brown_heart'],['💔','broken_heart'],['💕','two_hearts'],['💖','sparkling_heart'],
+    ['💋','kiss'],['🐶','dog perro'],['🐱','cat gato'],['🐻','bear'],['🐼','panda_face'],
+    ['🦋','butterfly'],['🌹','rose rosa'],['🌻','sunflower'],['☀️','sunny sol'],
+    ['🔥','fire fuego'],['🌈','rainbow'],['❄️','snowflake'],['🍕','pizza'],['🍔','hamburger'],
+    ['🌮','taco'],['☕','coffee cafe'],['🎂','birthday'],['🍰','cake'],['🎉','tada fiesta'],
+    ['🎊','confetti_ball'],['🎁','gift'],['✨','sparkles'],['⭐','star'],
+    ['🚀','rocket'],['🚗','car'],['✈️','airplane'],['🏠','house'],['💻','computer'],
+    ['📱','iphone'],['📷','camera'],['📚','books'],['📝','memo'],['📌','pushpin'],
+    ['📎','paperclip'],['💡','bulb'],['🔑','key'],['🔒','lock'],['🔧','wrench'],
+    ['✅','white_check_mark check listo'],['✔️','heavy_check_mark'],['❌','x error'],
+    ['⚠️','warning'],['🔔','bell'],['⏰','alarm_clock'],['💯','100'],['💬','speech_balloon'],
+    ['⚽','soccer'],['🏆','trophy'],['🎯','dart']
+  ];
+  common.forEach(([emoji,names]) => {
+    if (!known.has(emoji)) return;
+    names.split(' ').forEach(name => { if (!aliases.has(name)) aliases.set(name,emoji); });
+    primary.set(emoji,names.split(' ')[0]);
+  });
+  items.forEach(([emoji,words]) => {
+    if (primary.has(emoji)) return;
+    const base = normalize(words) || 'emoji';
+    let code = base, suffix = 2;
+    while (aliases.has(code) && aliases.get(code) !== emoji) code = base + '_' + suffix++;
+    aliases.set(code,emoji);
+    primary.set(emoji,code);
+  });
+  // Allow single-word Spanish aliases only when the keyword is unambiguous.
+  const wordOwners = new Map();
+  items.forEach(([emoji,words]) => normalize(words).split('_').forEach(word => {
+    if (!word) return;
+    if (!wordOwners.has(word)) wordOwners.set(word,emoji);
+    else if (wordOwners.get(word) !== emoji) wordOwners.set(word,null);
+  }));
+  wordOwners.forEach((emoji,word) => { if (emoji && !aliases.has(word)) aliases.set(word,emoji); });
+  const namesByEmoji = new Map();
+  aliases.forEach((emoji,name) => {
+    if (!namesByEmoji.has(emoji)) namesByEmoji.set(emoji,[]);
+    namesByEmoji.get(emoji).push(name);
+  });
+  const emoticons = new Map([[':)','🙂'],[':-)','🙂'],[':(','🙁'],[':-(','🙁'],[':D','😄'],[':-D','😄'],[';)','😉'],[';-)','😉'],['<3','❤️'],[":'(",'😢']]);
+  function replacement(text, caret, typed) {
+    if (typeof text !== 'string' || !Number.isInteger(caret) || caret < 1 || caret > text.length) return null;
+    const before = text.slice(0,caret);
+    // Boundaries exclude URLs, paths, identifiers and escaped shortcodes.
+    let match, emoji, end=caret, suffix='';
+    if (typed === ':') {
+      match=/(?:^|[\s([{¡¿])(:[a-zA-Z0-9_+\-\u00c0-\u024f]{1,100}:)$/.exec(before);
+      if (match) emoji=aliases.get(normalize(match[1].slice(1,-1)));
+    } else if (typed === ' ') {
+      match=/(?:^|[\s([{¡¿])(:-?[()D]|;-?\)|:'\(|<3) $/.exec(before);
+      if(match){emoji=emoticons.get(match[1]);suffix=' ';}
+    }
+    if (!match || !emoji) return null;
+    return {start:end-match[1].length-suffix.length,end,emoji,value:emoji+suffix};
+  }
+  function recent(values,emoji) {
+    const list=Array.isArray(values)?values:[];
+    return Array.from(new Set((known.has(emoji)?[emoji]:[]).concat(list.filter(v=>known.has(v))))).slice(0,24);
+  }
+  window.EmojiShortcuts = Object.freeze({
+    primary: emoji => primary.get(emoji) || '',
+    aliases: emoji => (namesByEmoji.get(emoji)||[]).slice(),
+    known: emoji => known.has(emoji),
+    replacement, recent
+  });
+
 })();
