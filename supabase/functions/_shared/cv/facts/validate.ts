@@ -206,8 +206,9 @@ export function validateFactsResponse(
       };
     });
 
-    // El valor completo debe aparecer en al menos un bloque individual. No se
-    // concatenan bloques: eso permitiría construir valores artificialmente.
+    // El valor completo debe aparecer en un bloque individual. La única
+    // excepción es full_name con dos bloques consecutivos del mismo encabezado,
+    // corroborados previamente contra el PDF original por el servidor.
     const normalizedValue = normalizeEvidence(factValue);
     const splitIdentity = factCategory === 'identity' && field === 'full_name' && unitId === null &&
       supportsVerifiedSplitIdentity(document, factValue, blockIds);
