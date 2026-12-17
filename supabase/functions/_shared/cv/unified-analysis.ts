@@ -4,13 +4,12 @@
  * No persistence or network call is performed here except the injected provider. */
 
 import { AiError } from '../errors.ts';
-import { MIME_DOCX, MIME_PDF, MAX_FILE_BYTES, MAX_TEXT_CHARS } from './constants.ts';
+import { MIME_DOCX, MIME_PDF, MAX_FILE_BYTES, MAX_TEXT_CHARS, MAX_PDF_PAGES } from './constants.ts';
 import { assertKindForMime, normalizeText } from './files.ts';
 import { CV_CHAT_INITIAL_PROMPT, CV_CHAT_SYSTEM_PROMPT } from './chat-prompt.ts';
 import { CV_FACTS_SCHEMA } from './facts/schema.ts';
 import { reconcileVisualUnitReferences, validateFactsAndSummaryResponse } from './facts/validate.ts';
 import { documentFromVisualPages } from './facts/pipeline.ts';
-import { inspectPdfPageCount } from './extract.ts';
 import { runCvPipeline } from './integration.ts';
 import { MAX_FAST_PDF_PAGES } from './fast-pdf.ts';
 import type { CvPipelineResult } from './integration.ts';
@@ -170,7 +169,7 @@ function visualCompactSystemPrompt(original: string): string {
 
 type UnifiedInput =
   | { kind: 'pdf'; bytes: Uint8Array }
-  | { kind: 'visual-compact-pdf'; bytes: Uint8Array }
+  | { kind: 'visual-compact-pdf'; bytes: Uint8Array; pageCount: number }
   | { kind: 'docx'; bytes: Uint8Array }
   | { kind: 'local-pdf'; bytes: Uint8Array };
 
@@ -386,9 +385,9 @@ export async function runUnifiedCvPipeline(
     if (text.length > MAX_TEXT_CHARS) throw new AiError('text_too_large');
   }
 
-  // Check page count before any inference; an uncertain PDF stays on the old route.
-  const expectedVisualPages = visualCompact ? await inspectPdfPageCount(input.bytes) : null;
-  if (visualCompact && expectedVisualPages === null) throw new AiError('analysis_invalid');
+  // The server inspects the original PDF before authorizing inference.
+  const expectedVisualPages = input.kind === 'visual-compact-pdf' ? input.pageCount : null;
+  if (visualCompact && (expectedVisualPages === null || !Number.isInteger(expectedVisualPages) || expectedVisualPages < 1 || expectedVisualPages > MAX_PDF_PAGES)) throw new AiError('analysis_invalid');
   const evidenceInput = visualCompact && expectedVisualPages !== null
     ? { ...document, pageCount: expectedVisualPages } : document;
 
