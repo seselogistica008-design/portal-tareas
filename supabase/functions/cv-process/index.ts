@@ -70,6 +70,11 @@ Deno.serve(async (request) => {
   const env = Deno.env.toObject() as FunctionEnv;
   const cors = corsHeaders(env.PORTAL_URL);
   const started = Date.now();
+  const timing = { downloadMs: 0, extractionMs: 0, pipelineMs: 0, providerMs: 0, persistenceMs: 0, providerCalls: 0, inputTokens: 0, outputTokens: 0 };
+  async function measure<T>(key: 'downloadMs' | 'extractionMs' | 'pipelineMs' | 'providerMs' | 'persistenceMs', work: () => Promise<T>): Promise<T> {
+    const began = Date.now();
+    try { return await work(); } finally { timing[key] += Date.now() - began; }
+  }
 
   if (request.method === 'OPTIONS') return optionsResponse(cors);
   if (request.method !== 'POST') {
@@ -111,6 +116,19 @@ Deno.serve(async (request) => {
     // Sin IA habilitada no se reclama ni se modifica el documento.
     if (!aiProvider) throw new HttpError(503, 'ai_disabled');
     const provider: StructuredProvider = aiProvider;
+    // Keep the provider instance as the receiver; this only observes latency and usage.
+    const timedProvider: StructuredProvider = {
+      id: provider.id,
+      model: provider.model,
+      supportsPdfVision: provider.supportsPdfVision,
+      generate: (request) => measure('providerMs', async () => {
+        timing.providerCalls += 1;
+        const result = await provider.generate(request);
+        timing.inputTokens += result.usage.inputTokens;
+        timing.outputTokens += result.usage.outputTokens;
+        return result;
+      })
+    };
     // Disabled unless explicitly configured. Do not enable until the RPC
     // migration and synthetic equivalence checks have been reviewed.
     const unifiedEnabled = String(env.CV_UNIFIED_ANALYSIS_ENABLED || '').trim().toLowerCase() === 'true' &&
@@ -119,26 +137,26 @@ Deno.serve(async (request) => {
     const outcome = await processCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
-      download: (path) => downloadDocument(env, path),
-      extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
+      download: (path) => measure('downloadMs', () => downloadDocument(env, path)),
+      extractDocument: (bytes, mime) => measure('extractionMs', () => extractCvDocument(bytes, mime)),
       supportsVisualPdf: provider.supportsPdfVision === true,
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
-      analyzeDocument: (document, pdfBytes) => runCvPipeline(document, provider, { pdfBytes }),
+      analyzeDocument: (document, pdfBytes) => measure('pipelineMs', () => runCvPipeline(document, timedProvider, { pdfBytes })),
       analyzeUnifiedDocument: unifiedEnabled
-        ? (document, bytes, mime) => runUnifiedCvPipeline(document, provider, {
+        ? (document, bytes, mime) => measure('pipelineMs', () => runUnifiedCvPipeline(document, timedProvider, {
             kind: mime === MIME_PDF ? 'pdf' : 'docx', bytes
-          })
+          }))
         : undefined,
       saveUnifiedCompleted: unifiedEnabled
         ? (id, result, attemptId, promptVersion, analysis, profile, sha256, chatInitial) =>
-            saveUnifiedCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256, auth.userId, chatInitial)
+            measure('persistenceMs', () => saveUnifiedCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256, auth.userId, chatInitial))
         : undefined,
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
       saveCompleted: (id, result, attemptId, promptVersion, analysis, profile, sha256) =>
-        saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256),
+        measure('persistenceMs', () => saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256)),
       markError: (id, code, attemptId, sha256) =>
         markError(env, id, code, attemptId, sha256),
       now: () => Date.now()
@@ -155,6 +173,8 @@ Deno.serve(async (request) => {
         contradictionCodes: outcome.contradictionCodes,
         chatMode: outcome.chatMode,
         chatFallbackReason: outcome.chatFallbackReason,
+        chatFallbackDetail: outcome.chatFallbackDetail,
+        timing,
         replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
         ms: Date.now() - started
       });
@@ -191,6 +211,7 @@ Deno.serve(async (request) => {
       documentId,
       code: outcome.code,
       attempts: outcome.attempts,
+      timing,
       replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
       ms: Date.now() - started
     });
