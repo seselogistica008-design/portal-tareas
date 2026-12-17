@@ -1,0 +1,18 @@
+# Special messages — foundation (draft)
+
+Separate from the existing private space. This branch contains the reference schema only; it is not a production migration and does not seed accounts or enable delivery. Do not run the entire schema on a live database.
+
+## Design
+- Exactly one configured sender/recipient pair, assigned with a separately reviewed server-side configuration. No identifiers, messages or images in Git. Disabled until configuration and release review.
+- Sender creates drafts and publishes immediately or schedules delivery. Store dates as timestamptz; display and convert input explicitly in America/Monterrey. Recipient only sees published messages whose server-side delivery time has arrived.
+- Sender may edit/cancel only drafts and future deliveries. Delivered history is retained. Recipient sees a dismissible login modal and history from the modal; no reply interface. Add a recipient-controlled option to disable future popups; dismissal is private, not a sender-visible tracking signal.
+- At most six attachments, using unique numbered slots; private bucket, exact image metadata path, MIME and size restrictions. Future server API must inspect file bytes, clean EXIF/location metadata where feasible, reject invalid image contents and prevent direct client writes. Use authenticated download or short-lived signed URLs only; do not cache message bodies, signed URLs or photos in service worker or persistent browser storage.
+- Use existing rich-text renderer, visual editor and theme with escaped content. No email, Teams, push or corporate notifications. No personal content in logs. Account switching must clear all private state.
+
+## Pending write API
+All writes are server-only in the foundation. Verify session, active account, exact pair and action on each call. Do not trust sender/recipient IDs from client. Draft/upload/finalize/cancel/dismiss must use immutable actor identity, appropriate locks and transaction-safe transitions. Publish only after all attachment objects are confirmed; no edits to published messages after server delivery time. Handle failed uploads and orphan cleanup without deleting delivered history. Return generic not-found for unauthorized IDs. Add rate limits and recipient opt-out. No use of service-role keys in frontend. Review existing storage policies for broad grants before deployment.
+
+## Acceptance before activation
+Manual verification by operator with isolated accounts: sender can create and schedule; recipient cannot see scheduled content or attachments early, cannot create/reply/edit; unrelated authenticated admin and anon cannot read or write even with known IDs; dismissed popup does not erase history; sign-out/account changes clear data; cancel before delivery; six-photo limit under concurrency; mobile, dark mode, keyboard/Escape, reduced motion; recipient can decline future popups. Server-clock scheduling (including timezone conversion), private download, RLS and no public access must be verified before activation. Privileged database/service-role operators may access data; this is not end-to-end encryption.
+
+No operational SQL, actual messages, account IDs, automated tests, or deployment in this branch.
