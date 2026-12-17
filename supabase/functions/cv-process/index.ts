@@ -22,6 +22,7 @@ import { extractCvDocument, inspectPdfPageCount } from '../_shared/cv/extract.ts
 import { prepareFastPdf } from '../_shared/cv/fast-pdf.ts';
 import { runCvPipeline } from '../_shared/cv/integration.ts';
 import { runUnifiedCvPipeline } from '../_shared/cv/unified-analysis.ts';
+import { prepareNarrativeInput, runNarrativeCv, CV_NARRATIVE_PROMPT_VERSION } from '../_shared/cv/narrative-analysis.ts';
 import {
   acquireCvHashReservation,
   activateCvReplacement,
@@ -140,7 +141,13 @@ Deno.serve(async (request) => {
     const visualCompactEnabled = unifiedEnabled && provider.supportsPdfVision === true &&
       String(env.CV_VISUAL_COMPACT_ENABLED || '').trim().toLowerCase() === 'true';
 
+    const narrativeEnabled = provider.id === 'openai' &&
+      String(env.CV_NARRATIVE_ENABLED || '').trim().toLowerCase() === 'true';
     const outcome = await processCvDocument(documentId, {
+      prepareNarrative: narrativeEnabled ? (bytes, mime) => measure('extractionMs', () => prepareNarrativeInput(bytes, mime)) : undefined,
+      analyzeNarrative: narrativeEnabled ? (input) => measure('pipelineMs', () => runNarrativeCv(input, timedProvider)) : undefined,
+      saveNarrative: narrativeEnabled ? (id, attemptId, sha256, result) =>
+        measure('persistenceMs', () => saveUnifiedCompleted(env, id, result.analysis, attemptId, CV_NARRATIVE_PROMPT_VERSION, 'partial', result.profile, sha256, auth.userId, result.chatInitial)) : undefined,
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
       download: (path) => measure('downloadMs', () => downloadDocument(env, path)),
@@ -190,6 +197,7 @@ Deno.serve(async (request) => {
         warningCodes: outcome.warningCodes,
         contradictionCodes: outcome.contradictionCodes,
         chatMode: outcome.chatMode,
+        narrativeMode: outcome.narrativeMode,
         chatFallbackReason: outcome.chatFallbackReason,
         chatFallbackDetail: outcome.chatFallbackDetail,
         fastPdfReason: outcome.fastPdfReason,
