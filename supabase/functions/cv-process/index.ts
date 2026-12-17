@@ -109,21 +109,33 @@ Deno.serve(async (request) => {
     // Sin IA habilitada no se reclama ni se modifica el documento.
     if (!aiProvider) throw new HttpError(503, 'ai_disabled');
     const provider: StructuredProvider = aiProvider;
+    const timings = { downloadMs: 0, extractionMs: 0, aiMs: 0, persistenceMs: 0 };
+    const measure = async <T>(key: keyof typeof timings, operation: () => Promise<T>): Promise<T> => {
+      const stageStarted = Date.now();
+      try {
+        return await operation();
+      } finally {
+        timings[key] += Date.now() - stageStarted;
+      }
+    };
 
     const outcome = await processCvDocument(documentId, {
       findVisible: (id) => findVisibleDocument(env, auth.token, id),
       claim: (id, status, attempts) => claimDocument(env, id, status, attempts),
-      download: (path) => downloadDocument(env, path),
-      extractDocument: (bytes, mime) => extractCvDocument(bytes, mime),
+      download: (path) => measure('downloadMs', () => downloadDocument(env, path)),
+      extractDocument: (bytes, mime, _storagePath) =>
+        measure('extractionMs', () => extractCvDocument(bytes, mime)),
       supportsVisualPdf: provider.supportsPdfVision === true,
       authorizeAi: (id, attemptId, hash) => authorizeAi(env, id, attemptId, hash),
       activateReplacement: (id) => activateCvReplacement(env, id),
-      analyzeDocument: (document, pdfBytes) => runCvPipeline(document, provider, { pdfBytes }),
+      analyzeDocument: (document, pdfBytes) =>
+        measure('aiMs', () => runCvPipeline(document, provider, { pdfBytes })),
       sha256: (bytes) => sha256Hex(bytes),
       acquireHashReservation: (id, attemptId, hash) =>
         acquireCvHashReservation(env, id, attemptId, hash),
       saveCompleted: (id, result, attemptId, promptVersion, analysis, profile, sha256) =>
-        saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256),
+        measure('persistenceMs', () =>
+          saveCompleted(env, id, result, attemptId, promptVersion, analysis, profile, sha256)),
       markError: (id, code, attemptId, sha256) =>
         markError(env, id, code, attemptId, sha256),
       now: () => Date.now()
@@ -139,6 +151,7 @@ Deno.serve(async (request) => {
         warningCodes: outcome.warningCodes,
         contradictionCodes: outcome.contradictionCodes,
         replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
+        timings,
         ms: Date.now() - started
       });
       const response: Record<string, unknown> = {
@@ -175,6 +188,7 @@ Deno.serve(async (request) => {
       code: outcome.code,
       attempts: outcome.attempts,
       replacementCleanup: outcome.replacement ? outcome.replacement.cleanup : undefined,
+      timings,
       ms: Date.now() - started
     });
     return errorResponse(new HttpError(statusFor(outcome.code), outcome.code), cors);
