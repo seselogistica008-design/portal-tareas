@@ -33,3 +33,8 @@
 .inventory-workspace .inv-category-row:last-child { border-bottom:0; }
 .inventory-workspace > .btn { justify-self:start; }
 .inventory-workspace > .inventory-import-view, .inventory-workspace > div { min-width:0; }
+.inventory-workspace .inv-record-fields { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,2fr); gap:10px 16px; }
+.inventory-workspace .inv-record-fields dt { color:var(--muted); font-size:13px; }
+.inventory-workspace .inv-record-fields dd { margin:0; overflow-wrap:anywhere; }
+.inventory-workspace form[hidden] { display:none; }
+@media(max-width:480px) { .inventory-workspace .inv-record-fields { grid-template-columns:1fr; gap:4px; } .inventory-workspace .inv-record-fields dd { margin-bottom:10px; } }
