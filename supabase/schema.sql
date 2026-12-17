@@ -7352,7 +7352,7 @@ begin
       end if;
       v_text:=v_val#>>'{}';
       if v_text='' or btrim(v_text)<>v_text or v_text ~ '[[:cntrl:]]'
-        or char_length(v_text)>case v_key when 'asset_tag' then 120 when 'brand' then 120 when 'serial_number' then 180 else 160 end
+        or char_length(v_text)>(case v_key when 'asset_tag' then 120 when 'brand' then 120 when 'serial_number' then 180 else 160 end)
         or upper(v_text) in ('NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-') then
         raise exception using errcode='22023',message='Valor de origen inválido';
       end if;
