@@ -200,6 +200,18 @@
       else{
         const confirmPanel=el('div',null,'inv-panel');append(confirmPanel,el('h3','Confirmar lote'),el('p',prepared.rows.length+' registros · '+prepared.batchId),
           el('p','Solo se enviarán los campos autorizados. La base volverá a validar permisos, identidad y revisiones.'));
+        const exact=el('details');exact.append(el('summary','Revisar los '+prepared.rows.length+' registros del lote'));
+        const exactList=el('ul',null,'inv-file-list');
+        for(const r of prepared.rows){
+          const li=el('li');li.append(el('strong',r.fields.serial_number+' — '+(r.action==='new'?'Alta':'Coincidencia')));
+          li.append(el('p',r.source_key+' / '+r.source_row,'inv-muted'));
+          for(const [field,value] of Object.entries(r.fields))if(field!=='serial_number')
+            li.append(el('p',(FIELDS[field]||field)+': '+value+' (origen)','inv-muted'));
+          for(const [field,value] of Object.entries(r.resolutions||{}))
+            li.append(el('p',(FIELDS[field]||field)+': '+(value==='keep_local'?'Conservar Portal360':'Aceptar Excel')));
+          exactList.append(li);
+        }
+        exact.append(exactList);confirmPanel.append(exact);
         append(confirmPanel,button(attempted?'Reintentar mismo lote':'Confirmar y guardar',confirm,busy,true));
         if(!attempted)confirmPanel.append(button('Cancelar lote',cancelPrepared,busy));
         else{
