@@ -6175,6 +6175,18 @@ values ('special-message-images', 'special-message-images', false, 5242880,
         array['image/jpeg','image/png','image/webp'])
 on conflict (id) do nothing;
 
+-- Fail closed if a pre-existing bucket has unexpected access or limits.
+do $
+begin
+  if not exists (select 1 from storage.buckets b where b.id='special-message-images'
+      and b.public=false and b.file_size_limit=5242880
+      and b.allowed_mime_types @> array['image/jpeg','image/png','image/webp']::text[]
+      and b.allowed_mime_types <@ array['image/jpeg','image/png','image/webp']::text[]) then
+    raise exception 'unsafe_special_message_bucket';
+  end if;
+end;
+$;
+
 drop policy if exists special_message_objects_read on storage.objects;
 create policy special_message_objects_read on storage.objects
   for select to authenticated using (
@@ -6328,6 +6340,7 @@ language sql stable security invoker set search_path = ''
 as $$
   select m.* from public.special_messages m
   where m.recipient_id=(select auth.uid())
+    and m.state='published' and m.published_at <= now() and m.deliver_at <= now()
     and coalesce((select popup_enabled from public.special_message_preferences
       where user_id=(select auth.uid())),true)
     and not exists (select 1 from public.special_message_dismissals d where d.message_id=m.id)
