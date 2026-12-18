@@ -2,7 +2,12 @@
 
 **Última actualización: 2026-12-18.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
 
-## Punto de reanudación
+## Punto de reanudación actual
+
+- Backend de Inventarios instalado y verificado el 2026-12-18 desde la referencia cdfd8b72d285e675e4137a2863353504eaed4553. CI 137 aprobada; el frontend v150 está pendiente de integración al momento de esta actualización. Consultar PR #104 y estado de Pages antes de afirmar publicación. No volver a ejecutar instalación inicial.
+- Pendiente aceptación manual, respaldo recuperable y autorización para datos/fuentes reales. SharePoint automático no habilitado. El siguiente paso es verificar publicación y probar con datos sintéticos.
+
+## Historial del punto de reanudación anterior
 
 - Repo: seselogistica008-design/portal-tareas.
 - Rama de trabajo: chatgpt/inventory-phase-1-foundation.
@@ -103,3 +108,11 @@ Antes de finalizar un bloque de desarrollo, añadir una entrada con fecha, alcan
 ## Sincronización de producción — reenvío de detalles especiales (2026-12-18)
 
 Main 896abf0492df97af55a3b617d6412ad93ad403c4 incorpora el PR #106 de reenvío. Integramos esa cabeza en la rama de Inventarios preservando el alcance canónico de Inventarios, sin modificar sus 25 tablas ni sus funciones. Archivos: assets/app.js, supabase/schema.sql, sw.js v150, SECURITY.md y ambas bitácoras. Se conserva el cierre reversible de sorpresa, el par autorizado, la preferencia de la destinataria y el bloqueo de edición de detalles entregados. La migración puntual de la función preexistente se verificó en producción mediante metadatos, sin consultar contenido ni aplicar cambios de Inventarios. CI 136 del PR #106 aprobada; CI de la integración pendiente. El PR de Inventarios sigue sin fusionar, con respaldo recuperable y validación real pendientes; no ejecutar schema.sql completo. Próximo: validar la cabeza integrada, confirmar explícitamente el riesgo y las condiciones de salida, aplicar solo el bloque incremental y verificar antes de fusionar.
+
+## Primera instalación de producción — 2026-12-18
+
+- Referencia funcional cdfd8b72d285e675e4137a2863353504eaed4553, CI [137](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50400976693) aprobada (SQL, Edge Functions, fixtures PostgreSQL 16 y 17); base main 896abf0492df97af55a3b617d6412ad93ad403c4. Se conservó el reenvío de detalles especiales.
+- Decisión operativa excepcional aprobada por el propietario: proceder sin respaldo restaurable confirmado ni staging remoto. Esto no equivale a tener recuperación integral ni aceptación manual; no repetir la excepción como práctica normal.
+- Preflight real de solo lectura: 12 columnas de dependencia, 8 funciones de autorización compatibles, RLS en perfiles/tareas, PG17, cero objetos de Inventarios existentes; esquema privado no expuesto según configuración verificada por el propietario. Solo se aplicó el bloque incremental canónico en una transacción con guardas previas y posteriores; no schema.sql completo.
+- Migración de primera instalación confirmada y registrada. Verificación independiente: 24 tablas públicas y 1 privada, todas RLS; 40 RPC públicas invoker y 19 funciones privadas, sin grants inesperados ni exposición de huellas internas; trigger de revisión activo. 9 categorías genéricas, cero activos, existencias o fuentes externas. Revisiones de plataforma completadas; persisten avisos preexistentes de protección de contraseñas y funciones definidoras existentes, sin nuevos hallazgos críticos en la revisión. No se consultaron datos reales ni se ejecutaron fixtures contra producción.
+- Frontend v150: listo para fusionar únicamente tras la verificación del backend y aprobación del PR. Verificar estado final de #104 y publicación de Pages en GitHub; aceptación manual por propietario pendiente. No importar archivos reales ni activar fuentes externas sin autorización. SharePoint automático permanece fuera de alcance. Plan de contingencia: detener escrituras si hay incidente, conservar datos/auditoría, revertir frontend por PR autorizado y revisar una migración específica si se necesita contener el acceso. No borrar tablas ni datos como rollback automático.
