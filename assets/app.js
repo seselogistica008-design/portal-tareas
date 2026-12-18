@@ -520,12 +520,14 @@
       const cards = data.rows.map(function (item) {
         const scheduled = item.state === 'published' && new Date(item.deliver_at).getTime() > Date.now();
         const editable = sender && (item.state === 'draft' || scheduled);
+        const resendable = sender && item.state === 'published' && !scheduled;
         const status = item.state === 'draft' ? 'Borrador' : item.state === 'cancelled' ? 'Cancelado' : scheduled ? 'Programado' : 'Disponible';
         return '<article class="card special-history-item"><strong>' + esc(item.title) + '</strong>' +
           '<p class="muted">' + esc(specialDeliveryDisplay(item.deliver_at)) + (sender ? ' · ' + esc(status) : '') + '</p>' +
           '<div class="special-history-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="special-view" data-id="' + esc(item.id) + '">Ver</button>' +
           (editable ? '<button type="button" class="btn btn-ghost btn-sm" data-action="special-edit" data-id="' + esc(item.id) + '">Editar</button>' +
             '<button type="button" class="btn btn-ghost btn-sm" data-action="special-cancel" data-id="' + esc(item.id) + '">Cancelar</button>' : '') +
+          (resendable ? '<button type="button" class="btn btn-ghost btn-sm" data-action="special-resend" data-id="' + esc(item.id) + '">Reenviar</button>' : '') +
           (sender ? '<button type="button" class="btn btn-danger btn-sm" data-action="special-delete" data-id="' + esc(item.id) + '">Eliminar</button>' : '') + '</div></article>';
       }).join('');
       openModal(specialHeader('Detalles especiales') + '<div class="modal-body">' +
@@ -6923,6 +6925,32 @@
             if (specialCurrent(context)) await openSpecialHistory(0);
           } catch (err) { if (specialCurrent(context)) toast('No se pudo cancelar.','error'); }
         }});
+        break;
+      }
+      case 'special-resend': {
+        const context = specialSession, id = target.dataset.id;
+        if (!specialCurrent(context) || context.role !== 'sender') break;
+        confirmDialog({
+          title:'Reenviar detalle',
+          message:'El mismo detalle quedará pendiente para el próximo inicio de sesión de la destinataria, si tiene activadas las sorpresas. El contenido, las fotos y el historial se conservarán.',
+          confirmLabel:'Reenviar',
+          busyLabel:'Reenviando…',
+          danger:false,
+          onConfirm:async function () {
+            const generation = modalGeneration;
+            try {
+              if (!specialCurrent(context) || context.role !== 'sender') return;
+              const result = await DB.specialMessageAction({p_action:'resend',p_message_id:id});
+              if (!result || result.ok !== true) throw new Error('Reenvío no confirmado.');
+              if (specialCurrent(context) && generation === modalGeneration) {
+                toast('Detalle listo para volver a mostrarse.','success');
+                await openSpecialHistory(0);
+              }
+            } catch (err) {
+              if (specialCurrent(context) && generation === modalGeneration) toast('No se pudo reenviar el detalle.','error');
+            }
+          }
+        });
         break;
       }
       case 'special-delete': {
