@@ -66,7 +66,7 @@
       }
       if(crc32(output)!==entry.crc)fail();return output;
     }
-    return {has:name=>entries.has(name),read};
+    return {has:name=>entries.has(name),names:()=>Array.from(entries.keys()),read};
   }
   const children=(el,ns,tag)=>Array.from(el.children).filter(e=>e.namespaceURI===ns&&e.localName===tag);
   const one=(el,ns,tag)=>{const list=children(el,ns,tag);if(list.length>1)fail();return list[0]||null;};

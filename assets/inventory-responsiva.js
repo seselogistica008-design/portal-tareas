@@ -127,11 +127,13 @@
     const labelInput=(label,input)=>{const l=el('label',label);l.append(input);return l;};
     const root=el('div',null,'inv-panel inv-dashboard-content'),status=el('p',null,'inv-status'),templateStatus=el('p',null,'inv-muted');
     status.setAttribute('aria-live','polite');templateStatus.setAttribute('aria-live','polite');
-    let template=null,revision=0,templateSeq=0,checking=false;
-    const invalid=()=>{revision++;status.textContent='';};
-    const back=btn('Descartar revisión local',()=>{if(actions.valid()){revision++;templateSeq++;template=null;host.replaceChildren();actions.close();}});
+    let template=null,revision=0,templateSeq=0,checking=false,reviewed=null,output=null,generateButton,downloadButton;
+    const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const clearOutput=()=>{reviewed=null;output=null;if(generateButton)generateButton.disabled=true;if(downloadButton)downloadButton.hidden=true;};
+    const invalid=()=>{revision++;clearOutput();status.textContent='';};
+    const back=btn('Descartar revisión local',()=>{if(actions.valid()){invalid();templateSeq++;template=null;host.replaceChildren();actions.close();}});
     root.append(el('h3','Revisión local de responsiva'),el('p',(scope.direction==='assign'?'Entrega':'Devolución')+' · '+families[scope.family].label),
-      el('p','Fecha registrada: '+new Date(initial.eventAt).toLocaleString('es-MX')+' · '+initial.eventAt,'inv-muted'),
+      el('p','Fecha registrada: '+new Date(initial.eventAt).toLocaleString('es-MX')+' · '+initial.eventAt+' · Zona: '+timezone,'inv-muted'),
       el('p','Las sugerencias reflejan el inventario actual, no una captura histórica. Coteja el movimiento. Los datos se descartan al salir; no se envían a la base de datos.','inv-muted'));
     const form=el('form',null,'inv-dashboard-content');form.autocomplete='off';form.noValidate=true;
     const grid=el('div',null,'inv-editor-fields'),inputs={};
@@ -169,19 +171,60 @@
       labelInput('Archivo DOCX ('+families[scope.family].paper+')',file),templateStatus,labelInput('SHA-256 esperado (64 caracteres)',expectedHash),
       labelInput('Versión aprobada del formato',version),checkLabel(templateCheck,'Cotejé versión y huella con una referencia autorizada independiente. El archivo no se conservará.'));
     const submit=el('button','Revisar preparación local','btn btn-primary');submit.type='submit';
+    const originalAgain=el('input');originalAgain.type='file';originalAgain.accept=file.accept;originalAgain.hidden=true;originalAgain.autocomplete='off';
+    generateButton=btn('Volver a seleccionar original para rellenar',()=>{
+      if(actions.valid()&&reviewed&&!checking){originalAgain.value='';originalAgain.click();}
+    });
+    generateButton.disabled=true;
+    downloadButton=btn('Descargar borrador DOCX sin firma',async()=>{
+      if(!actions.valid()||checking||!output||!reviewed)return;
+      const token=revision,bytes=output;
+      checking=true;downloadButton.disabled=true;generateButton.disabled=true;submit.disabled=true;
+      try{
+        const fresh=normalizeContext(await actions.revalidate(),scope);
+        if(!actions.valid()||token!==revision||output!==bytes)return;
+        if(JSON.stringify(fresh.suggestions)!==JSON.stringify(initial.suggestions))throw new Error('Cambió la ficha actual. Descarta la revisión y consulta de nuevo.');
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
+        try{
+          const link=el('a');link.href=url;link.download='Responsiva-borrador-'+(scope.direction==='assign'?'entrega':'devolucion')+'-'+scope.draftId.slice(0,8)+'.docx';
+          link.hidden=true;root.append(link);try{link.click();}finally{link.remove();}
+        }finally{setTimeout(()=>URL.revokeObjectURL(url),5000);}
+        output=null;downloadButton.hidden=true;
+        status.textContent='Descarga solicitada. Abre el borrador en Word autorizado, revisa las dos páginas, campos y firma en blanco; si es correcto, usa Guardar como PDF. No se registró emisión ni firma.';
+      }catch(_){if(actions.valid()&&token===revision){clearOutput();status.textContent='No se pudo verificar el movimiento o iniciar descarga. Vuelve a revisar los datos.';}}
+      finally{checking=false;downloadButton.disabled=false;generateButton.disabled=!reviewed;submit.disabled=false;}
+    });
+    downloadButton.hidden=true;
+    originalAgain.addEventListener('change',async()=>{
+      const chosen=originalAgain.files?.[0];originalAgain.value='';
+      if(!chosen||!actions.valid()||checking||!reviewed)return;
+      const token=revision,plan=reviewed;checking=true;output=null;downloadButton.hidden=true;generateButton.disabled=true;submit.disabled=true;
+      status.textContent='Comprobando los mismos bytes y rellenando el DOCX localmente…';
+      try{
+        const bytes=await globalThis.InventoryResponsivaDocx.generate(chosen,plan,timezone);
+        if(!actions.valid()||token!==revision||reviewed!==plan)return;
+        output=bytes;downloadButton.hidden=false;
+        status.textContent='Borrador DOCX preparado. Aún requiere revisión visual y conversión manual a PDF; conserva los enlaces originales, el portal no los abre.';
+      }catch(_){if(actions.valid()&&token===revision)status.textContent='No se pudo rellenar el original. Revisa que sea la misma versión, campos vacíos y estructura compatible; no se creó otro formato.';}
+      finally{checking=false;generateButton.disabled=!reviewed;submit.disabled=false;}
+    });
     form.append(grid,checkLabel(fieldsCheck,'Cotejé los campos con evidencia del movimiento y no inferí accesorios ni datos históricos.'),
-      checkLabel(secretsCheck,'No incluí PIN, PUK ni credenciales (tampoco en notas o chip code).'),templatePanel,submit,status,back);
+      checkLabel(secretsCheck,'No incluí PIN, PUK ni credenciales (tampoco en notas o chip code).'),templatePanel,submit,
+      el('p','Solo se ofrece un DOCX sin firma. La huella, datos y archivo no se guardan en Portal360. Comprueba ambas páginas en Word antes de guardar como PDF o firmar.','inv-muted'),
+      generateButton,originalAgain,downloadButton,status,back);
     form.addEventListener('submit',async e=>{
       e.preventDefault();if(!actions.valid()||checking)return;
       const token=revision;
       try{
-        buildReview(context,scope,Object.fromEntries(specs.map(f=>[f.key,inputs[f.key].value])),template,expectedHash.value,version.value,
+        clearOutput();
+        const plan=buildReview(context,scope,Object.fromEntries(specs.map(f=>[f.key,inputs[f.key].value])),template,expectedHash.value,version.value,
           {fields:fieldsCheck.checked,template:templateCheck.checked,noSecrets:secretsCheck.checked});
         checking=true;submit.disabled=true;status.textContent='Revalidando permiso y movimiento…';
         const fresh=normalizeContext(await actions.revalidate(),scope);
         if(!actions.valid()||token!==revision)return;
         if(JSON.stringify(fresh.suggestions)!==JSON.stringify(initial.suggestions))throw new Error('Cambió la ficha actual. Descarta la revisión y consulta de nuevo.');
-        status.textContent='Revisión local confirmada. No se guardó el contenido ni se generó un documento. La plantilla deberá seleccionarse de nuevo para el futuro PDF.';
+        reviewed=plan;generateButton.disabled=false;
+        status.textContent='Revisión local confirmada. Vuelve a seleccionar exactamente el mismo DOCX para preparar el borrador; aún no hay PDF ni firma.';
       }catch(e){if(actions.valid()&&token===revision)status.textContent='Revisión no completada. '+(e instanceof Error?e.message:'');}
       finally{checking=false;submit.disabled=false;}
     });
