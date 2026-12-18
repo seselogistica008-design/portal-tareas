@@ -7,7 +7,7 @@
 - Repo: seselogistica008-design/portal-tareas.
 - Rama de trabajo: chatgpt/inventory-phase-1-foundation.
 - PR abierto, borrador: [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base main. Verificar estado, SHA de cabeza y base en GitHub antes de escribir; los SHA de esta bitácora son hitos históricos, no instrucciones para reset.
-- Último hito de código de esta entrega: 7c5fbd5c5f3ea88fac25cfcebaf16bd645527361 (historial de custodia indirecta derivado, solo lectura y caché v134). El commit documental posterior puede tener otra cabeza.
+- Último hito de código de esta entrega: 26b24d98ce3806e889d6ac2cd834a94aab072698 (historial de custodia indirecta derivado, solo lectura y caché v134). El commit documental posterior puede tener otra cabeza.
 - Última validación confirmada antes de esta entrega: [ejecución 113](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50328849509), éxito, commit 1c9ca257cb00f83458e7501ec472e09e67232779.
 - Fase 4K implementada en borrador: historial de custodia indirecta calculado por intersección positiva de vínculos y asignaciones registrados, paginado por accesorio o responsable, sin crear movimientos. Verificar CI de la cabeza nueva. 4J confirmada en CI 113. Ninguna parte de inventarios está desplegada. Sin merge, migración ni datos reales cargados.
 - Próximo bloque recomendado: fase 5, responsivas (revisar formatos corporativos en canal privado autorizado; preparar contratos y flujo sin datos reales ni publicar plantillas). Transferencia de cantidades de stock y traslados coordinados de accesorios siguen fuera de 4J. Conciliación de stock requiere cantidades autorizadas; revisión manual de históricos y productos ambiguos sin reconstrucción automática. No asumir acceso a originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar encabezados, no guardar su contenido en Git.
@@ -62,7 +62,7 @@ Los commits son ejemplos de hitos por entrega; Git conserva el detalle de todos 
 | 4H | 119c764 | Filtros por UUID de ubicación registrada, incluidas inactivas y activos sin ubicación; paginación y caché v131 | [111](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50219857743) éxito |
 | 4I | d38f13f | Baja de activo auditada e inmutable, sin custodia/vínculos, sin reactivación o eliminación, caché v132 | [112](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50220785228) éxito |
 | 4J | 35dc2e6 | Cambio auditado de ubicación de activo: traslado/registro/corrección, historial, caché v133 | [113](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50328849509) éxito |
-| 4K | 7c5fbd5 | Historial de custodia indirecta por intersección de registros, acceso acotado y caché v134 | CI de nueva cabeza pendiente al documentar |
+| 4K | 7c5fbd5 / 26b24d9 | Historial de custodia indirecta por intersección de registros, acceso acotado y caché v134 | [114](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50331197049) detectó palabra reservada SQL; corregida, nueva cabeza pendiente |
 
 ## Mapa del código y validaciones
 
