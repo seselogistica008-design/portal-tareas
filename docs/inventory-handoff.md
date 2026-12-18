@@ -7,10 +7,10 @@
 - Repo: seselogistica008-design/portal-tareas.
 - Rama de trabajo: chatgpt/inventory-phase-1-foundation.
 - PR abierto, borrador: [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base main. Verificar estado, SHA de cabeza y base en GitHub antes de escribir; los SHA de esta bitácora son hitos históricos, no instrucciones para reset.
-- Último hito de código de esta entrega: 67be68ea8d59e1010fab11f03a8c3618aadbb60f (ajuste de etiqueta de asignaciones registradas). El commit de documentación posterior y el PR pueden tener otra cabeza.
-- Última validación confirmada antes de esta entrega: [ejecución 89](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50171416719), éxito, commit a72ec62f6f9ba0983bb972a4e7047b27da34dc85.
-- Fase 4A (directorio y ficha integral de empleados) implementada en borrador; verificar CI de la nueva cabeza antes de seguir. Ninguna parte de inventarios está desplegada. Sin merge, migración de Supabase ni datos reales cargados.
-- Próximo bloque recomendado: formularios de alta/edición de activos/personas, entregas/devoluciones y vínculos; desarrollar las ocho hojas especiales con reglas de revisión. No asumir que hay acceso a los archivos originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar sus encabezados, no guardar su contenido en Git.
+- Último hito de código de esta entrega: fe7d90c3f6cf2242d7062b13cf943fc1b5728066 (formularios básicos y consulta de guardado auditado; caché v120). El commit documental posterior puede tener otra cabeza.
+- Última validación confirmada antes de esta entrega: [ejecución 98](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50172432576), éxito, commit 292a8125babec5735f50cbf0ee86d6ea4b1b8e7b.
+- Fase 4B (alta/edición básica de activos y empleados, guardado auditado y consulta por solicitud) implementada en borrador; verificar CI de nueva cabeza. Ninguna parte de inventarios está desplegada. Sin merge, migración ni datos reales cargados.
+- Próximo bloque recomendado: entregas/devoluciones y vínculos, con selector de registros y auditoría; después identificadores, ubicación/catálogos y ocho hojas especiales. No asumir acceso a originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar encabezados, no guardar su contenido en Git.
 
 ## Alcance aprobado y restricciones
 
@@ -25,7 +25,7 @@ Entorno: no instalar programas ni alterar equipo corporativo, vendor o fuentes. 
 | 1 Arquitectura y seguridad | 1A–1D: 12 tablas base, RLS, altas versionadas, asignación/devolución, vínculos, stock, identificadores y auditoría | Bajas controladas, transferencias, concurrencia multi-sesión, revisión de esquema y advisors de Supabase autorizado |
 | 2 Importador | Lector OOXML, 19 hojas reconocidas (11 mapeos básicos), comparación B/L/R, vista previa, lotes atómicos de hasta 100, snapshot, coordinador y resolución descriptiva. 3 tablas de importación adicionales | Validación navegador, 8 hojas especiales, UI, revisión de identidad, fuente/fecha de descarga y pruebas completas |
 | 3 Interfaz | 3A–3C: importador montado, rutas autorizadas, dashboard, catálogo paginado y ficha de activo en rama | Edición visual, historial ampliado, validación en navegador |
-| 4 Asignaciones | 4A: directorio de empleados y ficha con conteos de custodia directa/heredada e historial directo paginado, conserva inactivos | Alta/edición, entregas/devoluciones, vínculos, historial de custodia indirecta, navegación cruzada y exportaciones |
+| 4 Asignaciones | 4A directorio/ficha de empleados; 4B alta/edición básica de activos y empleados y consulta de solicitud auditada | Entregas/devoluciones, vínculos, identificadores/ubicación, bajas, historial indirecto, navegación cruzada y exportaciones |
 | 5 Responsivas | Diseño documentado | Generación PDF fiel al formato, versión, firma, vínculo y retención |
 | 6 Integración | Pendiente | Tareas/mantenimiento, notificaciones y QR privado |
 | 7 SharePoint | Pendiente; sin conexión ni permisos concedidos | Aprobación corporativa, acceso de mínimo privilegio de lectura y eventual indexación PDF |
@@ -47,12 +47,13 @@ Los commits son ejemplos de hitos por entrega; Git conserva el detalle de todos 
 | 3A | aad9c33 / 1e3b839 / 265ed92 / 744d43f / 85add64 | Vista aislada, CSS, pruebas de selección y revisión de lote | [69](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50168509760) éxito |
 | 3B | c79b938 / 4c2e8ea / dfa19c1 / 576fd0e / d3b353a / 64a184e / 75f5619 / afbd1bf / ffa1d7f / ff1f698 | Dashboard SQL, fachada de sesión, navegación, montaje, caché v117 y pruebas | [81](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50170567834) éxito |
 | 3C | 32e47ff / cdf5478 / d602ad4 / 9d6bf03 / 1cce39f / e6d1ae0 / 58ba742 / c5671de | RPC de listado/ficha, ruta y UI, búsqueda y cursor, custodia, pruebas y caché v118 | [89](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50171416719) éxito |
-| 4A | a87182f / a70562a / 2f7cb67 / 5cdd0e8 / bdd3603 / 5591e83 / d2b19c8 / 67be68e | Directorio, ficha integral de empleados, custodia paginada, historial, RLS, pruebas y caché v119 | Pendiente verificar CI de la nueva cabeza |
+| 4A | a87182f / a70562a / 2f7cb67 / 5cdd0e8 / bdd3603 / 5591e83 / d2b19c8 / 67be68e | Directorio, ficha integral de empleados, custodia paginada, historial, RLS, pruebas y caché v119 | [98](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50172432576) éxito |
+| 4B | fe7d90c | Formularios básicos, parches versionados, reintento idempotente, consulta de solicitud propia y caché v120 | Pendiente verificar CI de la nueva cabeza |
 
 ## Mapa del código y validaciones
 
 - supabase/schema.sql: referencia canónica; bloque de inventarios comienza en el comentario "Inventarios · fase 1A:" y debe mantenerse al final mientras CI use ese extractor. 15 tablas y RPC/implementaciones privadas. Revisar permisos efectivos en ambiente autorizado, no ejecutar todo el archivo.
-- assets/inventory-reconcile.js: comparación por campo, sin I/O. inventory-source-map.js: encabezados y clasificación. inventory-workbook.js: lectura local. inventory-preview.js: detección cruzada. inventory-import.js: snapshot, preparación, confirmación y decisiones. inventory-import-view.js y .css: interfaz de importador. inventory-workspace.js: permisos de UI, resumen, catálogo paginado, fichas de activos y empleados, y montaje. Los módulos se cargan en index.html antes de app.js en rama de trabajo; cloud.js ofrece DB.inventoryAccess; sw.js v119 precarga código, no datos. No desplegados.
+- assets/inventory-reconcile.js: comparación por campo, sin I/O. inventory-source-map.js: encabezados y clasificación. inventory-workbook.js: lectura local. inventory-preview.js: detección cruzada. inventory-import.js: snapshot, preparación, confirmación y decisiones. inventory-import-view.js y .css: interfaz de importador. inventory-workspace.js: permisos de UI, resumen, catálogo paginado, fichas de activos y empleados, formularios de alta/edición y montaje. Los módulos se cargan en index.html antes de app.js en rama de trabajo; cloud.js ofrece DB.inventoryAccess; sw.js v120 precarga código, no datos. No desplegados.
 - tests/inventory-*.test.cjs: pruebas Node puras/sintéticas. tests/sql/inventory_fixture.sql y inventory_smoke.sql: PostgreSQL 16 desechable. .github/workflows/integration-release-validation.yml: ejecuta esos casos además de los módulos existentes. CI no valida navegador real ni producción.
 - docs/inventory-architecture.md: contratos y decisiones por entrega. Este archivo: punto de reanudación y bitácora.
 
