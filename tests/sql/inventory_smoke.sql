@@ -1632,6 +1632,138 @@ begin
   end loop;
 end
 $responsiva_smoke$;
+
+-- Signed PDF reference attestation; only synthetic identifiers, no SharePoint calls.
+reset role;
+insert into public.inventory_responsiva_sources(web_id,library_id,active) values
+ ('fc100000-0000-4000-8000-000000000001','fc200000-0000-4000-8000-000000000001',true),
+ ('fc100000-0000-4000-8000-000000000001','fc200000-0000-4000-8000-000000000002',false);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $reference_smoke$
+declare d public.inventory_responsiva_drafts%rowtype; ret public.inventory_responsiva_drafts%rowtype;
+  site uuid:='fc100000-0000-4000-8000-000000000001'; lib uuid:='fc200000-0000-4000-8000-000000000001';
+  inactive uuid:='fc200000-0000-4000-8000-000000000002'; f uuid:=gen_random_uuid(); r uuid:=gen_random_uuid();
+  data jsonb; i int; n int;
+begin
+  select * into strict d from public.inventory_responsiva_drafts where template_family='scanner' and direction='assign';
+  select * into strict ret from public.inventory_responsiva_drafts where assignment_id=d.assignment_id and direction='return';
+  data:=public.inventory_responsiva_reference(d.assignment_id,d.movement_request_id,d.request_id);
+  if data->'reference' is distinct from 'null'::jsonb or jsonb_array_length(data->'sources')<>1
+    or data#>>'{sources,0,library_id}' is distinct from lib::text then raise exception 'reference initial state'; end if;
+  if public.inventory_responsiva_reference(d.assignment_id,ret.movement_request_id,d.request_id) is not null then
+    raise exception 'reference scope accepted'; end if;
+  begin
+    perform public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,lib,f,false);
+    raise exception using errcode='XX000',message='unconfirmed registration accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_register_responsiva_reference(r,d.assignment_id,ret.movement_request_id,d.request_id,site,lib,f,true);
+    raise exception using errcode='XX000',message='wrong movement accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,inactive,f,true);
+    raise exception using errcode='XX000',message='inactive source accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,gen_random_uuid(),f,true);
+    raise exception using errcode='XX000',message='unapproved source accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,lib,f,true) is distinct from r
+    or public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,lib,f,true) is distinct from r then
+    raise exception 'reference retry failed'; end if;
+  begin
+    perform public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,lib,gen_random_uuid(),true);
+    raise exception using errcode='XX000',message='changed request accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_register_responsiva_reference(gen_random_uuid(),d.assignment_id,d.movement_request_id,d.request_id,site,lib,gen_random_uuid(),true);
+    raise exception using errcode='XX000',message='duplicate draft accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_register_responsiva_reference(gen_random_uuid(),ret.assignment_id,ret.movement_request_id,ret.request_id,site,lib,f,true);
+    raise exception using errcode='XX000',message='same file assigned twice';
+  exception when unique_violation then null; end;
+  begin
+    update public.inventory_responsiva_references set file_id=gen_random_uuid() where request_id=r;
+    raise exception using errcode='XX000',message='direct reference update accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.inventory_responsiva_references where request_id=r;
+    raise exception using errcode='XX000',message='direct reference delete accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.inventory_responsiva_references(request_id,draft_request_id,web_id,library_id,file_id,recorded_by)
+      values(gen_random_uuid(),ret.request_id,site,lib,gen_random_uuid(),auth.uid());
+    raise exception using errcode='XX000',message='direct reference insert accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.inventory_responsiva_sources set active=true;
+    raise exception using errcode='XX000',message='direct source modification accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_responsiva_references;
+    if i in (3,5) then
+      data:=public.inventory_responsiva_reference(d.assignment_id,d.movement_request_id,d.request_id);
+      if n<>1 or data#>>'{reference,file_id}' is distinct from f::text or data#>>'{reference,request_id}' is distinct from r::text
+        or data#>>'{reference,recorded_by}' is distinct from '00000000-0000-4000-8000-000000000003' then raise exception 'reference audit missing'; end if;
+      if i=5 then
+        begin
+          perform public.inventory_register_responsiva_reference(r,d.assignment_id,d.movement_request_id,d.request_id,site,lib,f,true);
+          raise exception using errcode='XX000',message='cross-actor retry accepted';
+        exception when invalid_parameter_value then null; end;
+      end if;
+    else
+      if n<>0 or exists(select 1 from public.inventory_responsiva_sources) then raise exception 'reference RLS bypass'; end if;
+      begin
+        perform public.inventory_responsiva_reference(d.assignment_id,d.movement_request_id,d.request_id);
+        raise exception using errcode='XX000',message='unauthorized reference read';
+      exception when insufficient_privilege then null; end;
+      begin
+        perform public.inventory_register_responsiva_reference(gen_random_uuid(),ret.assignment_id,ret.movement_request_id,ret.request_id,site,lib,gen_random_uuid(),true);
+        raise exception using errcode='XX000',message='unauthorized reference write';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end
+$reference_smoke$;
+reset role;
+update public.inventory_responsiva_sources set active=false;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $reference_disabled$
+declare d public.inventory_responsiva_drafts%rowtype; r public.inventory_responsiva_references%rowtype;
+  ret public.inventory_responsiva_drafts%rowtype; data jsonb;
+begin
+  select * into strict r from public.inventory_responsiva_references;
+  select * into strict d from public.inventory_responsiva_drafts where request_id=r.draft_request_id;
+  select * into strict ret from public.inventory_responsiva_drafts where assignment_id=d.assignment_id and direction='return';
+  data:=public.inventory_responsiva_reference(d.assignment_id,d.movement_request_id,d.request_id);
+  if jsonb_array_length(data->'sources')<>0 or data#>>'{reference,request_id}' is distinct from r.request_id::text then
+    raise exception 'retained reference lost after source disabled'; end if;
+  if public.inventory_register_responsiva_reference(r.request_id,d.assignment_id,d.movement_request_id,d.request_id,r.web_id,r.library_id,r.file_id,true)
+    is distinct from r.request_id then raise exception 'retained retry failed'; end if;
+  begin
+    perform public.inventory_register_responsiva_reference(gen_random_uuid(),ret.assignment_id,ret.movement_request_id,ret.request_id,r.web_id,r.library_id,gen_random_uuid(),true);
+    raise exception using errcode='XX000',message='disabled source accepted';
+  exception when invalid_parameter_value then null; end;
+end
+$reference_disabled$;
+set local role anon;
+do $reference_anon$
+begin
+  begin
+    perform public.inventory_responsiva_reference(gen_random_uuid(),gen_random_uuid(),gen_random_uuid());
+    raise exception using errcode='XX000',message='anonymous reference read';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_register_responsiva_reference(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true);
+    raise exception using errcode='XX000',message='anonymous reference write';
+  exception when insufficient_privilege then null; end;
+end
+$reference_anon$;
+
 -- A duplicate legacy audit event is ambiguous, not a second candidate.
 reset role;
 insert into public.inventory_audit(request_id,actor_id,action,subject_id,related_id,result_id)

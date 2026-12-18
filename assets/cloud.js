@@ -3417,6 +3417,7 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
+        name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
       if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
@@ -3481,6 +3482,30 @@
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
+      },
+      responsivaReferencesAllowed:admin,
+      responsivaReference:async function(scope){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!scope||![scope.assignmentId,scope.movementId,scope.draftId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Preparación inválida.');
+        const result=await rpc('inventory_responsiva_reference',{p_assignment:scope.assignmentId,p_movement:scope.movementId,p_draft:scope.draftId});
+        if(result.error)throw new Error('No se pudo verificar la referencia.');
+        return result.data;
+      },
+      registerResponsivaReference:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||request.confirmed!==true||![request.requestId,request.assignmentId,request.movementId,request.draftId,
+          request.webId,request.libraryId,request.fileId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Referencia inválida.');
+        const payload={p_request:request.requestId,p_assignment:request.assignmentId,p_movement:request.movementId,
+          p_draft:request.draftId,p_web:request.webId,p_library:request.libraryId,p_file:request.fileId,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_register_responsiva_reference',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
       },
       responsivaEvents:async function(assignmentId){
         guard(false);

@@ -1150,6 +1150,32 @@
       throw new Error('Solicitud de preparación inválida');
     return Object.freeze({requestId,assignmentId:data.assignment_id,movementId});
   }
+  function normalizeResponsivaReference(data,scope){
+    const id=v=>typeof v==='string'&&uuid.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
+    if(!scope||![scope.assignmentId,scope.movementId,scope.draftId].every(id)||
+      !data||data.assignment_id!==scope.assignmentId||data.movement_request_id!==scope.movementId||data.draft_request_id!==scope.draftId||
+      !Array.isArray(data.sources))throw new Error('Referencia de responsiva inválida');
+    const seen=new Set();
+    for(const s of data.sources){
+      if(!s||!id(s.web_id)||!id(s.library_id)||seen.has(s.web_id+'/'+s.library_id))throw new Error('Biblioteca inválida');
+      seen.add(s.web_id+'/'+s.library_id);
+    }
+    const r=data.reference;
+    if(r!==null){
+      if(!r||r.draft_request_id!==scope.draftId||![r.request_id,r.web_id,r.library_id,r.file_id,r.recorded_by].every(id))
+        throw new Error('Registro de referencia inválido');
+      custodyTime(r.recorded_at);
+    }
+    return data;
+  }
+  function buildResponsivaReference(data,scope,sourceIndex,fileId,requestId,confirmed){
+    normalizeResponsivaReference(data,scope);
+    const id=v=>typeof v==='string'&&uuid.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
+    const source=Number.isSafeInteger(sourceIndex)&&sourceIndex>=0?data.sources[sourceIndex]:null;
+    if(data.reference!==null||!source||!id(fileId)||!id(requestId)||confirmed!==true)throw new Error('Referencia inválida');
+    return Object.freeze({requestId,assignmentId:scope.assignmentId,movementId:scope.movementId,draftId:scope.draftId,
+      webId:source.web_id,libraryId:source.library_id,fileId:fileId.toLowerCase(),confirmed:true});
+  }
   function mountResponsivaEvents(panel,api,expected,actions){
     const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
@@ -1176,9 +1202,12 @@
           const item=el('div',null,'inv-panel');
           item.append(el('strong',responsivaDirections[e.direction]),el('p','Fecha registrada: '+new Date(e.event_at).toLocaleString('es-MX')),
             el('p','Movimiento: '+e.movement_request_id,'inv-muted'));
-          if(e.draft)item.append(el('p','Preparación registrada · Sin PDF ni firma','inv-muted'),el('p','Solicitud: '+e.draft.request_id,'inv-muted'),
-            btn('Revisar datos y plantilla',()=>void review(data,e)));
-          else if(!pending){
+          if(e.draft){
+            item.append(el('p','Preparación registrada · No acredita firma','inv-muted'),el('p','Solicitud: '+e.draft.request_id,'inv-muted'),
+              btn('Revisar datos y plantilla',()=>void review(data,e)));
+            if(api.responsivaReferencesAllowed===true&&!pending)
+              item.append(btn('Referencia privada a PDF firmado',()=>void reference(e)));
+          }else if(!pending){
             item.append(btn('Preparar responsiva',()=>{
               if(!actions.valid()||busy||pending)return;
               const check=el('input');check.type='checkbox';const label=el('label');
@@ -1213,6 +1242,77 @@
           valid:()=>actions.valid()&&token===seq,revalidate:()=>api.responsivaContext(scope),close:()=>void load()
         });
       }catch(_){if(actions.valid()&&token===seq)content.replaceChildren(el('p','No se pudo verificar el contexto de la responsiva.','inv-status'),btn('Volver a movimientos',()=>load()));}
+    }
+    async function reference(event){
+      if(!actions.valid()||busy||pending||!event.draft||api.responsivaReferencesAllowed!==true)return;
+      const token=++seq,scope=Object.freeze({assignmentId:expected.assignmentId,movementId:event.movement_request_id,draftId:event.draft.request_id});
+      let reading=false,referencePending=null;
+      const current=()=>actions.valid()&&token===seq;
+      const back=()=>{referencePending=null;void load();};
+      function display(data,notice){
+        if(!current())return;
+        const view=el('div',null,'inv-dashboard-content');
+        view.append(el('h3','Referencia privada · '+responsivaDirections[event.direction]),el('p','Movimiento: '+scope.movementId,'inv-muted'));
+        if(notice)view.append(el('p',notice,'inv-status'));
+        if(data.reference){
+          const r=data.reference;
+          referencePending=null;
+          view.append(el('p','Referencia registrada tras revisión manual. No certifica firma ni acceso actual al archivo.','inv-muted'),
+            el('p','Sitio (Web ID): '+r.web_id),el('p','Biblioteca (List ID): '+r.library_id),
+            el('p','Archivo (Unique ID): '+r.file_id),el('p','Registrada: '+new Date(r.recorded_at).toLocaleString('es-MX')+' · Actor: '+r.recorded_by),
+            el('p','Solicitud: '+r.request_id,'inv-muted'));
+        }else if(referencePending){
+          view.append(el('p','Resultado no verificado. Reintenta la misma solicitud o consulta otra vez.','inv-status'),
+            el('p','Solicitud: '+referencePending.requestId,'inv-muted'),btn('Reintentar la misma solicitud',()=>void saveReference()),btn('Consultar',()=>void read()));
+        }else if(!data.sources.length){
+          view.append(el('p','No hay bibliotecas aprobadas activas. Solicita autorización y configuración antes de registrar referencias.','inv-status'));
+        }else{
+          view.append(el('p','Abre el PDF únicamente desde SharePoint corporativo. Verifica ambas páginas, la firma, el equipo y el movimiento exactos. Copia solo los identificadores autorizados; no enlaces compartidos, nombres, tokens ni archivos. El registro no se puede editar ni eliminar desde el portal.','inv-muted'));
+          const label=el('label','Biblioteca aprobada'),select=el('select');
+          const empty=el('option','Seleccionar biblioteca');empty.value='';select.append(empty);
+          data.sources.forEach((s,i)=>{const option=el('option','Sitio '+s.web_id+' / Biblioteca '+s.library_id);option.value=String(i);select.append(option);});label.append(select);
+          const fileLabel=el('label','Unique ID del archivo PDF'),file=el('input');
+          file.type='text';file.maxLength=36;file.autocomplete='off';file.spellcheck=false;fileLabel.append(file);
+          const confirm=el('input');confirm.type='checkbox';const confirmation=el('label');
+          confirmation.append(confirm,doc.createTextNode(' Confirmo que revisé manualmente el PDF firmado correspondiente y que su ubicación está autorizada. Entiendo que esto no certifica la firma.'));
+          const submit=btn('Registrar referencia privada',()=>{
+            if(!current()||busy||reading||referencePending)return;
+            try{
+              referencePending=buildResponsivaReference(data,scope,select.value===''?-1:Number(select.value),file.value.trim(),globalThis.crypto.randomUUID(),confirm.checked);
+              void saveReference();
+            }catch(_){view.append(el('p','Selecciona la biblioteca, un identificador UUID válido y confirma la revisión.','inv-status'));}
+          });
+          const update=()=>{submit.disabled=!confirm.checked||select.value===''||!uuid.test(file.value.trim());};
+          submit.disabled=true;select.addEventListener('change',update);file.addEventListener('input',update);confirm.addEventListener('change',update);
+          view.append(label,fileLabel,confirmation,submit);
+        }
+        view.append(btn('Volver a movimientos',back));content.replaceChildren(view);
+      }
+      async function read(notice=null){
+        if(!current()||reading||busy)return;
+        reading=true;content.replaceChildren(el('p','Consultando referencia privada…','inv-muted'));
+        try{
+          const data=normalizeResponsivaReference(await api.responsivaReference(scope),scope);
+          if(!current())return;
+          if(referencePending&&data.reference&&data.reference.request_id!==referencePending.requestId)
+            notice='Existe una referencia registrada distinta de la solicitud pendiente. No se harán cambios.';
+          display(data,notice);
+        }catch(_){
+          if(current())content.replaceChildren(el('p','No se pudo verificar la referencia.','inv-status'),
+            btn('Reintentar consulta',()=>void read(notice)),...(referencePending?[btn('Reintentar misma solicitud',()=>void saveReference())]:[]),btn('Volver a movimientos',back));
+        }finally{reading=false;}
+      }
+      async function saveReference(){
+        if(!current()||busy||reading||!referencePending)return;
+        const request=referencePending;busy=true;content.replaceChildren(el('p','Registrando referencia privada…','inv-muted'));
+        let result;
+        try{result=await api.registerResponsivaReference(request);}catch(_){result={status:'unknown'};}
+        busy=false;if(!current())return;
+        if(result?.status==='rejected'){referencePending=null;void read('Registro no aceptado. Revisa el estado antes de continuar.');return;}
+        if(result?.status==='saved'&&result.resultId===request.requestId){void read();return;}
+        void read('Resultado sin confirmar. No crees otra solicitud hasta verificar el registro.');
+      }
+      await read();
     }
     async function save(){
       if(!actions.valid()||busy||!pending)return;
@@ -1669,5 +1769,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,buildResponsivaReference,mount});
 });

@@ -446,3 +446,25 @@ test('responsiva preparation is scoped to one direct assignment, event and suppo
     assert.throws(()=>normalizeResponsivaEvents({...data,events:[{...event,draft:d}]},expected));
   assert.equal(normalizeResponsivaEvents({...data,template_family:null,events:[]},expected).events.length,0);
 });
+
+test('signed PDF references accept only a verified scope, approved library, UUID and manual attestation',()=>{
+  const {normalizeResponsivaReference,buildResponsivaReference}=require('../assets/inventory-workspace.js');
+  const id=n=>'95000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const scope={assignmentId:id(1),movementId:id(2),draftId:id(3)};
+  const source={web_id:id(4),library_id:id(5)};
+  const data={assignment_id:id(1),movement_request_id:id(2),draft_request_id:id(3),reference:null,sources:[source]};
+  assert.equal(normalizeResponsivaReference(data,scope),data);
+  assert.deepEqual(buildResponsivaReference(data,scope,0,id(6),id(7),true),
+    {requestId:id(7),assignmentId:id(1),movementId:id(2),draftId:id(3),webId:id(4),libraryId:id(5),fileId:id(6),confirmed:true});
+  for(const args of [[1,id(6),id(7),true],[-1,id(6),id(7),true],[0,'https://example.invalid/shared',id(7),true],
+    [0,'00000000-0000-0000-0000-000000000000',id(7),true],[0,id(6),id(7),false]])
+    assert.throws(()=>buildResponsivaReference(data,scope,...args));
+  assert.throws(()=>normalizeResponsivaReference(data,{...scope,draftId:id(9)}));
+  assert.throws(()=>normalizeResponsivaReference({...data,sources:[source,source]},scope));
+  assert.throws(()=>buildResponsivaReference({...data,sources:[]},scope,0,id(6),id(7),true));
+  const reference={request_id:id(7),draft_request_id:id(3),web_id:id(4),library_id:id(5),file_id:id(6),
+    recorded_by:id(8),recorded_at:'2026-12-18T00:00:00.123456+00:00'};
+  assert.doesNotThrow(()=>normalizeResponsivaReference({...data,sources:[],reference},scope));
+  assert.throws(()=>normalizeResponsivaReference({...data,reference:{...reference,draft_request_id:id(9)}},scope));
+  assert.throws(()=>buildResponsivaReference({...data,reference},scope,0,id(9),id(10),true));
+});
