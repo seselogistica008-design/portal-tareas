@@ -1,16 +1,16 @@
 # Portal360 · Inventarios — bitácora y continuidad
 
-**Última actualización: 2026-12-17.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
+**Última actualización: 2026-12-18.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
 
 ## Punto de reanudación
 
 - Repo: seselogistica008-design/portal-tareas.
 - Rama de trabajo: chatgpt/inventory-phase-1-foundation.
 - PR abierto, borrador: [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base main. Verificar estado, SHA de cabeza y base en GitHub antes de escribir; los SHA de esta bitácora son hitos históricos, no instrucciones para reset.
-- Último hito de código de esta entrega: d38f13fc9d83d91624c0decc8814751d5bc54de4 (baja administrativa controlada y caché v132). El commit documental posterior puede tener otra cabeza.
-- Última validación confirmada antes de esta entrega: [ejecución 111](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50219857743), éxito, commit 41b20b7d5bf6c371855dec2ede489e3bdbdc124e.
-- Fase 4I implementada en borrador: baja exclusiva de administradores IT/general, requiere motivo permitido y cotejo sin custodia/vínculos actuales; no elimina activos y deja ficha de solo lectura; Excel no reimporta retirados. Verificar CI de la cabeza nueva. 4H confirmada en CI 111. Ninguna parte de inventarios está desplegada. Sin merge, migración ni datos reales cargados.
-- Próximo bloque recomendado: transferencias auditadas, historial de custodia, responsivas. Conciliación de stock requiere cantidades autorizadas; revisión manual de históricos y productos ambiguos sin reconstrucción automática. No asumir acceso a originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar encabezados, no guardar su contenido en Git.
+- Último hito de código de esta entrega: 35dc2e6b6c0ea0ff1ec432b92fbfd236cc3a2948 (cambio de ubicación auditado de activo individual y caché v133). El commit documental posterior puede tener otra cabeza.
+- Última validación confirmada antes de esta entrega: [ejecución 112](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50220785228), éxito, commit fa3cfe50d17b4458f2b2ecc74dd31eba1c90d703.
+- Fase 4J implementada en borrador: cambios de ubicación individuales auditados, origen/destino UUID, motivo, revisión, historial paginado y reintento; no modifica custodia/vínculos/stock. Verificar CI de la cabeza nueva. 4I confirmada en CI 112. Ninguna parte de inventarios está desplegada. Sin merge, migración ni datos reales cargados.
+- Próximo bloque recomendado: historial de custodia indirecta y responsivas. Transferencia de cantidades de stock y traslados coordinados de accesorios siguen fuera de 4J. Conciliación de stock requiere cantidades autorizadas; revisión manual de históricos y productos ambiguos sin reconstrucción automática. No asumir acceso a originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar encabezados, no guardar su contenido en Git.
 
 ## Alcance aprobado y restricciones
 
@@ -22,10 +22,10 @@ Entorno: no instalar programas ni alterar equipo corporativo, vendor o fuentes. 
 
 | Fase | Estado verificable | Pendientes |
 |---|---|---|
-| 1 Arquitectura y seguridad | 1A–1D: 12 tablas base, RLS, altas versionadas, asignación/devolución, vínculos, stock, identificadores y auditoría | Transferencias, concurrencia multi-sesión, revisión de esquema y advisors de Supabase autorizado |
+| 1 Arquitectura y seguridad | 1A–1D: 12 tablas base, RLS, altas versionadas, asignación/devolución, vínculos, stock, identificadores y auditoría | Concurrencia multi-sesión, revisión de esquema y advisors de Supabase autorizado |
 | 2 Importador | Lector OOXML, 19 hojas con mapeos (11 básicos y 8 especiales; Ingreso tiene ruta de alta nueva independiente y BATERIAS y SIM tienen confirmación individual de primer vínculo con cotejo explícito, cuatro hojas de accesorios permiten altas nuevas de catálogo y HISTORICO se coteja sin escrituras), comparación B/L/R, vista previa, lotes atómicos de hasta 100, snapshot, coordinador y resolución descriptiva. 3 tablas de importación adicionales | Cantidades de stock no verificadas; resolver P/N o descripciones repetidos manualmente y conservar históricos originales. Validación navegador, revisión de identidad, fuente/fecha de descarga y pruebas completas |
 | 3 Interfaz | 3A–3C: importador montado, rutas autorizadas, dashboard, catálogo paginado y ficha de activo en rama | Edición visual, historial ampliado, validación en navegador |
-| 4 Asignaciones | 4A directorio/ficha; 4B altas/edición; 4C entregas/devoluciones; 4D vínculos e historial; 4E identificadores y búsqueda exacta; 4F catálogos/ubicación; 4G existencias y movimientos; 4H filtros exactos de ubicación en activos/existencias; 4I bajas auditadas de activos individuales | Transferencias, conciliación de stock, historial de custodia indirecta, navegación cruzada y exportaciones |
+| 4 Asignaciones | 4A directorio/ficha; 4B altas/edición; 4C entregas/devoluciones; 4D vínculos e historial; 4E identificadores y búsqueda exacta; 4F catálogos/ubicación; 4G existencias y movimientos; 4H filtros exactos de ubicación en activos/existencias; 4I bajas auditadas de activos individuales; 4J cambios de ubicación auditados e historial | Transferencias de stock/traslados coordinados, conciliación de stock, historial de custodia indirecta, navegación cruzada y exportaciones |
 | 5 Responsivas | Diseño documentado | Generación PDF fiel al formato, versión, firma, vínculo y retención |
 | 6 Integración | Pendiente | Tareas/mantenimiento, notificaciones y QR privado |
 | 7 SharePoint | Pendiente; sin conexión ni permisos concedidos | Aprobación corporativa, acceso de mínimo privilegio de lectura y eventual indexación PDF |
@@ -60,12 +60,13 @@ Los commits son ejemplos de hitos por entrega; Git conserva el detalle de todos 
 | 2H | 485ca74 | Cotejo físico ICCID, teléfono opcional y primer vínculo SIM; sin alta ni cambio de identificadores, caché v129 | [109](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50217767745) éxito |
 | 2I | 8059b0c | Alta individual de catálogo de accesorios, procedencia declarada y cotejo histórico local, caché v130 | [110](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50219027478) éxito |
 | 4H | 119c764 | Filtros por UUID de ubicación registrada, incluidas inactivas y activos sin ubicación; paginación y caché v131 | [111](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50219857743) éxito |
-| 4I | d38f13f | Baja de activo auditada e inmutable, sin custodia/vínculos, sin reactivación o eliminación, caché v132 | CI de nueva cabeza pendiente al documentar |
+| 4I | d38f13f | Baja de activo auditada e inmutable, sin custodia/vínculos, sin reactivación o eliminación, caché v132 | [112](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50220785228) éxito |
+| 4J | 35dc2e6 | Cambio auditado de ubicación de activo: traslado/registro/corrección, historial, caché v133 | CI de nueva cabeza pendiente al documentar |
 
 ## Mapa del código y validaciones
 
 - supabase/schema.sql: referencia canónica; bloque de inventarios comienza en el comentario "Inventarios · fase 1A:" y debe mantenerse al final mientras CI use ese extractor. 15 tablas y RPC/implementaciones privadas. Revisar permisos efectivos en ambiente autorizado, no ejecutar todo el archivo.
-- assets/inventory-reconcile.js: comparación por campo, sin I/O. inventory-source-map.js: encabezados y clasificación. inventory-workbook.js: lectura local. inventory-preview.js: detección cruzada. inventory-import.js: snapshot, preparación, confirmación y decisiones. inventory-import-view.js y .css: interfaz de importador. inventory-workspace.js: permisos de UI, resumen, catálogo paginado, fichas de activos y empleados, formularios de alta/edición, entregas/devoluciones, vínculos/historial, edición de identificadores, catálogos administrativos, selector de ubicación, existencias y movimientos, filtros exactos por ubicación, montaje. Los módulos se cargan en index.html antes de app.js en rama de trabajo; cloud.js ofrece DB.inventoryAccess; sw.js v132 precarga código, no datos. No desplegados.
+- assets/inventory-reconcile.js: comparación por campo, sin I/O. inventory-source-map.js: encabezados y clasificación. inventory-workbook.js: lectura local. inventory-preview.js: detección cruzada. inventory-import.js: snapshot, preparación, confirmación y decisiones. inventory-import-view.js y .css: interfaz de importador. inventory-workspace.js: permisos de UI, resumen, catálogo paginado, fichas de activos y empleados, formularios de alta/edición, entregas/devoluciones, vínculos/historial, edición de identificadores, catálogos administrativos, selector de ubicación, existencias y movimientos, filtros exactos por ubicación, montaje. Los módulos se cargan en index.html antes de app.js en rama de trabajo; cloud.js ofrece DB.inventoryAccess; sw.js v133 precarga código, no datos. No desplegados.
 - tests/inventory-*.test.cjs: pruebas Node puras/sintéticas. tests/sql/inventory_fixture.sql y inventory_smoke.sql: PostgreSQL 16 desechable. .github/workflows/integration-release-validation.yml: ejecuta esos casos además de los módulos existentes. CI no valida navegador real ni producción.
 - docs/inventory-architecture.md: contratos y decisiones por entrega. Este archivo: punto de reanudación y bitácora.
 
