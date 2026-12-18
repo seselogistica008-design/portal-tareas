@@ -148,7 +148,7 @@ begin
   begin
     perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"operational_state":"retired"}');
     raise exception using errcode='XX000',message='retired assigned asset';
-  exception when raise_exception then null; end;
+  exception when invalid_parameter_value then null; end;
   begin
     perform public.inventory_save_record(gen_random_uuid(),'location',gen_random_uuid(),0,'{"name":"Synthetic"}');
     raise exception 'member created catalog';
@@ -1148,4 +1148,124 @@ begin
   exception when insufficient_privilege then null; end;
 end
 $location_filters$;
+rollback;
+
+-- 4I: immutable controlled retirement; no generic state edit or reimport can bypass it.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $retirement_smoke$
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); lost uuid:=gen_random_uuid(); person uuid:=gen_random_uuid();
+  req uuid:=gen_random_uuid(); assn uuid; link_id uuid; snap jsonb; data jsonb; row_data jsonb;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,0,'{"category_code":"scanner","operational_state":"operational","serial_number":"SYNTHETIC-RETIRE","asset_tag":"RET-TAG"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"battery","operational_state":"operational","serial_number":"SYNTHETIC-RET-BAT"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',lost,0,'{"category_code":"scanner","operational_state":"lost"}');
+  perform public.inventory_save_record(gen_random_uuid(),'person',person,0,'{"display_name":"Synthetic retirement fixture"}');
+  perform public.inventory_save_identifiers(gen_random_uuid(),a,1,'{"imei1":"000000000000001"}');
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"scanner","operational_state":"retired"}');
+    raise exception using errcode='XX000',message='generic retired creation accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"operational_state":"retired"}');
+    raise exception using errcode='XX000',message='generic retirement accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_retire_asset(req,lost,1,'obsolete');
+    raise exception using errcode='XX000',message='lost asset retired';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_retire_asset(req,a,2,'unsupported');
+    raise exception using errcode='XX000',message='unsupported retirement reason accepted';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_retire_asset(req,a,2,'obsolete');
+    raise exception using errcode='XX000',message='member retirement accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_retire_asset(req,a,2,'obsolete');
+    raise exception using errcode='XX000',message='HR retirement accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+  assn:=public.inventory_operation(gen_random_uuid(),'assign',a,person);
+  begin
+    perform public.inventory_retire_asset(req,a,2,'obsolete');
+    raise exception using errcode='XX000',message='assigned asset retired';
+  exception when invalid_parameter_value then null; end;
+  link_id:=public.inventory_operation(gen_random_uuid(),'link',a,b);
+  begin
+    perform public.inventory_retire_asset(req,b,1,'obsolete');
+    raise exception using errcode='XX000',message='linked child retired';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'return',a,assn);
+  begin
+    perform public.inventory_retire_asset(req,a,2,'obsolete');
+    raise exception using errcode='XX000',message='parent with unassigned link retired';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',a,link_id);
+  begin
+    perform public.inventory_retire_asset(req,a,1,'obsolete');
+    raise exception using errcode='XX000',message='stale retirement accepted';
+  exception when serialization_failure then null; end;
+  if public.inventory_retire_asset(req,a,2,'obsolete')<>3 or public.inventory_retire_asset(req,a,2,'obsolete')<>3 then
+    raise exception 'retirement retry incorrect'; end if;
+  if not exists(select 1 from public.inventory_assets where id=a and operational_state='retired' and revision=3 and serial_number='SYNTHETIC-RETIRE' and asset_tag='RET-TAG')
+    or not exists(select 1 from public.inventory_identifiers where asset_id=a and kind='imei1' and value='000000000000001')
+    or not exists(select 1 from public.inventory_assignments where id=assn and returned_at is not null)
+    or not exists(select 1 from public.inventory_asset_links where id=link_id and unlinked_at is not null)
+    or not exists(select 1 from public.inventory_record_audit where request_id=req and record_id=a and previous_revision=2 and new_revision=3
+      and retirement_reason='obsolete' and retirement_previous_state='operational' and actor_id=auth.uid()) then
+    raise exception 'retirement history or audit missing'; end if;
+  data:=public.inventory_asset_detail(a);
+  if data#>>'{retirement,request_id}'<>req::text or data#>>'{retirement,reason}'<>'obsolete' or data#>>'{retirement,previous_state}'<>'operational'
+    or jsonb_array_length(data->'custody')<>0 or jsonb_array_length(data->'links')<>0 or jsonb_array_length(data->'history')<>1 then
+    raise exception 'retired detail incorrect'; end if;
+  snap:=public.inventory_import_snapshot();
+  if not exists(select 1 from jsonb_array_elements(snap->'assets') x where x->>'id'=a::text and x->>'operational_state'='retired') then
+    raise exception 'retired identity lost from snapshot'; end if;
+  begin
+    perform public.inventory_retire_asset(req,a,2,'irreparable');
+    raise exception using errcode='XX000',message='different reason replay accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_retire_asset(gen_random_uuid(),a,3,'obsolete');
+    raise exception using errcode='XX000',message='second retirement accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,3,'{"operational_state":"operational"}');
+    raise exception using errcode='XX000',message='generic reactivation accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,3,'{"serial_number":"CHANGED"}');
+    raise exception using errcode='XX000',message='retired identity altered';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),a,3,'{"imei1":null}');
+    raise exception using errcode='XX000',message='retired identifier removed';
+  exception when invalid_parameter_value then null; end;
+  row_data:=jsonb_build_object('action','match','source_key','ESCANER.XLSX|RENTA','source_row',3,'asset_id',a,'expected_revision',3,
+    'expected_baseline_revision',0,'fields',jsonb_build_object('serial_number','SYNTHETIC-RETIRE'));
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(row_data));
+    raise exception using errcode='XX000',message='retired match reimport accepted';
+  exception when invalid_parameter_value then null; end;
+  if exists(select 1 from public.inventory_import_baselines where asset_id=a) then raise exception 'retired baseline altered'; end if;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',a,person);
+    raise exception using errcode='XX000',message='retired assigned';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'link',a,b);
+    raise exception using errcode='XX000',message='retired linked';
+  exception when raise_exception then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+  begin
+    perform public.inventory_retire_asset(req,a,2,'obsolete');
+    raise exception using errcode='XX000',message='other actor replay accepted';
+  exception when invalid_parameter_value then null; end;
+end
+$retirement_smoke$;
 rollback;

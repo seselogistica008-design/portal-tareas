@@ -296,7 +296,7 @@
         check.addEventListener('change',()=>{if(check.checked)selected.add(r.key);else selected.delete(r.key);render();});pick.append(check);
         const equip=el('td');append(equip,el('strong',[r.fields.brand,r.fields.model].filter(Boolean).join(' ')||r.category),el('div',r.fields.serial_number||'Sin serie','inv-muted'));
         const details=el('td'),detail=el('details');detail.append(el('summary','Ver comparación'));
-        for(const issue of r.issues||[])detail.append(el('p',(FIELDS[issue.field]||'Campo')+': '+issue.code,'inv-muted'));
+        for(const issue of r.issues||[])detail.append(el('p',(FIELDS[issue.field]||'Campo')+': '+(issue.code==='retired_asset'?'Activo retirado: conserva su historial sin reimportar':issue.code),'inv-muted'));
         for(const d of r.comparison?.decisions||[]){
           if(d.reason==='source_missing')continue;
           const group=el('fieldset',null,'inv-decision');group.append(el('legend',FIELDS[d.field]||d.field));

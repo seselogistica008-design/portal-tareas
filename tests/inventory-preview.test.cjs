@@ -76,3 +76,9 @@ test('intake duplicate folios block both and basic overlap blocks only intake',(
   assert.ok(p.intakeRows.every(r=>r.status==='review'&&r.issues.some(i=>i.code==='duplicate_tag_in_batch')));
   assert.equal(p.rows[0].status,'new_candidate');
 });
+
+test('retired matching identity is review only; no replacement or baseline proposal',()=>{
+  const r=plan([sheet('a',row('001',{brand:'Old source'}))],[asset('a','001',{operational_state:'retired'})]).rows[0];
+  assert.equal(r.status,'review');assert.equal(r.match,null);assert.equal(r.comparison,null);
+  assert.ok(r.issues.some(i=>i.code==='retired_asset'));
+});

@@ -333,3 +333,26 @@ test('location-filtered pages verify rows match exact requested location and val
   assert.deepEqual(normalizeStockPage({rows:[stock],more:false},loc),{rows:[stock],more:false});
   assert.throws(()=>normalizeStockPage({rows:[stock],more:false},other));
 });
+
+test('retirement requires an authorized administrator, complete free custody, permitted state and physical verification',()=>{
+  const {retirementEligible,buildRetirementRequest,normalizeRetirement,buildRecordFields}=require('../assets/inventory-workspace.js');
+  const id='94000000-0000-4000-8000-000000000001',req='94000000-0000-4000-8000-000000000002';
+  const data={asset:{id,revision:4,operational_state:'repair'},custody:[],links:[],links_more:false,retirement:null};
+  assert.equal(retirementEligible(data,true),true);
+  for(const denied of [{...data,custody:[{}]},{...data,links:[{}]},{...data,links_more:true},{...data,links_more:undefined},
+    {...data,retirement:undefined},{...data,asset:{...data.asset,operational_state:'lost'}},{...data,asset:{...data.asset,operational_state:'retired'}}])
+    assert.equal(retirementEligible(denied,true),false);
+  assert.equal(retirementEligible(data,false),false);
+  assert.throws(()=>buildRetirementRequest(data,true,'obsolete',false,req));
+  assert.throws(()=>buildRetirementRequest(data,true,'other',true,req));
+  const request=buildRetirementRequest(data,true,'irreparable',true,req);
+  assert.deepEqual(request,{requestId:req,id,expected:4,reason:'irreparable'});assert.ok(Object.isFrozen(request));
+  const asset={...data.asset,operational_state:'retired',revision:5};
+  const retirement={request_id:req,reason:'irreparable',previous_state:'repair',previous_revision:4,new_revision:5,occurred_at:'2026-12-17T00:00:00Z'};
+  assert.deepEqual(normalizeRetirement(retirement,asset),retirement);
+  assert.equal(normalizeRetirement(null,asset),null);
+  assert.throws(()=>normalizeRetirement(retirement,data.asset));
+  assert.throws(()=>normalizeRetirement({...retirement,previous_state:'lost'},asset));
+  assert.throws(()=>normalizeRetirement({...retirement,new_revision:6},asset));
+  assert.throws(()=>buildRecordFields('asset',asset,{brand:'Synthetic'}));
+});

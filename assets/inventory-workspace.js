@@ -97,6 +97,27 @@
     return data;
   }
 
+  const retirementReasons=Object.freeze({obsolete:'Obsolescencia',irreparable:'Daño irreparable',lease_end:'Fin de arrendamiento',other_approved:'Otra baja autorizada'});
+  function retirementEligible(data,manage){
+    const a=data?.asset;
+    return manage===true&&!!a&&typeof a.id==='string'&&uuid.test(a.id)&&Number.isSafeInteger(a.revision)&&a.revision>=1&&a.revision<Number.MAX_SAFE_INTEGER&&
+      ['unknown','operational','repair'].includes(a.operational_state)&&data.retirement===null&&
+      Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length===0&&data.links_more===false;
+  }
+  function buildRetirementRequest(data,manage,reason,verified,requestId){
+    if(!retirementEligible(data,manage)||!Object.hasOwn(retirementReasons,reason)||verified!==true||
+      typeof requestId!=='string'||!uuid.test(requestId))throw new Error('La baja requiere un activo apto, motivo autorizado y verificación física.');
+    return Object.freeze({requestId,id:data.asset.id,expected:data.asset.revision,reason});
+  }
+  function normalizeRetirement(value,asset){
+    if(value===null)return null; // Legacy retired records have no invented provenance.
+    if(!value||asset.operational_state!=='retired'||typeof value.request_id!=='string'||!uuid.test(value.request_id)||
+      !Object.hasOwn(retirementReasons,value.reason)||!['unknown','operational','repair'].includes(value.previous_state)||
+      !Number.isSafeInteger(value.previous_revision)||value.previous_revision<1||value.new_revision!==value.previous_revision+1||
+      value.new_revision!==asset.revision||typeof value.occurred_at!=='string'||!Number.isFinite(Date.parse(value.occurred_at)))
+      throw new Error('Baja no verificable.');
+    return value;
+  }
   const stockReasons=Object.freeze({receipt:'Entrada',issue:'Salida',adjustment:'Ajuste diferencial'});
   const stockMax=2147483647;
   const stockQuantity=v=>Number.isSafeInteger(v)&&v>=0&&v<=stockMax;
@@ -169,13 +190,13 @@
       fields.disabled=busy||!!review||finished;reviewPanel.hidden=!review;
       submit.disabled=busy||finished;submit.textContent=busy?'Confirmando…':sent?'Reintentar misma solicitud':review?'Confirmar':'Revisar';
       edit.hidden=!review||sent||busy||finished;
-      cancel.disabled=busy;cancel.textContent=finished?'Ver existencia':uncertain?'Salir sin verificar':'Cancelar';
+      cancel.disabled=busy;cancel.textContent=finished?(actions.finishLabel||'Ver existencia'):uncertain?'Salir sin verificar':'Cancelar';
     }
     edit.addEventListener('click',()=>{if(!actions.valid()||busy||sent||finished)return;review=null;reviewPanel.replaceChildren();reference.textContent='';report('');update();});
     cancel.addEventListener('click',()=>{
       if(!actions.valid()||busy)return;
       if(finished){actions.open(resultId);return;}
-      if(uncertain&&!exitConfirmed){exitConfirmed=true;report('Salir no revierte el movimiento. Conserva el UUID de solicitud y consúltalo en el resumen. Pulsa de nuevo para salir.','error');return;}
+      if(uncertain&&!exitConfirmed){exitConfirmed=true;report('Salir no revierte la operación. Conserva el UUID de solicitud y consúltalo en el resumen. Pulsa de nuevo para salir.','error');return;}
       actions.cancel();
     });
     form.addEventListener('submit',async e=>{
@@ -191,10 +212,12 @@
       let result;try{result=await execute(review.request);}catch(_){result={status:'unknown'};}
       if(!actions.valid())return;busy=false;
       if(result?.status==='saved'&&typeof result.resultId==='string'&&uuid.test(result.resultId)){
-        finished=true;uncertain=false;resultId=result.resultId;report('Operación confirmada. Consulta la ficha para ver el saldo registrado.','success');
+        finished=true;uncertain=false;resultId=result.resultId;report(actions.successMessage||'Operación confirmada. Consulta la ficha para ver el saldo registrado.','success');
+      }else if(!uncertain&&result?.status==='stale'&&actions.staleId){
+        finished=true;resultId=actions.staleId;report('La revisión cambió. Consulta de nuevo la ficha antes de preparar otra solicitud.','error');
       }else if(!uncertain&&['rejected','duplicate'].includes(result?.status)){
         sent=false;review=null;reviewPanel.replaceChildren();reference.textContent='';
-        report(result.status==='duplicate'?'Ya existe una fila para ese producto y ubicación. Consulta el listado antes de crear otra.':'El servidor rechazó la operación. Verifica permisos, disponibilidad y saldo actual.','error');
+        report(result.status==='duplicate'?'Ya existe una fila para ese producto y ubicación. Consulta el listado antes de crear otra.':(actions.rejectMessage||'El servidor rechazó la operación. Verifica permisos, disponibilidad y saldo actual.'),'error');
       }else{
         uncertain=true;report('Resultado incierto. Reintenta exactamente esta solicitud o verifica su UUID en el resumen antes de iniciar otra.','error');
       }
@@ -386,6 +409,7 @@
   });
   function buildRecordFields(entity,original,values){
     if(!Object.hasOwn(recordSpecs,entity)||!values||typeof values!=='object'||Array.isArray(values))throw new Error('Datos inválidos.');
+    if(entity==='asset'&&original?.operational_state==='retired')throw new Error('Los activos retirados son de solo lectura.');
     const specs=recordSpecs[entity],allowed=new Set(specs.map(s=>s[0])),out={};
     if(Object.keys(values).some(k=>!allowed.has(k)))throw new Error('Campo no permitido.');
     for(const [key,label,max,required] of specs){
@@ -402,7 +426,7 @@
       if(key==='location_id'&&value&&!uuid.test(value))throw new Error('Ubicación inválida.');
       if(key==='operational_state'&&(!Object.hasOwn(states,value)||
         ((value==='retired'||original?.operational_state==='retired')&&original?.operational_state!==value)))
-        throw new Error('Utiliza el flujo de baja controlada cuando esté disponible.');
+        throw new Error('Utiliza el flujo de baja controlada.');
       const next=value||null;
       if(original?(original[key]??null)!==next:next!==null)out[key]=next;
     }
@@ -946,7 +970,7 @@
     content.append(btn('Consultar historial',load));panel.append(content);
   }
 
-  function mountCatalog(host,api){
+  function mountCatalog(host,api,manage){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
@@ -1023,6 +1047,27 @@
     }
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
+    function retirementEditor(data){
+      if(!alive||!retirementEligible(data,manage))return;
+      const token=++seq,a=data.asset;form.hidden=true;
+      mountStockRequest(content,'Registrar baja definitiva',
+        nameOf(a)+' · Serie '+(a.serial_number||'sin serie')+' · Folio '+(a.asset_tag||'sin folio')+' · UUID '+a.id+
+        ' · Revisión '+a.revision+'. El activo quedará de solo lectura, sin eliminar datos, vínculos anteriores ni asignaciones. No certifica disposición física.',
+        (fields,el)=>{
+          const reasonLabel=el('label','Motivo de baja'),reason=el('select');
+          for(const [value,label] of [['','Selecciona el motivo'],...Object.entries(retirementReasons)]){const o=el('option',label);o.value=value;reason.append(o);}
+          reason.required=true;reasonLabel.append(reason);
+          const confirmation=el('label',' Verifiqué físicamente el activo, no hay custodia ni vínculos vigentes y cuento con autorización para su baja.');
+          const check=el('input');check.type='checkbox';check.required=true;confirmation.prepend(check);
+          fields.append(reasonLabel,confirmation);
+          return ()=>{
+            const request=buildRetirementRequest(data,manage,reason.value,check.checked,globalThis.crypto.randomUUID());
+            return {request,summary:'Baja definitiva · '+retirementReasons[request.reason]+' · '+nameOf(a)+' · UUID '+a.id+' · Revisión '+request.expected+'. Se conserva el registro y su historial; no se ofrece reactivación.'};
+          };
+        },request=>api.retireAsset(request),{valid:()=>alive&&token===seq,cancel:()=>void detail(a.id),open:()=>void detail(a.id),
+          finishLabel:'Ver ficha del activo',staleId:a.id,successMessage:'Baja confirmada. El activo y su historial permanecen disponibles para consulta.',
+          rejectMessage:'Baja rechazada. Verifica permisos, estado actual, custodia y vínculos; consulta de nuevo la ficha.'});
+    }
     async function detail(id){
       if(!alive||!uuid.test(id))return;const token=++seq;form.hidden=true;busy();
       try{
@@ -1030,19 +1075,34 @@
         if(!alive||token!==seq)return;
         if(!data||!data.asset||data.asset.id!==id||!Number.isSafeInteger(data.asset.revision)||data.asset.revision<1||!Object.hasOwn(states,data.asset.operational_state)||
           !['identifiers','custody','links','history'].every(k=>Array.isArray(data[k])))throw new Error('Ficha no disponible');
-        const a=data.asset;
-        content.replaceChildren(btn('Volver al catálogo',load),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'),btn('Editar activo',()=>void editor(a)));
+        const a=data.asset,retirement=normalizeRetirement(data.retirement,a);
+        content.replaceChildren(btn('Volver al catálogo',load),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
+        if(a.operational_state!=='retired')content.append(btn('Editar activo',()=>void editor(a)));
         const fields=section('Datos del equipo'),dl=el('dl',null,'inv-record-fields');
         for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Ubicación',a.location_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
           dl.append(el('dt',label),el('dd',value??'—'));
         }
         fields.append(dl);
+        if(a.operational_state==='retired'){
+          const panel=section('Baja registrada');
+          if(retirement){
+            const detail=el('dl',null,'inv-record-fields');
+            for(const [label,value] of [['Motivo',retirementReasons[retirement.reason]],['Estado anterior',states[retirement.previous_state]],['Fecha de registro',date(retirement.occurred_at)],['Solicitud',retirement.request_id],['Revisión',retirement.new_revision]])
+              detail.append(el('dt',label),el('dd',value));
+            panel.append(detail);
+          }else panel.append(el('p','Estado retirado sin solicitud de baja documentada por este flujo. No se infieren motivo ni fecha.','inv-muted'));
+          panel.append(el('p','Registro de solo lectura. El historial se conserva.','inv-muted'));
+        }else if(manage){
+          const panel=section('Baja del activo');
+          if(retirementEligible(data,manage))panel.append(btn('Registrar baja definitiva',()=>retirementEditor(data)));
+          else panel.append(el('p',a.operational_state==='lost'?'Activo extraviado: revisa y resuelve ese estado antes de una baja.':'No se admite baja con custodia o vínculos vigentes, o información incompleta.','inv-muted'));
+        }
         const ids=section('Identificadores'),idList=el('dl',null,'inv-record-fields');
         for(const item of data.identifiers)if(item&&Object.hasOwn(identifierSpecs,item.kind)&&typeof item.value==='string')idList.append(el('dt',identifierSpecs[item.kind].label),el('dd',item.value));
         ids.append(idList.children.length?idList:el('p','Sin identificadores visibles.','inv-muted'));
         try{
           normalizeIdentifierValues(a.category_code,data.identifiers);
-          ids.append(btn('Editar identificadores',()=>identifierEditor(data)));
+          if(a.operational_state!=='retired')ids.append(btn('Editar identificadores',()=>identifierEditor(data)));
         }catch(_){ids.append(el('p','Hay identificadores no verificables; revisa su origen antes de editarlos.','inv-status'));}
         if(['scanner','phone','tablet'].includes(a.category_code))ids.append(el('p','Consulta ICCID y número telefónico en la ficha de la SIM vinculada.','inv-muted'));
         const custody=section('Custodia actual');
@@ -1225,7 +1285,7 @@
         if(!globalThis.InventoryImportView)throw new Error('Vista no disponible');
         child=globalThis.InventoryImportView.mount(node,api.importFlow());
       }else if(route==='assets'){
-        child=mountCatalog(root,api);
+        child=mountCatalog(root,api,access(user).manage);
       }else if(route==='people'){
         child=mountPeople(root,api);
       }else if(route==='catalogs'){
@@ -1271,6 +1331,7 @@
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
               :type==='movement'&&data.action==='stock'?'Movimiento confirmado · '+stockReasons[data.reason]+' · Variación '+data.delta+' · Movimiento '+data.result_id+' · Existencia '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'?'Movimiento confirmado · '+({assign:'Entrega',return:'Devolución',link:'Vinculación',unlink:'Desvinculación'}[data.action])+' · '+(['link','unlink'].includes(data.action)?'Vínculo ':'Asignación ')+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'')
+               :data.retirement_reason?'Baja confirmada · '+retirementReasons[data.retirement_reason]+' · Activo '+data.record_id+' · Revisión '+data.new_revision+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :'Guardado confirmado · '+({asset:'Activo',person:'Empleado',location:'Ubicación',product:'Producto',stock:'Existencia'}[data.entity])+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'');
           }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
           finally{if(alive&&seq===recordRequest){recordSubmit.disabled=false;recordType.disabled=false;recordInput.disabled=false;}}
@@ -1295,5 +1356,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,mount});
 });

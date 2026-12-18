@@ -83,6 +83,7 @@
       if(matches.length>1)issues.push({field:'serial_number',code:'ambiguous_existing'});
       if(matches.length===1&&matches[0].category_code!==row.category)
         issues.push({field:'serial_number',code:'category_mismatch'});
+      if(matches.length===1&&matches[0].operational_state==='retired')issues.push({field:'serial_number',code:'retired_asset'});
       const result={...row,issues,match:null,comparison:null};
       if(issues.length||row.status==='review')return {...result,status:'review'};
       if(matches.length===0)return {...result,status:'new_candidate'};

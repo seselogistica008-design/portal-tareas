@@ -6962,6 +6962,18 @@ alter table public.inventory_record_audit add constraint inventory_record_produc
     and import_source_row is not null and import_source_row between 3 and 10002
     and import_part_hash is not null and import_part_hash ~ '^[0-9a-f]{64}$')
 );
+-- Phase 4I: documented final retirement without deleting or anonymizing history.
+alter table public.inventory_record_audit add column if not exists retirement_reason text;
+alter table public.inventory_record_audit add column if not exists retirement_previous_state text;
+alter table public.inventory_record_audit drop constraint if exists inventory_record_retirement_check;
+alter table public.inventory_record_audit add constraint inventory_record_retirement_check check (
+  (retirement_reason is null and retirement_previous_state is null)
+  or (retirement_reason is not null and retirement_reason in ('obsolete','irreparable','lease_end','other_approved')
+      and retirement_previous_state is not null and retirement_previous_state in ('unknown','operational','repair')
+      and entity='asset' and previous_revision>=1 and changed_fields=array['operational_state']::text[]
+      and import_source_key is null and import_source_row is null and import_part_hash is null)
+);
+create unique index if not exists inventory_record_retired_once_idx on public.inventory_record_audit(record_id) where retirement_reason is not null;
 create index if not exists inventory_record_import_part_idx on public.inventory_record_audit(import_part_hash) where import_part_hash is not null;
 create index if not exists inventory_record_audit_lookup_idx on public.inventory_record_audit(entity,record_id,occurred_at desc);
 alter table public.inventory_record_audit enable row level security;
@@ -6970,7 +6982,7 @@ drop policy if exists inventory_record_audit_read on public.inventory_record_aud
 create policy inventory_record_audit_read on public.inventory_record_audit for select to authenticated
   using ((select public.is_super_admin()) or (select public.is_it()));
 -- Keep the request fingerprint out of the Data API read surface.
-grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at,import_source_key,import_source_row)
+grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at,import_source_key,import_source_row,retirement_reason,retirement_previous_state)
   on public.inventory_record_audit to authenticated;
 
 create or replace function inventory_private.save_record(
@@ -7041,7 +7053,7 @@ begin
   select * into v_audit from public.inventory_record_audit where request_id=p_request;
   if found then
     if v_audit.actor_id=v_actor and v_audit.entity=p_entity and v_audit.record_id=p_id
-       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash and v_audit.import_source_key is null then
+       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash and v_audit.import_source_key is null and v_audit.retirement_reason is null then
       return v_audit.new_revision;
     end if;
     raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
@@ -7067,10 +7079,9 @@ begin
     if v_next->>'location_id' is not null and not exists(
       select 1 from public.inventory_locations where id=(v_next->>'location_id')::uuid and active
     ) then raise exception 'Ubicación no disponible'; end if;
-    if v_next->>'operational_state'='retired' and (
-      exists(select 1 from public.inventory_assignments where asset_id=p_id and returned_at is null) or
-      exists(select 1 from public.inventory_asset_links where (parent_asset_id=p_id or child_asset_id=p_id) and unlinked_at is null)
-    ) then raise exception 'Devuelve y desvincula el activo antes de retirarlo'; end if;
+    if v_next->>'operational_state'='retired' or v_old->>'operational_state'='retired' then
+      raise exception using errcode='22023',message='La baja requiere el flujo controlado; los activos retirados son de solo lectura';
+    end if;
   end if;
   -- The dynamic table is selected only from hard-coded branches. Columns
   -- come exclusively from the whitelist validated above; values are bound.
@@ -7105,6 +7116,61 @@ create or replace function public.inventory_save_record(
 as $$ select inventory_private.save_record(p_request,p_entity,p_id,p_expected,p_fields); $$;
 revoke all on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) to authenticated;
+
+-- Dedicated retirement boundary. No generic state edit can bypass this path.
+create or replace function inventory_private.retire_asset(
+  p_request uuid,p_asset uuid,p_expected bigint,p_reason text
+) returns bigint language plpgsql security definer set search_path=''
+as $retire_asset$
+declare
+  v_actor uuid:=auth.uid();
+  v_asset public.inventory_assets%rowtype;
+  v_prior public.inventory_record_audit%rowtype;
+  v_hash text;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Bajas reservadas a administradores autorizados';
+  end if;
+  if p_request is null or p_asset is null or p_expected is null or p_expected<1 or p_expected>=9007199254740991
+    or p_reason is null or p_reason not in ('obsolete','irreparable','lease_end','other_approved') then
+    raise exception using errcode='22023',message='Solicitud de baja inválida';
+  end if;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('retire-asset:'||p_reason,'UTF8')),'hex');
+  -- Same order as save_record/confirm_import; row lock serializes custody and links.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_prior from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.entity='asset' and v_prior.record_id=p_asset
+      and v_prior.previous_revision=p_expected and v_prior.payload_hash=v_hash and v_prior.retirement_reason=p_reason then
+      return v_prior.new_revision;
+    end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  select * into v_asset from public.inventory_assets where id=p_asset for update;
+  if not found or v_asset.revision<>p_expected then
+    raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo';
+  end if;
+  if v_asset.operational_state not in ('unknown','operational','repair') then
+    raise exception using errcode='22023',message='Activo retirado o extraviado; requiere revisión separada';
+  end if;
+  if exists(select 1 from public.inventory_assignments where asset_id=p_asset and returned_at is null)
+    or exists(select 1 from public.inventory_asset_links where (parent_asset_id=p_asset or child_asset_id=p_asset) and unlinked_at is null) then
+    raise exception using errcode='22023',message='Devuelve y desvincula el activo antes de retirarlo';
+  end if;
+  update public.inventory_assets set operational_state='retired',revision=revision+1 where id=p_asset;
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash,retirement_reason,retirement_previous_state)
+    values(p_request,v_actor,'asset',p_asset,p_expected,p_expected+1,array['operational_state'],v_hash,p_reason,v_asset.operational_state);
+  return p_expected+1;
+end
+$retire_asset$;
+revoke all on function inventory_private.retire_asset(uuid,uuid,bigint,text) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.retire_asset(uuid,uuid,bigint,text) to authenticated;
+create or replace function public.inventory_retire_asset(p_request uuid,p_asset uuid,p_expected bigint,p_reason text)
+returns bigint language sql security invoker set search_path=''
+as $retire_wrapper$ select inventory_private.retire_asset(p_request,p_asset,p_expected,p_reason); $retire_wrapper$;
+revoke all on function public.inventory_retire_asset(uuid,uuid,bigint,text) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_retire_asset(uuid,uuid,bigint,text) to authenticated;
 
 -- ============================================================
 -- Inventarios · fase 1D: identificadores y alta de existencias.
@@ -7169,6 +7235,9 @@ begin
   select * into v_asset from public.inventory_assets where id=p_asset for update;
   if not found or v_asset.revision<>p_expected then
     raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo';
+  end if;
+  if v_asset.operational_state='retired' then
+    raise exception using errcode='22023',message='Los activos retirados son de solo lectura';
   end if;
   for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) order by key loop
     if (v_key in ('imei1','imei2') and v_asset.category_code not in ('scanner','phone','tablet'))
@@ -7439,6 +7508,9 @@ begin
     else
       if v_asset.id is null or v_expected<1 or v_asset.revision<>v_expected then
         raise exception using errcode='40001',message='Activo cambió; vuelve a generar la vista previa';
+      end if;
+      if v_asset.operational_state='retired' then
+        raise exception using errcode='22023',message='Activo retirado: conserva su historial sin reimportar';
       end if;
       if v_asset.category_code<>v_category or lower(btrim(v_asset.serial_number)) is distinct from v_serial then
         raise exception using errcode='22023',message='Identidad o categoría no coincide';
@@ -7852,6 +7924,9 @@ begin
   )
   select jsonb_build_object(
     'asset',to_jsonb(a),
+    'retirement',(select jsonb_build_object('request_id',r.request_id,'reason',r.retirement_reason,'previous_state',r.retirement_previous_state,
+      'previous_revision',r.previous_revision,'new_revision',r.new_revision,'occurred_at',r.occurred_at)
+      from public.inventory_record_audit r where r.entity='asset' and r.record_id=p_asset and r.retirement_reason is not null),
     'identifiers',(select coalesce(jsonb_agg(jsonb_build_object('kind',kind,'value',value) order by kind),'[]'::jsonb)
       from public.inventory_identifiers where asset_id=p_asset),
     'custody',(select coalesce(jsonb_agg(to_jsonb(c) order by c.mode),'[]'::jsonb) from custody c),
