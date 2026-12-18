@@ -7553,7 +7553,8 @@ begin
       and (p_category is null or a.category_code=p_category)
       and (p_state is null or a.operational_state=p_state)
       and (v_query='' or exists(select 1 from unnest(array[a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name]) s(value)
-        where strpos(lower(s.value),v_query)>0))
+        where strpos(lower(s.value),v_query)>0)
+        or exists(select 1 from public.inventory_identifiers i where i.asset_id=a.id and lower(i.value)=v_query))
     order by a.id limit 26
   ), page as (select * from candidates order by id limit 25)
   select jsonb_build_object(

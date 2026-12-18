@@ -623,3 +623,48 @@ do $$ begin
   if exists(select 1 from public.inventory_asset_links) then raise exception 'link history leaked to HR'; end if;
 end; $$;
 rollback;
+
+-- Exact identifier search and partial edits: no leaked identifier values in the list.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); sim uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); page jsonb;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,0,'{"category_code":"scanner","operational_state":"operational"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"phone","operational_state":"repair"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',sim,0,'{"category_code":"sim","operational_state":"operational"}');
+  if public.inventory_save_identifiers(gen_random_uuid(),a,1,'{"imei1":"000000000000001","part_number":"Synthetic-PART"}')<>2 then raise exception 'member identifier save failed'; end if;
+  perform public.inventory_save_identifiers(gen_random_uuid(),b,1,'{"imei1":"000000000000002","part_number":"Synthetic-PART"}');
+  perform public.inventory_save_identifiers(gen_random_uuid(),sim,1,'{"iccid":"00000000000000000001","phone_number":"+520000000000"}');
+  page:=public.inventory_asset_page('000000000000001',null,null,null);
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>a::text or (page->'rows'->0) ? 'identifiers' then
+    raise exception 'exact IMEI lookup incorrect'; end if;
+  page:=public.inventory_asset_page('00000000000001',null,null,null);
+  if jsonb_array_length(page->'rows')<>0 then raise exception 'partial identifier matched'; end if;
+  page:=public.inventory_asset_page('synthetic-part',null,null,null);
+  if jsonb_array_length(page->'rows')<>2 then raise exception 'repeated part number lookup failed'; end if;
+  page:=public.inventory_asset_page('Synthetic-PART','phone','repair',null);
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>b::text then raise exception 'identifier filters not respected'; end if;
+  page:=public.inventory_asset_page('00000000000000000001','sim',null,null);
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>sim::text then raise exception 'ICCID lookup failed'; end if;
+  page:=public.inventory_asset_page('+520000000000',null,null,null);
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>sim::text then raise exception 'phone lookup failed'; end if;
+  if public.inventory_save_identifiers(req,sim,2,'{"phone_number":null}')<>3 or public.inventory_save_identifiers(req,sim,2,'{"phone_number":null}')<>3 then
+    raise exception 'identifier clear or retry failed'; end if;
+  if exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='phone_number')
+    or not exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='iccid' and value='00000000000000000001') then
+    raise exception 'partial clear lost other value'; end if;
+  page:=public.inventory_asset_page('+520000000000',null,null,null);
+  if jsonb_array_length(page->'rows')<>0 then raise exception 'removed identifier searchable'; end if;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),sim,2,'{"part_number":"Stale"}');
+    raise exception using errcode='XX000',message='stale identifier edit accepted';
+  exception when serialization_failure then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_asset_page('000000000000001',null,null,null);
+    raise exception using errcode='XX000',message='identifier search leaked to HR';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;

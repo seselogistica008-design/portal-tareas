@@ -54,3 +54,6 @@
 .inventory-workspace .inv-category-row > .inv-controls { flex:0 0 auto; justify-content:flex-end; }
 .inventory-workspace .inv-category-row > span { min-width:0; overflow-wrap:anywhere; }
 @media(max-width:600px) { .inventory-workspace .inv-category-row:has(> .inv-controls), .inventory-workspace .inv-link-history-row { flex-wrap:wrap; align-items:flex-start; } .inventory-workspace .inv-category-row > .inv-controls { justify-content:flex-start; flex:1 1 100%; } }
+
+.inventory-workspace .inv-identifier-review[hidden], .inventory-workspace .inv-controls > .btn[hidden] { display:none; }
+.inventory-workspace .inv-identifier-review .inv-record-fields dd { overflow-wrap:anywhere; }

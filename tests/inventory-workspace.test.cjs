@@ -186,3 +186,41 @@ test('link history rejects unrelated or ambiguous rows and preserves closed inte
   assert.throws(()=>normalizeLinkHistory({...page,rows:[row,row]},p));
   assert.throws(()=>normalizeLinkHistory({...page,more:true},p));
 });
+
+test('identifier fields are category-specific and preserve complete textual digits',()=>{
+  const {identifierKinds,buildIdentifierFields}=require('../assets/inventory-workspace.js');
+  for(const category of ['scanner','phone','tablet'])assert.deepEqual(identifierKinds(category),['imei1','imei2','part_number']);
+  assert.deepEqual(identifierKinds('sim'),['iccid','phone_number','part_number']);
+  for(const category of ['computer','charger','battery','printer','accessory'])assert.deepEqual(identifierKinds(category),['part_number']);
+  assert.deepEqual(buildIdentifierFields('sim',[],{iccid:' 00000000000000000001 ',phone_number:'+520000000000',part_number:''}),
+    {iccid:'00000000000000000001',phone_number:'+520000000000'});
+  assert.deepEqual(buildIdentifierFields('scanner',[],{imei1:'000000000000001'}),{imei1:'000000000000001'});
+  assert.throws(()=>buildIdentifierFields('phone',[],{iccid:'00000000000000000001'}));
+  assert.throws(()=>buildIdentifierFields('sim',[],{imei1:'000000000000001'}));
+  assert.throws(()=>buildIdentifierFields('computer',[],{pin:'1234'}));
+  assert.throws(()=>buildIdentifierFields('phone',[],{imei1:123456789012345}));
+  assert.throws(()=>buildIdentifierFields('phone',[],{imei1:'1234'}));
+  assert.throws(()=>buildIdentifierFields('sim',[],{iccid:'1'.repeat(23)}));
+  assert.throws(()=>buildIdentifierFields('sim',[],{phone_number:'52 123 456'}));
+  assert.throws(()=>buildIdentifierFields('computer',[],{part_number:'A\nB'}));
+});
+test('identifier patch sends only changes, supports explicit clear and atomic slot swap',()=>{
+  const {buildIdentifierFields}=require('../assets/inventory-workspace.js');
+  const old=[{kind:'imei1',value:'000000000000001'},{kind:'imei2',value:'000000000000002'},{kind:'part_number',value:'DEMO-1'}];
+  assert.deepEqual(buildIdentifierFields('phone',old,{imei1:'000000000000001',part_number:'DEMO-2'}),{part_number:'DEMO-2'});
+  assert.deepEqual(buildIdentifierFields('phone',old,{imei2:''}),{imei2:null});
+  assert.deepEqual(buildIdentifierFields('phone',old,{imei1:'000000000000002',imei2:'000000000000001'}),
+    {imei1:'000000000000002',imei2:'000000000000001'});
+  assert.throws(()=>buildIdentifierFields('phone',old,{imei1:'000000000000002'}),/distintos/);
+  assert.throws(()=>buildIdentifierFields('phone',old,{imei1:'000000000000001'}),/No hay cambios/);
+  assert.ok(Object.isFrozen(buildIdentifierFields('phone',old,{imei2:''})));
+});
+test('identifier editor fails closed on inconsistent or unexpected initial identifiers',()=>{
+  const {normalizeIdentifierValues}=require('../assets/inventory-workspace.js');
+  assert.deepEqual(normalizeIdentifierValues('sim',[{kind:'iccid',value:'00000000000000000001'}]),{iccid:'00000000000000000001'});
+  assert.throws(()=>normalizeIdentifierValues('sim',[{kind:'iccid',value:'00000000000000000001'},{kind:'iccid',value:'00000000000000000002'}]));
+  assert.throws(()=>normalizeIdentifierValues('sim',[{kind:'imei1',value:'000000000000001'}]));
+  assert.throws(()=>normalizeIdentifierValues('sim',[{kind:'iccid',value:123}]));
+  assert.throws(()=>normalizeIdentifierValues('sim',[{kind:'phone_number',value:'Invalid'}]));
+  assert.throws(()=>normalizeIdentifierValues('sim',null));
+});
