@@ -1527,6 +1527,121 @@
       return Object.freeze({destroy,refresh(){if(requested&&alive)void load();}});
     }catch(e){destroy();throw e;}
   }
+  const maintenanceKinds=Object.freeze({preventive:'Preventivo',corrective:'Correctivo',diagnostic:'Diagnóstico'});
+  const maintenanceOutcomes=Object.freeze({work_completed:'Trabajo realizado',no_fault_found:'Sin falla identificada',not_resolved:'No resuelto',cancelled:'Cancelado'});
+  function normalizeMaintenanceHistory(data,scope,offset){
+    const id=v=>typeof v==='string'&&uuid.test(v);
+    if(!scope||![scope.assetId,scope.taskId,scope.linkId].every(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0||
+      !data||data.asset_id!==scope.assetId||data.task_id!==scope.taskId||data.link_id!==scope.linkId||data.offset!==offset||
+      !Object.hasOwn(states,data.asset_state)||!Object.hasOwn(inventoryTaskStatus,data.task_status)||
+      typeof data.link_active!=='boolean'||typeof data.can_start!=='boolean'||
+      (data.open_cycle_id!==null&&!id(data.open_cycle_id))||
+      (data.can_start&&(!data.link_active||data.open_cycle_id!==null||['retired','lost'].includes(data.asset_state)||data.task_status==='done'))||
+      !Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
+      throw new Error('Historial de mantenimiento inválido');
+    const cycles=new Set();let previous=null;
+    for(const r of data.rows){
+      if(!r||Object.keys(r).length!==9||r.link_id!==scope.linkId||![r.cycle_id,r.started_by].every(id)||cycles.has(r.cycle_id)||
+        !Object.hasOwn(maintenanceKinds,r.kind))throw new Error('Registro de mantenimiento inválido');
+      const time=custodyTime(r.started_at);
+      if(previous&&(time>previous.time||time===previous.time&&r.cycle_id>=previous.id))throw new Error('Orden de historial inválido');
+      if(r.closed_at===null){
+        if(r.cycle_id!==data.open_cycle_id||r.close_request_id!==null||r.outcome!==null||r.closed_by!==null)
+          throw new Error('Registro abierto inválido');
+      }else if(r.cycle_id===data.open_cycle_id||!id(r.close_request_id)||!id(r.closed_by)||
+        !Object.hasOwn(maintenanceOutcomes,r.outcome)||custodyTime(r.closed_at)<time)throw new Error('Cierre de mantenimiento inválido');
+      cycles.add(r.cycle_id);previous={id:r.cycle_id,time};
+    }
+    return data;
+  }
+  function buildMaintenanceRequest(data,scope,action,cycleId,kind,outcome,requestId,confirmed){
+    const page=normalizeMaintenanceHistory(data,scope,data?.offset),id=v=>typeof v==='string'&&uuid.test(v);
+    if(!id(requestId)||confirmed!==true||!['start','close'].includes(action)||
+      (action==='start'?(!page.can_start||cycleId!==null||!Object.hasOwn(maintenanceKinds,kind)||outcome!==null):
+        (!id(cycleId)||cycleId!==page.open_cycle_id||!page.rows.some(r=>r.cycle_id===cycleId&&r.closed_at===null)||
+          kind!==null||!Object.hasOwn(maintenanceOutcomes,outcome))))throw new Error('Solicitud de mantenimiento inválida');
+    return Object.freeze({requestId,assetId:scope.assetId,taskId:scope.taskId,linkId:scope.linkId,action,cycleId,kind,outcome,confirmed:true});
+  }
+  function mountMaintenancePanel(host,api,scope,manage,actions){
+    const doc=host.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost btn-sm');n.type='button';n.addEventListener('click',fn);return n;};
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    let seq=0,busy=false,pending=null,offset=0;
+    const valid=token=>actions.valid()&&token===seq;
+    const noticeNode=notice=>el('p',notice,'inv-status');
+    function makeForm(page,action,cycleId){
+      const form=el('div',null,'inv-panel'),label=el('label',action==='start'?'Tipo de mantenimiento':'Resultado registrado');
+      const select=el('select'),choices=action==='start'?maintenanceKinds:maintenanceOutcomes;
+      for(const [value,text] of [['','Seleccionar'],...Object.entries(choices)]){const option=el('option',text);option.value=value;select.append(option);}
+      label.append(select);const confirm=el('input');confirm.type='checkbox';
+      const confirmLabel=el('label');
+      confirmLabel.append(confirm,doc.createTextNode(action==='start'
+        ?' Confirmo el inicio real del trabajo en este equipo y tarea.'
+        :' Confirmo el resultado observado; no cambia el estado físico del equipo ni el estado de la tarea.'));
+      const submit=btn(action==='start'?'Registrar inicio':'Registrar cierre',()=>{
+        if(!actions.valid()||busy||pending||!manage)return;
+        try{
+          pending=buildMaintenanceRequest(page,scope,action,cycleId,action==='start'?select.value:null,
+            action==='close'?select.value:null,globalThis.crypto.randomUUID(),confirm.checked);
+          void save();
+        }catch(_){form.append(noticeNode('Selecciona un valor y confirma la operación.'));}
+      });
+      const update=()=>{submit.disabled=!confirm.checked||!select.value;};
+      submit.disabled=true;select.addEventListener('change',()=>{confirm.checked=false;update();});confirm.addEventListener('change',update);
+      form.append(label,confirmLabel,submit);return form;
+    }
+    async function load(notice=null){
+      if(!actions.valid()||busy)return;
+      const token=++seq;content.replaceChildren(el('p','Consultando mantenimiento…','inv-muted'));
+      try{
+        const page=normalizeMaintenanceHistory(await api.maintenanceHistory(scope,offset),scope,offset);
+        if(!valid(token))return;
+        if(pending&&page.rows.some(r=>pending.action==='start'?r.cycle_id===pending.requestId&&r.kind===pending.kind:
+          r.cycle_id===pending.cycleId&&r.close_request_id===pending.requestId&&r.outcome===pending.outcome)){
+          pending=null;notice='Operación confirmada en el historial.';
+        }
+        const view=el('div',null,'inv-dashboard-content');
+        if(notice)view.append(noticeNode(notice));
+        view.append(el('p','Un cierre no certifica reparación ni cambia el estado físico, la custodia o la tarea.','inv-muted'));
+        view.append(el('p','Estado físico actual: '+states[page.asset_state]+' · Tarea: '+inventoryTaskStatus[page.task_status]+
+          ' · '+(page.link_active?'Vínculo vigente':'Vínculo cerrado'),'inv-muted'));
+        if(!page.rows.length)view.append(el('p','Sin registros de mantenimiento visibles en esta página.','inv-muted'));
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');item.append(el('strong',maintenanceKinds[r.kind]),
+            el('p','Inicio: '+new Date(r.started_at).toLocaleString('es-MX')+' · Actor: '+r.started_by,'inv-muted'));
+          if(r.closed_at)item.append(el('p','Resultado: '+maintenanceOutcomes[r.outcome]),
+            el('p','Cierre: '+new Date(r.closed_at).toLocaleString('es-MX')+' · Actor: '+r.closed_by,'inv-muted'));
+          else{
+            item.append(el('p','Trabajo abierto'));
+            if(manage&&!pending)item.append(makeForm(page,'close',r.cycle_id));
+          }
+          view.append(item);
+        }
+        if(manage&&!pending&&page.can_start&&offset===0)view.append(makeForm(page,'start',null));
+        if(pending)view.append(noticeNode('Resultado sin verificar. Reintenta exactamente esta solicitud: '+pending.requestId),btn('Reintentar operación',()=>void save()));
+        const controls=el('div',null,'inv-controls');
+        if(offset>0)controls.append(btn('Anterior',()=>{offset-=25;void load();}));
+        if(page.more&&offset<100000)controls.append(btn('Siguiente',()=>{offset+=25;void load();}));
+        controls.append(btn('Actualizar',()=>void load()));view.append(controls);content.replaceChildren(view);
+      }catch(_){
+        if(valid(token))content.replaceChildren(noticeNode('No se pudo verificar el historial de mantenimiento.'),btn('Reintentar consulta',()=>void load(notice)),
+          ...(pending?[btn('Reintentar operación',()=>void save())]:[]));
+      }
+    }
+    async function save(){
+      if(!actions.valid()||busy||!pending||!manage)return;
+      const token=++seq,request=pending;busy=true;content.replaceChildren(el('p','Registrando mantenimiento…','inv-muted'));
+      let result;try{result=await api.changeMaintenance(request);}catch(_){result={status:'unknown'};}
+      busy=false;if(!valid(token))return;
+      if(result?.status==='saved'&&result.resultId===(request.action==='start'?request.requestId:request.cycleId)){
+        pending=null;offset=0;void load('Operación registrada.');return;
+      }
+      if(result?.status==='rejected'){pending=null;offset=0;void load('Operación no aceptada. Consulta el estado actual.');return;}
+      void load('Resultado sin confirmar; no inicies otra operación antes de verificarlo.');
+    }
+    host.append(content);
+    content.append(btn('Consultar mantenimiento',()=>void load()));
+  }
   function mountAssetTaskLinks(panel,api,assetId,manage,retired,actions){
     const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
@@ -1568,6 +1683,9 @@
           if(r.unlinked_at)item.append(el('p','Desvinculada: '+new Date(r.unlinked_at).toLocaleString('es-MX')+' · Actor: '+r.unlinked_by,'inv-muted'));
           else if(manage&&!pending)item.append(btn('Desvincular tarea',()=>confirm(page,r,'unlink')));
           if(!pending&&typeof actions.openTask==='function')item.append(btn('Abrir tarea',()=>void openTask(page,r)));
+          const work=el('div',null,'inv-dashboard-content');
+          mountMaintenancePanel(work,api,Object.freeze({assetId,taskId:r.task_id,linkId:r.link_id}),manage,{valid:()=>valid(token)});
+          item.append(work);
           view.append(item);
         }
         const controls=el('div',null,'inv-controls');
@@ -2071,5 +2189,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,mount});
 });

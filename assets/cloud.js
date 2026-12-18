@@ -3417,10 +3417,10 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
-        name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||
+        name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3482,6 +3482,33 @@
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
+      },
+      maintenanceHistory:async function(scope,offset=0){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!scope||![scope.assetId,scope.taskId,scope.linkId].every(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta de mantenimiento inválida.');
+        const result=await rpc('inventory_maintenance_history',{p_asset:scope.assetId,p_task:scope.taskId,p_link:scope.linkId,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar el mantenimiento.');
+        return result.data;
+      },
+      changeMaintenance:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||![request.requestId,request.assetId,request.taskId,request.linkId].every(id)||request.confirmed!==true||
+          !['start','close'].includes(request.action)||(request.action==='start'
+          ?(request.cycleId!==null||!['preventive','corrective','diagnostic'].includes(request.kind)||request.outcome!==null)
+          :(!id(request.cycleId)||request.kind!==null||!['work_completed','no_fault_found','not_resolved','cancelled'].includes(request.outcome))))
+          throw new Error('Mantenimiento inválido.');
+        const payload={p_request:request.requestId,p_asset:request.assetId,p_task:request.taskId,p_link:request.linkId,
+          p_action:request.action,p_cycle:request.cycleId,p_kind:request.kind,p_outcome:request.outcome,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_change_maintenance',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===(request.action==='start'?payload.p_request:payload.p_cycle)?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
       },
       taskAssetHistory:async function(taskId,offset=0){
         guard(false);

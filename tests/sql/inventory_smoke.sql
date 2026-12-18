@@ -2098,4 +2098,181 @@ begin
 end
 $task_link_anon$;
 
+
+-- Fase 6C: maintenance work is an explicit audit record; no task or physical-state edits.
+reset role;
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('fe100000-0000-4000-8000-000000000001','computer','repair'),
+ ('fe100000-0000-4000-8000-000000000002','computer','lost');
+insert into public.tasks(id,title,status,department,assignee_ids,created_by) values
+ ('fe200000-0000-4000-8000-000000000001','Synthetic corrective','doing','it','{}','00000000-0000-4000-8000-000000000005'),
+ ('fe200000-0000-4000-8000-000000000002','Synthetic restricted','todo','it',array['00000000-0000-4000-8000-000000000005']::uuid[],'00000000-0000-4000-8000-000000000005'),
+ ('fe200000-0000-4000-8000-000000000003','Synthetic closed task','done','it','{}','00000000-0000-4000-8000-000000000005');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $maintenance_smoke$
+declare a uuid:='fe100000-0000-4000-8000-000000000001'; lost uuid:='fe100000-0000-4000-8000-000000000002';
+  ta uuid:='fe200000-0000-4000-8000-000000000001'; tb uuid:='fe200000-0000-4000-8000-000000000002';
+  done_task uuid:='fe200000-0000-4000-8000-000000000003';
+  la uuid:=gen_random_uuid(); lb uuid:=gen_random_uuid(); ll uuid:=gen_random_uuid(); ld uuid:=gen_random_uuid();
+  ra uuid:=gen_random_uuid(); rb uuid:=gen_random_uuid(); rc uuid:=gen_random_uuid();
+  close_req uuid:=gen_random_uuid(); close_second uuid:=gen_random_uuid(); data jsonb; i int; n int;
+begin
+  perform public.inventory_change_task_link(la,a,ta,'link',null);
+  perform public.inventory_change_task_link(lb,a,tb,'link',null);
+  perform public.inventory_change_task_link(ll,lost,ta,'link',null);
+  perform public.inventory_change_task_link(ld,a,done_task,'link',null);
+  data:=public.inventory_maintenance_history(a,ta,la,0);
+  if data->>'can_start' is distinct from 'true' or data->>'open_cycle_id' is not null or jsonb_array_length(data->'rows')<>0
+    or public.inventory_maintenance_history(a,tb,la,0) is not null then raise exception 'invalid initial maintenance scope'; end if;
+  begin
+    perform public.inventory_change_maintenance(ra,a,ta,la,'start',null,'corrective',null,false);
+    raise exception using errcode='XX000',message='unconfirmed start';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_maintenance(ra,a,tb,la,'start',null,'corrective',null,true);
+    raise exception using errcode='XX000',message='wrong link scope';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_maintenance(ra,lost,ta,ll,'start',null,'corrective',null,true);
+    raise exception using errcode='XX000',message='lost asset maintenance accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_maintenance(ra,a,done_task,ld,'start',null,'corrective',null,true);
+    raise exception using errcode='XX000',message='closed task maintenance accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_maintenance(ra,a,ta,la,'start',null,'corrective',null,true) is distinct from ra
+    or public.inventory_change_maintenance(ra,a,ta,la,'start',null,'corrective',null,true) is distinct from ra then
+    raise exception 'start retry failed'; end if;
+  begin
+    perform public.inventory_change_maintenance(ra,a,ta,la,'start',null,'preventive',null,true);
+    raise exception using errcode='XX000',message='changed request accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_maintenance(gen_random_uuid(),a,ta,la,'start',null,'diagnostic',null,true);
+    raise exception using errcode='XX000',message='duplicate open maintenance';
+  exception when unique_violation then null; end;
+  data:=public.inventory_maintenance_history(a,ta,la,0);
+  if data->>'can_start' is distinct from 'false' or data->>'open_cycle_id' is distinct from ra::text
+    or data#>>'{rows,0,kind}' is distinct from 'corrective' or (select count(*) from jsonb_object_keys(data#>'{rows,0}'))<>9
+    or public.inventory_maintenance_history(a,ta,la,25)->>'open_cycle_id' is distinct from ra::text then raise exception 'open record missing'; end if;
+  begin
+    perform public.inventory_change_maintenance(close_req,a,tb,lb,'close',ra,null,'work_completed',true);
+    raise exception using errcode='XX000',message='wrong cycle close';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_maintenance(close_req,a,ta,la,'close',ra,null,'work_completed',true) is distinct from ra
+    or public.inventory_change_maintenance(close_req,a,ta,la,'close',ra,null,'work_completed',true) is distinct from ra then
+    raise exception 'close retry failed'; end if;
+  begin
+    perform public.inventory_change_maintenance(gen_random_uuid(),a,ta,la,'close',ra,null,'cancelled',true);
+    raise exception using errcode='XX000',message='second close accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_maintenance(rc,a,ta,la,'start',null,'preventive',null,true) is distinct from rc
+    or public.inventory_change_maintenance(rb,a,tb,lb,'start',null,'diagnostic',null,true) is distinct from rb then
+    raise exception 'subsequent work failed'; end if;
+  -- A historical link remains auditable, but cannot open another work cycle.
+  perform public.inventory_change_task_link(gen_random_uuid(),a,ta,'unlink',la);
+  if public.inventory_change_maintenance(close_second,a,ta,la,'close',rc,null,'cancelled',true) is distinct from rc
+    or public.inventory_change_maintenance(ra,a,ta,la,'start',null,'corrective',null,true) is distinct from ra then
+    raise exception 'close or exact retry on historical link failed'; end if;
+  begin
+    perform public.inventory_change_maintenance(gen_random_uuid(),a,ta,la,'start',null,'preventive',null,true);
+    raise exception using errcode='XX000',message='historical link start accepted';
+  exception when invalid_parameter_value then null; end;
+  data:=public.inventory_maintenance_history(a,ta,la,0);
+  if jsonb_array_length(data->'rows')<>2 or data->>'link_active' is distinct from 'false' or data->>'can_start' is distinct from 'false'
+    or data#>>'{rows,0,outcome}' is distinct from 'cancelled' or data#>>'{rows,1,outcome}' is distinct from 'work_completed'
+    or data->>'open_cycle_id' is not null then raise exception 'maintenance closure history incorrect'; end if;
+  begin
+    update public.inventory_maintenance_cycles set outcome='cancelled';
+    raise exception using errcode='XX000',message='direct update accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.inventory_maintenance_cycles;
+    raise exception using errcode='XX000',message='direct delete accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.inventory_maintenance_cycles(request_id,link_id,kind,started_by)
+      values(gen_random_uuid(),la,'corrective',auth.uid());
+    raise exception using errcode='XX000',message='direct insert accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_maintenance_cycles;
+    if i in (1,3,5) then
+      if n<>(case when i=1 then 2 else 3 end) or jsonb_array_length(public.inventory_maintenance_history(a,ta,la,0)->'rows')<>2
+        or (i=1 and public.inventory_maintenance_history(a,tb,lb,0) is not null) then raise exception 'maintenance intersection failed %',i; end if;
+    else
+      if n<>0 then raise exception 'maintenance RLS leak %',i; end if;
+      begin
+        perform public.inventory_maintenance_history(a,ta,la,0);
+        raise exception using errcode='XX000',message='unauthorized history';
+      exception when insufficient_privilege then null; end;
+    end if;
+    if i not in (3,5) then
+      begin
+        perform public.inventory_change_maintenance(gen_random_uuid(),a,tb,lb,'close',rb,null,'work_completed',true);
+        raise exception using errcode='XX000',message='unauthorized closure';
+      exception when insufficient_privilege then null; end;
+    end if;
+    if i=3 then
+      begin
+        perform public.inventory_change_maintenance(close_req,a,ta,la,'close',ra,null,'work_completed',true);
+        raise exception using errcode='XX000',message='cross actor retry';
+      exception when invalid_parameter_value then null; end;
+    end if;
+  end loop;
+end
+$maintenance_smoke$;
+reset role;
+do $maintenance_no_state_change$
+begin
+  if not exists(select 1 from public.inventory_assets where id='fe100000-0000-4000-8000-000000000001' and operational_state='repair')
+    or not exists(select 1 from public.tasks where id='fe200000-0000-4000-8000-000000000001' and status='doing') then
+    raise exception 'maintenance changed asset or task state'; end if;
+end
+$maintenance_no_state_change$;
+-- An explicit closure is still allowed when the task is now done, if visible.
+update public.tasks set status='done' where id='fe200000-0000-4000-8000-000000000002';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $maintenance_late_close$
+declare a uuid:='fe100000-0000-4000-8000-000000000001'; t uuid:='fe200000-0000-4000-8000-000000000002';
+  l uuid; r uuid;
+begin
+  select request_id into strict l from public.inventory_task_links where asset_id=a and task_id=t;
+  select request_id into strict r from public.inventory_maintenance_cycles where link_id=l and closed_at is null;
+  if public.inventory_change_maintenance(gen_random_uuid(),a,t,l,'close',r,null,'not_resolved',true) is distinct from r then
+    raise exception 'late close failed'; end if;
+end
+$maintenance_late_close$;
+reset role;
+update public.tasks set department='hr' where id='fe200000-0000-4000-8000-000000000002';
+delete from public.tasks where id='fe200000-0000-4000-8000-000000000001';
+do $maintenance_preserve$
+begin
+  if (select count(*) from public.inventory_maintenance_cycles)<>3 then raise exception 'maintenance audit erased'; end if;
+end
+$maintenance_preserve$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $maintenance_hidden$
+begin
+  if exists(select 1 from public.inventory_maintenance_cycles) then raise exception 'hidden/deleted maintenance exposed'; end if;
+end
+$maintenance_hidden$;
+set local role anon;
+do $maintenance_anon$
+begin
+  begin
+    perform public.inventory_maintenance_history(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),0);
+    raise exception using errcode='XX000',message='anonymous history';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_change_maintenance(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'start',null,'preventive',null,true);
+    raise exception using errcode='XX000',message='anonymous write';
+  exception when insufficient_privilege then null; end;
+end
+$maintenance_anon$;
+
 rollback;

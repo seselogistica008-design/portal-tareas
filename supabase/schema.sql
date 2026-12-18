@@ -8871,3 +8871,123 @@ end
 $inventory_task_asset_history$;
 revoke all on function public.inventory_task_asset_history(uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_task_asset_history(uuid,integer) to authenticated;
+
+-- Fase 6C: explicit maintenance work records, separate from task and physical asset state.
+-- Every record belongs to one audited task link. No free text, personal data or state transitions.
+create table if not exists public.inventory_maintenance_cycles (
+  request_id uuid primary key,
+  link_id uuid not null references public.inventory_task_links(request_id) on delete restrict,
+  kind text not null check(kind in ('preventive','corrective','diagnostic')),
+  started_by uuid not null,
+  started_at timestamptz not null default clock_timestamp(),
+  close_request_id uuid unique,
+  outcome text check(outcome in ('work_completed','no_fault_found','not_resolved','cancelled')),
+  closed_by uuid,
+  closed_at timestamptz,
+  check((close_request_id is null and outcome is null and closed_by is null and closed_at is null) or
+    (close_request_id is not null and outcome is not null and closed_by is not null and closed_at is not null and closed_at>=started_at))
+);
+create unique index if not exists inventory_maintenance_open_idx on public.inventory_maintenance_cycles(link_id)
+  where closed_at is null;
+create index if not exists inventory_maintenance_history_idx on public.inventory_maintenance_cycles(link_id,started_at desc,request_id desc);
+alter table public.inventory_maintenance_cycles enable row level security;
+revoke all on public.inventory_maintenance_cycles from public,anon,authenticated,service_role;
+drop policy if exists inventory_maintenance_cycles_read on public.inventory_maintenance_cycles;
+create policy inventory_maintenance_cycles_read on public.inventory_maintenance_cycles for select to authenticated
+  using (((select public.is_it()) or (select public.is_super_admin())) and
+    exists(select 1 from public.inventory_task_links l where l.request_id=link_id));
+grant select on public.inventory_maintenance_cycles to authenticated;
+
+create or replace function public.inventory_maintenance_history(p_asset uuid,p_task uuid,p_link uuid,p_offset integer default 0)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_maintenance_history$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado'; end if;
+  if p_asset is null or p_task is null or p_link is null or p_offset is null or p_offset<0 or p_offset>100000 or p_offset%25<>0 then
+    raise exception using errcode='22023',message='Consulta inválida'; end if;
+  with scope as (
+    select l.request_id,l.asset_id,l.task_id,l.unlinked_at,a.operational_state,t.status
+      from public.inventory_task_links l join public.inventory_assets a on a.id=l.asset_id
+      join public.tasks t on t.id=l.task_id
+      where l.request_id=p_link and l.asset_id=p_asset and l.task_id=p_task and t.department='it'
+  ), page as (
+    select m.request_id as cycle_id,m.link_id,m.kind,m.started_by,m.started_at,m.close_request_id,m.outcome,m.closed_by,m.closed_at
+      from public.inventory_maintenance_cycles m join scope s on s.request_id=m.link_id
+      order by m.started_at desc,m.request_id desc offset p_offset limit 26
+  ), visible as (select * from page order by started_at desc,cycle_id desc limit 25),
+  current_cycle as (
+    select m.request_id from public.inventory_maintenance_cycles m join scope s on s.request_id=m.link_id where m.closed_at is null
+  )
+  select jsonb_build_object('asset_id',s.asset_id,'task_id',s.task_id,'link_id',s.request_id,'offset',p_offset,
+    'asset_state',s.operational_state,'task_status',s.status,'link_active',s.unlinked_at is null,
+    'open_cycle_id',(select request_id from current_cycle),
+    'can_start',public.is_admin() and s.unlinked_at is null and s.operational_state not in ('retired','lost')
+      and s.status<>'done' and not exists(select 1 from current_cycle),
+    'more',(select count(*)>25 from page),
+    'rows',coalesce((select jsonb_agg(to_jsonb(v) order by started_at desc,cycle_id desc) from visible v),'[]'::jsonb))
+    into v_data from scope s;
+  return v_data;
+end
+$inventory_maintenance_history$;
+revoke all on function public.inventory_maintenance_history(uuid,uuid,uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_maintenance_history(uuid,uuid,uuid,integer) to authenticated;
+
+create or replace function inventory_private.change_maintenance(p_request uuid,p_asset uuid,p_task uuid,p_link uuid,
+  p_action text,p_cycle uuid,p_kind text,p_outcome text,p_confirmed boolean)
+returns uuid language plpgsql security definer set search_path=''
+as $inventory_change_maintenance$
+declare v_actor uuid:=auth.uid(); v_asset_state text; v_task public.tasks%rowtype;
+  v_link public.inventory_task_links%rowtype; v_old public.inventory_maintenance_cycles%rowtype;
+begin
+  if v_actor is null or not (public.is_admin() and (public.is_it() or public.is_super_admin())) then
+    raise exception using errcode='42501',message='Acceso a mantenimiento denegado'; end if;
+  if p_request is null or p_asset is null or p_task is null or p_link is null or p_action is null or p_action not in ('start','close')
+    or p_confirmed is distinct from true
+    or (p_action='start' and (p_cycle is not null or p_kind is null or p_kind not in ('preventive','corrective','diagnostic') or p_outcome is not null))
+    or (p_action='close' and (p_cycle is null or p_kind is not null or p_outcome is null
+      or p_outcome not in ('work_completed','no_fault_found','not_resolved','cancelled'))) then
+    raise exception using errcode='22023',message='Mantenimiento o confirmación inválida'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:maintenance:'||p_request::text,0));
+  select operational_state into v_asset_state from public.inventory_assets where id=p_asset for share;
+  if not found then raise exception using errcode='22023',message='Activo no verificable'; end if;
+  select * into v_task from public.tasks where id=p_task and department='it' for share;
+  if not found or not public.can_view_task(p_task) or not public.can_view_task_row_ids(v_task.department,v_task.assignee_ids,v_task.created_by) then
+    raise exception using errcode='22023',message='Tarea no verificable'; end if;
+  -- Same lock order as task linking: asset, task, link. Serialize work records per link.
+  select * into v_link from public.inventory_task_links where request_id=p_link and asset_id=p_asset and task_id=p_task for update;
+  if not found then raise exception using errcode='22023',message='Vínculo no verificable'; end if;
+  select * into v_old from public.inventory_maintenance_cycles where request_id=p_request or close_request_id=p_request;
+  if found then
+    if v_old.link_id=p_link and
+      ((p_action='start' and v_old.request_id=p_request and v_old.started_by=v_actor and v_old.kind=p_kind) or
+       (p_action='close' and v_old.request_id=p_cycle and v_old.close_request_id=p_request and v_old.closed_by=v_actor and v_old.outcome=p_outcome))
+      then return v_old.request_id; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado'; end if;
+  if p_action='start' then
+    if v_link.unlinked_at is not null or v_asset_state in ('retired','lost') or v_task.status='done' then
+      raise exception using errcode='22023',message='Vínculo, activo o tarea no admite nuevo mantenimiento'; end if;
+    insert into public.inventory_maintenance_cycles(request_id,link_id,kind,started_by)
+      values(p_request,p_link,p_kind,v_actor);
+    return p_request;
+  end if;
+  -- Closing records is permitted after link/task closure or asset retirement, while the task
+  -- is still visible IT. This never changes task/asset status, custody, location or stock.
+  update public.inventory_maintenance_cycles set close_request_id=p_request,outcome=p_outcome,closed_by=v_actor,closed_at=clock_timestamp()
+    where request_id=p_cycle and link_id=p_link and closed_at is null;
+  if not found then raise exception using errcode='22023',message='Mantenimiento abierto no encontrado'; end if;
+  return p_cycle;
+end
+$inventory_change_maintenance$;
+revoke all on function inventory_private.change_maintenance(uuid,uuid,uuid,uuid,text,uuid,text,text,boolean) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.change_maintenance(uuid,uuid,uuid,uuid,text,uuid,text,text,boolean) to authenticated;
+
+create or replace function public.inventory_change_maintenance(p_request uuid,p_asset uuid,p_task uuid,p_link uuid,
+  p_action text,p_cycle uuid,p_kind text,p_outcome text,p_confirmed boolean)
+returns uuid language sql security invoker set search_path=''
+as $inventory_change_maintenance$
+  select inventory_private.change_maintenance(p_request,p_asset,p_task,p_link,p_action,p_cycle,p_kind,p_outcome,p_confirmed);
+$inventory_change_maintenance$;
+revoke all on function public.inventory_change_maintenance(uuid,uuid,uuid,uuid,text,uuid,text,text,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_change_maintenance(uuid,uuid,uuid,uuid,text,uuid,text,text,boolean) to authenticated;

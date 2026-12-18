@@ -558,3 +558,30 @@ test('task-side assets validate exact task, pagination, minimal projection and n
   assert.equal(contextKey(user,'assets','bad'),null);
   assert.equal(contextKey({...user,department:'hr'},'assets',id(3)),null);
 });
+
+test('maintenance work cycles enforce audited link scope, explicit typed start/close and current state',()=>{
+  const {normalizeMaintenanceHistory,buildMaintenanceRequest}=require('../assets/inventory-workspace.js');
+  const id=n=>'99000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const scope={assetId:id(1),taskId:id(2),linkId:id(3)},time='2026-12-18T00:00:00.123456+00:00';
+  const page={asset_id:id(1),task_id:id(2),link_id:id(3),offset:0,asset_state:'repair',task_status:'doing',
+    link_active:true,can_start:true,open_cycle_id:null,more:false,rows:[]};
+  assert.equal(normalizeMaintenanceHistory(page,scope,0),page);
+  assert.deepEqual(buildMaintenanceRequest(page,scope,'start',null,'corrective',null,id(4),true),
+    {requestId:id(4),assetId:id(1),taskId:id(2),linkId:id(3),action:'start',cycleId:null,kind:'corrective',outcome:null,confirmed:true});
+  for(const invalid of [{...page,link_active:false},{...page,asset_state:'retired'},{...page,task_status:'done'},
+    {...page,open_cycle_id:id(4)},{...page,task_id:id(9)}])assert.throws(()=>normalizeMaintenanceHistory(invalid,scope,0));
+  assert.throws(()=>buildMaintenanceRequest(page,scope,'start',null,'unknown',null,id(4),true));
+  assert.throws(()=>buildMaintenanceRequest({...page,can_start:false},scope,'start',null,'corrective',null,id(4),true));
+  assert.throws(()=>buildMaintenanceRequest(page,scope,'start',null,'corrective',null,id(4),false));
+  const r={cycle_id:id(4),link_id:id(3),kind:'corrective',started_by:id(5),started_at:time,close_request_id:null,outcome:null,closed_by:null,closed_at:null};
+  const open={...page,can_start:false,open_cycle_id:id(4),rows:[r]};
+  assert.equal(normalizeMaintenanceHistory(open,scope,0),open);
+  assert.deepEqual(buildMaintenanceRequest({...open,link_active:false,task_status:'done'},scope,'close',id(4),null,'not_resolved',id(6),true),
+    {requestId:id(6),assetId:id(1),taskId:id(2),linkId:id(3),action:'close',cycleId:id(4),kind:null,outcome:'not_resolved',confirmed:true});
+  assert.throws(()=>buildMaintenanceRequest(open,scope,'close',id(9),null,'cancelled',id(6),true));
+  const closed={...r,close_request_id:id(6),outcome:'work_completed',closed_by:id(5),closed_at:time};
+  assert.equal(normalizeMaintenanceHistory({...page,rows:[closed]},scope,0).rows[0],closed);
+  for(const invalid of [{...r,outcome:'cancelled'},{...r,link_id:id(9)},{...r,kind:'bad'},{...r,extra:'unexpected'},
+    {...closed,closed_at:'2026-12-18T00:00:00.123455+00:00'}])assert.throws(()=>normalizeMaintenanceHistory({...open,rows:[invalid]},scope,0));
+  assert.throws(()=>buildMaintenanceRequest({...page,rows:[closed]},scope,'close',id(4),null,'cancelled',id(7),true));
+});
