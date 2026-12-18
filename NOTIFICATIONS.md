@@ -82,3 +82,8 @@ Si más adelante quieres correo, se puede usar Resend o Brevo por API, sin monta
 
 ## Centro interno (borrador de integración)
 Independiente de Teams: los eventos nuevos de asignación y mensajes de Mi espacio se muestran en el portal según RLS y permisos de área. Cada usuario conserva sus propias lecturas. No hay push ni backfill. Ver `docs/portal-notifications-design.md` y `docs/integration-release-plan.md`.
+
+
+## Inventarios (borrador 6D)
+
+El seguimiento de mantenimiento se consulta únicamente en la bandeja del resumen de Inventarios. La consulta aplica RLS de ambos módulos, clasifica trabajos abiertos y no persiste ni envía notificaciones. No se incorpora a Teams, email, push ni al centro global; cualquier entrega externa requerirá aprobación específica de audiencia, canal y contenido mínimo. No exponer identificadores de inventario, custodia, documentos ni permisos a usuarios que no tengan acceso. Ver docs/inventory-architecture.md, fase 6D.
