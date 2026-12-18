@@ -66,3 +66,7 @@
 .inventory-import-view .inv-location-filter .btn { justify-self:start; }
 .inventory-import-view .inv-location-filter .inv-muted:empty { display:none; }
 .inventory-import-view .inv-location-filter .inv-muted { overflow-wrap:anywhere; }
+
+.inventory-workspace .inv-editor-fields textarea { width:100%; box-sizing:border-box; resize:vertical; }
+.inventory-workspace .inv-editor-fields label > .inv-muted { overflow-wrap:anywhere; font-size:12px; }
+.inventory-workspace .inv-panel input[type=file] { max-width:100%; }

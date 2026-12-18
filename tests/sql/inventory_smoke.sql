@@ -1509,7 +1509,7 @@ select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001'
 do $responsiva_smoke$
 declare a uuid:='fb200000-0000-4000-8000-000000000001'; p uuid:='fb100000-0000-4000-8000-000000000001';
   movement uuid:=gen_random_uuid(); returned uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); ret_req uuid:=gen_random_uuid();
-  assn uuid; second_assn uuid; peer uuid; m uuid; data jsonb; n int; i int; category text;
+  assn uuid; second_assn uuid; peer uuid; peer_req uuid; m uuid; data jsonb; n int; i int; category text;
 begin
   assn:=public.inventory_operation(movement,'assign',a,p);
   data:=public.inventory_responsiva_events(assn);
@@ -1520,6 +1520,17 @@ begin
     or data#>'{events,0,draft}' is distinct from 'null'::jsonb then raise exception 'incorrect responsiva candidate'; end if;
   if public.inventory_create_responsiva_draft(req,assn,movement)<>req
     or public.inventory_create_responsiva_draft(req,assn,movement)<>req then raise exception 'draft retry failed'; end if;
+  data:=public.inventory_responsiva_context(assn,movement,req);
+  if data->>'draft_request_id' is distinct from req::text or data->>'assignment_id' is distinct from assn::text
+    or data->>'asset_id' is distinct from a::text or data->>'person_id' is distinct from p::text
+    or data->>'direction' is distinct from 'assign' or data->>'template_family' is distinct from 'scanner'
+    or data#>>'{current_fields,employee_name}' is distinct from 'Synthetic'
+    or (select count(*) from jsonb_object_keys(data->'current_fields'))<>6
+    or (data->'current_fields') ?| array['dni','notes','chip_code','sim_serial','charger_serial','employee_code'] then
+    raise exception 'incorrect local review context'; end if;
+  if public.inventory_responsiva_context(assn,gen_random_uuid(),req) is not null
+    or public.inventory_responsiva_context(assn,movement,gen_random_uuid()) is not null
+    or public.inventory_responsiva_context(gen_random_uuid(),movement,req) is not null then raise exception 'context scope bypass'; end if;
   data:=public.inventory_responsiva_events(assn);
   if not exists(select 1 from public.inventory_responsiva_drafts where request_id=req and created_by=auth.uid() and movement_request_id=movement)
     or data#>>'{events,0,draft,request_id}' is distinct from req::text
@@ -1549,6 +1560,10 @@ begin
   exception when insufficient_privilege then null; end;
   perform public.inventory_operation(returned,'return',a,assn);
   if public.inventory_create_responsiva_draft(ret_req,assn,returned)<>ret_req then raise exception 'return draft failed'; end if;
+  data:=public.inventory_responsiva_context(assn,returned,ret_req);
+  if data->>'direction' is distinct from 'return' or (data->>'event_at')::timestamptz is distinct from
+    (select returned_at from public.inventory_assignments where id=assn)
+    or public.inventory_responsiva_context(assn,returned,req) is not null then raise exception 'incorrect return review'; end if;
   data:=public.inventory_responsiva_events(assn);
   if jsonb_array_length(data->'events')<>2 or data#>>'{events,1,draft,request_id}' is distinct from ret_req::text
     or data#>>'{events,1,direction}' is distinct from 'return' then raise exception 'return preparation missing'; end if;
@@ -1576,7 +1591,13 @@ begin
         raise exception using errcode='XX000',message='unsupported format accepted';
       exception when invalid_parameter_value then null; end;
     else
-      perform public.inventory_create_responsiva_draft(gen_random_uuid(),peer,m);
+      peer_req:=public.inventory_create_responsiva_draft(gen_random_uuid(),peer,m);
+      data:=public.inventory_responsiva_context(peer,m,peer_req);
+      if data->>'template_family' is distinct from category or
+        (select count(*) from jsonb_object_keys(data->'current_fields'))<>7
+        or (category='phone' and not (data->'current_fields' ?& array['imei1','imei2']))
+        or (category='computer' and not (data->'current_fields' ?& array['model_number','device_name'])) then
+        raise exception 'incorrect family suggestions'; end if;
     end if;
   end loop;
   if jsonb_array_length(public.inventory_responsiva_events('fb300000-0000-4000-8000-000000000001')->'events')<>0
@@ -1585,7 +1606,8 @@ begin
     perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
     select count(*) into n from public.inventory_responsiva_drafts;
     if i in (1,3,5) then
-      if n<>4 or jsonb_array_length(public.inventory_responsiva_events(assn)->'events')<>2 then raise exception 'authorized draft read failed'; end if;
+      if n<>4 or jsonb_array_length(public.inventory_responsiva_events(assn)->'events')<>2
+        or public.inventory_responsiva_context(assn,movement,req) is null then raise exception 'authorized draft read failed'; end if;
       if i<>1 then
         begin
           perform public.inventory_create_responsiva_draft(req,assn,movement);
@@ -1594,6 +1616,10 @@ begin
       end if;
     else
       if n<>0 then raise exception 'draft RLS bypass'; end if;
+      begin
+        perform public.inventory_responsiva_context(assn,movement,req);
+        raise exception using errcode='XX000',message='unauthorized context accepted';
+      exception when insufficient_privilege then null; end;
       begin
         perform public.inventory_responsiva_events(assn);
         raise exception using errcode='XX000',message='unauthorized event read accepted';
@@ -1619,6 +1645,8 @@ declare a uuid; d jsonb;
 begin
   select assignment_id into a from public.inventory_responsiva_drafts where template_family='scanner' and direction='assign';
   d:=public.inventory_responsiva_events(a);
+  if exists(select 1 from public.inventory_responsiva_drafts x where x.assignment_id=a and x.direction='assign'
+    and public.inventory_responsiva_context(a,x.movement_request_id,x.request_id) is not null) then raise exception 'ambiguous event context accepted'; end if;
   if jsonb_array_length(d->'events')<>1 or d#>>'{events,0,direction}' is distinct from 'return' then
     raise exception 'ambiguous audit candidate exposed'; end if;
 end
@@ -1626,6 +1654,10 @@ $responsiva_ambiguous$;
 set local role anon;
 do $responsiva_anon$
 begin
+  begin
+    perform public.inventory_responsiva_context(gen_random_uuid(),gen_random_uuid(),gen_random_uuid());
+    raise exception using errcode='XX000',message='anonymous context accepted';
+  exception when insufficient_privilege then null; end;
   begin
     perform public.inventory_responsiva_events('fb300000-0000-4000-8000-000000000001');
     raise exception using errcode='XX000',message='anonymous draft read accepted';

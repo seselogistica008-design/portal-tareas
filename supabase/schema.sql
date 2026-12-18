@@ -8383,3 +8383,46 @@ as $inventory_create_responsiva_draft$
 $inventory_create_responsiva_draft$;
 revoke all on function public.inventory_create_responsiva_draft(uuid,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_create_responsiva_draft(uuid,uuid,uuid) to authenticated;
+
+
+-- Fase 5B: current suggestions for one verified preparation, no document data writes.
+create or replace function public.inventory_responsiva_context(p_assignment uuid,p_movement uuid,p_draft uuid)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_responsiva_context$
+declare v_events jsonb; v_event jsonb; v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_assignment is null or p_movement is null or p_draft is null then
+    raise exception using errcode='22023',message='Preparación inválida';
+  end if;
+  v_events:=public.inventory_responsiva_events(p_assignment);
+  select e into v_event from jsonb_array_elements(v_events->'events') e
+    where e->>'movement_request_id'=p_movement::text and e#>>'{draft,request_id}'=p_draft::text;
+  if v_event is null then return null; end if;
+  select jsonb_build_object(
+    'assignment_id',s.id,'asset_id',a.id,'person_id',p.id,'movement_request_id',d.movement_request_id,
+    'draft_request_id',d.request_id,'direction',d.direction,'event_at',d.event_at,'template_family',d.template_family,
+    'current_fields',jsonb_build_object('employee_name',p.display_name,'company',p.company,
+      'brand',a.brand,'model',a.model,'serial_number',a.serial_number) ||
+      case d.template_family
+        when 'scanner' then jsonb_build_object('imei',(select case when count(*)=1 then max(i.value) end
+          from public.inventory_identifiers i where i.asset_id=a.id and i.kind in ('imei1','imei2')))
+        when 'phone' then jsonb_build_object(
+          'imei1',(select i.value from public.inventory_identifiers i where i.asset_id=a.id and i.kind='imei1'),
+          'imei2',(select i.value from public.inventory_identifiers i where i.asset_id=a.id and i.kind='imei2'))
+        when 'computer' then jsonb_build_object('model_number',a.model_number,'device_name',a.device_name)
+      end)
+    into v_data from public.inventory_responsiva_drafts d
+    join public.inventory_assignments s on s.id=d.assignment_id
+    join public.inventory_assets a on a.id=s.asset_id
+    join public.inventory_people p on p.id=s.person_id
+    where d.request_id=p_draft and d.assignment_id=p_assignment and d.movement_request_id=p_movement
+      and d.status='draft' and d.direction=v_event->>'direction' and d.template_family=v_events->>'template_family'
+      and d.event_at=(v_event->>'event_at')::timestamptz and a.category_code=d.template_family;
+  return v_data;
+end
+$inventory_responsiva_context$;
+revoke all on function public.inventory_responsiva_context(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_responsiva_context(uuid,uuid,uuid) to authenticated;

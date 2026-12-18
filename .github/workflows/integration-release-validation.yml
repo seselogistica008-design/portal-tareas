@@ -36,6 +36,8 @@ jobs:
           node --test tests/inventory-import.test.cjs
           node --check assets/inventory-import-view.js
           node --test tests/inventory-import-view.test.cjs
+          node --check assets/inventory-responsiva.js
+          node --test tests/inventory-responsiva.test.cjs
           node --check assets/inventory-workspace.js
           node --test tests/inventory-workspace.test.cjs
           node --check sw.js

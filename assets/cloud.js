@@ -3419,7 +3419,7 @@
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3488,6 +3488,15 @@
         if(typeof assignmentId!=='string'||!uuid.test(assignmentId))throw new Error('Asignación inválida.');
         const result=await rpc('inventory_responsiva_events',{p_assignment:assignmentId});
         if(result.error)throw new Error('No se pudo consultar la preparación de responsivas.');
+        return result.data;
+      },
+      responsivaContext:async function(scope){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!scope||![scope.assignmentId,scope.movementId,scope.draftId].every(id=>typeof id==='string'&&uuid.test(id)))
+          throw new Error('Preparación inválida.');
+        const result=await rpc('inventory_responsiva_context',{p_assignment:scope.assignmentId,p_movement:scope.movementId,p_draft:scope.draftId});
+        if(result.error)throw new Error('No se pudo verificar el contexto de la responsiva.');
         return result.data;
       },
       createResponsivaDraft:async function(request){

@@ -1176,7 +1176,8 @@
           const item=el('div',null,'inv-panel');
           item.append(el('strong',responsivaDirections[e.direction]),el('p','Fecha registrada: '+new Date(e.event_at).toLocaleString('es-MX')),
             el('p','Movimiento: '+e.movement_request_id,'inv-muted'));
-          if(e.draft)item.append(el('p','Preparación registrada · Sin PDF ni firma','inv-muted'),el('p','Solicitud: '+e.draft.request_id,'inv-muted'));
+          if(e.draft)item.append(el('p','Preparación registrada · Sin PDF ni firma','inv-muted'),el('p','Solicitud: '+e.draft.request_id,'inv-muted'),
+            btn('Revisar datos y plantilla',()=>void review(data,e)));
           else if(!pending){
             item.append(btn('Preparar responsiva',()=>{
               if(!actions.valid()||busy||pending)return;
@@ -1199,6 +1200,19 @@
       if(pending)rows.append(el('p','Hay una solicitud sin resultado confirmado: '+pending.requestId,'inv-status'),btn('Reintentar la misma solicitud',save));
       rows.append(btn('Actualizar',()=>load()));
       content.replaceChildren(rows);
+    }
+    async function review(data,event){
+      if(!actions.valid()||busy||!event.draft)return;
+      const token=++seq,scope=Object.freeze({...expected,movementId:event.movement_request_id,draftId:event.draft.request_id,
+        direction:event.direction,eventAt:event.event_at,family:data.template_family});
+      content.replaceChildren(el('p','Consultando las sugerencias actuales…','inv-muted'));
+      try{
+        const context=await api.responsivaContext(scope);
+        if(!actions.valid()||token!==seq)return;
+        globalThis.InventoryResponsiva.mountReview(content,context,scope,{
+          valid:()=>actions.valid()&&token===seq,revalidate:()=>api.responsivaContext(scope),close:()=>void load()
+        });
+      }catch(_){if(actions.valid()&&token===seq)content.replaceChildren(el('p','No se pudo verificar el contexto de la responsiva.','inv-status'),btn('Volver a movimientos',()=>load()));}
     }
     async function save(){
       if(!actions.valid()||busy||!pending)return;
