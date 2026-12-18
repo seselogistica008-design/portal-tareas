@@ -155,3 +155,8 @@ create policy tasks_select_visible on public.tasks for select to authenticated
   using(public.can_view_task_row_ids(department,assignee_ids,created_by));
 revoke all on function public.can_view_task(uuid),public.can_view_task_row_ids(text,uuid[],uuid) from public,anon,service_role;
 grant execute on function public.can_view_task(uuid),public.can_view_task_row_ids(text,uuid[],uuid) to authenticated;
+
+-- Model broad hosted default ACLs before installing the inventory block.
+-- The canonical DDL must explicitly remove these grants for every object.
+alter default privileges grant all on tables to anon,authenticated,service_role;
+alter default privileges grant execute on functions to anon,authenticated,service_role;

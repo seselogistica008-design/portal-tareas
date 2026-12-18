@@ -104,4 +104,5 @@ jobs:
           sed -n '/^-- Inventarios · fase 1A:/,$p' supabase/schema.sql > /tmp/inventory-reference.sql
           test -s /tmp/inventory-reference.sql
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql
