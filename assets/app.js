@@ -419,6 +419,7 @@
     if (parts[0] === 'inventarios' && parts.length === 1) return { name: 'inventory', section: 'dashboard' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'empleados') return { name: 'inventory', section: 'people' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'activos') return { name: 'inventory', section: 'assets' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'catalogos') return { name: 'inventory', section: 'catalogs' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'importar') return { name: 'inventory', section: 'import' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
     const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace', cvs: 'cvs' };

@@ -3416,7 +3416,8 @@
       return result;
     }
     async function rpc(name,payload) {
-      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import';
+      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||
+        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity);
       if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
@@ -3474,11 +3475,37 @@
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
       },
+      activeLocations:async function(){
+        guard(false);await who();guard(false);
+        const result=await client.from('inventory_locations').select('id,name,active',{count:'exact'})
+          .eq('active',true).order('name',{ascending:true}).order('id',{ascending:true}).limit(501);
+        await who();guard(false);
+        if(result.error||!Array.isArray(result.data)||result.data.length>500||result.count!==result.data.length)throw new Error('No se pudo verificar el catálogo de ubicaciones.');
+        return result.data;
+      },
+      referencePage:async function(entity,query,after){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!['location','product'].includes(entity)||typeof query!=='string'||query.length>160||
+          (after!==null&&(typeof after!=='string'||!uuid.test(after))))throw new Error('Filtro de catálogo inválido.');
+        await who();guard(true);
+        const isLocation=entity==='location',name=isLocation?'name':'label';
+        let req=client.from(isLocation?'inventory_locations':'inventory_products')
+          .select(isLocation?'id,name,active,revision':'id,label,category_code,part_number,active,revision')
+          .order('id',{ascending:true}).limit(26);
+        if(after!==null)req=req.gt('id',after);
+        // Escape LIKE metacharacters; no raw PostgREST filter expressions.
+        if(query.trim())req=req.ilike(name,'%'+query.trim().replace(/[\\%_]/g,ch=>'\\'+ch)+'%');
+        const result=await req;await who();guard(true);
+        if(result.error||!Array.isArray(result.data)||result.data.length>26)throw new Error('No se pudo consultar el catálogo.');
+        return {rows:result.data.slice(0,25),more:result.data.length===26};
+      },
       saveRecord:async function(request){
-        guard(false);
+        guard(['location','product'].includes(request?.entity));
         const allowed=request?.entity==='asset'
-          ? ['category_code','asset_tag','serial_number','brand','model','model_number','device_name','operational_state']
-          : request?.entity==='person'?['display_name','employee_code','company']:null;
+          ? ['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','operational_state']
+          : request?.entity==='person'?['display_name','employee_code','company']:
+            request?.entity==='location'?['name']:request?.entity==='product'?['category_code','label','part_number']:null;
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if(!allowed||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
           !Number.isSafeInteger(request.expected)||request.expected<0||request.expected>=Number.MAX_SAFE_INTEGER||
@@ -3487,7 +3514,7 @@
           throw new Error('Solicitud de inventario inválida.');
         try{
           const result=await rpc('inventory_save_record',{
-            p_request:request.requestId,p_entity:request.entity,p_id:request.id,p_expected:request.expected,p_fields:request.fields
+            p_request:request.requestId,p_entity:request.entity,p_id:request.id,p_expected:request.expected,p_fields:{...request.fields}
           });
           if(result.error){
             if(result.error.code==='40001')return {status:'stale'};
@@ -3556,10 +3583,10 @@
         await who();guard(false);
         const result=await client.from('inventory_record_audit')
           .select('request_id,entity,record_id,new_revision,occurred_at').eq('request_id',id).eq('actor_id',owner)
-          .in('entity',['asset','person']).maybeSingle();
+          .in('entity',admin?['asset','person','location','product']:['asset','person']).maybeSingle();
         await who();guard(false);
         if(result.error)throw new Error('No se pudo verificar la solicitud.');
-        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['asset','person'].includes(result.data.entity)||
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product']:['asset','person']).includes(result.data.entity)||
           !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1))
           throw new Error('Respuesta de solicitud inválida.');
         return result.data;

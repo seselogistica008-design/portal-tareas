@@ -7580,7 +7580,7 @@ begin
   if p_asset is null then raise exception using errcode='22023',message='Activo inválido'; end if;
   with a as (
     select x.id,x.category_code,c.label as category_label,x.asset_tag,x.serial_number,x.brand,x.model,
-      x.model_number,x.device_name,x.operational_state,x.revision,l.name as location_name
+      x.model_number,x.device_name,x.operational_state,x.revision,x.location_id,l.name as location_name
     from public.inventory_assets x join public.inventory_categories c on c.code=x.category_code
     left join public.inventory_locations l on l.id=x.location_id where x.id=p_asset
   ), custody as (

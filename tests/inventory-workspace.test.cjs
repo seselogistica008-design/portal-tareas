@@ -224,3 +224,41 @@ test('identifier editor fails closed on inconsistent or unexpected initial ident
   assert.throws(()=>normalizeIdentifierValues('sim',[{kind:'phone_number',value:'Invalid'}]));
   assert.throws(()=>normalizeIdentifierValues('sim',null));
 });
+
+test('catalog administration routes are admin-only and records use immutable category and UUIDs',()=>{
+  const {contextKey,buildRecordFields}=require('../assets/inventory-workspace.js');
+  assert.ok(contextKey(user('admin','it'),'catalogs'));
+  assert.ok(contextKey(user('admin','general',true),'catalogs'));
+  assert.equal(contextKey(user('member','it'),'catalogs'),null);
+  assert.equal(contextKey(user('admin','hr'),'catalogs'),null);
+  assert.deepEqual(buildRecordFields('location',null,{name:'  Synthetic location  '}),{name:'Synthetic location'});
+  assert.throws(()=>buildRecordFields('location',{name:'Synthetic location'},{active:'false'}));
+  assert.deepEqual(buildRecordFields('product',null,{category_code:'accessory',label:'Synthetic',part_number:'0001'}),{category_code:'accessory',label:'Synthetic',part_number:'0001'});
+  assert.deepEqual(buildRecordFields('product',{category_code:'accessory',label:'Synthetic',part_number:'0001'},{part_number:''}),{part_number:null});
+  assert.throws(()=>buildRecordFields('product',{category_code:'accessory'},{category_code:'battery'}));
+  assert.throws(()=>buildRecordFields('product',null,{category_code:'accessory',label:'Synthetic',quantity:'3'}));
+});
+test('asset location edits distinguish omission, clear, and explicit active UUID choice',()=>{
+  const {buildRecordFields,locationOptions}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',other='a2000000-0000-4000-8000-000000000002';
+  const loc={id,name:'Synthetic',active:true},original={location_id:id,location_name:'Synthetic',brand:'A'};
+  assert.deepEqual(buildRecordFields('asset',original,{brand:'B'}),{brand:'B'});
+  assert.deepEqual(buildRecordFields('asset',original,{location_id:other}),{location_id:other});
+  assert.deepEqual(buildRecordFields('asset',original,{location_id:''}),{location_id:null});
+  assert.throws(()=>buildRecordFields('asset',original,{location_id:'Synthetic'}));
+  assert.deepEqual(locationOptions([loc],original),[['','Sin ubicación registrada'],[id,'Synthetic · a1000000']]);
+  assert.equal(locationOptions([],original)[1][0],id);
+  assert.throws(()=>locationOptions([loc,loc],null));
+  assert.throws(()=>locationOptions([{...loc,active:false}],null));
+  assert.throws(()=>locationOptions([],{}));
+});
+test('catalog pages reject duplicate IDs and malformed or truncated records',()=>{
+  const {normalizeReferencePage}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',r={id,name:'Synthetic',active:true,revision:1};
+  const p={rows:[r],more:false};
+  assert.deepEqual(normalizeReferencePage('location',p),p);
+  assert.throws(()=>normalizeReferencePage('location',{rows:[r,r],more:false}));
+  assert.throws(()=>normalizeReferencePage('location',{...p,more:true}));
+  assert.throws(()=>normalizeReferencePage('product',p));
+  assert.throws(()=>normalizeReferencePage('location',{rows:[{...r,revision:0}],more:false}));
+});

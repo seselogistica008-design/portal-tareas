@@ -668,3 +668,50 @@ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Catalogs remain admin-only for writes; asset location is descriptive and versioned.
+begin;
+insert into public.inventory_locations(id,name,active) values ('a0000000-0000-4000-8000-000000000001','Synthetic inactive',false);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare loc uuid:=gen_random_uuid(); prod uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); person uuid:=gen_random_uuid();
+  req uuid:=gen_random_uuid(); assignment uuid; detail jsonb;
+begin
+  if public.inventory_save_record(req,'location',loc,0,'{"name":"Synthetic location"}')<>1
+    or public.inventory_save_record(req,'location',loc,0,'{"name":"Synthetic location"}')<>1 then raise exception 'catalog create retry'; end if;
+  if public.inventory_save_record(gen_random_uuid(),'location',loc,1,'{"name":"Synthetic renamed"}')<>2 then raise exception 'location edit'; end if;
+  perform public.inventory_save_record(gen_random_uuid(),'product',prod,0,'{"category_code":"accessory","label":"Synthetic product","part_number":"0001"}');
+  perform public.inventory_save_record(gen_random_uuid(),'product',prod,1,'{"part_number":null}');
+  if not exists(select 1 from public.inventory_products where id=prod and revision=2 and part_number is null)
+    or exists(select 1 from public.inventory_stock where product_id=prod) then raise exception 'product edit modified stock'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'product',prod,2,'{"category_code":"battery"}');
+    raise exception using errcode='XX000',message='product category changed';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'location',loc,2,'{"name":"Unauthorized"}');
+    raise exception using errcode='XX000',message='member location write accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'product',prod,2,'{"label":"Unauthorized"}');
+    raise exception using errcode='XX000',message='member product write accepted';
+  exception when insufficient_privilege then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'person',person,0,'{"display_name":"Synthetic person"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,0,jsonb_build_object('category_code','scanner','operational_state','operational','location_id',loc::text));
+  assignment:=public.inventory_operation(gen_random_uuid(),'assign',a,person);
+  detail:=public.inventory_asset_detail(a);
+  if detail#>>'{asset,location_id}'<>loc::text or detail#>>'{asset,location_name}'<>'Synthetic renamed' then raise exception 'location not projected'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"location_id":"a0000000-0000-4000-8000-000000000001"}');
+    raise exception using errcode='XX000',message='inactive location accepted';
+  exception when raise_exception then null; end;
+  if public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"location_id":null}')<>2 then raise exception 'location clear failed'; end if;
+  detail:=public.inventory_asset_detail(a);
+  if detail#>'{asset,location_id}' is distinct from 'null'::jsonb or not exists(
+    select 1 from public.inventory_assignments where id=assignment and returned_at is null) then raise exception 'location changed custody'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  if exists(select 1 from public.inventory_locations where id=loc) or exists(select 1 from public.inventory_products where id=prod) then raise exception 'catalog leaked to HR'; end if;
+end; $$;
+rollback;
