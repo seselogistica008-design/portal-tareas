@@ -100,3 +100,14 @@ test('identity changes and unnecessary decisions remain blocked',async()=>{
   const q=await y.flow.analyze([]),k=q.rows[0].key;
   assert.throws(()=>y.flow.prepare([k],{[k]:{brand:'accept_source'}}));
 });
+
+test('special rows cannot enter an import batch even if serial matches an existing asset',async()=>{
+  const history={key:'PC.XLSM|HISTORICO',result:{status:'history_review',rows:[],specialRows:[{
+    row:3,category:'computer',status:'review',fields:{serial_number:'0001'},issues:[]
+  }]}};
+  const x=fixture({assets:[local()],baselines:[baseline()]},[history]);
+  const p=await x.flow.analyze([]);
+  assert.equal(p.rows.length,0);assert.equal(p.specialRows.length,1);assert.ok(Object.isFrozen(p.specialRows[0].fields));
+  assert.throws(()=>x.flow.prepare([JSON.stringify([history.key,3])]),{code:'INVALID_PREVIEW'});
+  assert.deepEqual(x.calls.map(c=>c.name),['inventory_import_snapshot']);
+});

@@ -135,7 +135,7 @@
       const name=sh.getAttribute('name'),key=norm(fileName)+'|'+norm(name||'');
       if(!name||seen.has(key))fail();seen.add(key);
       const spec=known.get(key);
-      if(!spec||spec.mode!=='asset'){results.push({key,result:mapping.classify(fileName,name,{},[])});continue;}
+      if(!spec){results.push({key,result:mapping.classify(fileName,name,{},[])});continue;}
       const ref=refs.get(sh.getAttributeNS(REL,'id'));if(!ref||ref.kind!=='worksheet')fail();
       const ws=xml(await zip.read(ref.path),MAIN,'worksheet'),sheetData=one(ws,MAIN,'sheetData');
       if(!sheetData)fail();
@@ -150,7 +150,7 @@
           if(!match||Number(match[2])!==num||seenCells.has(match[1]))fail();
           seenCells.add(match[1]);
           // Decode only mapped columns; never return secret columns or raw rows.
-          if(spec.columns.includes(match[1]))out[match[1]]=readCell(c,strings);
+          if(spec.columns.includes(match[1])||(num===spec.headerRow&&spec.headerColumns.includes(match[1])))out[match[1]]=readCell(c,strings);
         }
         if(num===spec.headerRow)header=out;
         else{rows[num-spec.headerRow-1]=out;max=Math.max(max,num);}

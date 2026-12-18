@@ -7,10 +7,10 @@ const scan=rows=>m.classify('ESCANER.xlsx','RENTA',header,rows);
 test('19 known sheets with explicit review-only modes',()=>{
   const sheets=m.describe();assert.equal(sheets.length,19);
   assert.equal(sheets.filter(x=>x.mode==='asset').length,11);
-  assert.equal(m.classify('PC.xlsm','HISTORICO',{},[]).status,'history_review');
-  assert.equal(m.classify('PC.xlsm','Ingreso',{},[]).status,'intake_review');
-  assert.equal(m.classify('ESCANER.xlsx','BATERIAS',{},[]).status,'relationship_review');
-  assert.equal(m.classify('IMPRESORA.xlsx','CABLE DE LINEA',{},[]).status,'stock_review');
+  assert.equal(m.classify('PC.xlsm','HISTORICO',{},[]).status,'header_mismatch');
+  assert.equal(m.classify('PC.xlsm','Ingreso',{},[]).status,'header_mismatch');
+  assert.equal(m.classify('ESCANER.xlsx','BATERIAS',{},[]).status,'header_mismatch');
+  assert.equal(m.classify('IMPRESORA.xlsx','CABLE DE LINEA',{},[]).status,'header_mismatch');
 });
 test('header mismatch and unknown sheets fail closed',()=>{
   assert.equal(m.classify('ESCANER.xlsx','RENTA',{...header,H:text('OTRO')},[]).status,'header_mismatch');
@@ -38,4 +38,43 @@ test('battery without usable serial is not automatically an asset',()=>{
   const h={B:text('FOLIO'),D:text('MARCA'),E:text('MODELO'),F:text('NUMERO SERIE')};
   const r=m.classify('CARGADOR Y BATERIA ESCANER.xlsx','BATERIA',h,[{B:text('001'),F:text('SIN SERIE')}]).rows[0];
   assert.equal(r.status,'review');
+});
+
+const headers=x=>Object.fromEntries(Object.entries(x).map(([k,v])=>[k,text(v)]));
+test('battery relationship preview distinguishes its serial from the scanner serial',()=>{
+  const header=headers({B:'FOLIO',D:'MARCA',E:'MODELO',F:'P/N',G:'NUMERO SERIE',H:'MARCA ESCANER',I:'MODELO ESCANER',K:'NOMBRE SOTI',L:'NUMERO SERIE'});
+  const r=m.classify('ESCANER.xlsx','BATERIAS',header,[{B:text('0001'),G:text('BAT001'),L:text('SCN001'),N:text('SYNTHETIC PRIVATE')}]);
+  assert.equal(r.status,'relationship_review');assert.deepEqual(r.rows,[]);
+  assert.equal(r.specialRows[0].fields.serial_number,'BAT001');assert.equal(r.specialRows[0].fields.parent_serial,'SCN001');
+  assert.equal(Object.keys(r.specialRows[0].fields).length,3);
+  assert.equal(m.classify('ESCANER.xlsx','BATERIAS',{...header,H:text('OTHER')},[]).status,'header_mismatch');
+});
+test('SIM preview does not decode or return PIN, chip code, barcode or employee columns',()=>{
+  const h=headers({B:'FOLIO',D:'PROVEEDOR',F:'SERIE SIM',I:'NO. TELEFONO',L:'DISPOSITIVO',M:'MODELO',N:'NÚMERO SERIE'});
+  const r=m.classify('ESCANER.xlsx','SIM',h,[{F:text('0000123'),I:{type:'number',value:'5200000000'},G:text('PRIVATE'),H:text('PRIVATE'),J:text('PRIVATE'),Q:text('PRIVATE')}]);
+  assert.equal(r.status,'sim_review');assert.deepEqual(r.rows,[]);
+  assert.deepEqual(Object.keys(r.specialRows[0].fields),['sim_serial']);
+  assert.equal(r.specialRows[0].fields.sim_serial,'0000123');
+  assert.ok(r.specialRows[0].issues.some(x=>x.code==='sim_identity_review'));
+  assert.ok(r.specialRows[0].issues.some(x=>x.code==='non_text_review'));
+  const spec=m.describe().find(s=>s.key==='ESCANER.XLSX|SIM');
+  assert.ok(['G','H','J','Q'].every(k=>!spec.columns.includes(k)));
+});
+test('all four stock sheets preserve product clues but never infer quantity from rows or folios',()=>{
+  for(const name of ['CABLE ALIMENTACION DC','CABLE DE LINEA','CABLE TRANSF DATOS','ADAPTADOR BASE']){
+    const adapter=name==='ADAPTADOR BASE',h=headers(adapter?{B:'FOLIO',C:'DESCRIPCION',D:'MARCA',E:'P/N'}:{B:'FOLIO',C:'DESCRIPCION',D:'P/N'});
+    const fields={B:text('002'),C:text('Synthetic'),[adapter?'E':'D']:text('0001')};
+    const r=m.classify('IMPRESORA.xlsx',name,h,[fields,fields]);
+    assert.equal(r.status,'stock_review');assert.equal(r.rows.length,0);assert.equal(r.specialRows.length,2);
+    assert.ok(r.specialRows.every(row=>!Object.hasOwn(row.fields,'quantity')&&row.issues.some(i=>i.code==='quantity_not_provided')));
+    assert.equal(r.specialRows[0].fields.part_number,'0001');
+  }
+});
+test('historic and intake PC rows stay isolated; row number reflects header position',()=>{
+  const h=headers({A:'FOLIO',C:'MARCA',D:'MODELO',E:'NO. MODELO',F:'SERIE',N:'NOMBRE EQUIPO',U:'TIPO MOV'});
+  const r=m.classify('PC.xlsm','HISTORICO',h,[{F:text('0001'),U:text('Synthetic'),O:text('PRIVATE')},{F:text('0001')}]);
+  assert.equal(r.status,'history_review');assert.equal(r.specialRows.length,2);assert.equal(r.rows.length,0);
+  assert.deepEqual(Object.keys(r.specialRows[0].fields),['serial_number','movement_type']);
+  const i=m.classify('PC.xlsm','Ingreso',headers({A:'MARCA',B:'MODELO',C:'NO. MODELO',D:'SERIE',E:'NUM. INV.',F:'NOMBRE EQUIPO'}),[{D:text('0002')}]);
+  assert.equal(i.status,'intake_review');assert.equal(i.specialRows[0].row,2);assert.equal(i.rows.length,0);
 });

@@ -43,3 +43,16 @@ test('reject duplicate sheet/row ids and invalid snapshot',()=>{
   assert.throws(()=>plan([sheet('a',row('001'),row('002'))],[]),TypeError);
   assert.throws(()=>plan([],[asset('a','001',{revision:0})]),TypeError);
 });
+
+test('special previews are isolated from candidates and provide only counts of compatible serials',()=>{
+  const relationship={key:'battery',result:{status:'relationship_review',rows:[],specialRows:[
+    {row:3,category:'battery',status:'review',fields:{serial_number:'BAT001',parent_serial:'0001',pin:'PRIVATE'},issues:[]}
+  ]}};
+  const x=plan([relationship,sheet('asset',row('0001'))],[asset('a','0001'),asset('b','BAT001',{category_code:'battery'})]);
+  assert.equal(x.rows.length,1);assert.equal(x.rows[0].status,'match_candidate');
+  assert.equal(x.specialRows.length,1);assert.equal(x.specialRows[0].status,'special_review');
+  assert.equal(x.specialRows[0].fields.pin,undefined);
+  assert.deepEqual(x.specialRows[0].hints,[{field:'serial_number',total:1,compatible:1},{field:'parent_serial',total:1,compatible:1}]);
+  assert.equal(x.sheets[0].count,1);
+  assert.throws(()=>plan([{...relationship,result:{...relationship.result,rows:[row('001')]}}],[]));
+});

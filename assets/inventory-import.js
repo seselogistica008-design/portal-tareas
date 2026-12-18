@@ -59,7 +59,7 @@
         issues:[...r.issues,{field:'serial_number',code:'historical_serial_conflict'}]};
       return {...r,key:rowKey(r),match};
     });
-    return freeze({sheets:p.sheets,rows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
+    return freeze({sheets:p.sheets,rows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
       {review:0,new_candidate:0,match_candidate:0,conflict:0})});
   }
   function createFlow(client,options={}){

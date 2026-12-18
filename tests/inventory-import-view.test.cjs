@@ -39,3 +39,8 @@ test('prepare only chosen eligible rows, copies decisions and enforces 100 limit
   assert.throws(()=>selectedPayload([row('b','review')],new Set(['b']),choices));
   assert.throws(()=>selectedPayload([],new Set(Array.from({length:101},(_,i)=>String(i))),choices));
 });
+
+test('only basic candidate statuses can enter selected payload',()=>{
+  assert.equal(canSelect(row('special','special_review')),false);
+  assert.throws(()=>selectedPayload([row('special','special_review')],new Set(['special']),new Map()));
+});

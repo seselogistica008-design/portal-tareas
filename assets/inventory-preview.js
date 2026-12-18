@@ -15,13 +15,36 @@
   function plan(sheets,assets,baselines={}){
     if(!reconcile||!Array.isArray(sheets)||!Array.isArray(assets)||sheets.length>100||assets.length>50000)
       throw new TypeError('Invalid or incomplete preview input');
-    const sourceRows=[],sheetReports=[],seenSheets=new Set();
+    const sourceRows=[],specialRows=[],sheetReports=[],seenSheets=new Set();
+    const specialModes={relationship_review:['asset_tag','brand','model','part_number','serial_number','parent_serial'],sim_review:['asset_tag','provider','sim_serial','phone_number','parent_serial'],history_review:['asset_tag','brand','model','model_number','serial_number','device_name','movement_type'],intake_review:['asset_tag','brand','model','model_number','serial_number','device_name'],stock_review:['asset_tag','label','brand','part_number']};
     for(const sheet of sheets){
       if(!sheet||typeof sheet.key!=='string'||!sheet.key||seenSheets.has(sheet.key)||!sheet.result||!Array.isArray(sheet.result.rows))
         throw new TypeError('Invalid or duplicate sheet');
       seenSheets.add(sheet.key);
-      sheetReports.push({key:sheet.key,status:sheet.result.status,count:sheet.result.rows.length});
-      if(sheet.result.status!=='preview_only')continue;
+      const mode=sheet.result.status,extra=sheet.result.specialRows??[];
+      if(!Array.isArray(extra)||extra.length>10000||extra.length&&!own(specialModes,mode))throw new TypeError('Invalid special preview');
+      sheetReports.push({key:sheet.key,status:mode,count:sheet.result.rows.length+extra.length});
+      if(own(specialModes,mode)){
+        if(sheet.result.rows.length)throw new TypeError('Special rows cannot be basic candidates');
+        const seen=new Set();
+        for(const r of extra){
+          if(!r||!Number.isSafeInteger(r.row)||r.row<1||seen.has(r.row)||r.status!=='review'||!r.fields||
+            typeof r.fields!=='object'||Array.isArray(r.fields)||!Array.isArray(r.issues)||typeof r.category!=='string')throw new TypeError('Invalid special row');
+          seen.add(r.row);const fields=Object.create(null);
+          for(const k of specialModes[mode])if(own(r.fields,k)){
+            const v=r.fields[k];if(typeof v!=='string'||!v||v.trim()!==v||v.length>180||/[\u0000-\u001f\u007f]/.test(v))throw new TypeError('Invalid special field');
+            fields[k]=v;
+          }
+          // Only names/codes, never raw values in diagnostics.
+          const issueFields=new Set([...specialModes[mode],'quantity']);
+          const issueCodes=new Set(['formula_review','non_text_review','invalid_text','placeholder_review','phone_format_review','quantity_not_provided','product_label_missing','sim_identity_review','parent_identity_missing','identity_missing']);
+          const issues=r.issues.map(i=>{if(!i||!issueFields.has(i.field)||!issueCodes.has(i.code))throw new TypeError('Invalid special issue');return {field:i.field,code:i.code};});
+          specialRows.push({sourceKey:sheet.key,row:r.row,mode,category:r.category,fields,issues,status:'special_review'});
+          if(specialRows.length+sourceRows.length>50000)throw new RangeError('Special preview exceeds limit');
+        }
+        continue;
+      }
+      if(mode!=='preview_only')continue;
       const seenRows=new Set();
       for(const r of sheet.result.rows){
         if(!r||!Number.isSafeInteger(r.row)||r.row<1||seenRows.has(r.row)||!r.fields||
@@ -34,7 +57,7 @@
         reconcile.compareAsset({}, {}, fields);
         sourceRows.push({sourceKey:sheet.key,row:r.row,category:r.category,fields,
           issues:r.issues.map(x=>({field:x.field,code:x.code})),status:r.status});
-        if(sourceRows.length>50000)throw new RangeError('Batch exceeds limit');
+        if(sourceRows.length+specialRows.length>50000)throw new RangeError('Batch exceeds limit');
       }
     }
     const bySource=new Map(),byAsset=new Map(),byTag=new Map(),sourceTags=new Map(),seenIds=new Set();
@@ -69,7 +92,22 @@
       return {...result,status:comparison.summary.conflict||comparison.summary.review?'conflict':'match_candidate',
         match:{id:asset.id,revision:asset.revision},comparison};
     });
-    return {sheets:sheetReports,rows,summary:rows.reduce((acc,row)=>{
+    // Match hints are counts only, using existing asset snapshot. They are not
+    // proposed writes, identity proof, or links; SIM serial semantics are unknown.
+    const special=specialRows.map(r=>{
+      const hints=[];
+      if(r.fields.serial_number){
+        const candidates=byAsset.get(serialKey(r.fields.serial_number))||[];
+        hints.push({field:'serial_number',total:candidates.length,compatible:candidates.filter(a=>a.category_code===r.category).length});
+      }
+      if(r.fields.parent_serial){
+        const candidates=byAsset.get(serialKey(r.fields.parent_serial))||[];
+        const allowed=r.mode==='relationship_review'?['scanner']:['scanner','phone','tablet'];
+        hints.push({field:'parent_serial',total:candidates.length,compatible:candidates.filter(a=>allowed.includes(a.category_code)).length});
+      }
+      return {...r,hints};
+    });
+    return {sheets:sheetReports,rows,specialRows:special,summary:rows.reduce((acc,row)=>{
       acc[row.status]++;return acc;
     },{review:0,new_candidate:0,match_candidate:0,conflict:0})};
   }
