@@ -7811,7 +7811,13 @@
 
     toast('Hola, ' + state.user.name);
     applyUserPreferences(state.user);
-    if (!applyDefaultView()) go('#/');
+    // Preserve only the exact authenticated inventory deep link from a QR scan.
+    const assetId = window.InventoryAssetQr?.routeAssetId(location.hash);
+    if (assetId && inventoryRouteKey({ name: 'inventory', section: 'assets', assetId }, state.user)) {
+      go('#/inventarios/activos/' + assetId);
+    } else if (assetId) {
+      go('#/');
+    } else if (!applyDefaultView()) go('#/');
   }
 
   async function handleSignup(form) {
