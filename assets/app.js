@@ -158,6 +158,7 @@
     if (inventoryMount && inventoryMount.key === key) {
       // Preserve selection, pending request and DOM across ordinary shell refreshes.
       host.replaceWith(inventoryMount.host);
+      inventoryMount.view.refresh?.();
       return;
     }
     destroyInventoryMount();
@@ -165,6 +166,7 @@
       const view = window.InventoryWorkspace.mount(host, user, route.section, DB.inventoryAccess(user.id), {
         assetId: route.assetId || null,
         openCatalog: function () { go('#/inventarios/activos'); },
+        openAsset: function (id) { if (typeof id === 'string' && inventoryRouteUuid.test(id)) go('#/inventarios/activos/' + id.toLowerCase()); },
         openTask: function (id) { if (typeof id === 'string' && inventoryRouteUuid.test(id)) go('#/tarea/' + id.toLowerCase()); }
       });
       inventoryMount = { key: key, host: host, view: view };
@@ -444,6 +446,7 @@
       }
       const routeName = parseRoute().name;
       if ((result.changed && routeName !== 'qr' && routeName !== 'splan') || (routeName === 'inventory' && !inventoryMount)) render();
+      else if (routeName === 'inventory' && inventoryMount) inventoryMount.view.refresh?.();
       else if (routeName === 'task') {
         if (taskAssetsMount) taskAssetsMount.view.refresh();
         else mountTaskAssets(parseRoute(), state.user);

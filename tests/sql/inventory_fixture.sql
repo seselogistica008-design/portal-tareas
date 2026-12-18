@@ -38,7 +38,8 @@ create table public.tasks(
   status text not null check(status in ('todo','doing','review','done')),
   department text not null check(department in ('general','it','hr')),
   assignee_ids uuid[] not null default '{}',
-  created_by uuid
+  created_by uuid,
+  due_date date
 );
 create or replace function public.is_active()
 returns boolean

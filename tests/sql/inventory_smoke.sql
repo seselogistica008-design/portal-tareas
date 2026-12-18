@@ -2275,4 +2275,95 @@ begin
 end
 $maintenance_anon$;
 
+
+-- Fase 6D: live queue of open work, prioritized by observable conditions, not sent notifications.
+reset role;
+insert into public.inventory_assets(id,category_code,operational_state) values ('ff100000-0000-4000-8000-000000000001','computer','repair');
+insert into public.tasks(id,title,status,department,assignee_ids,created_by,due_date) values
+ ('ff200000-0000-4000-8000-000000000001','Synthetic review','doing','it','{}','00000000-0000-4000-8000-000000000005','2026-12-15'),
+ ('ff200000-0000-4000-8000-000000000002','Synthetic overdue','todo','it','{}','00000000-0000-4000-8000-000000000005','2026-12-17'),
+ ('ff200000-0000-4000-8000-000000000003','Synthetic open','doing','it','{}','00000000-0000-4000-8000-000000000005','2026-12-18'),
+ ('ff200000-0000-4000-8000-000000000004','Synthetic restricted','doing','it',array['00000000-0000-4000-8000-000000000005']::uuid[],'00000000-0000-4000-8000-000000000005',null);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $alerts_setup$
+declare a uuid:='ff100000-0000-4000-8000-000000000001'; t uuid; l uuid; i int;
+begin
+  for i in 1..4 loop
+    t:=('ff200000-0000-4000-8000-00000000000'||i)::uuid;
+    l:=gen_random_uuid();
+    perform public.inventory_change_task_link(l,a,t,'link',null);
+    perform public.inventory_change_maintenance(gen_random_uuid(),a,t,l,'start',null,'diagnostic',null,true);
+    if i=1 then perform public.inventory_change_task_link(gen_random_uuid(),a,t,'unlink',l); end if;
+  end loop;
+end
+$alerts_setup$;
+reset role;
+update public.tasks set status='done' where id='ff200000-0000-4000-8000-000000000001';
+set local role authenticated;
+do $alerts_scope$
+declare data jsonb; i int; n int;
+begin
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    if i in (1,3,5) then
+      data:=public.inventory_maintenance_alerts('2026-12-18','all',0);
+      n:=case when i=1 then 3 else 4 end;
+      if jsonb_array_length(data->'rows')<>n or data#>>'{counts,review}' is distinct from '1'
+        or data#>>'{counts,overdue}' is distinct from '1' or data#>>'{counts,open}' is distinct from (n-2)::text
+        or data#>>'{rows,0,attention}' is distinct from 'review' or data#>>'{rows,1,attention}' is distinct from 'overdue'
+        or data#>>'{rows,2,attention}' is distinct from 'open'
+        or (select count(*) from jsonb_object_keys(data#>'{rows,0}'))<>14
+        or (data#>'{rows,0}') ?| array['serial_number','person_id','imei','iccid','custody','description','assigned_by','started_by']
+        then raise exception 'alert classification/visibility failed %',i; end if;
+      if jsonb_array_length(public.inventory_maintenance_alerts('2026-12-18','review',0)->'rows')<>1
+        or jsonb_array_length(public.inventory_maintenance_alerts('2026-12-18','overdue',0)->'rows')<>1
+        or jsonb_array_length(public.inventory_maintenance_alerts('2026-12-18','all',25)->'rows')<>0
+        or public.inventory_maintenance_alerts('2026-12-17','all',0)#>>'{counts,overdue}' is distinct from '0' then
+        raise exception 'alert filter or date failed'; end if;
+    else
+      begin
+        perform public.inventory_maintenance_alerts('2026-12-18','all',0);
+        raise exception using errcode='XX000',message='unauthorized alerts';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end
+$alerts_scope$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $alerts_close$
+declare a uuid:='ff100000-0000-4000-8000-000000000001'; t uuid:='ff200000-0000-4000-8000-000000000002';
+  l uuid; r uuid;
+begin
+  select request_id into strict l from public.inventory_task_links where task_id=t and asset_id=a;
+  select request_id into strict r from public.inventory_maintenance_cycles where link_id=l and closed_at is null;
+  perform public.inventory_change_maintenance(gen_random_uuid(),a,t,l,'close',r,null,'not_resolved',true);
+  if public.inventory_maintenance_alerts('2026-12-18','all',0)#>>'{counts,overdue}' is distinct from '0' then
+    raise exception 'closed work remained in live queue'; end if;
+end
+$alerts_close$;
+reset role;
+update public.tasks set department='hr' where id='ff200000-0000-4000-8000-000000000003';
+delete from public.tasks where id='ff200000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $alerts_hidden$
+declare data jsonb;
+begin
+  data:=public.inventory_maintenance_alerts('2026-12-18','all',0);
+  if jsonb_array_length(data->'rows')<>0 or data#>>'{counts,review}' is distinct from '0'
+    or data#>>'{counts,overdue}' is distinct from '0' or data#>>'{counts,open}' is distinct from '0' then
+    raise exception 'hidden alerts or counts leaked'; end if;
+end
+$alerts_hidden$;
+set local role anon;
+do $alerts_anon$
+begin
+  begin
+    perform public.inventory_maintenance_alerts('2026-12-18','all',0);
+    raise exception using errcode='XX000',message='anonymous alerts';
+  exception when insufficient_privilege then null; end;
+end
+$alerts_anon$;
+
 rollback;

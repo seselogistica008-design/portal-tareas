@@ -585,3 +585,27 @@ test('maintenance work cycles enforce audited link scope, explicit typed start/c
     {...closed,closed_at:'2026-12-18T00:00:00.123455+00:00'}])assert.throws(()=>normalizeMaintenanceHistory({...open,rows:[invalid]},scope,0));
   assert.throws(()=>buildMaintenanceRequest({...page,rows:[closed]},scope,'close',id(4),null,'cancelled',id(7),true));
 });
+
+test('private maintenance queue classifies open work at a calendar date, validates counts and scope',()=>{
+  const {normalizeMaintenanceAlerts,maintenanceAttention,localCalendarDate}=require('../assets/inventory-workspace.js');
+  const id=n=>'9a000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const date='2026-12-18',time='2026-12-18T00:00:00.123456+00:00';
+  const base={cycle_id:id(1),link_id:id(2),asset_id:id(3),task_id:id(4),kind:'diagnostic',started_at:time,category_label:'Computadora',
+    asset_tag:null,asset_state:'repair',task_title:'Synthetic',task_status:'doing',due_date:'2026-12-17',link_active:true,attention:'overdue'};
+  const review={...base,cycle_id:id(5),link_id:id(6),task_status:'done',attention:'review'};
+  const open={...base,cycle_id:id(7),link_id:id(8),due_date:date,attention:'open'};
+  const page={as_of:date,filter:'all',offset:0,counts:{review:1,overdue:1,open:1},more:false,rows:[review,base,open]};
+  assert.equal(normalizeMaintenanceAlerts(page,date,'all',0),page);
+  assert.equal(localCalendarDate(new Date(2026,11,18,12)),date);
+  assert.equal(maintenanceAttention({...base,link_active:false},date),'review');
+  assert.equal(maintenanceAttention({...base,asset_state:'lost'},date),'review');
+  assert.equal(maintenanceAttention({...base,due_date:null},date),'open');
+  assert.equal(normalizeMaintenanceAlerts({...page,filter:'review',rows:[review]},date,'review',0).rows[0],review);
+  assert.throws(()=>normalizeMaintenanceAlerts({...page,rows:[base,review,open]},date,'all',0));
+  assert.throws(()=>normalizeMaintenanceAlerts({...page,rows:[review,{...base,attention:'open'},open]},date,'all',0));
+  assert.throws(()=>normalizeMaintenanceAlerts({...page,rows:[review,base,{...open,serial_number:'not allowed'}]},date,'all',0));
+  assert.throws(()=>normalizeMaintenanceAlerts({...page,counts:{review:1,overdue:2,open:1}},date,'all',0));
+  assert.throws(()=>normalizeMaintenanceAlerts(page,'2026-02-31','all',0));
+  assert.throws(()=>normalizeMaintenanceAlerts(page,date,'all',25));
+  assert.throws(()=>normalizeMaintenanceAlerts({...page,filter:'open',rows:[review]},date,'open',0));
+});

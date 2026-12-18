@@ -2093,12 +2093,102 @@
     }
     void load();return Object.freeze({destroy(){alive=false;seq++;page=null;current=null;cursors=[];root.replaceChildren();root.remove();}});
   }
+  const maintenanceAttentionLabels=Object.freeze({review:'Requiere revisión',overdue:'Tarea vencida',open:'Trabajo abierto'});
+  function calendarDate(value){
+    if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+    const date=new Date(value+'T00:00:00Z');
+    return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+  }
+  function localCalendarDate(now=new Date()){
+    return String(now.getFullYear()).padStart(4,'0')+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+  }
+  function maintenanceAttention(row,asOf){
+    return !row.link_active||row.task_status==='done'||['retired','lost'].includes(row.asset_state)?'review':
+      row.due_date!==null&&row.due_date<asOf?'overdue':'open';
+  }
+  function normalizeMaintenanceAlerts(data,asOf,filter,offset){
+    const id=v=>typeof v==='string'&&uuid.test(v);
+    if(!calendarDate(asOf)||asOf<'2000-01-01'||asOf>'2100-12-31'||!['all','review','overdue','open'].includes(filter)||
+      !Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0||!data||data.as_of!==asOf||data.filter!==filter||
+      data.offset!==offset||!data.counts||!['review','overdue','open'].every(k=>Number.isSafeInteger(data.counts[k])&&data.counts[k]>=0)||
+      !Array.isArray(data.rows)||typeof data.more!=='boolean')throw new Error('Seguimiento inválido');
+    const count=filter==='all'?data.counts.review+data.counts.overdue+data.counts.open:data.counts[filter];
+    if(!Number.isSafeInteger(count)||data.rows.length!==Math.min(25,Math.max(0,count-offset))||data.more!==(count>offset+25))throw new Error('Página de seguimiento inválida');
+    const seen=new Set(),ranks={review:0,overdue:1,open:2};let previous=null;
+    for(const r of data.rows){
+      if(!r||Object.keys(r).length!==14||![r.cycle_id,r.link_id,r.asset_id,r.task_id].every(id)||seen.has(r.cycle_id)||
+        !Object.hasOwn(maintenanceKinds,r.kind)||typeof r.category_label!=='string'||r.category_label.length<1||r.category_label.length>160||
+        (r.asset_tag!==null&&(typeof r.asset_tag!=='string'||r.asset_tag.length<1||r.asset_tag.length>240))||
+        !Object.hasOwn(states,r.asset_state)||typeof r.task_title!=='string'||r.task_title.length<1||r.task_title.length>400||
+        !Object.hasOwn(inventoryTaskStatus,r.task_status)||(r.due_date!==null&&!calendarDate(r.due_date))||typeof r.link_active!=='boolean'||
+        r.attention!==maintenanceAttention(r,asOf)||(filter!=='all'&&r.attention!==filter))throw new Error('Registro de seguimiento inválido');
+      const rank=ranks[r.attention],time=custodyTime(r.started_at);
+      if(previous&&(rank<previous.rank||rank===previous.rank&&(time<previous.time||time===previous.time&&r.cycle_id<=previous.id)))
+        throw new Error('Orden de seguimiento inválido');
+      seen.add(r.cycle_id);previous={rank,time,id:r.cycle_id};
+    }
+    return data;
+  }
+  function mountMaintenanceAlerts(host,api,actions){
+    const doc=host.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    let seq=0,requested=false,opening=false,offset=0,filter='all',asOf=localCalendarDate();
+    const valid=token=>actions.valid()&&token===seq;
+    const refresh=()=>{if(!actions.valid()||opening)return;const today=localCalendarDate();if(today!==asOf){asOf=today;offset=0;}void load();};
+    async function load(notice=null){
+      if(!actions.valid()||opening)return;
+      requested=true;const token=++seq;content.replaceChildren(el('p','Consultando seguimiento…','inv-muted'));
+      try{
+        const page=normalizeMaintenanceAlerts(await api.maintenanceAlerts(asOf,filter,offset),asOf,filter,offset);
+        if(!valid(token))return;
+        const view=el('div',null,'inv-dashboard-content');
+        if(notice)view.append(el('p',notice,'inv-status'));
+        const stats=el('div',null,'inv-stats');
+        for(const k of ['review','overdue','open']){
+          const item=el('div',null,'inv-panel');item.append(el('strong',page.counts[k].toLocaleString('es-MX')),el('span',maintenanceAttentionLabels[k],'inv-muted'));stats.append(item);
+        }
+        view.append(stats,el('p','Fecha local de referencia: '+asOf+' · Conteos únicamente de trabajos abiertos actualmente visibles.','inv-muted'));
+        const label=el('label','Mostrar'),select=el('select');
+        for(const [k,text] of [['all','Todos'],...Object.entries(maintenanceAttentionLabels)]){const option=el('option',text);option.value=k;select.append(option);}
+        select.value=filter;select.addEventListener('change',()=>{filter=select.value;offset=0;void load();});label.append(select);view.append(label);
+        if(!page.rows.length)view.append(el('p','No hay trabajos visibles en esta página.','inv-muted'));
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');item.append(el('strong',r.task_title),el('p',maintenanceAttentionLabels[r.attention]+' · '+maintenanceKinds[r.kind]),
+            el('p',r.category_label+' · Folio: '+(r.asset_tag||'Sin folio')+' · '+states[r.asset_state],'inv-muted'),
+            el('p','Tarea: '+inventoryTaskStatus[r.task_status]+' · '+(r.link_active?'Vínculo vigente':'Vínculo cerrado')+
+              (r.due_date?' · Vencimiento: '+r.due_date:''),'inv-muted'),
+            el('p','Inicio: '+new Date(r.started_at).toLocaleString('es-MX'),'inv-muted'));
+          if(typeof actions.openAsset==='function')item.append(btn('Abrir ficha del equipo',()=>void open(page,r)));
+          view.append(item);
+        }
+        const controls=el('div',null,'inv-controls');
+        if(offset>0)controls.append(btn('Anterior',()=>{offset-=25;void load();}));
+        if(page.more&&offset<100000)controls.append(btn('Siguiente',()=>{offset+=25;void load();}));
+        controls.append(btn('Actualizar',refresh));view.append(controls);content.replaceChildren(view);
+      }catch(_){if(valid(token))content.replaceChildren(el('p','No se pudo verificar el seguimiento.','inv-status'),btn('Reintentar',refresh));}
+    }
+    async function open(page,row){
+      if(!actions.valid()||opening||typeof actions.openAsset!=='function')return;
+      const token=++seq;opening=true;content.replaceChildren(el('p','Verificando trabajo antes de abrir…','inv-muted'));
+      try{
+        const latest=normalizeMaintenanceAlerts(await api.maintenanceAlerts(page.as_of,page.filter,page.offset),page.as_of,page.filter,page.offset);
+        if(!valid(token))return;
+        if(!latest.rows.some(r=>r.cycle_id===row.cycle_id&&r.link_id===row.link_id&&r.asset_id===row.asset_id))throw new Error('Trabajo no verificable');
+        actions.openAsset(row.asset_id);
+      }catch(_){opening=false;if(valid(token))void load('El trabajo cambió o dejó de estar visible.');}
+      finally{opening=false;}
+    }
+    host.append(el('h3','Seguimiento de mantenimiento'),el('p','Bandeja privada de trabajo pendiente, sin envío de mensajes externos.','inv-muted'),content);
+    content.append(btn('Consultar seguimiento',refresh));
+    return Object.freeze({refresh(){if(requested&&!opening)refresh();}});
+  }
   function mount(host,user,route,api,options={}){
     const key=contextKey(user,route,options.assetId??null);
     if(!key||!host||!host.ownerDocument||!api)throw new Error('Acceso a inventarios denegado');
     const doc=host.ownerDocument,root=doc.createElement('section');
     root.className='inventory-import-view inventory-workspace';host.replaceChildren(root);
-    let alive=true,child=null,unsubscribe=null,request=0,batchRequest=0,recordRequest=0;
+    let alive=true,child=null,unsubscribe=null,request=0,batchRequest=0,recordRequest=0,alertView=null;
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const button=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
     const link=(label,href)=>{const n=el('a',label,'btn btn-ghost');n.href=href;return n;};
@@ -2146,6 +2236,8 @@
           }catch(_){if(alive&&seq===request)content.replaceChildren(el('p','Resumen no disponible. Comprueba conexión, permisos y que la base de inventarios esté habilitada.','inv-status'));}
           finally{if(alive&&seq===request)refresh.disabled=false;}
         }
+        const alerts=el('div',null,'inv-panel');root.append(alerts);
+        alertView=mountMaintenanceAlerts(alerts,api,{valid:()=>alive,openAsset:options.openAsset});
         const recordLookup=el('div',null,'inv-panel');
         recordLookup.append(el('h3','Verificar una solicitud'));
         const typeLabel=el('label','Tipo de solicitud'),recordType=el('select');
@@ -2186,8 +2278,8 @@
         }
         void load();
       }
-      return Object.freeze({destroy});
+      return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });

@@ -3420,7 +3420,7 @@
         name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3481,6 +3481,14 @@
           p_person:id,p_custody_offset:custodyOffset,p_history_offset:historyOffset
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
+        return result.data;
+      },
+      maintenanceAlerts:async function(asOf,filter='all',offset=0){
+        guard(false);
+        if(typeof asOf!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(asOf)||!['all','review','overdue','open'].includes(filter)||
+          !Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)throw new Error('Consulta de seguimiento inválida.');
+        const result=await rpc('inventory_maintenance_alerts',{p_as_of:asOf,p_filter:filter,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar el seguimiento de mantenimiento.');
         return result.data;
       },
       maintenanceHistory:async function(scope,offset=0){

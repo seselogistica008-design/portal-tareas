@@ -8991,3 +8991,42 @@ as $inventory_change_maintenance$
 $inventory_change_maintenance$;
 revoke all on function public.inventory_change_maintenance(uuid,uuid,uuid,uuid,text,uuid,text,text,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_change_maintenance(uuid,uuid,uuid,uuid,text,uuid,text,text,boolean) to authenticated;
+
+-- Fase 6D: a live, private work queue, not a persisted notification or external delivery.
+-- The date is an explicit client calendar date used only to compare current task due dates.
+create or replace function public.inventory_maintenance_alerts(p_as_of date,p_filter text default 'all',p_offset integer default 0)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_maintenance_alerts$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado'; end if;
+  if p_as_of is null or p_as_of<date '2000-01-01' or p_as_of>date '2100-12-31' or p_filter is null
+    or p_filter not in ('all','review','overdue','open') or p_offset is null or p_offset<0 or p_offset>100000 or p_offset%25<>0 then
+    raise exception using errcode='22023',message='Consulta inválida'; end if;
+  with scoped as (
+    select m.request_id as cycle_id,l.request_id as link_id,l.asset_id,l.task_id,m.kind,m.started_at,
+      c.label as category_label,a.asset_tag,a.operational_state as asset_state,t.title as task_title,t.status as task_status,
+      t.due_date,l.unlinked_at is null as link_active,
+      case when l.unlinked_at is not null or t.status='done' or a.operational_state in ('retired','lost') then 'review'
+        when t.due_date<p_as_of then 'overdue' else 'open' end as attention
+    from public.inventory_maintenance_cycles m join public.inventory_task_links l on l.request_id=m.link_id
+      join public.inventory_assets a on a.id=l.asset_id join public.inventory_categories c on c.code=a.category_code
+      join public.tasks t on t.id=l.task_id
+    where m.closed_at is null and t.department='it'
+  ), selected as (
+    select *,case attention when 'review' then 0 when 'overdue' then 1 else 2 end as rank
+      from scoped where p_filter='all' or attention=p_filter
+  ), page as (
+    select * from selected order by rank,started_at,cycle_id offset p_offset limit 26
+  ), visible as (select * from page order by rank,started_at,cycle_id limit 25)
+  select jsonb_build_object('as_of',p_as_of,'filter',p_filter,'offset',p_offset,
+    'counts',(select jsonb_build_object('review',count(*) filter(where attention='review'),
+      'overdue',count(*) filter(where attention='overdue'),'open',count(*) filter(where attention='open')) from scoped),
+    'more',(select count(*)>25 from page),'rows',coalesce((select jsonb_agg(to_jsonb(v)-'rank' order by rank,started_at,cycle_id)
+      from visible v),'[]'::jsonb)) into v_data;
+  return v_data;
+end
+$inventory_maintenance_alerts$;
+revoke all on function public.inventory_maintenance_alerts(date,text,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_maintenance_alerts(date,text,integer) to authenticated;
