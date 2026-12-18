@@ -81,3 +81,7 @@ El respaldo JSON de Administración incluye correos y datos de las personas. Gu�
 
 ## Integración v110 (pendiente de despliegue)
 El nuevo CV falla cerrado si la ruta narrativa no está autorizada; no hay consultas posteriores a la IA. Los detalles especiales requieren pareja activa configurada fuera de Git, RLS y verificación de fotos desde el servidor; no se consideran cifrado de extremo a extremo. Las notificaciones no amplían permisos de las tareas ni de Mi espacio. Consultar `docs/integration-release-plan.md`; no aplicar SQL ni habilitar el módulo privado sin la revisión y aceptación previstas.
+
+## Vista previa de perfil y notificaciones internas
+
+La tarjeta de contacto consulta por UUID solo `id, name, email, department, active, avatar_path, color` bajo la RLS existente de `profiles`. Si la persona solo es visible por una tarea autorizada, se usa la proyección mínima ya existente de `get_visible_task_profiles` (nombre y avatar); nunca se obtiene correo o área mediante privilegios adicionales. Cierra la vista en navegación, cambio de sesión y refresco normal; no almacena datos de tarjeta en caché ni añade RLS/RPC. No hay revocación instantánea de datos ya visualizados. Los eventos nuevos de asignación registran actor desde auth.uid() del trigger, y la política de lectura lo excluye sin cambiar el conjunto de otros destinatarios. La retirada del envío a Teams deja el endpoint inerte en código; requiere autorización para desactivar en producción. Consultar NOTIFICATIONS.md.

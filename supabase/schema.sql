@@ -21,6 +21,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   name text not null check (char_length(name) between 1 and 80),
   email text not null default '',
+  -- Legado sin uso; conservar hasta una decisión explícita de retención.
   teams_email text not null default '' check (
     teams_email = '' or teams_email ~* '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
   ),
@@ -2003,50 +2004,7 @@ as $$
   order by p.name;
 $$;
 
--- Perfiles mínimos de los responsables de una tarea para notificaciones.
--- Solo service_role puede ejecutarla; el Edge Function pasa el usuario que ya
--- validó y la función comprueba que siga activo y autorizado sobre la tarea.
--- No expone el perfil completo ni amplía profiles_select.
-create or replace function public.get_task_notification_profiles(
-  p_task_id uuid,
-  p_requested_by uuid
-)
-returns table (
-  id uuid,
-  name text,
-  mention_email text
-)
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select
-    p.id,
-    p.name,
-    coalesce(nullif(p.teams_email, ''), p.email) as mention_email
-  from public.tasks t
-  join public.profiles p on p.id = any(t.assignee_ids)
-  where t.id = p_task_id
-    and p.active = true
-    and exists (
-      select 1
-      from public.profiles me
-      where me.id = p_requested_by
-        and me.active = true
-        and (
-          (me.role = 'admin' and me.is_super_admin = true)
-          or (
-            me.role = 'admin'
-            and me.is_super_admin = false
-            and me.department = t.department
-          )
-          or p_requested_by = any(t.assignee_ids)
-          or t.created_by = p_requested_by
-        )
-    )
-  order by p.name;
-$$;
+-- La RPC exclusiva de avisos externos de Teams se retiró; no recrear.
 
 -- El autor, el id y la fecha de creación no se pueden reescribir.
 -- Cualquiera de las dos personas autorizadas puede editar el contenido.
@@ -2354,10 +2312,6 @@ revoke all on function public.get_visible_task_profiles() from anon;
 revoke all on function public.get_visible_task_profiles() from service_role;
 grant execute on function public.get_visible_task_profiles() to authenticated;
 
-revoke all on function public.get_task_notification_profiles(uuid, uuid) from public;
-revoke all on function public.get_task_notification_profiles(uuid, uuid) from anon;
-revoke all on function public.get_task_notification_profiles(uuid, uuid) from authenticated;
-grant execute on function public.get_task_notification_profiles(uuid, uuid) to service_role;
 
 revoke all on function public.protect_private_space_entry_update() from public;
 revoke all on function public.protect_private_space_entry_update() from anon;
@@ -6458,6 +6412,9 @@ create table if not exists public.portal_notification_events (
   check ((kind='task_assigned' and task_id is not null and assignee_id is not null and entry_id is null)
       or (kind='private_space_message' and entry_id is not null and task_id is null and assignee_id is null))
 );
+-- Actor is assigned only by the trusted trigger; historical events keep NULL.
+alter table public.portal_notification_events
+  add column if not exists actor_id uuid references public.profiles(id) on delete set null;
 create index if not exists portal_notifications_created_idx on public.portal_notification_events(created_at desc,id);
 create index if not exists portal_notifications_task_idx on public.portal_notification_events(task_id) where task_id is not null;
 create index if not exists portal_notifications_entry_idx on public.portal_notification_events(entry_id) where entry_id is not null;
@@ -6480,7 +6437,7 @@ drop policy if exists portal_notification_events_read on public.portal_notificat
 create policy portal_notification_events_read on public.portal_notification_events
   for select to authenticated using (
     (select public.is_active()) and revoked_at is null and (
-      (kind='task_assigned' and exists (
+      (kind='task_assigned' and actor_id is distinct from (select auth.uid()) and exists (
         select 1 from public.tasks t
         where t.id=portal_notification_events.task_id
           and portal_notification_events.assignee_id=any(t.assignee_ids)
@@ -6518,8 +6475,8 @@ begin
     where e.kind='task_assigned' and e.task_id=new.id and e.revoked_at is null
       and not (e.assignee_id=any(coalesce(new.assignee_ids,'{}'::uuid[])));
   end if;
-  insert into public.portal_notification_events(kind,task_id,assignee_id)
-  select 'task_assigned',new.id,a.uid
+  insert into public.portal_notification_events(kind,task_id,assignee_id,actor_id)
+  select 'task_assigned',new.id,a.uid,auth.uid()
   from (select distinct unnest(coalesce(new.assignee_ids,'{}'::uuid[])) uid) a
   join public.profiles p on p.id=a.uid and p.active
   where not (a.uid=any(v_previous));

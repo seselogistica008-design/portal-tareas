@@ -50,24 +50,79 @@ do $$begin
 end$$;
 reset role;
 
+-- The IT admin (003) makes the assignment; other permitted viewers still see it.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true);
 insert into public.tasks(id,title,department,assignee_ids)
  values('30000000-0000-0000-0000-000000000001','Synthetic task','it',array['00000000-0000-0000-0000-000000000004'::uuid]);
 insert into public.private_space_entries(id,entry_type,author_id)
  values('40000000-0000-0000-0000-000000000001','mensaje','00000000-0000-0000-0000-000000000001');
 set local role authenticated;
+do $$begin
+  if public.portal_notification_unread()<>0 or exists(select 1 from public.portal_notification_events) then raise exception 'assigning area admin sees own event'; end if;
+  perform public.portal_notifications_read_all();
+  if exists(select 1 from public.portal_notification_receipts) then raise exception 'own event receipt'; end if;
+end$$;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
-do $$begin if public.portal_notification_unread()<>1 then raise exception 'sender general admin count'; end if; end$$;
+do $$begin if public.portal_notification_unread()<>1 then raise exception 'general admin count for others assignment'; end if; end$$;
 select public.portal_notifications_read_all();
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
 do $$begin if public.portal_notification_unread()<>1 then raise exception 'independent receipt'; end if; end$$;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
 do $$begin if public.portal_notification_unread()<>1 then raise exception 'private recipient count'; end if; end$$;
 reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
 update public.tasks set assignee_ids='{}' where id='30000000-0000-0000-0000-000000000001';
 update public.tasks set assignee_ids=array['00000000-0000-0000-0000-000000000004'::uuid] where id='30000000-0000-0000-0000-000000000001';
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
 do $$begin if public.portal_notification_unread()<>1 then raise exception 'stale event reappeared'; end if; end$$;
+reset role;
+
+-- General admin assigns both themself and a member. They see neither event;
+-- the new member and authorized area administrator still receive theirs.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+insert into public.tasks(id,title,department,assignee_ids) values
+ ('30000000-0000-0000-0000-000000000002','Multi','it',array['00000000-0000-0000-0000-000000000001'::uuid,'00000000-0000-0000-0000-000000000004'::uuid]);
+set local role authenticated;
+do $$begin
+ if public.portal_notification_unread()<>0 or exists(select 1 from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000002') then raise exception 'general actor sees own assignment'; end if;
+end$$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
+do $$begin
+ if (select count(*) from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000002')<>1 or public.portal_notification_unread()<>2 then raise exception 'member did not receive other assignment'; end if;
+end$$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true);
+do $$begin
+ if (select count(*) from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000002')<>2 then raise exception 'area admin cannot observe other actor'; end if;
+end$$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
+do $$begin
+ if exists(select 1 from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000002') or public.portal_notification_unread()<>1 then raise exception 'unrelated area or private message regression'; end if;
+end$$;
+reset role;
+-- Member self-assignment hides only from the member; administrators retain current scope.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
+insert into public.tasks(id,title,department,assignee_ids) values
+ ('30000000-0000-0000-0000-000000000003','Self','it',array['00000000-0000-0000-0000-000000000004'::uuid]);
+update public.tasks set title='Edit only' where id='30000000-0000-0000-0000-000000000003';
+set local role authenticated;
+do $$begin
+ if exists(select 1 from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000003') then raise exception 'member self-assignment visible'; end if;
+end$$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
+do $$begin
+ if (select count(*) from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000003')<>1 then raise exception 'other actor event missing or duplicate'; end if;
+end$$;
+reset role;
+-- Previously stored events have unknown actor, not guessed from task creator.
+select set_config('request.jwt.claim.sub','',true);
+insert into public.tasks(id,title,department,assignee_ids) values
+ ('30000000-0000-0000-0000-000000000004','Legacy','it',array['00000000-0000-0000-0000-000000000004'::uuid]);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',true);
+do $$begin
+ if (select count(*) from public.portal_notification_events where task_id='30000000-0000-0000-0000-000000000004' and actor_id is null)<>1 then raise exception 'legacy unknown actor lost'; end if;
+end$$;
 reset role;
 
 do $$begin

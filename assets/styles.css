@@ -4905,3 +4905,22 @@ input[type="file"]:disabled::file-selector-button {
 .emoji-item:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
 .emoji-shortcut-hint { font-size:11px;line-height:1.5;color:var(--muted);margin:0;padding:8px 2px 0;border-top:1px solid var(--line); }
 .emoji-shortcut-hint code { color:var(--text);font:inherit;font-weight:650; }
+
+
+/* Compact, read-only contact card; existing Portal360 colors/dark theme. */
+.profile-preview-trigger { display:inline-flex; align-items:center; padding:0; margin:0; border:0; border-radius:6px; color:inherit; background:none; cursor:pointer; font:inherit; line-height:inherit; text-align:left; min-width:0; }
+.profile-preview-trigger.is-avatar { border-radius:50%; flex:none; }
+.profile-preview-trigger.is-name { max-width:100%; overflow-wrap:anywhere; }
+.profile-preview-trigger.is-name:hover { color:var(--primary); text-decoration:underline; }
+.profile-preview-trigger:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
+.avatar-stack .profile-preview-trigger + .profile-preview-trigger { margin-left:-4px; }
+.profile-preview-assignees { flex-wrap:wrap; gap:8px; }
+.profile-preview-assignees > span { display:inline-flex; align-items:center; gap:6px; max-width:100%; }
+.modal.profile-preview-modal { max-width:390px; width:calc(100% - 24px); }
+.profile-preview-identity { display:flex; align-items:center; gap:16px; margin-bottom:20px; }
+.profile-preview-identity > div { min-width:0; overflow-wrap:anywhere; }
+.profile-preview-identity h3 { margin:0; font-size:20px; color:var(--ink); line-height:1.25; }
+.profile-preview-identity p { margin:5px 0 0; color:var(--muted); font-size:13px; }
+.profile-preview-contact { margin:0; padding:14px 0 2px; border-top:1px solid var(--line); }
+.profile-preview-contact dt { font-size:12px; color:var(--muted); }
+.profile-preview-contact dd { margin:5px 0 0; color:var(--text); font-size:14px; overflow-wrap:anywhere; }
