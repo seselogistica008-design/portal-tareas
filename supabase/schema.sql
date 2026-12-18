@@ -7708,3 +7708,66 @@ end
 $inventory_person_detail$;
 revoke all on function public.inventory_person_detail(uuid,integer,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_person_detail(uuid,integer,integer) to authenticated;
+
+-- Fase 4G: bounded stock reads. Existing RLS and write RPCs stay authoritative.
+create or replace function public.inventory_stock_page(p_query text default '',p_after uuid default null)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_stock_page$
+declare v_data jsonb; v_query text:=lower(btrim(coalesce(p_query,'')));
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if char_length(v_query)>180 then raise exception using errcode='22023',message='Filtro inválido'; end if;
+  with candidates as (
+    select s.id,s.product_id,s.location_id,s.quantity,p.label as product_label,p.part_number,
+      p.category_code,c.label as category_label,p.active as product_active,l.name as location_name,l.active as location_active
+    from public.inventory_stock s
+    join public.inventory_products p on p.id=s.product_id
+    join public.inventory_categories c on c.code=p.category_code
+    join public.inventory_locations l on l.id=s.location_id
+    where (p_after is null or s.id>p_after)
+      and (v_query='' or exists(select 1 from unnest(array[p.label,p.part_number,l.name,c.label]) q(value)
+        where strpos(lower(q.value),v_query)>0))
+    order by s.id limit 26
+  ), page as (select * from candidates order by id limit 25)
+  select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from page p),'[]'::jsonb),
+    'more',(select count(*)>25 from candidates)) into v_data;
+  return v_data;
+end
+$inventory_stock_page$;
+revoke all on function public.inventory_stock_page(text,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_stock_page(text,uuid) to authenticated;
+
+create or replace function public.inventory_stock_detail(p_stock uuid,p_offset integer default 0)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_stock_detail$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_stock is null or p_offset is null or p_offset<0 or p_offset>100000 or mod(p_offset,25)<>0 then
+    raise exception using errcode='22023',message='Consulta inválida';
+  end if;
+  with item as (
+    select s.id,s.product_id,s.location_id,s.quantity,p.label as product_label,p.part_number,
+      p.category_code,c.label as category_label,p.active as product_active,l.name as location_name,l.active as location_active
+    from public.inventory_stock s
+    join public.inventory_products p on p.id=s.product_id
+    join public.inventory_categories c on c.code=p.category_code
+    join public.inventory_locations l on l.id=s.location_id where s.id=p_stock
+  ), movements as (
+    select m.id,m.stock_id,m.delta,m.quantity_before,m.quantity_after,m.reason,m.occurred_at
+    from public.inventory_stock_movements m where m.stock_id=p_stock
+    order by m.occurred_at desc,m.id desc limit 26 offset p_offset
+  )
+  select jsonb_build_object('stock',to_jsonb(item),
+    'rows',coalesce((select jsonb_agg(to_jsonb(m) order by m.occurred_at desc,m.id desc)
+      from (select * from movements order by occurred_at desc,id desc limit 25) m),'[]'::jsonb),
+    'more',(select count(*)>25 from movements)) into v_data from item;
+  return v_data;
+end
+$inventory_stock_detail$;
+revoke all on function public.inventory_stock_detail(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_stock_detail(uuid,integer) to authenticated;

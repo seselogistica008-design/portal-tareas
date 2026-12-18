@@ -3417,8 +3417,9 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||
-        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity);
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
+        name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3474,6 +3475,66 @@
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
+      },
+      stockPage:async function(query,after){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof query!=='string'||query.length>180||(after!==null&&(typeof after!=='string'||!uuid.test(after))))
+          throw new Error('Filtro de existencias inválido.');
+        const result=await rpc('inventory_stock_page',{p_query:query,p_after:after});
+        if(result.error)throw new Error('No se pudo consultar existencias.');
+        return result.data;
+      },
+      stockDetail:async function(id,offset){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_stock_detail',{p_stock:id,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar la existencia.');
+        return result.data;
+      },
+      activeProducts:async function(){
+        guard(true);await who();guard(true);
+        const result=await client.from('inventory_products').select('id,label,part_number,category_code,active',{count:'exact'})
+          .eq('active',true).order('label',{ascending:true}).order('id',{ascending:true}).limit(501);
+        await who();guard(true);
+        if(result.error||!Array.isArray(result.data)||result.data.length>500||result.count!==result.data.length)
+          throw new Error('No se pudo verificar el catálogo de productos.');
+        return result.data;
+      },
+      createStock:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||![request.requestId,request.id,request.productId,request.locationId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Alta de existencia inválida.');
+        const payload={p_request:request.requestId,p_stock:request.id,p_product:request.productId,p_location:request.locationId};
+        try{
+          const result=await rpc('inventory_create_stock',payload);
+          if(result.error){
+            if(result.error.code==='23505')return {status:'duplicate'};
+            if(['22023','23502','23503','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_stock?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      stockOperation:async function(request){
+        guard(request?.reason==='adjustment');
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||![request.requestId,request.id].every(v=>typeof v==='string'&&uuid.test(v))||
+          !['receipt','issue','adjustment'].includes(request.reason)||!Number.isSafeInteger(request.delta)||request.delta===0||
+          Math.abs(request.delta)>2147483647||request.reason==='receipt'&&request.delta<0||request.reason==='issue'&&request.delta>0)
+          throw new Error('Movimiento de existencias inválido.');
+        const payload={p_request:request.requestId,p_action:'stock',p_subject:request.id,p_related:null,p_delta:request.delta,p_reason:request.reason};
+        try{
+          const result=await rpc('inventory_operation',payload);
+          if(result.error){
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return typeof result.data==='string'&&uuid.test(result.data)?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
       },
       activeLocations:async function(){
         guard(false);await who();guard(false);
@@ -3567,11 +3628,12 @@
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if(typeof id!=='string'||!uuid.test(id))throw new Error('Identificador de solicitud inválido.');
         await who();guard(false);
-        const result=await client.from('inventory_audit').select('request_id,action,subject_id,result_id,occurred_at')
-          .eq('request_id',id).eq('actor_id',owner).in('action',['assign','return','link','unlink']).maybeSingle();
+        const result=await client.from('inventory_audit').select('request_id,action,subject_id,result_id,occurred_at,delta,reason')
+          .eq('request_id',id).eq('actor_id',owner).in('action',['assign','return','link','unlink','stock']).maybeSingle();
         await who();guard(false);
         if(result.error)throw new Error('No se pudo verificar el movimiento.');
-        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return','link','unlink'].includes(result.data.action)||
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return','link','unlink','stock'].includes(result.data.action)||
+          (result.data.action==='stock'&&(!Number.isSafeInteger(result.data.delta)||result.data.delta===0||!['receipt','issue','adjustment'].includes(result.data.reason)))||
           ![result.data.subject_id,result.data.result_id].every(v=>typeof v==='string'&&uuid.test(v))))
           throw new Error('Respuesta de movimiento inválida.');
         return result.data;
@@ -3583,10 +3645,10 @@
         await who();guard(false);
         const result=await client.from('inventory_record_audit')
           .select('request_id,entity,record_id,new_revision,occurred_at').eq('request_id',id).eq('actor_id',owner)
-          .in('entity',admin?['asset','person','location','product']:['asset','person']).maybeSingle();
+          .in('entity',admin?['asset','person','location','product','stock']:['asset','person']).maybeSingle();
         await who();guard(false);
         if(result.error)throw new Error('No se pudo verificar la solicitud.');
-        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product']:['asset','person']).includes(result.data.entity)||
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product','stock']:['asset','person']).includes(result.data.entity)||
           !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1))
           throw new Error('Respuesta de solicitud inválida.');
         return result.data;

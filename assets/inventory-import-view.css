@@ -57,3 +57,6 @@
 
 .inventory-workspace .inv-identifier-review[hidden], .inventory-workspace .inv-controls > .btn[hidden] { display:none; }
 .inventory-workspace .inv-identifier-review .inv-record-fields dd { overflow-wrap:anywhere; }
+
+.inventory-workspace .inv-stock-review[hidden] { display:none; }
+.inventory-workspace .inv-stock-review { overflow-wrap:anywhere; }

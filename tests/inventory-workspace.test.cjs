@@ -262,3 +262,41 @@ test('catalog pages reject duplicate IDs and malformed or truncated records',()=
   assert.throws(()=>normalizeReferencePage('product',p));
   assert.throws(()=>normalizeReferencePage('location',{rows:[{...r,revision:0}],more:false}));
 });
+
+test('stock route and movement permissions preserve the admin/member split',()=>{
+  const {contextKey,buildStockMovement,buildStockCreate}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',req='a2000000-0000-4000-8000-000000000002';
+  assert.ok(contextKey(user('member','it'),'stock'));
+  assert.ok(contextKey(user('admin','general',true),'stock'));
+  assert.equal(contextKey(user('admin','hr'),'stock'),null);
+  assert.deepEqual(buildStockMovement(id,'receipt','3',0,false,req),{id,reason:'receipt',delta:3,requestId:req});
+  assert.deepEqual(buildStockMovement(id,'issue','2',3,false,req),{id,reason:'issue',delta:-2,requestId:req});
+  assert.deepEqual(buildStockMovement(id,'adjustment','-2',3,true,req),{id,reason:'adjustment',delta:-2,requestId:req});
+  assert.throws(()=>buildStockMovement(id,'adjustment','2',3,false,req));
+  for(const v of ['0','-1','+1','1.0','1e2','NaN','2147483648'])assert.throws(()=>buildStockMovement(id,'receipt',v,0,false,req));
+  assert.throws(()=>buildStockMovement(id,'receipt','1',2147483647,false,req));
+  assert.throws(()=>buildStockMovement(id,'issue','4',3,false,req));
+  assert.ok(Object.isFrozen(buildStockCreate(id,req,id,req)));
+  assert.throws(()=>buildStockCreate('',req,id,req));
+});
+test('stock read validation rejects malformed, duplicated and inconsistent quantities',()=>{
+  const {normalizeStockPage,normalizeStockDetail,productOptions}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',product='a2000000-0000-4000-8000-000000000002',
+    loc='a3000000-0000-4000-8000-000000000003',mid='a4000000-0000-4000-8000-000000000004';
+  const stock={id,product_id:product,location_id:loc,quantity:5,product_label:'Synthetic',location_name:'Synthetic',
+    category_code:'accessory',category_label:'Accessory',part_number:'0001',product_active:true,location_active:true};
+  const movement={id:mid,stock_id:id,delta:2,quantity_before:3,quantity_after:5,reason:'receipt',occurred_at:'2026-01-01T00:00:00Z'};
+  const page={rows:[stock],more:false},detail={stock,rows:[movement],more:false};
+  assert.deepEqual(normalizeStockPage(page),page);
+  assert.deepEqual(normalizeStockDetail(detail,id),detail);
+  assert.throws(()=>normalizeStockPage({...page,rows:[stock,stock]}));
+  assert.throws(()=>normalizeStockPage({...page,rows:[{...stock,quantity:-1}]}));
+  assert.throws(()=>normalizeStockDetail({...detail,rows:[{...movement,quantity_before:4}]},id));
+  assert.throws(()=>normalizeStockDetail({...detail,rows:[{...movement,stock_id:loc}]},id));
+  assert.throws(()=>normalizeStockDetail({...detail,rows:[movement,movement]},id));
+  assert.throws(()=>normalizeStockDetail({...detail,more:true},id));
+  const p={id:product,label:'Synthetic',category_code:'accessory',part_number:'0001',active:true};
+  assert.equal(productOptions([p])[1][0],product);
+  assert.throws(()=>productOptions([p,p]));
+  assert.throws(()=>productOptions([{...p,active:false}]));
+});

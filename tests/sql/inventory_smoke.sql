@@ -715,3 +715,61 @@ begin
   if exists(select 1 from public.inventory_locations where id=loc) or exists(select 1 from public.inventory_products where id=prod) then raise exception 'catalog leaked to HR'; end if;
 end; $$;
 rollback;
+
+-- Stock UI read RPCs, opening and differential movements retain the existing permission model.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare loc uuid:=gen_random_uuid(); prod uuid:=gen_random_uuid(); item uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); move uuid; data jsonb;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'location',loc,0,'{"name":"Synthetic warehouse"}');
+  perform public.inventory_save_record(gen_random_uuid(),'product',prod,0,'{"category_code":"accessory","label":"Synthetic cable","part_number":"0001"}');
+  if public.inventory_create_stock(req,item,prod,loc) is distinct from item then raise exception 'stock opening failed'; end if;
+  if public.inventory_create_stock(req,item,prod,loc) is distinct from item then raise exception 'stock opening retry failed'; end if;
+  data:=public.inventory_stock_detail(item,0);
+  if data is null or (data#>>'{stock,quantity}')::int<>0 or jsonb_array_length(data->'rows')<>0 then raise exception 'stock opening not zero'; end if;
+  begin
+    perform public.inventory_create_stock(gen_random_uuid(),gen_random_uuid(),prod,loc);
+    raise exception using errcode='XX000',message='duplicate stock accepted';
+  exception when unique_violation then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  req:=gen_random_uuid();
+  move:=public.inventory_operation(req,'stock',item,null,7,'receipt');
+  if public.inventory_operation(req,'stock',item,null,7,'receipt') is distinct from move then raise exception 'receipt replay changed result'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'stock',item,null,-2,'issue');
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'stock',item,null,-6,'issue');
+    raise exception using errcode='XX000',message='negative stock accepted';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'stock',item,null,1,'adjustment');
+    raise exception using errcode='XX000',message='member adjustment accepted';
+  exception when insufficient_privilege then null; end;
+  data:=public.inventory_stock_page('0001',null);
+  if jsonb_array_length(data->'rows')<>1 or data#>>'{rows,0,id}'<>item::text or (data#>>'{rows,0,quantity}')::int<>5 then raise exception 'stock search incorrect'; end if;
+  data:=public.inventory_stock_page('synthetic WAREHOUSE',null);
+  if jsonb_array_length(data->'rows')<>1 then raise exception 'stock location search failed'; end if;
+  data:=public.inventory_stock_page('',item);
+  if jsonb_array_length(data->'rows')<>0 then raise exception 'stock cursor repeated'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+  perform public.inventory_operation(gen_random_uuid(),'stock',item,null,-1,'adjustment');
+  data:=public.inventory_stock_detail(item,0);
+  if data is null or (data#>>'{stock,quantity}')::int<>4 or jsonb_array_length(data->'rows')<>3
+    or not exists(select 1 from jsonb_array_elements(data->'rows') x where x->>'reason'='adjustment' and (x->>'quantity_before')::int=5 and (x->>'quantity_after')::int=4)
+    or exists(select 1 from jsonb_array_elements(data->'rows') x where x ? 'actor_id') then raise exception 'stock movement history incorrect'; end if;
+  begin
+    perform public.inventory_stock_detail(item,1);
+    raise exception using errcode='XX000',message='invalid history offset accepted';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_stock_page('',null);
+    raise exception using errcode='XX000',message='stock page leaked to HR';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_stock_detail(item,0);
+    raise exception using errcode='XX000',message='stock detail leaked to HR';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;

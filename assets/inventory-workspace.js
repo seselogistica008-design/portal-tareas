@@ -11,7 +11,7 @@
   }
   function contextKey(user,route){
     const p=access(user);
-    if(!p.read||!user.id||!['dashboard','assets','people','catalogs','import'].includes(route)||['import','catalogs'].includes(route)&&!p.manage)return null;
+    if(!p.read||!user.id||!['dashboard','assets','people','stock','catalogs','import'].includes(route)||['import','catalogs'].includes(route)&&!p.manage)return null;
     return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route]);
   }
   function normalizeDashboard(value){
@@ -46,6 +46,199 @@
     }
     for(const c of data.categories)if(!c||typeof c.code!=='string'||typeof c.label!=='string')throw new Error('Categoría inválida');
     return data;
+  }
+
+  const stockReasons=Object.freeze({receipt:'Entrada',issue:'Salida',adjustment:'Ajuste diferencial'});
+  const stockMax=2147483647;
+  const stockQuantity=v=>Number.isSafeInteger(v)&&v>=0&&v<=stockMax;
+  function normalizeStockRow(r){
+    if(!r||![r.id,r.product_id,r.location_id].every(v=>typeof v==='string'&&uuid.test(v))||
+      !stockQuantity(r.quantity)||typeof r.product_label!=='string'||!r.product_label.trim()||
+      typeof r.location_name!=='string'||!r.location_name.trim()||
+      typeof r.category_label!=='string'||typeof r.category_code!=='string'||
+      typeof r.product_active!=='boolean'||typeof r.location_active!=='boolean'||
+      (r.part_number!==null&&typeof r.part_number!=='string'))throw new Error('Existencia no verificable.');
+    return r;
+  }
+  function normalizeStockPage(data){
+    if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
+      throw new Error('Listado de existencias inválido.');
+    const seen=new Set();
+    for(const row of data.rows){normalizeStockRow(row);if(seen.has(row.id))throw new Error('Existencia repetida.');seen.add(row.id);}
+    return data;
+  }
+  function normalizeStockDetail(data,id){
+    if(!data||normalizeStockRow(data.stock).id!==id||!Array.isArray(data.rows)||data.rows.length>25||
+      typeof data.more!=='boolean'||data.more&&data.rows.length!==25)throw new Error('Ficha de existencia inválida.');
+    const seen=new Set();
+    for(const r of data.rows){
+      if(!r||typeof r.id!=='string'||!uuid.test(r.id)||seen.has(r.id)||r.stock_id!==id||
+        !stockQuantity(r.quantity_before)||!stockQuantity(r.quantity_after)||!Number.isSafeInteger(r.delta)||r.delta===0||
+        r.quantity_before+r.delta!==r.quantity_after||!Object.hasOwn(stockReasons,r.reason)||
+        (r.reason==='receipt'&&r.delta<0)||(r.reason==='issue'&&r.delta>0)||
+        typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at)))throw new Error('Movimiento no verificable.');
+      seen.add(r.id);
+    }
+    return data;
+  }
+  function buildStockCreate(productId,locationId,id,requestId){
+    if(![productId,locationId,id,requestId].every(v=>typeof v==='string'&&uuid.test(v)))throw new Error('Selecciona producto y ubicación válidos.');
+    return Object.freeze({productId,locationId,id,requestId});
+  }
+  function buildStockMovement(id,reason,raw,observed,manage,requestId){
+    if(![id,requestId].every(v=>typeof v==='string'&&uuid.test(v))||!Object.hasOwn(stockReasons,reason)||
+      (reason==='adjustment'&&manage!==true)||!stockQuantity(observed)||typeof raw!=='string'||
+      !(reason==='adjustment'?/^[+-]?[0-9]+$/:/^[0-9]+$/).test(raw.trim()))throw new Error('Indica una cantidad entera válida.');
+    const num=Number(raw.trim()),delta=reason==='issue'?-num:num;
+    if(!Number.isSafeInteger(delta)||delta===0||Math.abs(delta)>stockMax||!stockQuantity(observed+delta))
+      throw new Error('Cantidad fuera de rango para el saldo consultado. Actualiza la ficha antes de volver a intentar.');
+    return Object.freeze({id,reason,delta,requestId});
+  }
+  function productOptions(products){
+    if(!Array.isArray(products)||products.length>500)throw new Error('Productos no verificables.');
+    const seen=new Set(),options=[['','Selecciona un producto']];
+    for(const p of products){
+      if(!p||typeof p.id!=='string'||!uuid.test(p.id)||seen.has(p.id)||typeof p.label!=='string'||!p.label.trim()||
+        p.active!==true||(p.part_number!==null&&typeof p.part_number!=='string')||typeof p.category_code!=='string')
+        throw new Error('Producto inválido.');
+      seen.add(p.id);options.push([p.id,p.label+(p.part_number?' · '+p.part_number:'')+' · '+p.id.slice(0,8)]);
+    }
+    return options;
+  }
+  function mountStockRequest(host,title,description,configure,execute,actions){
+    const doc=host.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const form=el('form',null,'inv-panel'),fields=el('fieldset',null,'inv-editor-fields'),reviewPanel=el('div',null,'inv-panel inv-stock-review');
+    const status=el('p',null,'inv-status'),reference=el('p',null,'inv-muted'),controls=el('div',null,'inv-controls');
+    status.setAttribute('role','status');
+    const prepare=configure(fields,el);
+    const submit=el('button','Revisar','btn btn-primary');submit.type='submit';
+    const edit=el('button','Editar','btn btn-ghost');edit.type='button';
+    const cancel=el('button','Cancelar','btn btn-ghost');cancel.type='button';
+    let review=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,sent=false,resultId=null;
+    function report(message,tone){status.textContent=message;status.dataset.tone=tone||'';}
+    function update(){
+      fields.disabled=busy||!!review||finished;reviewPanel.hidden=!review;
+      submit.disabled=busy||finished;submit.textContent=busy?'Confirmando…':sent?'Reintentar misma solicitud':review?'Confirmar':'Revisar';
+      edit.hidden=!review||sent||busy||finished;
+      cancel.disabled=busy;cancel.textContent=finished?'Ver existencia':uncertain?'Salir sin verificar':'Cancelar';
+    }
+    edit.addEventListener('click',()=>{if(!actions.valid()||busy||sent||finished)return;review=null;reviewPanel.replaceChildren();reference.textContent='';report('');update();});
+    cancel.addEventListener('click',()=>{
+      if(!actions.valid()||busy)return;
+      if(finished){actions.open(resultId);return;}
+      if(uncertain&&!exitConfirmed){exitConfirmed=true;report('Salir no revierte el movimiento. Conserva el UUID de solicitud y consúltalo en el resumen. Pulsa de nuevo para salir.','error');return;}
+      actions.cancel();
+    });
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();if(!actions.valid()||busy||finished)return;
+      if(!review){
+        try{
+          review=prepare();reviewPanel.replaceChildren(el('h3','Revisar solicitud'),el('p',review.summary),el('p','Confirma únicamente si coincide con la operación física.','inv-muted'));
+          reference.textContent='Solicitud: '+review.request.requestId;report('');update();
+        }catch(error){report(error.message||'Solicitud inválida.','error');}
+        return;
+      }
+      busy=true;sent=true;exitConfirmed=false;update();report('Confirmando en el servidor…');
+      let result;try{result=await execute(review.request);}catch(_){result={status:'unknown'};}
+      if(!actions.valid())return;busy=false;
+      if(result?.status==='saved'&&typeof result.resultId==='string'&&uuid.test(result.resultId)){
+        finished=true;uncertain=false;resultId=result.resultId;report('Operación confirmada. Consulta la ficha para ver el saldo registrado.','success');
+      }else if(!uncertain&&['rejected','duplicate'].includes(result?.status)){
+        sent=false;review=null;reviewPanel.replaceChildren();reference.textContent='';
+        report(result.status==='duplicate'?'Ya existe una fila para ese producto y ubicación. Consulta el listado antes de crear otra.':'El servidor rechazó la operación. Verifica permisos, disponibilidad y saldo actual.','error');
+      }else{
+        uncertain=true;report('Resultado incierto. Reintenta exactamente esta solicitud o verifica su UUID en el resumen antes de iniciar otra.','error');
+      }
+      update();
+    });
+    controls.append(submit,edit,cancel);form.append(el('h3',title),el('p',description,'inv-muted'),fields,reviewPanel,controls,status,reference);
+    host.replaceChildren(form);update();
+  }
+  function mountStock(host,api,manage){
+    const doc=host.ownerDocument;let alive=true,seq=0,query='',cursors=[null],page=null;
+    const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
+    const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const fmt=n=>n.toLocaleString('es-MX'),signed=n=>(n>0?'+':'')+fmt(n);
+    const form=el('form',null,'inv-panel'),controls=el('div',null,'inv-controls'),label=el('label','Buscar existencias');
+    const input=el('input');input.type='search';input.maxLength=180;input.placeholder='Producto, número de parte o ubicación';input.autocomplete='off';label.append(input);
+    const search=el('button','Buscar','btn btn-primary');search.type='submit';controls.append(label,search);
+    if(manage)controls.append(btn('Registrar existencia',()=>void create()));
+    form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();query=input.value.trim();cursors=[null];void load();});
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    root.append(el('h2','Existencias'),el('p','Inventario por producto y ubicación, separado de los activos con custodia individual.','inv-muted'),form,content);
+    function table(headings,rows){
+      const wrap=el('div',null,'inv-table-wrap'),t=el('table',null,'inv-table'),head=el('thead'),hr=el('tr'),body=el('tbody');
+      for(const h of headings){const th=el('th',h);th.scope='col';hr.append(th);}head.append(hr);t.append(head);
+      for(const cells of rows){const tr=el('tr');for(const value of cells){const td=el('td');if(typeof value==='string')td.textContent=value;else td.append(value);tr.append(td);}body.append(tr);}
+      if(!rows.length){const tr=el('tr'),td=el('td','Sin registros.');td.colSpan=headings.length;tr.append(td);body.append(tr);}
+      t.append(body);wrap.append(t);return wrap;
+    }
+    async function load(){
+      if(!alive)return;const token=++seq;form.hidden=false;content.replaceChildren(el('p','Consultando existencias…','inv-panel'));
+      try{
+        const data=normalizeStockPage(await api.stockPage(query,cursors[cursors.length-1]));
+        if(!alive||token!==seq)return;page=data;
+        const list=table(['Producto','Ubicación','Cantidad','Acción'],page.rows.map(r=>{
+          const product=el('div');product.append(el('div',r.product_label),el('div',r.category_label+(r.part_number?' · '+r.part_number:'')+' · '+r.product_id.slice(0,8)+(r.product_active?'':' · Inactivo'),'inv-muted'));
+          return [product,r.location_name+' · '+r.location_id.slice(0,8)+(r.location_active?'':' · Inactiva'),fmt(r.quantity),btn('Ver ficha',()=>void detail(r.id,0))];
+        }));
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+        prev.disabled=cursors.length===1;next.disabled=!page.more;nav.append(prev,el('span','Página '+cursors.length),next);content.replaceChildren(list,nav);
+      }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar existencias.','inv-status'),btn('Reintentar',load));}
+    }
+    async function detail(id,offset){
+      if(!alive)return;const token=++seq;form.hidden=true;content.replaceChildren(el('p','Consultando ficha…','inv-panel'));
+      try{
+        const data=normalizeStockDetail(await api.stockDetail(id,offset),id);
+        if(!alive||token!==seq)return;const r=data.stock;
+        const panel=el('div',null,'inv-panel'),stats=el('dl',null,'inv-record-fields');
+        for(const [key,value] of [['Producto',r.product_label],['Número de parte',r.part_number??'—'],['Categoría',r.category_label],['Ubicación',r.location_name],['Cantidad actual',fmt(r.quantity)],['Identificador de fila',r.id]]){
+          stats.append(el('dt',key),el('dd',value));}
+        panel.append(el('h3',r.product_label),stats);
+        if(r.product_active&&r.location_active)panel.append(btn('Registrar movimiento',()=>movement(r)));
+        else panel.append(el('p','El producto o ubicación está inactivo. No se admiten movimientos.','inv-muted'));
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>void detail(id,offset-25)),next=btn('Siguiente',()=>void detail(id,offset+25));
+        prev.disabled=offset===0;next.disabled=!data.more||offset>=100000;nav.append(prev,el('span','Página '+(offset/25+1)),next);
+        content.replaceChildren(btn('Volver a existencias',load),btn('Actualizar ficha',()=>void detail(id,0)),panel,
+          el('h3','Historial de movimientos'),table(['Fecha','Tipo','Variación','Antes','Después'],data.rows.map(m=>[
+            new Date(m.occurred_at).toLocaleString('es-MX'),stockReasons[m.reason],signed(m.delta),fmt(m.quantity_before),fmt(m.quantity_after)])),nav);
+      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver a existencias',load),el('p','Ficha no disponible.','inv-status'),btn('Reintentar',()=>void detail(id,offset)));}
+    }
+    function movement(r){
+      if(!alive||!r.product_active||!r.location_active)return;const token=++seq;form.hidden=true;
+      mountStockRequest(content,'Registrar movimiento',r.product_label+' · '+r.location_name+' · Saldo consultado: '+fmt(r.quantity)+'. La variación se aplica al saldo vigente al confirmar; el saldo previo mostrado es orientativo.',
+        (fields,el)=>{
+          const reasonLabel=el('label','Tipo de movimiento'),reason=el('select');
+          for(const [v,t] of Object.entries(stockReasons)){if(v==='adjustment'&&!manage)continue;const o=el('option',t);o.value=v;reason.append(o);}reasonLabel.append(reason);
+          const amountLabel=el('label','Cantidad / variación'),amount=el('input');amount.type='text';amount.inputMode='text';amount.maxLength=12;amount.required=true;amount.autocomplete='off';
+          amountLabel.append(amount,el('span','Entrada y salida: unidades positivas. Ajuste: variación con signo (+ o -), no saldo final.','inv-muted'));fields.append(reasonLabel,amountLabel);
+          return ()=>{
+            const request=buildStockMovement(r.id,reason.value,amount.value,r.quantity,manage,globalThis.crypto.randomUUID());
+            return {request,summary:stockReasons[request.reason]+' · '+signed(request.delta)+' unidades · Saldo estimado '+fmt(r.quantity+request.delta)+'. Puede cambiar por operaciones concurrentes.'};
+          };
+        },request=>api.stockOperation(request),{valid:()=>alive&&token===seq,cancel:()=>void detail(r.id,0),open:()=>void detail(r.id,0)});
+    }
+    async function create(){
+      if(!alive||!manage)return;const token=++seq;form.hidden=true;content.replaceChildren(el('p','Preparando catálogos…','inv-panel'));
+      try{
+        const [products,locations]=await Promise.all([api.activeProducts(),api.activeLocations()]);if(!alive||token!==seq)return;
+        const productChoices=productOptions(products),locationChoices=locationOptions(locations,null);
+        if(productChoices.length<2||locationChoices.length<2)throw new Error('Registra primero un producto y una ubicación activos.');
+        mountStockRequest(content,'Registrar existencia','Una fila por producto y ubicación; comienza en cero. El saldo inicial se registra mediante una entrada posterior.',
+          (fields,el)=>{
+            const select=(title,choices)=>{const label=el('label',title),node=el('select');node.required=true;for(const [v,t] of choices){const o=el('option',t);o.value=v;node.append(o);}label.append(node);fields.append(label);return node;};
+            const product=select('Producto',productChoices),loc=select('Ubicación',[['','Selecciona una ubicación'],...locationChoices.slice(1)]);
+            return ()=>{
+              const p=productChoices.find(([v])=>v===product.value),l=locationChoices.find(([v])=>v===loc.value);
+              if(!p||!l||!p[0]||!l[0])throw new Error('Selecciona producto y ubicación.');
+              const request=buildStockCreate(p[0],l[0],globalThis.crypto.randomUUID(),globalThis.crypto.randomUUID());
+              return {request,summary:p[1]+' · '+l[1]+' · Saldo inicial: 0 unidades.'};
+            };
+          },request=>api.createStock(request),{valid:()=>alive&&token===seq,cancel:load,open:id=>void detail(id,0)});
+      }catch(error){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el alta. Verifica que existan productos y ubicaciones activos y completos.','inv-status'),btn('Volver',load));}
+    }
+    void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
   }
 
   // Catalog rows are UUID identities, even if descriptive labels repeat.
@@ -969,7 +1162,7 @@
     try{
       unsubscribe=api.onInvalidated(function(){destroy();host.textContent='La sesión cambió. Vuelve a iniciar sesión.';});
       const nav=el('nav',null,'inv-controls');nav.setAttribute('aria-label','Inventarios');
-      nav.append(link('Resumen','#/inventarios'),link('Activos','#/inventarios/activos'),link('Empleados','#/inventarios/empleados'));
+      nav.append(link('Resumen','#/inventarios'),link('Activos','#/inventarios/activos'),link('Existencias','#/inventarios/existencias'),link('Empleados','#/inventarios/empleados'));
       if(access(user).manage)nav.append(link('Catálogos','#/inventarios/catalogos'),link('Importaciones','#/inventarios/importar'));
       root.append(nav);
       if(route==='import'){
@@ -982,6 +1175,8 @@
         child=mountPeople(root,api);
       }else if(route==='catalogs'){
         child=mountReferenceCatalogs(root,api);
+      }else if(route==='stock'){
+        child=mountStock(root,api,access(user).manage);
       }else{
         root.append(el('h2','Inventarios'),el('p','Gestión interna de Sistemas · Consulta de activos y existencias.','inv-muted'));
         const content=el('div',null,'inv-dashboard-content');root.append(content);
@@ -1007,7 +1202,7 @@
         const recordLookup=el('div',null,'inv-panel');
         recordLookup.append(el('h3','Verificar una solicitud'));
         const typeLabel=el('label','Tipo de solicitud'),recordType=el('select');
-        for(const [value,label] of [['record','Guardado de datos o identificadores'],['movement','Movimiento de inventario']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
+        for(const [value,label] of [['record','Guardado de datos, identificadores o alta de existencia'],['movement','Movimiento de inventario']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
         const recordLabel=el('label','Identificador de solicitud'),recordInput=el('input');
         recordInput.type='text';recordInput.maxLength=36;recordInput.autocomplete='off';recordLabel.append(recordInput);
         const recordResult=el('p');recordResult.setAttribute('role','status');
@@ -1019,8 +1214,9 @@
             const data=type==='movement'?await api.lookupMovement(id):await api.lookupRecord(id);
             if(!alive||seq!==recordRequest)return;
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
+              :type==='movement'&&data.action==='stock'?'Movimiento confirmado · '+stockReasons[data.reason]+' · Variación '+data.delta+' · Movimiento '+data.result_id+' · Existencia '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'?'Movimiento confirmado · '+({assign:'Entrega',return:'Devolución',link:'Vinculación',unlink:'Desvinculación'}[data.action])+' · '+(['link','unlink'].includes(data.action)?'Vínculo ':'Asignación ')+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
-              :'Guardado confirmado · '+({asset:'Activo',person:'Empleado',location:'Ubicación',product:'Producto'}[data.entity])+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX');
+              :'Guardado confirmado · '+({asset:'Activo',person:'Empleado',location:'Ubicación',product:'Producto',stock:'Existencia'}[data.entity])+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX');
           }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
           finally{if(alive&&seq===recordRequest){recordSubmit.disabled=false;recordType.disabled=false;recordInput.disabled=false;}}
         });
@@ -1044,5 +1240,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,mount});
 });
