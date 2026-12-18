@@ -6685,13 +6685,32 @@ create table if not exists public.inventory_stock_movements (
   delta integer not null check (delta <> 0),
   quantity_before integer not null check (quantity_before >= 0),
   quantity_after integer not null check (quantity_after >= 0),
-  reason text not null check (reason in ('receipt','issue','adjustment')),
+  reason text not null check (reason in ('receipt','issue','adjustment','transfer_out','transfer_in')),
   actor_id uuid not null,
   occurred_at timestamptz not null default clock_timestamp(),
   check (quantity_before::bigint + delta::bigint = quantity_after::bigint),
-  check ((reason='receipt' and delta>0) or (reason='issue' and delta<0) or reason='adjustment')
+  check ((reason in ('receipt','transfer_in') and delta>0) or (reason in ('issue','transfer_out') and delta<0) or reason='adjustment')
 );
 create index if not exists inventory_stock_movements_stock_idx on public.inventory_stock_movements(stock_id,occurred_at desc);
+
+-- Paired audit of one atomic transfer. Both movement IDs are immutable.
+create table if not exists public.inventory_stock_transfers (
+  request_id uuid primary key,
+  actor_id uuid not null,
+  product_id uuid not null references public.inventory_products(id) on delete restrict,
+  from_stock_id uuid not null references public.inventory_stock(id) on delete restrict,
+  to_stock_id uuid not null references public.inventory_stock(id) on delete restrict,
+  units integer not null check (units>0),
+  from_before integer not null check (from_before>=0),
+  to_before integer not null check (to_before>=0),
+  out_movement_id uuid not null unique references public.inventory_stock_movements(id) on delete restrict,
+  in_movement_id uuid not null unique references public.inventory_stock_movements(id) on delete restrict,
+  occurred_at timestamptz not null default clock_timestamp(),
+  check (from_stock_id<>to_stock_id and out_movement_id<>in_movement_id),
+  check (from_before>=units and to_before::bigint+units::bigint<=2147483647)
+);
+create index if not exists inventory_stock_transfer_from_idx on public.inventory_stock_transfers(from_stock_id,occurred_at desc);
+create index if not exists inventory_stock_transfer_to_idx on public.inventory_stock_transfers(to_stock_id,occurred_at desc);
 
 -- One request id per committed operation. Actor UUID intentionally has no
 -- cascading FK: deleting a portal account must not erase the audit trail.
@@ -6730,7 +6749,7 @@ do $inventory_rls$
 declare t text;
 begin
   foreach t in array array['inventory_identifiers','inventory_assignments','inventory_asset_links',
-    'inventory_products','inventory_stock','inventory_stock_movements','inventory_audit']
+    'inventory_products','inventory_stock','inventory_stock_movements','inventory_stock_transfers','inventory_audit']
   loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from public, anon, authenticated, service_role',t);
@@ -8154,8 +8173,13 @@ begin
     join public.inventory_categories c on c.code=p.category_code
     join public.inventory_locations l on l.id=s.location_id where s.id=p_stock
   ), movements as (
-    select m.id,m.stock_id,m.delta,m.quantity_before,m.quantity_after,m.reason,m.occurred_at
-    from public.inventory_stock_movements m where m.stock_id=p_stock
+    select m.id,m.stock_id,m.delta,m.quantity_before,m.quantity_after,m.reason,m.occurred_at,
+      t.request_id as transfer_request_id,
+      case when m.reason='transfer_out' then t.to_stock_id when m.reason='transfer_in' then t.from_stock_id end as peer_stock_id
+    from public.inventory_stock_movements m
+    left join public.inventory_stock_transfers t on
+      (m.reason='transfer_out' and t.out_movement_id=m.id) or (m.reason='transfer_in' and t.in_movement_id=m.id)
+    where m.stock_id=p_stock
     order by m.occurred_at desc,m.id desc limit 26 offset p_offset
   )
   select jsonb_build_object('stock',to_jsonb(item),
@@ -8987,3 +9011,124 @@ end
 $inventory_maintenance_alerts$;
 revoke all on function public.inventory_maintenance_alerts(date,text,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_maintenance_alerts(date,text,integer) to authenticated;
+
+
+-- Fase 4L: transferencias de existencias entre dos filas existentes.
+-- Admin only, positive quantity, explicit review, both balances checked under
+-- locks. No inferred stock, no auto-created destination, no asset changes.
+create or replace function inventory_private.transfer_stock(
+  p_request uuid,p_from uuid,p_to uuid,p_units integer,p_expected_from integer,p_expected_to integer,p_confirmed boolean
+) returns uuid language plpgsql security definer set search_path=''
+as $inventory_stock_transfer$
+declare
+  v_actor uuid:=auth.uid();
+  v_prior public.inventory_stock_transfers%rowtype;
+  v_source public.inventory_stock%rowtype;
+  v_target public.inventory_stock%rowtype;
+  v_product uuid;
+  v_from_loc uuid;
+  v_to_loc uuid;
+  v_out uuid;
+  v_in uuid;
+  v_now timestamptz;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Transferencia reservada a administradores autorizados';
+  end if;
+  if p_request is null or p_from is null or p_to is null or p_from=p_to or
+     p_units is null or p_units<=0 or p_expected_from is null or p_expected_from<0 or
+     p_expected_to is null or p_expected_to<0 or p_confirmed is distinct from true then
+    raise exception using errcode='22023',message='Solicitud de transferencia inválida';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-stock-transfer:'||p_request::text,0));
+  select * into v_prior from public.inventory_stock_transfers where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.from_stock_id=p_from and v_prior.to_stock_id=p_to
+      and v_prior.units=p_units and v_prior.from_before=p_expected_from and v_prior.to_before=p_expected_to then
+      return v_prior.request_id;
+    end if;
+    raise exception using errcode='22023',message='Identificador de transferencia ya utilizado';
+  end if;
+  -- Read immutable identities, then lock product, locations and both stock
+  -- rows in stable order. The same stock row locks serialize ordinary movements.
+  select * into v_source from public.inventory_stock where id=p_from;
+  if not found then raise exception 'Existencia origen no disponible'; end if;
+  select * into v_target from public.inventory_stock where id=p_to;
+  if not found or v_source.product_id<>v_target.product_id or v_source.location_id=v_target.location_id then
+    raise exception 'Destino no compatible';
+  end if;
+  v_product:=v_source.product_id;v_from_loc:=v_source.location_id;v_to_loc:=v_target.location_id;
+  perform id from public.inventory_products where id=v_product and active for share;
+  if not found then raise exception 'Producto no disponible'; end if;
+  perform id from public.inventory_locations where id in (v_from_loc,v_to_loc) order by id for share;
+  if (select count(*) from public.inventory_locations where id in (v_from_loc,v_to_loc) and active)<>2 then
+    raise exception 'Ubicación no disponible';
+  end if;
+  perform id from public.inventory_stock where id in (p_from,p_to) order by id for update;
+  select * into v_source from public.inventory_stock where id=p_from;
+  if not found then raise exception 'Existencia origen no disponible'; end if;
+  select * into v_target from public.inventory_stock where id=p_to;
+  if not found or v_source.product_id<>v_product or v_target.product_id<>v_product
+    or v_source.location_id<>v_from_loc or v_target.location_id<>v_to_loc then
+    raise exception 'Identidad de existencias cambió';
+  end if;
+  if v_source.quantity<>p_expected_from or v_target.quantity<>p_expected_to then
+    raise exception using errcode='40001',message='Saldos cambiaron; vuelve a consultar';
+  end if;
+  if p_units>v_source.quantity or v_target.quantity::bigint+p_units::bigint>2147483647 then
+    raise exception using errcode='22023',message='Cantidad fuera de rango';
+  end if;
+  v_now:=clock_timestamp();
+  update public.inventory_stock set quantity=quantity-p_units where id=p_from;
+  update public.inventory_stock set quantity=quantity+p_units where id=p_to;
+  insert into public.inventory_stock_movements(stock_id,delta,quantity_before,quantity_after,reason,actor_id,occurred_at)
+    values(p_from,-p_units,v_source.quantity,v_source.quantity-p_units,'transfer_out',v_actor,v_now)
+    returning id into v_out;
+  insert into public.inventory_stock_movements(stock_id,delta,quantity_before,quantity_after,reason,actor_id,occurred_at)
+    values(p_to,p_units,v_target.quantity,v_target.quantity+p_units,'transfer_in',v_actor,v_now)
+    returning id into v_in;
+  insert into public.inventory_stock_transfers(request_id,actor_id,product_id,from_stock_id,to_stock_id,units,
+    from_before,to_before,out_movement_id,in_movement_id,occurred_at)
+    values(p_request,v_actor,v_product,p_from,p_to,p_units,v_source.quantity,v_target.quantity,v_out,v_in,v_now);
+  return p_request;
+end
+$inventory_stock_transfer$;
+revoke all on function inventory_private.transfer_stock(uuid,uuid,uuid,integer,integer,integer,boolean) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.transfer_stock(uuid,uuid,uuid,integer,integer,integer,boolean) to authenticated;
+create or replace function public.inventory_transfer_stock(
+  p_request uuid,p_from uuid,p_to uuid,p_units integer,p_expected_from integer,p_expected_to integer,p_confirmed boolean
+) returns uuid language sql security invoker set search_path=''
+as $$ select inventory_private.transfer_stock(p_request,p_from,p_to,p_units,p_expected_from,p_expected_to,p_confirmed); $$;
+revoke all on function public.inventory_transfer_stock(uuid,uuid,uuid,integer,integer,integer,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_transfer_stock(uuid,uuid,uuid,integer,integer,integer,boolean) to authenticated;
+
+create or replace function public.inventory_stock_transfer_candidates(p_from uuid)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_stock_transfer_candidates$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Transferencia reservada a administradores autorizados';
+  end if;
+  if p_from is null then raise exception using errcode='22023',message='Origen inválido'; end if;
+  if not exists(select 1 from public.inventory_stock s join public.inventory_products p on p.id=s.product_id
+    join public.inventory_locations l on l.id=s.location_id where s.id=p_from and p.active and l.active) then
+    raise exception 'Origen no disponible';
+  end if;
+  with candidates as (
+    select s.id,s.product_id,s.location_id,s.quantity,p.label as product_label,p.part_number,
+      p.category_code,c.label as category_label,p.active as product_active,l.name as location_name,l.active as location_active
+    from public.inventory_stock origin join public.inventory_stock s on s.product_id=origin.product_id and s.id<>origin.id
+    join public.inventory_products p on p.id=s.product_id join public.inventory_categories c on c.code=p.category_code
+    join public.inventory_locations l on l.id=s.location_id
+    where origin.id=p_from and p.active and l.active
+    order by l.name,s.id limit 501
+  )
+  select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(v) order by v.location_name,v.id)
+    from (select * from candidates order by location_name,id limit 500) v),'[]'::jsonb),
+    'more',(select count(*)>500 from candidates)) into v_data;
+  return v_data;
+end
+$inventory_stock_transfer_candidates$;
+revoke all on function public.inventory_stock_transfer_candidates(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_stock_transfer_candidates(uuid) to authenticated;

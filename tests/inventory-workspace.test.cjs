@@ -609,3 +609,33 @@ test('private maintenance queue classifies open work at a calendar date, validat
   assert.throws(()=>normalizeMaintenanceAlerts(page,date,'all',25));
   assert.throws(()=>normalizeMaintenanceAlerts({...page,filter:'open',rows:[review]},date,'open',0));
 });
+
+test('stock transfer requires exact product, distinct active rows, verified balances and confirmation',()=>{
+  const {normalizeStockTransferCandidates,buildStockTransfer,normalizeStockDetail,buildStockMovement}=require('../assets/inventory-workspace.js');
+  const id='f1000000-0000-4000-8000-000000000001',other='f1000000-0000-4000-8000-000000000002',
+    prod='f2000000-0000-4000-8000-000000000001',loc='f3000000-0000-4000-8000-000000000001',
+    dest='f3000000-0000-4000-8000-000000000002',req='f4000000-0000-4000-8000-000000000001';
+  const source={id,product_id:prod,location_id:loc,quantity:10,product_label:'Synthetic',location_name:'A',
+    category_code:'accessory',category_label:'Accessory',part_number:null,product_active:true,location_active:true};
+  const target={...source,id:other,location_id:dest,location_name:'B',quantity:3};
+  assert.deepEqual(normalizeStockTransferCandidates({rows:[target],more:false},source),[target]);
+  const request=buildStockTransfer(source,target,'4',true,req);
+  assert.deepEqual(request,{requestId:req,fromId:id,toId:other,units:4,expectedFrom:10,expectedTo:3,confirmed:true});
+  assert.ok(Object.isFrozen(request));
+  for(const bad of [source,{...target,product_id:dest},{...target,location_id:loc},{...target,location_active:false},{...target,product_active:false}]){
+    assert.throws(()=>normalizeStockTransferCandidates({rows:[bad],more:false},source));
+    assert.throws(()=>buildStockTransfer(source,bad,'4',true,req));
+  }
+  assert.throws(()=>normalizeStockTransferCandidates({rows:[target,target],more:false},source));
+  assert.throws(()=>normalizeStockTransferCandidates({rows:[target],more:true},source));
+  for(const qty of ['0','-1','1e2','1.5','11','2147483648'])assert.throws(()=>buildStockTransfer(source,target,qty,true,req));
+  assert.throws(()=>buildStockTransfer(source,{...target,quantity:2147483647},'1',true,req));
+  assert.throws(()=>buildStockTransfer(source,target,'4',false,req));
+  assert.throws(()=>buildStockMovement(id,'transfer_out','2',10,true,req));
+  const movement={id:req,stock_id:id,delta:-4,quantity_before:10,quantity_after:6,reason:'transfer_out',
+    occurred_at:'2026-01-01T00:00:00Z',transfer_request_id:req,peer_stock_id:other};
+  const detail={stock:source,rows:[movement],more:false};
+  assert.deepEqual(normalizeStockDetail(detail,id),detail);
+  for(const bad of [{...movement,peer_stock_id:id},{...movement,transfer_request_id:null},{...movement,reason:'transfer_in'},
+    {...movement,reason:'issue'}])assert.throws(()=>normalizeStockDetail({...detail,rows:[bad]},id));
+});

@@ -2366,4 +2366,118 @@ begin
 end
 $alerts_anon$;
 
+
+-- Fase 4L: atomic paired transfer, synthetic rows only.
+reset role;
+insert into public.inventory_locations(id,name,active) values
+ ('f7100000-0000-4000-8000-000000000001','Transfer test A',true),
+ ('f7100000-0000-4000-8000-000000000002','Transfer test B',true),
+ ('f7100000-0000-4000-8000-000000000003','Transfer test inactive',false),
+ ('f7100000-0000-4000-8000-000000000004','Transfer test full',true);
+insert into public.inventory_products(id,category_code,label) values
+ ('f7200000-0000-4000-8000-000000000001','accessory','Transfer test product'),
+ ('f7200000-0000-4000-8000-000000000002','accessory','Transfer test other product');
+insert into public.inventory_stock(id,product_id,location_id,quantity) values
+ ('f7300000-0000-4000-8000-000000000001','f7200000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000001',12),
+ ('f7300000-0000-4000-8000-000000000002','f7200000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000002',3),
+ ('f7300000-0000-4000-8000-000000000003','f7200000-0000-4000-8000-000000000002','f7100000-0000-4000-8000-000000000002',1),
+ ('f7300000-0000-4000-8000-000000000004','f7200000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000003',1),
+ ('f7300000-0000-4000-8000-000000000005','f7200000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000004',2147483647);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $stock_transfer$
+declare src uuid:='f7300000-0000-4000-8000-000000000001'; dst uuid:='f7300000-0000-4000-8000-000000000002';
+ req uuid:=gen_random_uuid(); d jsonb; i integer; bad uuid; n int;
+begin
+  d:=public.inventory_stock_transfer_candidates(src);
+  if jsonb_array_length(d->'rows')<>2 or d->>'more' is distinct from 'false' then raise exception 'candidate filter failed'; end if;
+  if public.inventory_transfer_stock(req,src,dst,4,12,3,true) is distinct from req
+     or public.inventory_transfer_stock(req,src,dst,4,12,3,true) is distinct from req then raise exception 'transfer commit/retry failed'; end if;
+  if (select quantity from public.inventory_stock where id=src)<>8
+     or (select quantity from public.inventory_stock where id=dst)<>7
+     or (select sum(quantity) from public.inventory_stock where id in (src,dst))<>15
+     or (select count(*) from public.inventory_stock_transfers where request_id=req)<>1 then raise exception 'stock conservation failed'; end if;
+  if (select count(*) from public.inventory_stock_movements m join public.inventory_stock_transfers t
+       on m.id in (t.out_movement_id,t.in_movement_id) where t.request_id=req and m.actor_id=auth.uid())<>2 then raise exception 'paired movements failed'; end if;
+  d:=public.inventory_stock_detail(src,0);
+  if d#>>'{rows,0,reason}' is distinct from 'transfer_out' or d#>>'{rows,0,transfer_request_id}' is distinct from req::text
+    or d#>>'{rows,0,peer_stock_id}' is distinct from dst::text then raise exception 'source history failed'; end if;
+  d:=public.inventory_stock_detail(dst,0);
+  if d#>>'{rows,0,reason}' is distinct from 'transfer_in' or d#>>'{rows,0,transfer_request_id}' is distinct from req::text
+    or d#>>'{rows,0,peer_stock_id}' is distinct from src::text then raise exception 'destination history failed'; end if;
+  begin
+    perform public.inventory_transfer_stock(req,src,dst,3,12,3,true);
+    raise exception using errcode='XX000',message='mismatched retry accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_stock(gen_random_uuid(),src,dst,1,12,3,true);
+    raise exception using errcode='XX000',message='stale balances accepted';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.inventory_transfer_stock(gen_random_uuid(),src,dst,9,8,7,true);
+    raise exception using errcode='XX000',message='overdraw accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_stock(gen_random_uuid(),src,dst,1,8,7,false);
+    raise exception using errcode='XX000',message='unconfirmed transfer accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_stock(gen_random_uuid(),src,src,1,8,8,true);
+    raise exception using errcode='XX000',message='same row accepted';
+  exception when invalid_parameter_value then null; end;
+  for i in 3..4 loop
+    bad:=('f7300000-0000-4000-8000-00000000000'||i)::uuid;
+    begin
+      perform public.inventory_transfer_stock(gen_random_uuid(),src,bad,1,8,1,true);
+      raise exception using errcode='XX000',message='wrong product or inactive accepted';
+    exception when raise_exception then null; end;
+  end loop;
+  begin
+    perform public.inventory_transfer_stock(gen_random_uuid(),src,'f7300000-0000-4000-8000-000000000005',1,8,2147483647,true);
+    raise exception using errcode='XX000',message='overflow accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'stock',src,null,-1,'transfer_out');
+    raise exception using errcode='XX000',message='unpaired movement accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    update public.inventory_stock_transfers set units=1 where request_id=req;
+    raise exception using errcode='XX000',message='direct audit write accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_stock_transfers where request_id=req;
+    if n<>(case when i in (1,3,5) then 1 else 0 end) then raise exception 'transfer RLS failure %',i; end if;
+    if i not in (3,5) then
+      begin
+        perform public.inventory_transfer_stock(gen_random_uuid(),src,dst,1,8,7,true);
+        raise exception using errcode='XX000',message='unauthorized transfer';
+      exception when insufficient_privilege then null; end;
+      begin
+        perform public.inventory_stock_transfer_candidates(src);
+        raise exception using errcode='XX000',message='unauthorized candidates';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+  begin
+    perform public.inventory_transfer_stock(req,src,dst,4,12,3,true);
+    raise exception using errcode='XX000',message='other actor retry accepted';
+  exception when invalid_parameter_value then null; end;
+  if (select quantity from public.inventory_stock where id=src)<>8 or (select quantity from public.inventory_stock where id=dst)<>7
+     or (select count(*) from public.inventory_stock_transfers where from_stock_id=src)<>1 then raise exception 'rejected request changed stock'; end if;
+  perform public.inventory_transfer_stock(gen_random_uuid(),dst,src,2,7,8,true);
+  if (select quantity from public.inventory_stock where id=src)<>10 or (select quantity from public.inventory_stock where id=dst)<>5 then raise exception 'reverse transfer failed'; end if;
+end
+$stock_transfer$;
+set local role anon;
+do $stock_transfer_anon$
+begin
+  begin
+    perform public.inventory_transfer_stock(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),1,1,0,true);
+    raise exception using errcode='XX000',message='anonymous transfer accepted';
+  exception when insufficient_privilege then null; end;
+end
+$stock_transfer_anon$;
+
 rollback;
