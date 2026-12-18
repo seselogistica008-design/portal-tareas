@@ -49,6 +49,50 @@
     }
     return {fields,versions,oldSerials};
   }
+  // Only a physically verified, previously unlinked battery may be proposed.
+  // Match current exact series, never names or a historical alias.
+  function batteryProposals(special,assets,oldSerials){
+    const source=special.filter(r=>r.mode==='relationship_review'&&r.sourceKey==='ESCANER.XLSX|BATERIAS'&&r.category==='battery');
+    const serials=new Map(),tags=new Map(),counts=new Map(),tagCounts=new Map();
+    const add=(m,k,v)=>{if(k){const values=m.get(k)||[];values.push(v);m.set(k,values);}};
+    for(const a of assets){
+      add(serials,serialKey(a.serial_number),a);
+      if(a.category_code==='battery')add(tags,serialKey(a.asset_tag),a);
+    }
+    for(const r of source){add(counts,serialKey(r.fields.serial_number),r);add(tagCounts,serialKey(r.fields.asset_tag),r);}
+    const validSeries=v=>typeof v==='string'&&!!v&&v.length<=180&&!/[\u0000-\u001f\u007f]/.test(v)&&!/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/i.test(v);
+    const validFlags=a=>a&&typeof a.assigned==='boolean'&&typeof a.linked_before==='boolean'&&
+      (a.current_parent_id===null||typeof a.current_parent_id==='string'&&uuidPattern.test(a.current_parent_id))&&
+      (!a.current_parent_id||a.linked_before)&&['unknown','operational','repair','retired','lost'].includes(a.operational_state);
+    return source.map(r=>{
+      if(r.row<3||r.row>10002)throw invalid();
+      const issues=[...r.issues],warn=(field,code)=>issues.push({field,code});
+      const childKey=serialKey(r.fields.serial_number),parentKey=serialKey(r.fields.parent_serial),tag=serialKey(r.fields.asset_tag);
+      const children=serials.get(childKey)||[],parents=serials.get(parentKey)||[];
+      const child=children.length===1&&children[0].category_code==='battery'?children[0]:null;
+      const parent=parents.length===1&&parents[0].category_code==='scanner'?parents[0]:null;
+      if(!validSeries(r.fields.serial_number)||!child)warn('serial_number','link_identity_review');
+      if(!validSeries(r.fields.parent_serial)||!parent)warn('parent_serial','link_identity_review');
+      if((counts.get(childKey)||[]).length>1)warn('serial_number','duplicate_in_batch');
+      if((tagCounts.get(tag)||[]).length>1)warn('asset_tag','duplicate_tag_in_batch');
+      for(const [a,k,field] of [[child,childKey,'serial_number'],[parent,parentKey,'parent_serial']]){
+        if(!a)continue;
+        if([...(oldSerials.get(k)||[])].some(id=>id!==a.id))warn(field,'historical_serial_conflict');
+        if(!validFlags(a)){warn(field,'link_snapshot_unverified');continue;}
+        if(a.assigned)warn(field,'link_assigned');
+        if(a.linked_before||a.current_parent_id)warn(field,'link_history');
+        if(field==='serial_number'?a.operational_state!=='operational':['retired','lost'].includes(a.operational_state))warn(field,'link_state');
+      }
+      if(child){
+        const localTag=serialKey(child.asset_tag);
+        if(tag&&tag!==localTag||(tags.get(localTag)||[]).some(a=>a.id!==child.id))warn('asset_tag','link_tag_review');
+        for(const field of ['brand','model'])if(r.fields[field]&&child[field]&&serialKey(r.fields[field])!==serialKey(child[field]))warn(field,'link_description_review');
+      }
+      const toMatch=a=>a?{id:a.id,revision:a.revision,serial:a.serial_number,assetTag:a.asset_tag||null}:null;
+      return {key:rowKey(r),sourceKey:r.sourceKey,row:r.row,category:r.category,issues,
+        status:issues.length?'review':'link_candidate',parent:toMatch(parent),child:toMatch(child)};
+    });
+  }
   function buildPreview(sheets,data){
     const idx=snapshotIndex(data),p=preview.plan(sheets,data.assets,idx.fields);
     const withHistory=r=>{
@@ -59,8 +103,8 @@
         issues:[...r.issues,{field:'serial_number',code:'historical_serial_conflict'}]};
       return {...r,key:rowKey(r),match};
     };
-    const rows=p.rows.map(withHistory),intakeRows=p.intakeRows.map(withHistory);
-    return freeze({sheets:p.sheets,rows,intakeRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
+    const rows=p.rows.map(withHistory),intakeRows=p.intakeRows.map(withHistory),relationshipRows=batteryProposals(p.specialRows,data.assets,idx.oldSerials);
+    return freeze({sheets:p.sheets,rows,intakeRows,relationshipRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
       {review:0,new_candidate:0,match_candidate:0,conflict:0})});
   }
   function createFlow(client,options={}){
@@ -123,6 +167,13 @@
       pending=freeze({batchId:id(),rows});
       return pending;
     }
+    function prepareRelationship(key){
+      if(busy||!analysis||!actor||pending)throw invalid();
+      const r=analysis.relationshipRows.find(row=>row.key===key);
+      if(!r||r.status!=='link_candidate'||r.issues.length||!r.parent||!r.child||r.parent.id===r.child.id)throw invalid();
+      pending=freeze({batchId:id(),relationship:{sourceKey:r.sourceKey,row:r.row,parent:r.parent,child:r.child}});
+      return pending;
+    }
     // Caller must explicitly invoke this for the exact prepared batch.
     // No automatic retry: a lost response keeps the same idempotency key.
     async function confirm(batch){
@@ -132,9 +183,13 @@
         sessionCheck(expected,await who());
         if(current!==generation)throw invalid();
         let result;
-        try{result=await client.rpc('inventory_confirm_import',{p_batch:batch.batchId,p_rows:batch.rows});}
+        const rel=batch.relationship;
+        try{result=rel?await client.rpc('inventory_confirm_battery_link',{
+          p_request:batch.batchId,p_source_row:rel.row,p_parent:rel.parent.id,p_child:rel.child.id,
+          p_parent_revision:rel.parent.revision,p_child_revision:rel.child.revision
+        }):await client.rpc('inventory_confirm_import',{p_batch:batch.batchId,p_rows:batch.rows});}
         catch(_){throw error('No se confirmó el resultado del lote; revisa o reintenta el mismo lote','CONFIRM_UNVERIFIED');}
-        if(!result||result.error||result.data!==batch.batchId){
+        if(!result||result.error||(rel?typeof result.data!=='string'||!uuidPattern.test(result.data):result.data!==batch.batchId)){
           // A network failure may have committed. Preserve pending unless
           // invalidated by the caller; retry must use the identical object.
           throw error('No se confirmó el resultado del lote; revisa o reintenta el mismo lote','CONFIRM_UNVERIFIED');
@@ -142,10 +197,10 @@
         try{sessionCheck(expected,await who());}
         catch(_){reset();throw error('Sesión invalidada; consulta historial antes de continuar','CONFIRM_UNVERIFIED');}
         if(current!==generation)throw error('Sesión o vista invalidada; consulta historial antes de continuar','CONFIRM_UNVERIFIED');
-        reset();return {batchId:batch.batchId,count:batch.rows.length};
+        reset();return rel?{batchId:batch.batchId,count:1,kind:'relationship',resultId:result.data}:{batchId:batch.batchId,count:batch.rows.length};
       }finally{busy=false;}
     }
-    return Object.freeze({analyze,prepare,prepareIntake,confirm,reset});
+    return Object.freeze({analyze,prepare,prepareIntake,prepareRelationship,confirm,reset});
   }
   return Object.freeze({buildPreview,createFlow});
 });

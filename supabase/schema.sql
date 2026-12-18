@@ -6751,6 +6751,22 @@ create table if not exists public.inventory_audit (
 );
 create index if not exists inventory_audit_subject_idx on public.inventory_audit(subject_id,occurred_at desc);
 
+-- Phase 2G: declared source lineage for a reviewed battery link. No raw
+-- serials, workbook contents or personal data added to the movement audit.
+alter table public.inventory_audit add column if not exists import_source_key text;
+alter table public.inventory_audit add column if not exists import_source_row integer;
+alter table public.inventory_audit add column if not exists import_parent_revision bigint;
+alter table public.inventory_audit add column if not exists import_child_revision bigint;
+alter table public.inventory_audit drop constraint if exists inventory_audit_import_origin_check;
+alter table public.inventory_audit add constraint inventory_audit_import_origin_check check (
+  (import_source_key is null and import_source_row is null and import_parent_revision is null and import_child_revision is null)
+  or (import_source_key is not null and import_source_key='ESCANER.XLSX|BATERIAS' and action='link'
+      and import_source_row is not null and import_source_row between 3 and 10002
+      and import_parent_revision is not null and import_parent_revision>0
+      and import_child_revision is not null and import_child_revision>0)
+);
+create index if not exists inventory_link_child_history_idx on public.inventory_asset_links(child_asset_id);
+
 -- Read access for active IT or global admins only. All writes through the
 -- narrow operations below; no client table mutation, including audit.
 do $inventory_rls$
@@ -6815,7 +6831,7 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:'||p_request::text,0));
   select * into v_old from public.inventory_audit where request_id=p_request;
   if found then
-    if v_old.actor_id=v_actor and v_old.action=p_action and v_old.subject_id=p_subject
+    if v_old.import_source_key is null and v_old.actor_id=v_actor and v_old.action=p_action and v_old.subject_id=p_subject
        and v_old.related_id is not distinct from p_related
        and v_old.delta is not distinct from p_delta and v_old.reason is not distinct from p_reason then
       return v_old.result_id;
@@ -7471,11 +7487,14 @@ begin
   if auth.uid() is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
     raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
   end if;
-  -- Both arrays are obtained by one statement at the same MVCC snapshot.
+  -- Both arrays and custody flags are obtained at one MVCC snapshot.
   -- Fetch one beyond each cap, then reject instead of silently truncating.
   with a as (
-    select id,category_code,revision,asset_tag,serial_number,brand,model,model_number,device_name
-      from public.inventory_assets order by id limit 10001
+    select a.id,a.category_code,a.revision,a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name,a.operational_state,
+      exists(select 1 from public.inventory_assignments x where x.asset_id=a.id and x.returned_at is null) as assigned,
+      exists(select 1 from public.inventory_asset_links x where x.child_asset_id=a.id) as linked_before,
+      (select x.parent_asset_id from public.inventory_asset_links x where x.child_asset_id=a.id and x.unlinked_at is null) as current_parent_id
+      from public.inventory_assets a order by a.id limit 10001
   ), b as (
     select asset_id,source_key,revision,fields
       from public.inventory_import_baselines order by asset_id,source_key limit 30001
@@ -7494,6 +7513,85 @@ end
 $inventory_snapshot$;
 revoke all on function public.inventory_import_snapshot() from public,anon,authenticated,service_role;
 grant execute on function public.inventory_import_snapshot() to authenticated;
+
+-- Phase 2G: a single reviewed source relationship, never a bulk or
+-- implicit link, and never restoration of manually closed link history.
+create or replace function inventory_private.confirm_battery_link(
+  p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,
+  p_parent_revision bigint,p_child_revision bigint
+) returns uuid language plpgsql security definer set search_path=''
+as $battery_import$
+declare
+  v_actor uuid:=auth.uid();
+  v_prior public.inventory_audit%rowtype;
+  v_parent public.inventory_assets%rowtype;
+  v_child public.inventory_assets%rowtype;
+  v_result uuid;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
+  end if;
+  if p_request is null or p_source_row is null or p_source_row not between 3 and 10002
+     or p_parent is null or p_child is null or p_parent=p_child
+     or p_parent_revision is null or p_child_revision is null
+     or p_parent_revision<1 or p_child_revision<1 then
+    raise exception using errcode='22023',message='Propuesta de vínculo inválida';
+  end if;
+  -- Same import/identity lock, same request lock and UUID-ordered row locks
+  -- as existing writes; no gap between validating and creating the link.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:'||p_request::text,0));
+  select * into v_prior from public.inventory_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.action='link' and v_prior.subject_id=p_parent and v_prior.related_id=p_child
+      and v_prior.import_source_key='ESCANER.XLSX|BATERIAS' and v_prior.import_source_row=p_source_row
+      and v_prior.import_parent_revision=p_parent_revision and v_prior.import_child_revision=p_child_revision then
+      return v_prior.result_id;
+    end if;
+    raise exception using errcode='22023',message='Identificador de operación ya utilizado';
+  end if;
+  perform id from public.inventory_assets where id in (p_parent,p_child) order by id for update;
+  select * into v_parent from public.inventory_assets where id=p_parent;
+  select * into v_child from public.inventory_assets where id=p_child;
+  if v_parent.id is null or v_child.id is null or v_parent.revision<>p_parent_revision or v_child.revision<>p_child_revision then
+    raise exception using errcode='40001',message='Activo cambió; vuelve a analizar';
+  end if;
+  if v_parent.category_code<>'scanner' or v_child.category_code<>'battery'
+     or v_parent.operational_state in ('retired','lost') or v_child.operational_state<>'operational'
+     or v_parent.serial_number is null or v_child.serial_number is null
+     or upper(btrim(v_parent.serial_number)) in ('','NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-')
+     or upper(btrim(v_child.serial_number)) in ('','NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-')
+     or v_parent.serial_number ~ '[[:cntrl:]]' or v_child.serial_number ~ '[[:cntrl:]]'
+     or exists(select 1 from public.inventory_assets a
+       where (a.id<>p_parent and lower(btrim(a.serial_number))=lower(btrim(v_parent.serial_number)))
+          or (a.id<>p_child and lower(btrim(a.serial_number))=lower(btrim(v_child.serial_number))))
+     or exists(select 1 from public.inventory_import_baselines b
+       where (b.asset_id<>p_parent and lower(btrim(b.fields->>'serial_number'))=lower(btrim(v_parent.serial_number)))
+          or (b.asset_id<>p_child and lower(btrim(b.fields->>'serial_number'))=lower(btrim(v_child.serial_number))))
+     or exists(select 1 from public.inventory_assets a where a.id<>p_child and a.category_code='battery'
+       and lower(btrim(a.asset_tag))=lower(btrim(v_child.asset_tag))) then
+    raise exception using errcode='22023',message='Identidad o estado de vínculo requiere revisión';
+  end if;
+  -- No inferred custody and no resurrection or transfer of a historical link.
+  if exists(select 1 from public.inventory_assignments x where x.asset_id in (p_parent,p_child) and x.returned_at is null)
+     or exists(select 1 from public.inventory_asset_links x where x.child_asset_id in (p_parent,p_child)) then
+    raise exception using errcode='22023',message='Custodia o historial de vínculo requiere revisión manual';
+  end if;
+  v_result:=inventory_private.perform_operation(p_request,'link',p_parent,p_child,null,null);
+  update public.inventory_audit set import_source_key='ESCANER.XLSX|BATERIAS',import_source_row=p_source_row,
+    import_parent_revision=p_parent_revision,import_child_revision=p_child_revision where request_id=p_request;
+  return v_result;
+end
+$battery_import$;
+revoke all on function inventory_private.confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
+
+create or replace function public.inventory_confirm_battery_link(
+  p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,p_parent_revision bigint,p_child_revision bigint
+) returns uuid language sql security invoker set search_path=''
+as $ select inventory_private.confirm_battery_link(p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $;
+revoke all on function public.inventory_confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
 
 -- Fase 3B: aggregate dashboard, no personal data or unbounded asset list.
 create or replace function public.inventory_dashboard()

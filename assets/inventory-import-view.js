@@ -11,10 +11,10 @@
   'use strict';
   const LABELS=Object.freeze({new_candidate:'Nuevo',match_candidate:'Coincidencia',conflict:'Conflicto',review:'Revisión'});
   const FIELDS=Object.freeze({asset_tag:'Folio',serial_number:'Número de serie',brand:'Marca',model:'Modelo',model_number:'Número de modelo',device_name:'Nombre del equipo',operational_state:'Estado'});
-  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías y relaciones (solo revisión)',sim_review:'SIM (solo revisión)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (alta controlada)',stock_review:'Productos/stock (solo revisión)'});
+  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías (vínculo controlado)',sim_review:'SIM (solo revisión)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (alta controlada)',stock_review:'Productos/stock (solo revisión)'});
   const SPECIAL_FIELDS=Object.freeze({...FIELDS,part_number:'Número de parte',parent_serial:'Serie del equipo asociado',sim_serial:'Serie SIM declarada (sin interpretar)',phone_number:'Teléfono declarado',provider:'Proveedor',movement_type:'Tipo de movimiento declarado',label:'Producto / descripción',quantity:'Cantidad'});
-  const SPECIAL_NOTES=Object.freeze({relationship_review:'Verifica ambas series y el vínculo físico; no se crea batería ni se vincula un equipo.',sim_review:'La serie SIM no se presume ICCID; no se leen PIN ni chip code. Verifica identidad y asociación.',history_review:'Evidencia histórica; no crea activos, entregas o devoluciones.',intake_review:'Solo altas nuevas verificadas, sin asignación ni estado físico inferido.',stock_review:'La hoja no contiene cantidades verificadas; ni las filas ni los folios equivalen a unidades de stock.'});
-  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_batch:'Serie repetida en el análisis',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo'});
+  const SPECIAL_NOTES=Object.freeze({relationship_review:'Solo baterías y escáneres ya registrados, sin custodia vigente ni historial previo de vínculo de la batería. Verifica físicamente ambos equipos.',sim_review:'La serie SIM no se presume ICCID; no se leen PIN ni chip code. Verifica identidad y asociación.',history_review:'Evidencia histórica; no crea activos, entregas o devoluciones.',intake_review:'Solo altas nuevas verificadas, sin asignación ni estado físico inferido.',stock_review:'La hoja no contiene cantidades verificadas; ni las filas ni los folios equivalen a unidades de stock.'});
+  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_batch:'Serie repetida en el análisis',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo',link_identity_review:'No hay una coincidencia única de la categoría correcta',link_snapshot_unverified:'Estado de custodia no verificable',link_assigned:'Activo con custodia vigente',link_history:'Vínculo actual o histórico: no se restaura ni modifica',link_state:'Estado no apto para vincular',link_tag_review:'Folio no coincide o es ambiguo',link_description_review:'Descripción no coincide con el activo'});
   const resolvable=new Set(['brand','model','model_number','device_name']);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const decisions=row=>row.comparison?.decisions?.filter(d=>d.action==='conflict'||d.action==='review')||[];
@@ -27,6 +27,7 @@
       Object.keys(choices).every(k=>ds.some(d=>d.field===k));
   }
   function canSelectIntake(row){return !!row&&row.sourceKey==='PC.XLSM|INGRESO'&&row.category==='computer'&&row.status==='new_candidate'&&!row.match&&Array.isArray(row.issues)&&!row.issues.length;}
+  function canSelectRelationship(row){return !!row&&row.sourceKey==='ESCANER.XLSX|BATERIAS'&&row.category==='battery'&&row.status==='link_candidate'&&!!row.parent&&!!row.child&&row.parent.id!==row.child.id&&Array.isArray(row.issues)&&!row.issues.length;}
   function filterRows(rows,status,query){
     const term=String(query||'').trim().toLocaleLowerCase('es');
     return rows.filter(r=>(status==='all'||r.status===status)&&(!term||
@@ -43,9 +44,9 @@
     return {keys:[...keys],resolutions:resolved};
   }
   function mount(host,flow){
-    if(!host||!host.ownerDocument||!flow||['analyze','prepare','prepareIntake','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
+    if(!host||!host.ownerDocument||!flow||['analyze','prepare','prepareIntake','prepareRelationship','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
     const doc=host.ownerDocument;
-    let alive=true,busy=false,files=[],analysis=null,prepared=null,attempted=false,completed=null;
+    let alive=true,busy=false,files=[],analysis=null,prepared=null,attempted=false,completed=null,physicalVerified=false;
     let status='all',query='',page=0,specialSheet='',specialPage=0,selected=new Set(),selectedIntake=new Set(),choices=new Map(),message='',tone='info';
     const pageSize=25;
     const root=doc.createElement('section');root.className='inventory-import-view';host.replaceChildren(root);
@@ -66,7 +67,7 @@
       try{
         const result=await flow.analyze(files);
         if(!alive)return;
-        analysis=result;notify('Revisa los resultados. Los activos básicos e ingresos elegibles se preparan en lotes independientes.');
+        analysis=result;notify('Revisa los resultados. Activos básicos, ingresos y vínculos de batería se confirman por separado.');
       }catch(_){if(alive)notify('No se pudo analizar. Comprueba permisos, archivos y conexión.','error');}
       finally{if(alive){busy=false;render();}}
     }
@@ -88,35 +89,44 @@
       render();
       if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});
     }
+    function prepareRelationship(key){
+      if(busy||prepared||!analysis)return;
+      try{
+        prepared=flow.prepareRelationship(key);attempted=false;physicalVerified=false;
+        notify('Revisa las dos identidades y confirma físicamente la asociación antes de guardar.');
+      }catch(_){notify('No se pudo preparar el vínculo. Vuelve a analizar.','error');}
+      render();
+      if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});
+    }
     async function confirm(){
-      if(!prepared||busy)return;
-      busy=true;attempted=true;notify('Confirmando lote…');render();
+      if(!prepared||busy||(prepared.relationship&&!attempted&&!physicalVerified))return;
+      busy=true;attempted=true;notify(prepared.relationship?'Confirmando vínculo…':'Confirmando lote…');render();
       const batch=prepared;
       try{
         const result=await flow.confirm(batch);
         if(!alive)return;
         completed=result;prepared=null;attempted=false;clearPreview();
-        notify('Lote confirmado. Analiza nuevamente los archivos para preparar otro lote.','success');
+        notify(result.kind==='relationship'?'Vínculo confirmado. Analiza nuevamente para preparar otro movimiento.':'Lote confirmado. Analiza nuevamente los archivos para preparar otro lote.','success');
       }catch(e){
         if(!alive)return;
         if(e?.code==='SESSION_CHANGED'){
           flow.reset();clearPreview();files=[];prepared=null;attempted=false;
           notify('La sesión cambió. Los datos de esta vista se descartaron.','error');
         }else{
-          notify('Resultado no verificado. Conserva el identificador del lote y consulta el historial antes de descartarlo. Puedes reintentar exactamente el mismo lote.','error');
+          notify(batch.relationship?'Resultado no verificado. Conserva la solicitud y consulta «Movimiento de inventario» en el resumen antes de descartarla. Puedes reintentar la misma solicitud.':'Resultado no verificado. Conserva el identificador del lote y consulta el historial antes de descartarlo. Puedes reintentar exactamente el mismo lote.','error');
         }
       }finally{if(alive){busy=false;render();}}
     }
     function cancelPrepared(){
       if(busy||!prepared||attempted)return;
-      flow.reset();prepared=null;clearPreview();notify('Lote descartado antes de enviarse. Analiza nuevamente los archivos.');render();
+      flow.reset();prepared=null;clearPreview();notify('Propuesta descartada antes de enviarse. Analiza nuevamente los archivos.');render();
     }
     function discardUncertain(){
       if(busy||!prepared||!attempted)return;
       // Deliberately separate from cancel before sending. Never infer failure.
-      const batchId=prepared.batchId;
+      const batchId=prepared.batchId,rel=!!prepared.relationship;
       flow.reset();prepared=null;attempted=false;clearPreview();files=[];
-      notify('Vista descartada. Verifica el resultado del lote '+batchId+' en el historial antes de volver a importar.','error');render();
+      notify('Vista descartada. Verifica '+(rel?'la solicitud de movimiento ':'el lote ')+batchId+' antes de volver a importar.','error');render();
     }
     function render(){
       if(!alive)return;
@@ -141,7 +151,7 @@
       append(picker,list,button('Analizar archivos',analyze,busy||!!prepared||!files.length,true));root.append(picker);
       const banner=el('p',message,'inv-status');banner.dataset.tone=tone;banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');root.append(banner);
       if(completed){
-        root.append(el('p','Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
+        root.append(el('p',completed.kind==='relationship'?'Solicitud '+completed.batchId+' · vínculo '+completed.resultId+' confirmado.':'Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
       }
       if(!analysis)return;
       root.append(el('h3','Resultados de activos básicos'));
@@ -155,10 +165,11 @@
       reports.append(reportsList);root.append(reports);
       const special=Array.isArray(analysis.specialRows)?analysis.specialRows:[];
       const intakeByKey=new Map((analysis.intakeRows||[]).map(r=>[r.key,r]));
+      const linkByKey=new Map((analysis.relationshipRows||[]).map(r=>[r.key,r]));
       const specialReports=analysis.sheets.filter(sh=>own(SPECIAL_NOTES,sh.status));
       if(specialReports.length){
         const panel=el('div',null,'inv-panel');
-        append(panel,el('h3','Hojas especiales · revisión local'),el('p',special.length+' filas especiales. Solo los ingresos elegibles pueden seleccionarse para un lote independiente de altas.','inv-muted'));
+        append(panel,el('h3','Hojas especiales · revisión local'),el('p',special.length+' filas especiales. Los ingresos elegibles se preparan por lote y los vínculos de batería individualmente.','inv-muted'));
         const specialLabel=el('label','Hoja de revisión'),specialSelect=el('select');
         for(const sh of specialReports){const o=el('option',sh.key+' · '+sh.count+' filas');o.value=sh.key;specialSelect.append(o);}
         if(!specialReports.some(sh=>sh.key===specialSheet)){specialSheet=specialReports[0].key;specialPage=0;}
@@ -169,13 +180,15 @@
         const filteredSpecial=special.filter(r=>r.sourceKey===specialSheet),maxPages=Math.max(1,Math.ceil(filteredSpecial.length/pageSize));specialPage=Math.min(specialPage,maxPages-1);
         const wrap=el('div',null,'inv-table-wrap'),table=el('table',null,'inv-table'),thead=el('thead'),hr=el('tr'),body=el('tbody');
         const isIntake=report.status==='intake_review'&&report.key==='PC.XLSM|INGRESO';
-        for(const title of ['Fila','Campos permitidos','Advertencias / coincidencias',...(isIntake?['Alta nueva']:[])]){const th=el('th',title);th.scope='col';hr.append(th);}thead.append(hr);table.append(thead);
+        const isLink=report.status==='relationship_review'&&report.key==='ESCANER.XLSX|BATERIAS';
+        for(const title of ['Fila','Campos permitidos','Advertencias / coincidencias',...(isIntake?['Alta nueva']:isLink?['Vínculo']:[])]){const th=el('th',title);th.scope='col';hr.append(th);}thead.append(hr);table.append(thead);
         for(const r of filteredSpecial.slice(specialPage*pageSize,(specialPage+1)*pageSize)){
           const tr=el('tr'),values=el('td'),notes=el('td');
           for(const [k,val] of Object.entries(r.fields))values.append(el('p',(SPECIAL_FIELDS[k]||'Campo')+': '+val));
           if(!Object.keys(r.fields).length)values.append(el('p','Sin valores verificables.','inv-muted'));
-          const intake=intakeByKey.get(JSON.stringify([r.sourceKey,r.row]));
-          for(const i of (intake?.issues||r.issues))notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
+          const key=JSON.stringify([r.sourceKey,r.row]);
+          const intake=intakeByKey.get(key),link=linkByKey.get(key);
+          for(const i of (link?.issues||intake?.issues||r.issues))notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
           for(const hint of r.hints||[])notes.append(el('p',(SPECIAL_FIELDS[hint.field]||'Serie')+': '+hint.total+' coincidencia(s) exactas de serie en la instantánea, '+hint.compatible+' de categoría compatible. No confirma identidad.','inv-muted'));
           append(tr,el('td',r.row),values,notes);
           if(isIntake){
@@ -189,12 +202,19 @@
             }else pick.append(el('span','Solo revisión','inv-muted'));
             tr.append(pick);
           }
+          if(isLink){
+            const pick=el('td');
+            if(canSelectRelationship(link))pick.append(button('Revisar vínculo',()=>prepareRelationship(key),busy||!!prepared));
+            else pick.append(el('span','Solo revisión','inv-muted'));
+            tr.append(pick);
+          }
           body.append(tr);
         }
-        if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake?4:3;tr.append(td);body.append(tr);}
+        if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake||isLink?4:3;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);panel.append(wrap);
         const nav=el('div',null,'inv-controls');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);
         if(isIntake){const eligible=filteredSpecial.filter(r=>canSelectIntake(intakeByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' candidatos a alta · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));const actions=el('div',null,'inv-controls');append(actions,el('span',selectedIntake.size+' / 100 ingresos seleccionados (incluye otras páginas)'),button('Limpiar ingresos',()=>{selectedIntake.clear();render();},busy||!!prepared||!selectedIntake.size),button('Preparar lote de ingresos',prepareIntake,busy||!!prepared||!selectedIntake.size,true));panel.append(actions);}
+        if(isLink){const eligible=filteredSpecial.filter(r=>canSelectRelationship(linkByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' propuestas de vínculo · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
         root.append(panel);
       }
       const controls=el('div',null,'inv-controls');
@@ -257,6 +277,18 @@
       if(!prepared)root.append(button('Preparar lote de activos básicos',prepare,busy||!selected.size,true));
       else{
         const confirmPanel=el('div',null,'inv-panel');confirmPanel.dataset.invConfirm='1';
+        const rel=prepared.relationship;
+        if(rel){
+          append(confirmPanel,el('h3','Confirmar vínculo de batería'),el('p',rel.sourceKey+' / fila '+rel.row+' · solicitud '+prepared.batchId),
+            el('p','Escáner: '+rel.parent.serial+' · Folio '+(rel.parent.assetTag||'sin folio')+' · UUID '+rel.parent.id+' · revisión '+rel.parent.revision),
+            el('p','Batería: '+rel.child.serial+' · Folio '+(rel.child.assetTag||'sin folio')+' · UUID '+rel.child.id+' · revisión '+rel.child.revision),
+            el('p','Se registrará únicamente el vínculo; no se crean activos, no se modifica su estado ni se asigna custodia.'));
+          const verified=el('label',' Verifiqué físicamente ambas series, la asociación y que no hay custodia vigente.');
+          const check=el('input');check.type='checkbox';check.checked=physicalVerified;check.disabled=busy||attempted;verified.prepend(check);
+          const save=button(attempted?'Reintentar misma solicitud':'Confirmar vínculo',confirm,busy||(!attempted&&!physicalVerified),true);
+          check.addEventListener('change',()=>{physicalVerified=check.checked;save.disabled=busy||(!attempted&&!physicalVerified);});
+          append(confirmPanel,verified,save);
+        }else{
         const intake=prepared.rows.every(r=>r.source_key==='PC.XLSM|INGRESO');
         append(confirmPanel,el('h3',intake?'Confirmar altas de ingreso':'Confirmar lote'),el('p',prepared.rows.length+' registros · '+prepared.batchId),
           el('p','Solo se enviarán los campos autorizados. La base volverá a validar permisos, identidad y revisiones.'));
@@ -274,9 +306,10 @@
         }
         exact.append(exactList);confirmPanel.append(exact);
         append(confirmPanel,button(attempted?'Reintentar mismo lote':'Confirmar y guardar',confirm,busy,true));
-        if(!attempted)confirmPanel.append(button('Cancelar lote',cancelPrepared,busy));
+        }
+        if(!attempted)confirmPanel.append(button(rel?'Cancelar vínculo':'Cancelar lote',cancelPrepared,busy));
         else{
-          const acknowledge=el('label',' He consultado el historial y entiendo que descartar la vista no revierte el lote.');
+          const acknowledge=el('label',' He consultado el historial y entiendo que descartar la vista no revierte la operación.');
           const ack=el('input');ack.type='checkbox';ack.disabled=busy;acknowledge.prepend(ack);
           const discard=button('Descartar vista pendiente',discardUncertain,true);
           ack.addEventListener('change',()=>{discard.disabled=busy||!ack.checked;});
@@ -288,5 +321,5 @@
     }
     render();return Object.freeze({destroy});
   }
-  return Object.freeze({canSelect,canSelectIntake,filterRows,selectedPayload,mount});
+  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,filterRows,selectedPayload,mount});
 });

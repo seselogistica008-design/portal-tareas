@@ -826,3 +826,126 @@ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+
+-- Confirm only a first, individually reviewed battery relationship without
+-- custody. Preserve source lineage and never resurrect an ended relationship.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare p uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); b2 uuid:=gen_random_uuid();
+  person uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); link_id uuid; assign_id uuid; snap jsonb;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',p,0,'{"category_code":"scanner","operational_state":"operational","serial_number":"SYNTHETIC-SCAN"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"battery","operational_state":"operational","serial_number":"SYNTHETIC-BAT","asset_tag":"TAG-BAT"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',b2,0,'{"category_code":"battery","operational_state":"unknown","serial_number":"SYNTHETIC-BAT2"}');
+  snap:=public.inventory_import_snapshot();
+  if not exists(select 1 from jsonb_array_elements(snap->'assets') x where x->>'id'=b::text and x->>'operational_state'='operational'
+    and x->'assigned'='false'::jsonb and x->'linked_before'='false'::jsonb and x->'current_parent_id'='null'::jsonb)
+    or exists(select 1 from jsonb_array_elements(snap->'assets') x where x ? 'person_id' or x ? 'assigned_by') then
+    raise exception 'incomplete or excessive custody snapshot'; end if;
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),2,p,b,1,1);
+    raise exception using errcode='XX000',message='header accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,2,1);
+    raise exception using errcode='XX000',message='stale parent accepted';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b2,1,1);
+    raise exception using errcode='XX000',message='nonoperational child accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,b,p,1,1);
+    raise exception using errcode='XX000',message='wrong categories accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'person',person,0,'{"display_name":"Synthetic"}');
+  assign_id:=public.inventory_operation(gen_random_uuid(),'assign',p,person);
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,1,1);
+    raise exception using errcode='XX000',message='assigned parent accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'return',p,assign_id);
+  assign_id:=public.inventory_operation(gen_random_uuid(),'assign',b,person);
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,1,1);
+    raise exception using errcode='XX000',message='assigned battery accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'return',b,assign_id);
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_confirm_battery_link(req,3,p,b,1,1);
+    raise exception using errcode='XX000',message='member import accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_confirm_battery_link(req,3,p,b,1,1);
+    raise exception using errcode='XX000',message='HR import accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+  link_id:=public.inventory_confirm_battery_link(req,3,p,b,1,1);
+  if link_id is null or public.inventory_confirm_battery_link(req,3,p,b,1,1) is distinct from link_id
+    or not exists(select 1 from public.inventory_asset_links where id=link_id and parent_asset_id=p and child_asset_id=b and unlinked_at is null)
+    or not exists(select 1 from public.inventory_audit where request_id=req and result_id=link_id
+      and import_source_key='ESCANER.XLSX|BATERIAS' and import_source_row=3 and import_parent_revision=1 and import_child_revision=1)
+    or exists(select 1 from public.inventory_assignments where asset_id in (p,b) and returned_at is null) then
+    raise exception 'source lineage, link or retry invalid'; end if;
+  snap:=public.inventory_import_snapshot();
+  if not exists(select 1 from jsonb_array_elements(snap->'assets') x where x->>'id'=b::text and x->'linked_before'='true'::jsonb and x->>'current_parent_id'=p::text) then raise exception 'link not reflected in snapshot'; end if;
+  begin
+    perform public.inventory_confirm_battery_link(req,4,p,b,1,1);
+    raise exception using errcode='XX000',message='changed source retry accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_operation(req,'link',p,b);
+    raise exception using errcode='XX000',message='manual request replayed imported link';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,1,1);
+    raise exception using errcode='XX000',message='duplicated current link';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',p,link_id);
+  if public.inventory_confirm_battery_link(req,3,p,b,1,1) is distinct from link_id then raise exception 'retry after manual unlink invalid'; end if;
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,1,1);
+    raise exception using errcode='XX000',message='closed history resurrected';
+  exception when invalid_parameter_value then null; end;
+  snap:=public.inventory_import_snapshot();
+  if not exists(select 1 from jsonb_array_elements(snap->'assets') x where x->>'id'=b::text and x->'linked_before'='true'::jsonb and x->'current_parent_id'='null'::jsonb)
+    or exists(select 1 from public.inventory_asset_links where child_asset_id=b and unlinked_at is null) then raise exception 'history lost or resurrected'; end if;
+end; $$;
+rollback;
+
+-- Server rejects ambiguous current and historical serials and duplicate folios.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare p uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); duplicate uuid:=gen_random_uuid(); h uuid:=gen_random_uuid();
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',p,0,'{"category_code":"scanner","operational_state":"operational","serial_number":"SYNTHETIC-SCAN"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"battery","operational_state":"operational","serial_number":"SYNTHETIC-BAT","asset_tag":"TAG-BAT"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',duplicate,0,'{"category_code":"phone","operational_state":"operational","serial_number":"synthetic-bat"}');
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,1,1);
+    raise exception using errcode='XX000',message='ambiguous current series accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'asset',duplicate,1,'{"serial_number":"OTHER"}');
+  perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(jsonb_build_object('action','new','source_key','ESCANER.XLSX|RENTA','source_row',3,'asset_id',h,'expected_revision',0,'expected_baseline_revision',0,'fields',jsonb_build_object('serial_number','HIST-SCAN'))));
+  perform public.inventory_save_record(gen_random_uuid(),'asset',h,1,'{"serial_number":"CHANGED"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',p,1,'{"serial_number":"HIST-SCAN"}');
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,2,1);
+    raise exception using errcode='XX000',message='ambiguous historical series accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'asset',p,2,'{"serial_number":"SYNTHETIC-SCAN"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"battery","operational_state":"unknown","serial_number":"OTHER-BAT","asset_tag":"tag-bat"}');
+  begin
+    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,3,1);
+    raise exception using errcode='XX000',message='ambiguous folio accepted';
+  exception when invalid_parameter_value then null; end;
+  if exists(select 1 from public.inventory_asset_links where child_asset_id=b) then raise exception 'rejected relationship persisted'; end if;
+end; $$;
+rollback;

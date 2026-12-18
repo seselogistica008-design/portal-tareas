@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {canSelect,canSelectIntake,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
+const {canSelect,canSelectIntake,canSelectRelationship,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
 const row=(key,status,extra={})=>({key,status,sourceKey:'DEMO.XLSX|DEMO',row:3,category:'scanner',fields:{brand:'Zebra',serial_number:'0001'},...extra});
 const conflict=(field,action='conflict')=>({field,action});
 test('new and matching rows are selectable; review rows are not',()=>{
@@ -53,4 +53,14 @@ test('only eligible new computer entries are selectable in the separate intake p
   assert.equal(canSelectIntake({...r,issues:[{field:'asset_tag',code:'intake_existing'}]}),false);
   assert.equal(canSelectIntake({...r,sourceKey:'PC.XLSM|HISTORICO'}),false);
   assert.equal(canSelectIntake({...r,category:'scanner'}),false);
+});
+
+test('battery review action accepts only a separate eligible link proposal',()=>{
+  const r=row('link','link_candidate',{sourceKey:'ESCANER.XLSX|BATERIAS',category:'battery',parent:{id:'P'},child:{id:'C'},issues:[]});
+  assert.equal(canSelectRelationship(r),true);assert.equal(canSelect(r),false);
+  assert.equal(canSelectIntake(r),false);
+  assert.equal(canSelectRelationship({...r,child:{id:'P'}}),false);
+  assert.equal(canSelectRelationship({...r,status:'review'}),false);
+  assert.equal(canSelectRelationship({...r,issues:[{field:'serial_number',code:'link_history'}]}),false);
+  assert.equal(canSelectRelationship({...r,sourceKey:'ESCANER.XLSX|SIM'}),false);
 });

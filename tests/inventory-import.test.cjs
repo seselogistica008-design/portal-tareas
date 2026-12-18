@@ -16,7 +16,7 @@ function fixture(data,rows){
       calls.push({name,payload});
       if(name==='inventory_import_snapshot')return {data};
       if(fail)return {error:{code:'network'}};
-      return {data:payload.p_batch};
+      return {data:name==='inventory_confirm_battery_link'?uid(999):payload.p_batch};
     }};
   const flow=createFlow(client,{readFiles:async()=>rows,uuid:()=>uid(++n)});
   return {flow,calls,setActor:v=>{currentActor=v;},setFail:v=>{fail=v;}};
@@ -137,4 +137,52 @@ test('intake has an independent immutable new-only batch and no basic or histori
   assert.ok(Object.isFrozen(record.fields));assert.equal(x.calls.length,1);
   x.setFail(true);await assert.rejects(x.flow.confirm(batch),{code:'CONFIRM_UNVERIFIED'});
   x.setFail(false);await x.flow.confirm(batch);assert.deepEqual(x.calls[1].payload,x.calls[2].payload);
+});
+
+const scannerId=uid(101),batteryId=uid(102),otherId=uid(103);
+const relationshipAsset=(id,category,serial,extra={})=>({id,category_code:category,serial_number:serial,revision:1,operational_state:'operational',assigned:false,linked_before:false,current_parent_id:null,...extra});
+const scanner=(extra={})=>relationshipAsset(scannerId,'scanner','SCAN-001',extra);
+const battery=(extra={})=>relationshipAsset(batteryId,'battery','BAT-001',{asset_tag:'BAT-TAG',...extra});
+const batteryRow=(n=3,fields={},issues=[])=>({row:n,category:'battery',status:'review',fields:{serial_number:'BAT-001',parent_serial:'SCAN-001',asset_tag:'BAT-TAG',...fields},issues});
+const batterySheet=(...specialRows)=>({key:'ESCANER.XLSX|BATERIAS',result:{status:'relationship_review',rows:[],specialRows}});
+const batteryPreview=(assets=[scanner(),battery()],specialRows=[batteryRow()],baselines=[])=>buildPreview([batterySheet(...specialRows)],{assets,baselines}).relationshipRows;
+test('battery link proposes only unique existing identities with verified flags, no custody or history',()=>{
+  assert.equal(batteryPreview()[0].status,'link_candidate');
+  for(const assets of [[scanner()],[scanner(),battery({operational_state:'unknown'})],[scanner({assigned:true}),battery()],[scanner(),battery({assigned:true})],[scanner(),battery({linked_before:true})],[scanner(),battery({linked_before:true,current_parent_id:scannerId})],[scanner(),battery({asset_tag:'OTHER'})],[scanner(),battery({assigned:undefined})],[scanner(),battery(),relationshipAsset(otherId,'phone','BAT-001')],[scanner(),battery(),relationshipAsset(otherId,'battery','NEW',{asset_tag:'BAT-TAG'})]]){
+    assert.equal(batteryPreview(assets)[0].status,'review');
+  }
+  const history={asset_id:otherId,source_key:source,revision:1,fields:{serial_number:'BAT-001'}};
+  assert.equal(batteryPreview([scanner(),battery(),relationshipAsset(otherId,'battery','NEW')],[batteryRow()],[history])[0].status,'review');
+  assert.ok(batteryPreview([scanner(),battery()],[batteryRow(),batteryRow(4)]).every(r=>r.status==='review'));
+  assert.equal(batteryPreview([scanner(),battery()],[batteryRow(3,{},[{field:'brand',code:'formula_review'}])])[0].status,'review');
+});
+test('relationship preparation is single and distinct from assets; retries exact UUIDs and revisions',async()=>{
+  const data={assets:[scanner(),battery()],baselines:[]};
+  const x=fixture(data,[batterySheet(batteryRow()),...sheets(row(3,'BASIC'))]);
+  const p=await x.flow.analyze([]),rel=p.relationshipRows[0];
+  assert.equal(rel.status,'link_candidate');assert.ok(Object.isFrozen(rel.parent));
+  assert.throws(()=>x.flow.prepare([rel.key]),{code:'INVALID_PREVIEW'});
+  assert.throws(()=>x.flow.prepareIntake([rel.key]),{code:'INVALID_PREVIEW'});
+  assert.throws(()=>x.flow.prepareRelationship(p.rows[0].key),{code:'INVALID_PREVIEW'});
+  const pending=x.flow.prepareRelationship(rel.key);
+  assert.ok(Object.isFrozen(pending.relationship));assert.equal(x.calls.length,1);
+  assert.throws(()=>x.flow.prepare([p.rows[0].key]),{code:'INVALID_PREVIEW'});
+  x.setFail(true);await assert.rejects(x.flow.confirm(pending),{code:'CONFIRM_UNVERIFIED'});
+  x.setFail(false);const result=await x.flow.confirm(pending);
+  assert.equal(result.kind,'relationship');assert.equal(result.resultId,uid(999));
+  assert.equal(x.calls[1].name,'inventory_confirm_battery_link');
+  assert.deepEqual(x.calls[1].payload,{p_request:pending.batchId,p_source_row:3,p_parent:scannerId,p_child:batteryId,p_parent_revision:1,p_child_revision:1});
+  assert.deepEqual(x.calls[1].payload,x.calls[2].payload);
+});
+test('SIM and historic battery links remain review-only and session change prevents writes',async()=>{
+  const sim={key:'ESCANER.XLSX|SIM',result:{status:'sim_review',rows:[],specialRows:[{row:3,category:'sim',status:'review',fields:{sim_serial:'00000000000000000001',parent_serial:'SCAN-001'},issues:[]}]}};
+  const data={assets:[scanner(),battery({linked_before:true})],baselines:[]};
+  const x=fixture(data,[batterySheet(batteryRow()),sim]);
+  const p=await x.flow.analyze([]);
+  assert.equal(p.relationshipRows.length,1);assert.equal(p.relationshipRows[0].status,'review');
+  assert.throws(()=>x.flow.prepareRelationship(p.relationshipRows[0].key));
+  assert.throws(()=>x.flow.prepareRelationship(JSON.stringify([sim.key,3])));
+  const y=fixture({assets:[scanner(),battery()],baselines:[]},[batterySheet(batteryRow())]);
+  const q=await y.flow.analyze([]),pending=y.flow.prepareRelationship(q.relationshipRows[0].key);
+  y.setActor(uid(888));await assert.rejects(y.flow.confirm(pending),{code:'SESSION_CHANGED'});assert.equal(y.calls.length,1);
 });
