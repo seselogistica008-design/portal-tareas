@@ -134,3 +134,55 @@ test('movement requests retain expected assignment UUID and do not allow other o
   assert.throws(()=>buildAssignmentRequest('return',subject,'not-a-uuid',request));
   assert.throws(()=>buildAssignmentRequest('assign',subject,related,null));
 });
+
+test('accessory pairs mirror server categories and reject unsafe candidate state',()=>{
+  const {linkCategories,canLinkAccessory}=require('../assets/inventory-workspace.js');
+  const parentId='a1000000-0000-4000-8000-000000000001',childId='a2000000-0000-4000-8000-000000000001';
+  const fixture=(id,category_code,operational_state='operational')=>({asset:{id,category_code,operational_state},custody:[],links:[],links_more:false});
+  for(const [category,expected] of Object.entries({scanner:['battery','charger','sim','accessory'],phone:['charger','sim','accessory'],tablet:['charger','sim','accessory'],computer:['charger','battery','accessory'],printer:['battery','charger','accessory'],battery:[]})){
+    assert.deepEqual(linkCategories(fixture(parentId,category)),expected);
+  }
+  const p=fixture(parentId,'scanner'),c=fixture(childId,'battery');
+  assert.equal(canLinkAccessory(p,c),true);
+  assert.equal(canLinkAccessory(fixture(parentId,'phone'),c),false);
+  assert.equal(canLinkAccessory(p,fixture(childId,'battery','repair')),false);
+  assert.equal(canLinkAccessory(fixture(parentId,'scanner','lost'),c),false);
+  assert.equal(canLinkAccessory({...p,links_more:true},c),false);
+  assert.equal(canLinkAccessory(p,{...c,links:[{direction:'parent'}]}),false);
+  assert.equal(canLinkAccessory(p,{...c,links_more:true}),false);
+  assert.equal(canLinkAccessory(p,{...c,custody:[{mode:'direct'}]}),false);
+  assert.equal(canLinkAccessory(p,fixture(parentId,'battery')),false);
+  assert.equal(canLinkAccessory({asset:{category_code:'scanner'}},c),false);
+});
+test('unlink uses the same expected relationship from the parent or accessory detail',()=>{
+  const {unlinkChoice,buildLinkRequest}=require('../assets/inventory-workspace.js');
+  const p='a1000000-0000-4000-8000-000000000001',c='a2000000-0000-4000-8000-000000000001',l='a3000000-0000-4000-8000-000000000001',req='a4000000-0000-4000-8000-000000000001';
+  const parentView={asset:{id:p},links:[{id:c,link_id:l,direction:'child'}]};
+  const childView={asset:{id:c},links:[{id:p,link_id:l,direction:'parent'}]};
+  for(const view of [parentView,childView]){
+    const choice=unlinkChoice(view,l);
+    assert.equal(choice.parentId,p);assert.equal(choice.childId,c);assert.equal(choice.linkId,l);
+    const request=buildLinkRequest('unlink',choice.parentId,choice.linkId,req);
+    assert.deepEqual(request,{requestId:req,action:'unlink',subjectId:p,relatedId:l});
+    assert.ok(Object.isFrozen(request));
+  }
+  assert.equal(unlinkChoice(parentView,c),null);
+  assert.equal(unlinkChoice({...parentView,links:[...parentView.links,...parentView.links]},l),null);
+  assert.throws(()=>buildLinkRequest('link',p,p,req));
+  assert.throws(()=>buildLinkRequest('assign',p,c,req));
+  assert.throws(()=>buildLinkRequest('unlink',p,'not-a-uuid',req));
+  assert.deepEqual(buildLinkRequest('link',p,c,req),{requestId:req,action:'link',subjectId:p,relatedId:c});
+});
+test('link history rejects unrelated or ambiguous rows and preserves closed intervals',()=>{
+  const {normalizeLinkHistory}=require('../assets/inventory-workspace.js');
+  const p='a1000000-0000-4000-8000-000000000001',c='a2000000-0000-4000-8000-000000000001',l='a3000000-0000-4000-8000-000000000001';
+  const row={id:l,parent_asset_id:p,child_asset_id:c,parent:{id:p},child:{id:c,serial_number:'0001'},linked_at:'2026-01-01T12:00:00Z',unlinked_at:'2026-01-02T12:00:00Z'};
+  const page={rows:[row],more:false};
+  assert.equal(normalizeLinkHistory(page,p),page);
+  assert.equal(normalizeLinkHistory(page,c),page);
+  assert.throws(()=>normalizeLinkHistory(page,l));
+  assert.throws(()=>normalizeLinkHistory({...page,rows:[{...row,child:null}]},p));
+  assert.throws(()=>normalizeLinkHistory({...page,rows:[{...row,unlinked_at:'2025-01-01T00:00:00Z'}]},p));
+  assert.throws(()=>normalizeLinkHistory({...page,rows:[row,row]},p));
+  assert.throws(()=>normalizeLinkHistory({...page,more:true},p));
+});

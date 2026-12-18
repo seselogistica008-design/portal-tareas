@@ -3423,6 +3423,25 @@
       await who();guard(requireAdmin);
       return result;
     }
+    async function assetMovement(request,allowed){
+      guard(false);
+      const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if(!request||!allowed.includes(request.action)||
+        ![request.requestId,request.subjectId,request.relatedId].every(v=>typeof v==='string'&&uuid.test(v))||
+        request.action==='link'&&request.subjectId.toLowerCase()===request.relatedId.toLowerCase())
+        throw new Error('Solicitud de movimiento inválida.');
+      // Copy the exact intent before awaiting a session check.
+      const payload={p_request:request.requestId,p_action:request.action,p_subject:request.subjectId,p_related:request.relatedId,p_delta:null,p_reason:null};
+      try{
+        const result=await rpc('inventory_operation',payload);
+        if(result.error){
+          if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+          return {status:'unknown'};
+        }
+        return typeof result.data==='string'&&uuid.test(result.data)&&(!['return','unlink'].includes(payload.p_action)||result.data===payload.p_related)
+          ?{status:'saved',resultId:result.data}:{status:'unknown'};
+      }catch(_){return {status:'unknown'};}
+    }
     return Object.freeze({
       dashboard:async function(){
         const result=await rpc('inventory_dashboard');
@@ -3478,23 +3497,22 @@
           return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
         }catch(_){return {status:'unknown'};}
       },
-      assignmentOperation:async function(request){
+      assignmentOperation:function(request){return assetMovement(request,['assign','return']);},
+      linkOperation:function(request){return assetMovement(request,['link','unlink']);},
+      linkHistory:async function(id,offset){
         guard(false);
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if(!request||!['assign','return'].includes(request.action)||
-          ![request.requestId,request.subjectId,request.relatedId].every(v=>typeof v==='string'&&uuid.test(v)))
-          throw new Error('Solicitud de movimiento inválida.');
-        try{
-          const result=await rpc('inventory_operation',{
-            p_request:request.requestId,p_action:request.action,p_subject:request.subjectId,p_related:request.relatedId,p_delta:null,p_reason:null
-          });
-          if(result.error){
-            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
-            return {status:'unknown'};
-          }
-          return typeof result.data==='string'&&uuid.test(result.data)&&(request.action!=='return'||result.data===request.relatedId)
-            ?{status:'saved',resultId:result.data}:{status:'unknown'};
-        }catch(_){return {status:'unknown'};}
+        if(typeof id!=='string'||!uuid.test(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta de vínculos inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_asset_links')
+          .select('id,parent_asset_id,child_asset_id,linked_at,unlinked_at,parent:inventory_assets!parent_asset_id(id,category_code,brand,model,serial_number,asset_tag),child:inventory_assets!child_asset_id(id,category_code,brand,model,serial_number,asset_tag)')
+          .or('parent_asset_id.eq.'+id+',child_asset_id.eq.'+id)
+          .order('linked_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+25);
+        await who();guard(false);
+        if(result.error||!Array.isArray(result.data)||result.data.length>26)
+          throw new Error('No se pudo consultar el historial de vínculos.');
+        return {rows:result.data.slice(0,25),more:result.data.length>25};
       },
       lookupMovement:async function(id){
         guard(false);
@@ -3502,10 +3520,10 @@
         if(typeof id!=='string'||!uuid.test(id))throw new Error('Identificador de solicitud inválido.');
         await who();guard(false);
         const result=await client.from('inventory_audit').select('request_id,action,subject_id,result_id,occurred_at')
-          .eq('request_id',id).eq('actor_id',owner).in('action',['assign','return']).maybeSingle();
+          .eq('request_id',id).eq('actor_id',owner).in('action',['assign','return','link','unlink']).maybeSingle();
         await who();guard(false);
         if(result.error)throw new Error('No se pudo verificar el movimiento.');
-        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return'].includes(result.data.action)||
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return','link','unlink'].includes(result.data.action)||
           ![result.data.subject_id,result.data.result_id].every(v=>typeof v==='string'&&uuid.test(v))))
           throw new Error('Respuesta de movimiento inválida.');
         return result.data;

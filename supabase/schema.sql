@@ -7587,12 +7587,12 @@ begin
     from public.inventory_assignments s join public.inventory_people p on p.id=s.person_id
     where s.asset_id=p_asset and s.returned_at is null
     union all
-    select s.id,s.asset_id,s.person_id,p.display_name,s.assigned_at,'linked'::text
+    select s.id,s.asset_id,s.person_id,p.display_name,greatest(s.assigned_at,l.linked_at) as assigned_at,'linked'::text
     from public.inventory_asset_links l join public.inventory_assignments s on s.asset_id=l.parent_asset_id and s.returned_at is null
     join public.inventory_people p on p.id=s.person_id
     where l.child_asset_id=p_asset and l.unlinked_at is null
   ), links as (
-    select l.id as link_id,x.id,x.category_code,x.brand,x.model,x.serial_number,
+    select l.id as link_id,x.id,x.category_code,x.brand,x.model,x.serial_number,x.asset_tag,
       case when l.parent_asset_id=p_asset then 'child' else 'parent' end as direction,l.linked_at
     from public.inventory_asset_links l join public.inventory_assets x
       on x.id=case when l.parent_asset_id=p_asset then l.child_asset_id else l.parent_asset_id end

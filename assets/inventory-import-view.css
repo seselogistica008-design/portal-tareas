@@ -49,3 +49,8 @@
 .inventory-workspace .inv-movement-picker[hidden] { display:none; }
 .inventory-workspace .inv-movement-picker .inv-category-row > div { min-width:0; overflow-wrap:anywhere; }
 .inventory-workspace .inv-panel form > .inv-editor-confirm { display:flex; gap:8px; align-items:flex-start; }
+
+.inventory-workspace .inv-link-description, .inventory-workspace .inv-link-history-row > div { min-width:0; overflow-wrap:anywhere; }
+.inventory-workspace .inv-category-row > .inv-controls { flex:0 0 auto; justify-content:flex-end; }
+.inventory-workspace .inv-category-row > span { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:600px) { .inventory-workspace .inv-category-row:has(> .inv-controls), .inventory-workspace .inv-link-history-row { flex-wrap:wrap; align-items:flex-start; } .inventory-workspace .inv-category-row > .inv-controls { justify-content:flex-start; flex:1 1 100%; } }

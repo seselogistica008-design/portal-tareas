@@ -563,3 +563,63 @@ do $$ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Link lifecycle: derived custody is dynamic; old relationships survive unlink.
+begin;
+insert into public.inventory_people(id,display_name) values ('b1000000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('b2000000-0000-4000-8000-000000000001','scanner','operational'),
+ ('b2000000-0000-4000-8000-000000000002','battery','operational'),
+ ('b2000000-0000-4000-8000-000000000003','phone','operational'),
+ ('b2000000-0000-4000-8000-000000000004','charger','repair');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare parent constant uuid:='b2000000-0000-4000-8000-000000000001';
+  child constant uuid:='b2000000-0000-4000-8000-000000000002';
+  phone constant uuid:='b2000000-0000-4000-8000-000000000003';
+  repair constant uuid:='b2000000-0000-4000-8000-000000000004';
+  person constant uuid:='b1000000-0000-4000-8000-000000000001';
+  req uuid:=gen_random_uuid(); assignment uuid; first_link uuid; new_link uuid; detail jsonb;
+begin
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'link',phone,child);
+    raise exception using errcode='XX000',message='invalid category pair accepted';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'link',parent,repair);
+    raise exception using errcode='XX000',message='non-operational accessory accepted';
+  exception when raise_exception then null; end;
+  assignment:=public.inventory_operation(gen_random_uuid(),'assign',parent,person);
+  first_link:=public.inventory_operation(req,'link',parent,child);
+  if public.inventory_operation(req,'link',parent,child) is distinct from first_link then raise exception 'link retry not idempotent'; end if;
+  detail:=public.inventory_asset_detail(child);
+  if jsonb_array_length(detail->'custody')<>1 or detail#>>'{custody,0,mode}'<>'linked'
+    or detail#>>'{custody,0,person_id}'<>person::text
+    or (detail#>>'{custody,0,assigned_at}')::timestamptz is distinct from (select greatest(a.assigned_at,l.linked_at) from public.inventory_assignments a join public.inventory_asset_links l on l.id=first_link where a.id=assignment)
+    then raise exception 'linked custody not derived'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'return',parent,assignment);
+  detail:=public.inventory_asset_detail(child);
+  if jsonb_array_length(detail->'custody')<>0 or jsonb_array_length(detail->'links')<>1 then raise exception 'return incorrectly removed link'; end if;
+  assignment:=public.inventory_operation(gen_random_uuid(),'assign',parent,person);
+  req:=gen_random_uuid();
+  if public.inventory_operation(req,'unlink',parent,first_link) is distinct from first_link then raise exception 'wrong unlink result'; end if;
+  if public.inventory_operation(req,'unlink',parent,first_link) is distinct from first_link then raise exception 'unlink retry not idempotent'; end if;
+  detail:=public.inventory_asset_detail(child);
+  if jsonb_array_length(detail->'custody')<>0 or jsonb_array_length(detail->'links')<>0 then raise exception 'unlink retained derived custody'; end if;
+  if not exists(select 1 from public.inventory_asset_links where id=first_link and unlinked_at is not null)
+    or not exists(select 1 from public.inventory_assignments where id=assignment and returned_at is null) then raise exception 'unlink lost history or principal assignment'; end if;
+  new_link:=public.inventory_operation(gen_random_uuid(),'link',parent,child);
+  if new_link=first_link or (select count(*) from public.inventory_asset_links where parent_asset_id=parent and child_asset_id=child)<>2
+    or not exists(select 1 from public.inventory_asset_links where id=new_link and unlinked_at is null) then raise exception 'relink overwritten history'; end if;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'unlink',parent,first_link);
+    raise exception using errcode='XX000',message='stale unlink accepted';
+  exception when raise_exception then null; end;
+  if not exists(select 1 from public.inventory_asset_links where id=new_link and unlinked_at is null) then raise exception 'stale unlink closed new link'; end if;
+end; $$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $$ begin
+  if exists(select 1 from public.inventory_asset_links) then raise exception 'link history leaked to HR'; end if;
+end; $$;
+rollback;

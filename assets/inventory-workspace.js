@@ -280,6 +280,210 @@
     if(isAssign)void loadPeople();
   }
 
+
+  // Keep the presentation's permitted pairs identical to the server's
+  // conservative inventory_private.perform_operation matrix.
+  const accessoryPairs=Object.freeze({
+    scanner:Object.freeze(['battery','charger','sim','accessory']),
+    phone:Object.freeze(['charger','sim','accessory']),
+    tablet:Object.freeze(['charger','sim','accessory']),
+    computer:Object.freeze(['charger','battery','accessory']),
+    printer:Object.freeze(['battery','charger','accessory'])
+  });
+  const accessoryLabels=Object.freeze({battery:'Batería',charger:'Cargador',sim:'SIM',accessory:'Accesorio'});
+  function linkCategories(data){
+    const a=data?.asset;
+    if(!a||typeof a.id!=='string'||!uuid.test(a.id)||!Object.hasOwn(accessoryPairs,a.category_code)||
+      !Object.hasOwn(states,a.operational_state)||['retired','lost'].includes(a.operational_state)||
+      !Array.isArray(data.links)||data.links_more!==false||data.links.some(l=>!l||l.direction!=='child'||typeof l.id!=='string'||!uuid.test(l.id)||typeof l.link_id!=='string'||!uuid.test(l.link_id))||
+      !Array.isArray(data.custody)||data.custody.length>1||data.custody.some(s=>!s||s.mode!=='direct'||!uuid.test(s.assignment_id)||!uuid.test(s.person_id)))
+      return [];
+    return [...accessoryPairs[a.category_code]];
+  }
+  function canLinkAccessory(parent,child){
+    const p=parent?.asset,a=child?.asset;
+    if(!p||!a||typeof a.id!=='string'||!uuid.test(a.id)||!linkCategories(parent).includes(a.category_code)||
+      p.id.toLowerCase()===a.id.toLowerCase()||a.operational_state!=='operational'||
+      !Array.isArray(child.custody)||child.custody.length||!Array.isArray(child.links)||child.links.length||child.links_more!==false)
+      return false;
+    return true;
+  }
+  function unlinkChoice(data,linkId){
+    const a=data?.asset;
+    if(!a||typeof a.id!=='string'||!uuid.test(a.id)||typeof linkId!=='string'||!uuid.test(linkId)||!Array.isArray(data.links))return null;
+    const matches=data.links.filter(l=>l&&l.link_id===linkId);
+    if(matches.length!==1)return null;
+    const l=matches[0];
+    if(typeof l.id!=='string'||!uuid.test(l.id)||l.id.toLowerCase()===a.id.toLowerCase()||!['parent','child'].includes(l.direction))return null;
+    return Object.freeze({parentId:l.direction==='parent'?l.id:a.id,childId:l.direction==='parent'?a.id:l.id,
+      linkId,parent:l.direction==='parent'?l:a,child:l.direction==='parent'?a:l,linkedAt:l.linked_at});
+  }
+  function buildLinkRequest(action,parentId,relatedId,requestId){
+    if(!['link','unlink'].includes(action)||![parentId,relatedId,requestId].every(v=>typeof v==='string'&&uuid.test(v))||
+      (action==='link'&&parentId.toLowerCase()===relatedId.toLowerCase()))throw new Error('Solicitud de vínculo inválida.');
+    return Object.freeze({requestId,action,subjectId:parentId,relatedId});
+  }
+  function normalizeLinkHistory(data,assetId){
+    if(typeof assetId!=='string'||!uuid.test(assetId)||!data||!Array.isArray(data.rows)||data.rows.length>25||
+      typeof data.more!=='boolean'||data.more&&data.rows.length!==25)throw new Error('Historial inválido');
+    const ids=new Set(),validId=id=>typeof id==='string'&&uuid.test(id);
+    const validTime=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+    for(const r of data.rows){
+      if(!r||!validId(r.id)||ids.has(r.id)||!validId(r.parent_asset_id)||!validId(r.child_asset_id)||
+        r.parent_asset_id===r.child_asset_id||(r.parent_asset_id!==assetId&&r.child_asset_id!==assetId)||
+        r.parent?.id!==r.parent_asset_id||r.child?.id!==r.child_asset_id||
+        !validTime(r.linked_at)||(r.unlinked_at!==null&&(!validTime(r.unlinked_at)||Date.parse(r.unlinked_at)<Date.parse(r.linked_at))))
+        throw new Error('Vínculo histórico inválido');
+      ids.add(r.id);
+    }
+    return data;
+  }
+  function mountLinkEditor(host,api,data,linkId,actions){
+    const isLink=linkId===null,choice=isLink?null:unlinkChoice(data,linkId),categories=isLink?linkCategories(data):[];
+    if(isLink?!categories.length:!choice)throw new Error('Vínculo no disponible');
+    const doc=host.ownerDocument,a=data.asset;
+    const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const identity=x=>nameOf(x)+' · '+(x.serial_number||'Sin serie')+(Object.hasOwn(x,'asset_tag')?' · '+(x.asset_tag||'Sin folio'):'')+' · ID '+x.id;
+    const date=value=>{const t=new Date(value);return value&&Number.isFinite(t.getTime())?t.toLocaleString('es-MX'):'—';};
+    const root=el('section',null,'inv-panel');
+    root.append(el('h3',isLink?'Vincular accesorio':'Desvincular accesorio'),el('p','Equipo principal: '+identity(isLink?a:choice.parent),'inv-link-description'));
+    if(data.custody.length===1&&typeof data.custody[0]?.display_name==='string')root.append(el('p','Custodia observada al abrir: '+data.custody[0].display_name+'. Puede cambiar antes de confirmar.','inv-muted'));
+    const picker=el('div',null,'inv-movement-picker'),searchForm=el('form',null,'inv-controls');
+    const searchLabel=el('label','Buscar accesorio'),search=el('input');search.type='search';search.maxLength=180;search.placeholder='Serie, folio, marca o modelo';search.autocomplete='off';searchLabel.append(search);
+    const categoryLabel=el('label','Tipo de accesorio'),category=el('select');categoryLabel.append(category);
+    for(const code of categories){const o=el('option',accessoryLabels[code]);o.value=code;category.append(o);}
+    const find=el('button','Buscar','btn btn-primary');find.type='submit';searchForm.append(categoryLabel,searchLabel,find);
+    const results=el('div',null,'inv-dashboard-content');results.setAttribute('aria-live','polite');picker.append(searchForm,results);
+    const confirmForm=el('form',null,'inv-panel'),target=el('p',null,'inv-link-description'),ackLabel=el('label',null,'inv-editor-confirm'),ack=el('input');
+    ack.type='checkbox';ack.required=true;
+    ackLabel.append(ack,el('span',isLink?'Confirmo que corresponde vincular físicamente este accesorio al equipo principal.':'Confirmo que corresponde separar este accesorio y he comprobado su custodia física.'));
+    const reason=el('p',isLink?'El accesorio heredará la custodia vigente del equipo principal al confirmar el vínculo, si la hay. No se crea una entrega independiente.'
+      :'El accesorio dejará de heredar la custodia de este equipo. Si permanece con una persona, aclara su custodia física antes de separarlo. Esto no registra una devolución ni una nueva asignación.','inv-muted');
+    const save=el('button',isLink?'Confirmar vínculo':'Confirmar desvinculación','btn btn-primary');save.type='submit';
+    const change=btn('Cambiar accesorio',()=>{if(!pending&&!busy&&!finished&&!rejected&&actions.valid()){selected=null;ack.checked=false;report('');refresh();void loadCandidates();}});
+    const cancel=btn('Cancelar',()=>{
+      if(busy||!actions.valid())return;
+      if(uncertain&&!exitConfirmed){exitConfirmed=true;report('Salir no revierte un vínculo. Conserva el identificador de solicitud para comprobarlo en el resumen. Pulsa Salir sin verificar otra vez para continuar.','error');return;}
+      actions.open();
+    });
+    const status=el('p',null,'inv-status');status.setAttribute('role','status');
+    const ref=el('p',null,'inv-muted'),controls=el('div',null,'inv-controls');controls.append(save);
+    if(isLink)controls.append(change);
+    confirmForm.append(target,ackLabel,reason,controls);root.append(picker,confirmForm,cancel,status,ref);host.replaceChildren(root);
+    let selected=null,pending=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,rejected=false;
+    let seq=0,cursors=[null],query='',selectedCategory=categories[0]||'';
+    function report(message,tone){status.textContent=message;status.dataset.tone=tone||'';}
+    function refresh(){
+      picker.hidden=!isLink||!!selected;
+      confirmForm.hidden=isLink&&!selected;
+      if(isLink&&selected)target.textContent='Accesorio: '+identity(selected);
+      if(!isLink)target.textContent='Accesorio: '+identity(choice.child)+' · Vinculado desde '+date(choice.linkedAt)+' · Vínculo '+choice.linkId;
+      ack.disabled=busy||!!pending||finished||rejected;
+      save.disabled=busy||finished||rejected;
+      change.disabled=busy||!!pending||finished||rejected;
+      save.textContent=busy?'Registrando…':pending?'Reintentar la misma solicitud':isLink?'Confirmar vínculo':'Confirmar desvinculación';
+      cancel.disabled=busy;
+      cancel.textContent=finished||rejected?'Volver a la ficha':uncertain?'Salir sin verificar':'Cancelar';
+    }
+    async function verifyCandidate(candidate){
+      if(!actions.valid()||selected||!isLink)return;
+      const token=++seq;find.disabled=true;results.replaceChildren(el('p','Comprobando custodia y vínculos del accesorio…','inv-muted'));
+      try{
+        const fresh=await api.assetDetail(candidate.id);
+        if(!actions.valid()||token!==seq)return;
+        if(fresh?.asset?.id!==candidate.id||fresh.asset.category_code!==selectedCategory||!canLinkAccessory(data,fresh)){
+          results.replaceChildren(el('p','El accesorio no está apto para vincularse: verifica su estado, asignación o vínculo vigente.','inv-status'),btn('Volver al listado',loadCandidates));
+          return;
+        }
+        selected=fresh.asset;ack.checked=false;report('');refresh();
+      }catch(_){if(actions.valid()&&token===seq)results.replaceChildren(el('p','No se pudo verificar el accesorio.','inv-status'),btn('Volver al listado',loadCandidates));}
+      finally{if(actions.valid()&&token===seq)find.disabled=false;}
+    }
+    async function loadCandidates(){
+      if(!actions.valid()||selected||!isLink||!categories.includes(selectedCategory))return;
+      const token=++seq;find.disabled=true;results.replaceChildren(el('p','Consultando…','inv-muted'));
+      try{
+        const page=normalizeAssetPage(await api.assetPage({query,category:selectedCategory,state:'operational',after:cursors[cursors.length-1]}));
+        if(!actions.valid()||token!==seq||selected)return;
+        if(page.rows.some(p=>p.category_code!==selectedCategory||p.operational_state!=='operational'||p.id===a.id))throw new Error('Listado inválido');
+        const list=el('div');
+        for(const p of page.rows){
+          const row=el('div',null,'inv-category-row'),info=el('div');
+          info.append(el('strong',nameOf(p)),el('p',(p.serial_number||'Sin serie')+' · '+(p.asset_tag||'Sin folio'),'inv-muted'),el('p','ID '+p.id,'inv-muted'));
+          row.append(info,btn('Verificar y elegir',()=>{if(actions.valid()&&token===seq&&!selected)void verifyCandidate(p);}));
+          list.append(row);
+        }
+        if(!page.rows.length)list.append(el('p','No se encontraron accesorios operativos con estos filtros.','inv-muted'));
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void loadCandidates();}}),
+          next=btn('Siguiente',()=>{if(page.more){cursors.push(page.rows[page.rows.length-1].id);void loadCandidates();}});
+        prev.disabled=cursors.length===1;next.disabled=!page.more;
+        nav.append(prev,el('span','Página '+cursors.length),next);results.replaceChildren(list,nav);
+      }catch(_){if(actions.valid()&&token===seq)results.replaceChildren(el('p','No se pudo consultar el catálogo de accesorios.','inv-status'),btn('Reintentar',loadCandidates));}
+      finally{if(actions.valid()&&token===seq)find.disabled=false;}
+    }
+    function startSearch(){
+      if(!actions.valid()||selected||!isLink)return;
+      query=search.value.trim();selectedCategory=category.value;cursors=[null];void loadCandidates();
+    }
+    searchForm.addEventListener('submit',e=>{e.preventDefault();startSearch();});
+    category.addEventListener('change',startSearch);
+    confirmForm.addEventListener('submit',async e=>{
+      e.preventDefault();
+      if(!actions.valid()||busy||finished||rejected||isLink&&!selected)return;
+      if(!pending){
+        if(!ack.checked)return;
+        try{pending=buildLinkRequest(isLink?'link':'unlink',isLink?a.id:choice.parentId,isLink?selected.id:choice.linkId,globalThis.crypto.randomUUID());}
+        catch(_){report('No se pudo preparar el vínculo.','error');return;}
+      }
+      busy=true;exitConfirmed=false;refresh();ref.textContent='Solicitud: '+pending.requestId+' · Equipo principal: '+pending.subjectId;report('Confirmando en el servidor…');
+      let result;
+      try{result=await api.linkOperation(pending);}catch(_){result={status:'unknown'};}
+      if(!actions.valid())return;
+      busy=false;
+      if(result?.status==='saved'&&typeof result.resultId==='string'&&uuid.test(result.resultId)&&(isLink||result.resultId===choice.linkId)){
+        finished=true;uncertain=false;pending=null;report('Movimiento confirmado · Vínculo '+result.resultId+'.','success');
+      }else if(!uncertain&&result?.status==='rejected'){
+        rejected=true;pending=null;report('El servidor rechazó la solicitud. Revisa la ficha y la custodia vigente antes de continuar.','error');
+      }else{
+        uncertain=true;report('Resultado sin verificar. Reintenta exactamente esta solicitud o consúltala en el resumen antes de registrar otro vínculo.','error');
+      }
+      refresh();
+    });
+    refresh();if(isLink)void loadCandidates();
+  }
+  function mountLinkHistory(panel,api,assetId,actions){
+    const doc=panel.ownerDocument;
+    const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const date=value=>new Date(value).toLocaleString('es-MX');
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    let seq=0,offset=0;
+    async function load(){
+      if(!actions.valid())return;const token=++seq;content.replaceChildren(el('p','Consultando historial…','inv-muted'));
+      try{
+        const page=normalizeLinkHistory(await api.linkHistory(assetId,offset),assetId);
+        if(!actions.valid()||token!==seq)return;
+        const list=el('div');
+        for(const l of page.rows){
+          const asParent=l.parent_asset_id===assetId,peer=asParent?l.child:l.parent;
+          const row=el('div',null,'inv-category-row inv-link-history-row'),info=el('div');
+          info.append(el('strong',(asParent?'Accesorio: ':'Equipo principal: ')+nameOf(peer)),
+            el('p',(peer.serial_number||'Sin serie')+' · '+(peer.asset_tag||'Sin folio'),'inv-muted'),
+            el('p','Vinculado: '+date(l.linked_at)+' · '+(l.unlinked_at?'Desvinculado: '+date(l.unlinked_at):'Vigente'),'inv-muted'));
+          row.append(info,btn('Ver ficha',()=>{if(actions.valid())actions.open(peer.id);}));list.append(row);
+        }
+        if(!page.rows.length)list.append(el('p','No hay vínculos visibles en esta página.','inv-muted'));
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{if(offset>0){offset-=25;void load();}}),
+          next=btn('Siguiente',()=>{if(page.more&&offset+25<=100000){offset+=25;void load();}}),reload=btn('Actualizar',()=>{offset=0;void load();});
+        prev.disabled=offset===0;next.disabled=!page.more||offset+25>100000;
+        nav.append(prev,el('span','Página '+(offset/25+1)),next,reload);content.replaceChildren(list,nav);
+        if(page.more&&offset+25>100000)content.append(el('p','Se alcanzó el límite de consulta.','inv-muted'));
+      }catch(_){if(actions.valid()&&token===seq)content.replaceChildren(el('p','No se pudo consultar el historial de vínculos.','inv-status'),btn('Reintentar',load),btn('Volver a la primera página',()=>{offset=0;void load();}));}
+    }
+    content.append(btn('Consultar historial',load));panel.append(content);
+  }
+
   function mountCatalog(host,api){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:''},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
@@ -329,6 +533,11 @@
       try{mountAssignmentEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el movimiento.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
+    function linkEditor(data,linkId){
+      if(!alive)return;const token=++seq;form.hidden=true;
+      try{mountLinkEditor(content,api,data,linkId,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
+      catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el vínculo.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
+    }
     async function editor(original){
       if(!alive)return;
       const token=++seq;form.hidden=true;busy();
@@ -370,11 +579,17 @@
         const links=section('Equipos vinculados');
         for(const item of data.links){
           const row=el('div',null,'inv-category-row');
-          row.append(el('span',(item.direction==='parent'?'Equipo principal: ':'Accesorio: ')+nameOf(item)+' · '+(item.serial_number||'Sin serie')));
-          if(uuid.test(item.id))row.append(btn('Ver ficha',()=>void detail(item.id)));links.append(row);
+          row.append(el('span',(item.direction==='parent'?'Equipo principal: ':'Accesorio: ')+nameOf(item)+' · '+(item.serial_number||'Sin serie')+(item.asset_tag?' · '+item.asset_tag:'')));
+          const actions=el('div',null,'inv-controls');
+          if(uuid.test(item.id))actions.append(btn('Ver ficha',()=>void detail(item.id)));
+          if(unlinkChoice(data,item.link_id))actions.append(btn('Desvincular',()=>linkEditor(data,item.link_id)));
+          row.append(actions);links.append(row);
         }
         if(!data.links.length)links.append(el('p','Sin vínculos vigentes.','inv-muted'));
-        if(data.links_more)links.append(el('p','Se muestran los 50 vínculos más recientes.','inv-muted'));
+        if(data.links_more)links.append(el('p','Se muestran los 50 vínculos más recientes. Consulta el historial para encontrar otros.','inv-muted'));
+        if(linkCategories(data).length)links.append(btn('Vincular accesorio',()=>linkEditor(data,null)));
+        const linkHistory=section('Historial de vínculos');
+        mountLinkHistory(linkHistory,api,id,{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
         const history=section('Historial de asignaciones directas');
         for(const item of data.history)history.append(el('p',item.display_name+' · Entrega: '+date(item.assigned_at)+' · '+(item.returned_at?'Devolución: '+date(item.returned_at):'Vigente')));
         if(!data.history.length)history.append(el('p','Sin asignaciones directas registradas.','inv-muted'));
@@ -563,7 +778,7 @@
         const recordLookup=el('div',null,'inv-panel');
         recordLookup.append(el('h3','Verificar una solicitud'));
         const typeLabel=el('label','Tipo de solicitud'),recordType=el('select');
-        for(const [value,label] of [['record','Guardado de datos'],['movement','Entrega o devolución']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
+        for(const [value,label] of [['record','Guardado de datos'],['movement','Movimiento de inventario']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
         const recordLabel=el('label','Identificador de solicitud'),recordInput=el('input');
         recordInput.type='text';recordInput.maxLength=36;recordInput.autocomplete='off';recordLabel.append(recordInput);
         const recordResult=el('p');recordResult.setAttribute('role','status');
@@ -575,7 +790,7 @@
             const data=type==='movement'?await api.lookupMovement(id):await api.lookupRecord(id);
             if(!alive||seq!==recordRequest)return;
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
-              :type==='movement'?'Movimiento confirmado · '+(data.action==='assign'?'Entrega':'Devolución')+' · Asignación '+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
+              :type==='movement'?'Movimiento confirmado · '+({assign:'Entrega',return:'Devolución',link:'Vinculación',unlink:'Desvinculación'}[data.action])+' · '+(['link','unlink'].includes(data.action)?'Vínculo ':'Asignación ')+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :'Guardado confirmado · '+(data.entity==='asset'?'Activo':'Empleado')+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX');
           }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
           finally{if(alive&&seq===recordRequest){recordSubmit.disabled=false;recordType.disabled=false;recordInput.disabled=false;}}
@@ -600,5 +815,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,mount});
 });
