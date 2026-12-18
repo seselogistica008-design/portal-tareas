@@ -9,14 +9,15 @@ const row=(n,serial,extra={})=>({row:n,category:'scanner',fields:{serial_number:
 const sheets=(...rows)=>[{key:source,result:{status:'preview_only',rows}}];
 const local=(extra={})=>({id:asset,category_code:'scanner',revision:3,serial_number:'0001',brand:'Local',model:'Old',...extra});
 const baseline=(extra={})=>({asset_id:asset,source_key:source,revision:2,fields:{serial_number:'0001',brand:'Original',model:'Old',...extra}});
-function fixture(data,rows){
+function fixture(data,rows,simMatch=null){
   let n=0,currentActor=actor,fail=false;const calls=[];
   const client={auth:{getUser:async()=>({data:{user:{id:currentActor}}})},
     rpc:async(name,payload)=>{
       calls.push({name,payload});
       if(name==='inventory_import_snapshot')return {data};
       if(fail)return {error:{code:'network'}};
-      return {data:name==='inventory_confirm_battery_link'?uid(999):payload.p_batch};
+      if(name==='inventory_verify_sim')return {data:simMatch};
+      return {data:['inventory_confirm_battery_link','inventory_confirm_sim_link'].includes(name)?uid(999):payload.p_batch};
     }};
   const flow=createFlow(client,{readFiles:async()=>rows,uuid:()=>uid(++n)});
   return {flow,calls,setActor:v=>{currentActor=v;},setFail:v=>{fail=v;}};
@@ -174,7 +175,7 @@ test('relationship preparation is single and distinct from assets; retries exact
   assert.deepEqual(x.calls[1].payload,{p_request:pending.batchId,p_source_row:3,p_parent:scannerId,p_child:batteryId,p_parent_revision:1,p_child_revision:1});
   assert.deepEqual(x.calls[1].payload,x.calls[2].payload);
 });
-test('SIM and historic battery links remain review-only and session change prevents writes',async()=>{
+test('SIM stays outside battery preparation and historic links remain review-only',async()=>{
   const sim={key:'ESCANER.XLSX|SIM',result:{status:'sim_review',rows:[],specialRows:[{row:3,category:'sim',status:'review',fields:{sim_serial:'00000000000000000001',parent_serial:'SCAN-001'},issues:[]}]}};
   const data={assets:[scanner(),battery({linked_before:true})],baselines:[]};
   const x=fixture(data,[batterySheet(batteryRow()),sim]);
@@ -185,4 +186,37 @@ test('SIM and historic battery links remain review-only and session change preve
   const y=fixture({assets:[scanner(),battery()],baselines:[]},[batterySheet(batteryRow())]);
   const q=await y.flow.analyze([]),pending=y.flow.prepareRelationship(q.relationshipRows[0].key);
   y.setActor(uid(888));await assert.rejects(y.flow.confirm(pending),{code:'SESSION_CHANGED'});assert.equal(y.calls.length,1);
+});
+
+const simId=uid(104),iccid='00000000000000000001';
+const simRow=(n=3,fields={},issues=[{field:'sim_serial',code:'sim_identity_review'}])=>({row:n,category:'sim',status:'review',fields:{sim_serial:iccid,parent_serial:'SCAN-001',phone_number:'+520000000000',asset_tag:'SIM-1',...fields},issues});
+const simSheet=(...specialRows)=>({key:'ESCANER.XLSX|SIM',result:{status:'sim_review',rows:[],specialRows}});
+test('SIM requires explicit exact ICCID lookup, no inferred identity or writes from analyze',async()=>{
+  const data={assets:[scanner()],baselines:[]};
+  const x=fixture(data,[simSheet(simRow())],{id:simId,revision:2,asset_tag:'SIM-1'});
+  const p=await x.flow.analyze([]),r=p.simRows[0];assert.equal(r.status,'verify_sim');
+  assert.equal(x.calls.length,1);assert.throws(()=>x.flow.prepare([r.key]));assert.throws(()=>x.flow.prepareRelationship(r.key));
+  await assert.rejects(x.flow.prepareSim(r.key,'00000000000000000002'),{code:'SIM_NOT_VERIFIED'});
+  assert.equal(x.calls.length,1);
+  const batch=await x.flow.prepareSim(r.key,iccid);
+  assert.equal(x.calls[1].name,'inventory_verify_sim');
+  assert.deepEqual(x.calls[1].payload,{p_iccid:iccid,p_phone:'+520000000000'});
+  assert.equal(batch.relationship.child.iccidSuffix,'0001');assert.ok(!JSON.stringify(batch).includes(iccid));
+  x.setFail(true);await assert.rejects(x.flow.confirm(batch),{code:'CONFIRM_UNVERIFIED'});
+  x.setFail(false);assert.equal((await x.flow.confirm(batch)).kind,'relationship');
+  assert.equal(x.calls[2].name,'inventory_confirm_sim_link');assert.deepEqual(x.calls[2].payload,x.calls[3].payload);
+  assert.deepEqual(x.calls[2].payload,{p_request:batch.batchId,p_source_row:3,p_parent:scannerId,p_child:simId,p_parent_revision:1,p_child_revision:2});
+});
+test('SIM duplicate, ambiguous, occupied or nontext source requires review; missing lookup cannot prepare',async()=>{
+  const data={assets:[scanner()],baselines:[]};
+  for(const rows of [[simRow(3,{sim_serial:'NOT-ICCID'})],[simRow(),simRow(4)],[simRow(3,{},[{field:'sim_serial',code:'non_text_review'}])]]){
+    assert.ok(buildPreview([simSheet(...rows)],data).simRows.every(r=>r.status==='review'));
+  }
+  const occupied={...data,assets:[scanner(),relationshipAsset(simId,'sim','SIM-X',{linked_before:true,current_parent_id:scannerId})]};
+  assert.equal(buildPreview([simSheet(simRow())],occupied).simRows[0].status,'review');
+  const x=fixture(data,[simSheet(simRow())],null);const p=await x.flow.analyze([]);
+  await assert.rejects(x.flow.prepareSim(p.simRows[0].key,iccid),{code:'SIM_NOT_VERIFIED'});
+  assert.equal(x.calls.length,2);
+  const y=fixture(data,[simSheet(simRow())],{id:simId,revision:1,asset_tag:'WRONG'});const q=await y.flow.analyze([]);
+  await assert.rejects(y.flow.prepareSim(q.simRows[0].key,iccid),{code:'SIM_NOT_VERIFIED'});
 });

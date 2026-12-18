@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {canSelect,canSelectIntake,canSelectRelationship,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
+const {canSelect,canSelectIntake,canSelectRelationship,canVerifySim,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
 const row=(key,status,extra={})=>({key,status,sourceKey:'DEMO.XLSX|DEMO',row:3,category:'scanner',fields:{brand:'Zebra',serial_number:'0001'},...extra});
 const conflict=(field,action='conflict')=>({field,action});
 test('new and matching rows are selectable; review rows are not',()=>{
@@ -63,4 +63,11 @@ test('battery review action accepts only a separate eligible link proposal',()=>
   assert.equal(canSelectRelationship({...r,status:'review'}),false);
   assert.equal(canSelectRelationship({...r,issues:[{field:'serial_number',code:'link_history'}]}),false);
   assert.equal(canSelectRelationship({...r,sourceKey:'ESCANER.XLSX|SIM'}),false);
+});
+
+test('SIM verification is a separate action before any proposal',()=>{
+  const r=row('sim','verify_sim',{sourceKey:'ESCANER.XLSX|SIM',category:'sim',parent:{id:'P'},issues:[]});
+  assert.equal(canVerifySim(r),true);assert.equal(canSelect(r),false);assert.equal(canSelectRelationship(r),false);
+  assert.equal(canVerifySim({...r,issues:[{field:'sim_serial',code:'sim_format_review'}]}),false);
+  assert.equal(canVerifySim({...r,parent:null}),false);
 });

@@ -93,6 +93,39 @@
         status:issues.length?'review':'link_candidate',parent:toMatch(parent),child:toMatch(child)};
     });
   }
+  // SIM series is an unverified declaration, not an ICCID. A candidate is
+  // only eligible for an explicit, exact lookup after independent entry.
+  function simProposals(special,assets,oldSerials){
+    const source=special.filter(r=>r.mode==='sim_review'&&r.sourceKey==='ESCANER.XLSX|SIM'&&r.category==='sim');
+    const serials=new Map(),counts=new Map(),tagCounts=new Map(),occupied=new Set();
+    const add=(m,k,v)=>{if(k){const list=m.get(k)||[];list.push(v);m.set(k,list);}};
+    for(const a of assets){
+      add(serials,serialKey(a.serial_number),a);
+      if(a.category_code==='sim'&&a.current_parent_id)occupied.add(a.current_parent_id);
+    }
+    for(const r of source){add(counts,r.fields.sim_serial,r);add(tagCounts,serialKey(r.fields.asset_tag),r);}
+    return source.map(r=>{
+      if(r.row<3||r.row>10002)throw invalid();
+      const issues=r.issues.filter(i=>!(i.field==='sim_serial'&&i.code==='sim_identity_review'));
+      const warn=(field,code)=>issues.push({field,code});
+      const k=serialKey(r.fields.parent_serial),matches=serials.get(k)||[];
+      const parent=matches.length===1&&['scanner','phone','tablet'].includes(matches[0].category_code)?matches[0]:null;
+      if(!/^[0-9]{18,22}$/.test(r.fields.sim_serial||''))warn('sim_serial','sim_format_review');
+      if((counts.get(r.fields.sim_serial)||[]).length>1)warn('sim_serial','duplicate_in_batch');
+      if((tagCounts.get(serialKey(r.fields.asset_tag))||[]).length>1)warn('asset_tag','duplicate_tag_in_batch');
+      if(r.fields.phone_number&&!/^[+]?[0-9]{7,15}$/.test(r.fields.phone_number))warn('phone_number','phone_format_review');
+      if(!parent||!k||/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/.test(k))warn('parent_serial','link_identity_review');
+      if(parent){
+        if([...(oldSerials.get(k)||[])].some(id=>id!==parent.id))warn('parent_serial','historical_serial_conflict');
+        if(parent.assigned!==false||parent.linked_before!==false||parent.current_parent_id!==null||
+            !['unknown','operational','repair'].includes(parent.operational_state))warn('parent_serial','link_snapshot_unverified');
+        if(occupied.has(parent.id))warn('parent_serial','sim_parent_occupied');
+      }
+      return {key:rowKey(r),sourceKey:r.sourceKey,row:r.row,category:r.category,issues,status:issues.length?'review':'verify_sim',
+        parent:parent?{id:parent.id,revision:parent.revision,serial:parent.serial_number,assetTag:parent.asset_tag||null,category:parent.category_code}:null,
+        declared:r.fields.sim_serial||null,phone:r.fields.phone_number||null,assetTag:r.fields.asset_tag||null};
+    });
+  }
   function buildPreview(sheets,data){
     const idx=snapshotIndex(data),p=preview.plan(sheets,data.assets,idx.fields);
     const withHistory=r=>{
@@ -103,8 +136,8 @@
         issues:[...r.issues,{field:'serial_number',code:'historical_serial_conflict'}]};
       return {...r,key:rowKey(r),match};
     };
-    const rows=p.rows.map(withHistory),intakeRows=p.intakeRows.map(withHistory),relationshipRows=batteryProposals(p.specialRows,data.assets,idx.oldSerials);
-    return freeze({sheets:p.sheets,rows,intakeRows,relationshipRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
+    const rows=p.rows.map(withHistory),intakeRows=p.intakeRows.map(withHistory),relationshipRows=batteryProposals(p.specialRows,data.assets,idx.oldSerials),simRows=simProposals(p.specialRows,data.assets,idx.oldSerials);
+    return freeze({sheets:p.sheets,rows,intakeRows,relationshipRows,simRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
       {review:0,new_candidate:0,match_candidate:0,conflict:0})});
   }
   function createFlow(client,options={}){
@@ -174,6 +207,25 @@
       pending=freeze({batchId:id(),relationship:{sourceKey:r.sourceKey,row:r.row,parent:r.parent,child:r.child}});
       return pending;
     }
+    async function prepareSim(key,verifiedIccid){
+      if(busy||!analysis||!actor||pending)throw invalid();
+      const r=analysis.simRows.find(row=>row.key===key);
+      if(!r||r.status!=='verify_sim'||r.issues.length||!r.parent||typeof verifiedIccid!=='string'||
+        !/^[0-9]{18,22}$/.test(verifiedIccid)||verifiedIccid!==r.declared)throw error('ICCID físico no coincide con la serie declarada','SIM_NOT_VERIFIED');
+      busy=true;const current=generation,expected=actor;
+      try{
+        sessionCheck(expected,await who());if(current!==generation)throw invalid();
+        const result=await client.rpc('inventory_verify_sim',{p_iccid:verifiedIccid,p_phone:r.phone});
+        sessionCheck(expected,await who());if(current!==generation)throw invalid();
+        const a=result?.data;
+        if(!result||result.error||!a||typeof a.id!=='string'||!uuidPattern.test(a.id)||a.id===r.parent.id||
+          !Number.isSafeInteger(a.revision)||a.revision<1||!(a.asset_tag===null||typeof a.asset_tag==='string')||
+          (r.assetTag&&serialKey(r.assetTag)!==serialKey(a.asset_tag)))throw error('SIM, teléfono o folio no verificable; revisa la ficha','SIM_NOT_VERIFIED');
+        pending=freeze({batchId:id(),relationship:{sourceKey:r.sourceKey,row:r.row,parent:r.parent,
+          child:{id:a.id,revision:a.revision,assetTag:a.asset_tag,iccidSuffix:verifiedIccid.slice(-4)}}});
+        return pending;
+      }finally{busy=false;}
+    }
     // Caller must explicitly invoke this for the exact prepared batch.
     // No automatic retry: a lost response keeps the same idempotency key.
     async function confirm(batch){
@@ -184,7 +236,7 @@
         if(current!==generation)throw invalid();
         let result;
         const rel=batch.relationship;
-        try{result=rel?await client.rpc('inventory_confirm_battery_link',{
+        try{result=rel?await client.rpc(rel.sourceKey==='ESCANER.XLSX|SIM'?'inventory_confirm_sim_link':'inventory_confirm_battery_link',{
           p_request:batch.batchId,p_source_row:rel.row,p_parent:rel.parent.id,p_child:rel.child.id,
           p_parent_revision:rel.parent.revision,p_child_revision:rel.child.revision
         }):await client.rpc('inventory_confirm_import',{p_batch:batch.batchId,p_rows:batch.rows});}
@@ -200,7 +252,7 @@
         reset();return rel?{batchId:batch.batchId,count:1,kind:'relationship',resultId:result.data}:{batchId:batch.batchId,count:batch.rows.length};
       }finally{busy=false;}
     }
-    return Object.freeze({analyze,prepare,prepareIntake,prepareRelationship,confirm,reset});
+    return Object.freeze({analyze,prepare,prepareIntake,prepareRelationship,prepareSim,confirm,reset});
   }
   return Object.freeze({buildPreview,createFlow});
 });

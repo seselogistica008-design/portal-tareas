@@ -6760,7 +6760,7 @@ alter table public.inventory_audit add column if not exists import_child_revisio
 alter table public.inventory_audit drop constraint if exists inventory_audit_import_origin_check;
 alter table public.inventory_audit add constraint inventory_audit_import_origin_check check (
   (import_source_key is null and import_source_row is null and import_parent_revision is null and import_child_revision is null)
-  or (import_source_key is not null and import_source_key='ESCANER.XLSX|BATERIAS' and action='link'
+  or (import_source_key is not null and import_source_key in ('ESCANER.XLSX|BATERIAS','ESCANER.XLSX|SIM') and action='link'
       and import_source_row is not null and import_source_row between 3 and 10002
       and import_parent_revision is not null and import_parent_revision>0
       and import_child_revision is not null and import_child_revision>0)
@@ -7516,11 +7516,11 @@ grant execute on function public.inventory_import_snapshot() to authenticated;
 
 -- Phase 2G: a single reviewed source relationship, never a bulk or
 -- implicit link, and never restoration of manually closed link history.
-create or replace function inventory_private.confirm_battery_link(
-  p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,
+create or replace function inventory_private.confirm_first_source_link(
+  p_source text,p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,
   p_parent_revision bigint,p_child_revision bigint
 ) returns uuid language plpgsql security definer set search_path=''
-as $battery_import$
+as $source_link$
 declare
   v_actor uuid:=auth.uid();
   v_prior public.inventory_audit%rowtype;
@@ -7531,7 +7531,7 @@ begin
   if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
     raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
   end if;
-  if p_request is null or p_source_row is null or p_source_row not between 3 and 10002
+  if p_source is null or p_source not in ('ESCANER.XLSX|BATERIAS','ESCANER.XLSX|SIM') or p_request is null or p_source_row is null or p_source_row not between 3 and 10002
      or p_parent is null or p_child is null or p_parent=p_child
      or p_parent_revision is null or p_child_revision is null
      or p_parent_revision<1 or p_child_revision<1 then
@@ -7544,7 +7544,7 @@ begin
   select * into v_prior from public.inventory_audit where request_id=p_request;
   if found then
     if v_prior.actor_id=v_actor and v_prior.action='link' and v_prior.subject_id=p_parent and v_prior.related_id=p_child
-      and v_prior.import_source_key='ESCANER.XLSX|BATERIAS' and v_prior.import_source_row=p_source_row
+      and v_prior.import_source_key=p_source and v_prior.import_source_row=p_source_row
       and v_prior.import_parent_revision=p_parent_revision and v_prior.import_child_revision=p_child_revision then
       return v_prior.result_id;
     end if;
@@ -7556,21 +7556,31 @@ begin
   if v_parent.id is null or v_child.id is null or v_parent.revision<>p_parent_revision or v_child.revision<>p_child_revision then
     raise exception using errcode='40001',message='Activo cambió; vuelve a analizar';
   end if;
-  if v_parent.category_code<>'scanner' or v_child.category_code<>'battery'
+  if (p_source='ESCANER.XLSX|BATERIAS' and (v_parent.category_code<>'scanner' or v_child.category_code<>'battery'))
+     or (p_source='ESCANER.XLSX|SIM' and (v_parent.category_code not in ('scanner','phone','tablet') or v_child.category_code<>'sim'))
      or v_parent.operational_state in ('retired','lost') or v_child.operational_state<>'operational'
-     or v_parent.serial_number is null or v_child.serial_number is null
+     or v_parent.serial_number is null or (p_source='ESCANER.XLSX|BATERIAS' and v_child.serial_number is null)
      or upper(btrim(v_parent.serial_number)) in ('','NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-')
-     or upper(btrim(v_child.serial_number)) in ('','NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-')
-     or v_parent.serial_number ~ '[[:cntrl:]]' or v_child.serial_number ~ '[[:cntrl:]]'
+     or (p_source='ESCANER.XLSX|BATERIAS' and upper(btrim(v_child.serial_number)) in ('','NA','N/A','SN','S/N','SIN SERIE','SIN NUMERO','NO APLICA','NO DISPONIBLE','-'))
+     or v_parent.serial_number ~ '[[:cntrl:]]' or (p_source='ESCANER.XLSX|BATERIAS' and v_child.serial_number ~ '[[:cntrl:]]')
      or exists(select 1 from public.inventory_assets a
        where (a.id<>p_parent and lower(btrim(a.serial_number))=lower(btrim(v_parent.serial_number)))
-          or (a.id<>p_child and lower(btrim(a.serial_number))=lower(btrim(v_child.serial_number))))
+          or (p_source='ESCANER.XLSX|BATERIAS' and a.id<>p_child and lower(btrim(a.serial_number))=lower(btrim(v_child.serial_number))))
      or exists(select 1 from public.inventory_import_baselines b
        where (b.asset_id<>p_parent and lower(btrim(b.fields->>'serial_number'))=lower(btrim(v_parent.serial_number)))
-          or (b.asset_id<>p_child and lower(btrim(b.fields->>'serial_number'))=lower(btrim(v_child.serial_number))))
-     or exists(select 1 from public.inventory_assets a where a.id<>p_child and a.category_code='battery'
+          or (p_source='ESCANER.XLSX|BATERIAS' and b.asset_id<>p_child and lower(btrim(b.fields->>'serial_number'))=lower(btrim(v_child.serial_number))))
+     or exists(select 1 from public.inventory_assets a where a.id<>p_child and a.category_code=v_child.category_code
        and lower(btrim(a.asset_tag))=lower(btrim(v_child.asset_tag))) then
     raise exception using errcode='22023',message='Identidad o estado de vínculo requiere revisión';
+  end if;
+  -- SIM must already have an independently registered, unique ICCID.
+  -- A phone number, declared serial, or a SIM-shaped string is not identity.
+  if p_source='ESCANER.XLSX|SIM' and (
+     not exists(select 1 from public.inventory_identifiers i where i.asset_id=p_child and i.kind='iccid' and i.value ~ '^[0-9]{18,22}$'
+       and not exists(select 1 from public.inventory_identifiers j where j.kind='iccid' and j.value=i.value and j.asset_id<>p_child))
+     or exists(select 1 from public.inventory_asset_links l join public.inventory_assets a on a.id=l.child_asset_id
+       where l.parent_asset_id=p_parent and l.unlinked_at is null and a.category_code='sim')) then
+    raise exception using errcode='22023',message='ICCID o capacidad de asociación requiere revisión';
   end if;
   -- No inferred custody and no resurrection or transfer of a historical link.
   if exists(select 1 from public.inventory_assignments x where x.asset_id in (p_parent,p_child) and x.returned_at is null)
@@ -7578,11 +7588,18 @@ begin
     raise exception using errcode='22023',message='Custodia o historial de vínculo requiere revisión manual';
   end if;
   v_result:=inventory_private.perform_operation(p_request,'link',p_parent,p_child,null,null);
-  update public.inventory_audit set import_source_key='ESCANER.XLSX|BATERIAS',import_source_row=p_source_row,
+  update public.inventory_audit set import_source_key=p_source,import_source_row=p_source_row,
     import_parent_revision=p_parent_revision,import_child_revision=p_child_revision where request_id=p_request;
   return v_result;
 end
-$battery_import$;
+$source_link$;
+revoke all on function inventory_private.confirm_first_source_link(text,uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.confirm_first_source_link(text,uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
+
+create or replace function inventory_private.confirm_battery_link(
+  p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,p_parent_revision bigint,p_child_revision bigint
+) returns uuid language sql security invoker set search_path=''
+as $battery_private_wrapper$ select inventory_private.confirm_first_source_link('ESCANER.XLSX|BATERIAS',p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $battery_private_wrapper$;
 revoke all on function inventory_private.confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
 grant execute on function inventory_private.confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
 
@@ -7592,6 +7609,40 @@ create or replace function public.inventory_confirm_battery_link(
 as $battery_wrapper$ select inventory_private.confirm_battery_link(p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $battery_wrapper$;
 revoke all on function public.inventory_confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
+
+-- Lookup one independently verified ICCID; no broad identifier snapshot.
+-- Return only minimal association metadata; phone, if supplied, is a comparison.
+create or replace function public.inventory_verify_sim(p_iccid text,p_phone text default null)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $verify_sim$
+declare v_result jsonb;
+begin
+  if auth.uid() is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
+  end if;
+  if p_iccid is null or p_iccid !~ '^[0-9]{18,22}$' or (p_phone is not null and p_phone !~ '^[+]?[0-9]{7,15}$') then
+    raise exception using errcode='22023',message='Identificador inválido';
+  end if;
+  select jsonb_build_object('id',a.id,'revision',a.revision,'asset_tag',a.asset_tag) into v_result
+    from public.inventory_identifiers i join public.inventory_assets a on a.id=i.asset_id
+    where i.kind='iccid' and i.value=p_iccid and a.category_code='sim' and a.operational_state='operational'
+      and not exists(select 1 from public.inventory_identifiers j where j.kind='iccid' and j.value=i.value and j.asset_id<>a.id)
+      and not exists(select 1 from public.inventory_assignments x where x.asset_id=a.id and x.returned_at is null)
+      and not exists(select 1 from public.inventory_asset_links x where x.child_asset_id=a.id)
+      and not exists(select 1 from public.inventory_assets x where x.id<>a.id and x.category_code='sim' and lower(btrim(x.asset_tag))=lower(btrim(a.asset_tag)))
+      and (p_phone is null or exists(select 1 from public.inventory_identifiers t where t.asset_id=a.id and t.kind='phone_number' and t.value=p_phone));
+  return v_result;
+end
+$verify_sim$;
+revoke all on function public.inventory_verify_sim(text,text) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_verify_sim(text,text) to authenticated;
+
+create or replace function public.inventory_confirm_sim_link(
+  p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,p_parent_revision bigint,p_child_revision bigint
+) returns uuid language sql security invoker set search_path=''
+as $sim_wrapper$ select inventory_private.confirm_first_source_link('ESCANER.XLSX|SIM',p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $sim_wrapper$;
+revoke all on function public.inventory_confirm_sim_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_confirm_sim_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
 
 -- Fase 3B: aggregate dashboard, no personal data or unbounded asset list.
 create or replace function public.inventory_dashboard()

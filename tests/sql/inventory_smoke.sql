@@ -949,3 +949,75 @@ begin
   if exists(select 1 from public.inventory_asset_links where child_asset_id=b) then raise exception 'rejected relationship persisted'; end if;
 end; $$;
 rollback;
+
+
+-- A SIM is not inferred from its declared series or phone. Exact ICCID
+-- lookup is admin-only and returns minimal metadata; first link is audited.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $sim_smoke$
+declare p uuid:=gen_random_uuid(); sim uuid:=gen_random_uuid(); sim2 uuid:=gen_random_uuid();
+  req uuid:=gen_random_uuid(); link_id uuid; result jsonb;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',p,0,'{"category_code":"phone","operational_state":"operational","serial_number":"SYNTHETIC-PHONE"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',sim,0,'{"category_code":"sim","operational_state":"operational","asset_tag":"SYNTHETIC-SIM"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',sim2,0,'{"category_code":"sim","operational_state":"operational"}');
+  begin
+    perform public.inventory_confirm_sim_link(req,3,p,sim,1,1);
+    raise exception using errcode='XX000',message='SIM without ICCID accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_save_identifiers(gen_random_uuid(),sim,1,'{"iccid":"00000000000000000001","phone_number":"+520000000000"}');
+  perform public.inventory_save_identifiers(gen_random_uuid(),sim2,1,'{"iccid":"00000000000000000002"}');
+  result:=public.inventory_verify_sim('00000000000000000001','+520000000000');
+  if result is distinct from jsonb_build_object('id',sim,'revision',2,'asset_tag','SYNTHETIC-SIM')
+     or public.inventory_verify_sim('00000000000000000001','+520000000001') is not null
+     or public.inventory_verify_sim('00000000000000000009',null) is not null then raise exception 'SIM lookup incorrect or excessive'; end if;
+  begin
+    perform public.inventory_verify_sim('123',null);
+    raise exception using errcode='XX000',message='invalid ICCID accepted';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_verify_sim('00000000000000000001',null);
+    raise exception using errcode='XX000',message='member SIM lookup accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_confirm_sim_link(req,3,p,sim,1,2);
+    raise exception using errcode='XX000',message='member SIM link accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_verify_sim('00000000000000000001',null);
+    raise exception using errcode='XX000',message='HR SIM lookup accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+  begin
+    perform public.inventory_confirm_sim_link(req,3,p,sim,1,1);
+    raise exception using errcode='XX000',message='stale SIM accepted';
+  exception when serialization_failure then null; end;
+  link_id:=public.inventory_confirm_sim_link(req,3,p,sim,1,2);
+  if link_id is null or public.inventory_confirm_sim_link(req,3,p,sim,1,2) is distinct from link_id
+     or not exists(select 1 from public.inventory_audit where request_id=req and import_source_key='ESCANER.XLSX|SIM' and import_source_row=3 and import_child_revision=2)
+     or not exists(select 1 from public.inventory_asset_links where id=link_id and parent_asset_id=p and child_asset_id=sim)
+     or not exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='phone_number' and value='+520000000000')
+     or public.inventory_verify_sim('00000000000000000001',null) is not null
+     or exists(select 1 from public.inventory_assignments where asset_id in (p,sim)) then raise exception 'SIM link changed identity or custody'; end if;
+  begin
+    perform public.inventory_confirm_battery_link(req,3,p,sim,1,2);
+    raise exception using errcode='XX000',message='source retry crossed';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_sim_link(gen_random_uuid(),4,p,sim2,1,2);
+    raise exception using errcode='XX000',message='second SIM on occupied parent accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',p,link_id);
+  if public.inventory_verify_sim('00000000000000000001',null) is not null then raise exception 'closed SIM offered by lookup'; end if;
+  begin
+    perform public.inventory_confirm_sim_link(gen_random_uuid(),3,p,sim,1,2);
+    raise exception using errcode='XX000',message='closed SIM resurrected';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_confirm_sim_link(req,3,p,sim,1,2) is distinct from link_id then raise exception 'SIM historical retry lost'; end if;
+end
+$sim_smoke$;
+rollback;

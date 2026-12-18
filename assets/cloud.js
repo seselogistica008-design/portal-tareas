@@ -3416,7 +3416,7 @@
       return result;
     }
     async function rpc(name,payload) {
-      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||
+      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
       if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
@@ -3635,7 +3635,7 @@
         if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return','link','unlink','stock'].includes(result.data.action)||
           (result.data.action==='stock'&&(!Number.isSafeInteger(result.data.delta)||result.data.delta===0||!['receipt','issue','adjustment'].includes(result.data.reason)))||
           !(result.data.import_source_key===null&&result.data.import_source_row===null||
-            result.data.action==='link'&&result.data.import_source_key==='ESCANER.XLSX|BATERIAS'&&Number.isSafeInteger(result.data.import_source_row)&&result.data.import_source_row>=3&&result.data.import_source_row<=10002)||
+            result.data.action==='link'&&['ESCANER.XLSX|BATERIAS','ESCANER.XLSX|SIM'].includes(result.data.import_source_key)&&Number.isSafeInteger(result.data.import_source_row)&&result.data.import_source_row>=3&&result.data.import_source_row<=10002)||
           ![result.data.subject_id,result.data.result_id].every(v=>typeof v==='string'&&uuid.test(v))))
           throw new Error('Respuesta de movimiento inválida.');
         return result.data;
