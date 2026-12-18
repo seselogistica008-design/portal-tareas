@@ -6950,6 +6950,19 @@ create table if not exists public.inventory_record_audit (
   payload_hash text not null check (payload_hash ~ '^[0-9a-f]{64}$'),
   occurred_at timestamptz not null default clock_timestamp()
 );
+-- Phase 2I: source provenance for individually confirmed catalog additions.
+alter table public.inventory_record_audit add column if not exists import_source_key text;
+alter table public.inventory_record_audit add column if not exists import_source_row integer;
+alter table public.inventory_record_audit add column if not exists import_part_hash text;
+alter table public.inventory_record_audit drop constraint if exists inventory_record_product_source_check;
+alter table public.inventory_record_audit add constraint inventory_record_product_source_check check (
+  (import_source_key is null and import_source_row is null and import_part_hash is null)
+  or (entity='product' and previous_revision=0 and new_revision=1
+    and import_source_key is not null and import_source_key in ('IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE')
+    and import_source_row is not null and import_source_row between 3 and 10002
+    and import_part_hash is not null and import_part_hash ~ '^[0-9a-f]{64}$')
+);
+create index if not exists inventory_record_import_part_idx on public.inventory_record_audit(import_part_hash) where import_part_hash is not null;
 create index if not exists inventory_record_audit_lookup_idx on public.inventory_record_audit(entity,record_id,occurred_at desc);
 alter table public.inventory_record_audit enable row level security;
 revoke all on public.inventory_record_audit from public,anon,authenticated,service_role;
@@ -6957,7 +6970,7 @@ drop policy if exists inventory_record_audit_read on public.inventory_record_aud
 create policy inventory_record_audit_read on public.inventory_record_audit for select to authenticated
   using ((select public.is_super_admin()) or (select public.is_it()));
 -- Keep the request fingerprint out of the Data API read surface.
-grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at)
+grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at,import_source_key,import_source_row)
   on public.inventory_record_audit to authenticated;
 
 create or replace function inventory_private.save_record(
@@ -7020,13 +7033,15 @@ begin
   -- Serialize identity-changing manual asset writes with import confirmation.
   if p_entity='asset' then
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  elsif p_entity='product' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-product-import-v1',0));
   end if;
   v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_fields::text,'UTF8')),'hex');
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
   select * into v_audit from public.inventory_record_audit where request_id=p_request;
   if found then
     if v_audit.actor_id=v_actor and v_audit.entity=p_entity and v_audit.record_id=p_id
-       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash then
+       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash and v_audit.import_source_key is null then
       return v_audit.new_revision;
     end if;
     raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
@@ -7487,7 +7502,7 @@ begin
   if auth.uid() is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
     raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
   end if;
-  -- Both arrays and custody flags are obtained at one MVCC snapshot.
+  -- All arrays and custody flags are obtained at one MVCC snapshot.
   -- Fetch one beyond each cap, then reject instead of silently truncating.
   with a as (
     select a.id,a.category_code,a.revision,a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name,a.operational_state,
@@ -7498,13 +7513,17 @@ begin
   ), b as (
     select asset_id,source_key,revision,fields
       from public.inventory_import_baselines order by asset_id,source_key limit 30001
+  ), p as (
+    select id,category_code,revision,label,part_number,active from public.inventory_products order by id limit 10001
   )
   select jsonb_build_object(
     'assets',coalesce((select jsonb_agg(to_jsonb(a) order by a.id) from a),'[]'::jsonb),
-    'baselines',coalesce((select jsonb_agg(to_jsonb(b) order by b.asset_id,b.source_key) from b),'[]'::jsonb)
+    'baselines',coalesce((select jsonb_agg(to_jsonb(b) order by b.asset_id,b.source_key) from b),'[]'::jsonb),
+    'products',coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from p),'[]'::jsonb)
   ) into v_result;
   if jsonb_array_length(v_result->'assets')>10000
      or jsonb_array_length(v_result->'baselines')>30000
+     or jsonb_array_length(v_result->'products')>10000
      or octet_length(v_result::text)>12582912 then
     raise exception using errcode='54000',message='Inventario excede límites de vista previa; requiere consulta especializada';
   end if;
@@ -7643,6 +7662,66 @@ create or replace function public.inventory_confirm_sim_link(
 as $sim_wrapper$ select inventory_private.confirm_first_source_link('ESCANER.XLSX|SIM',p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $sim_wrapper$;
 revoke all on function public.inventory_confirm_sim_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_confirm_sim_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
+
+-- Phase 2I: a verified product catalog addition, not an opening balance.
+-- Source metadata is the operator's declaration; it is not workbook custody.
+create or replace function inventory_private.confirm_product_import(
+  p_request uuid,p_source_key text,p_source_row integer,p_product uuid,p_label text,p_part_number text
+) returns uuid language plpgsql security definer set search_path=''
+as $confirm_product$
+declare
+  v_actor uuid:=auth.uid();
+  v_fields jsonb;
+  v_hash text;
+  v_part_hash text;
+  v_prior public.inventory_record_audit%rowtype;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
+  end if;
+  if p_request is null or p_product is null or p_source_key is null or p_source_key not in ('IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE')
+     or p_source_row is null or p_source_row not between 3 and 10002
+     or p_label is null or p_label<>btrim(p_label) or char_length(p_label) not between 1 and 160
+     or p_part_number is null or p_part_number<>btrim(p_part_number) or char_length(p_part_number) not between 1 and 180
+     or p_label ~ '[[:cntrl:]]' or p_part_number ~ '[[:cntrl:]]'
+     or p_label ~* '^(N/?A|S/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$'
+     or p_part_number ~* '^(N/?A|S/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$' then
+    raise exception using errcode='22023',message='Origen o producto inválido';
+  end if;
+  v_fields:=jsonb_build_object('category_code','accessory','label',p_label,'part_number',p_part_number);
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_fields::text,'UTF8')),'hex');
+  v_part_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(lower(btrim(p_part_number)),'UTF8')),'hex');
+  -- Same lock order as manual catalog writes; duplicate checks and creation
+  -- are atomic for all sanctioned application paths.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-product-import-v1',0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_prior from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.entity='product' and v_prior.record_id=p_product
+       and v_prior.previous_revision=0 and v_prior.new_revision=1 and v_prior.payload_hash=v_hash
+       and v_prior.import_source_key=p_source_key and v_prior.import_source_row=p_source_row
+       and v_prior.import_part_hash=v_part_hash then return p_product; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  if exists(select 1 from public.inventory_products where lower(btrim(part_number))=lower(btrim(p_part_number))
+    or lower(btrim(label))=lower(btrim(p_label)))
+    or exists(select 1 from public.inventory_record_audit where import_part_hash=v_part_hash) then
+    raise exception using errcode='23505',message='Producto actual o histórico requiere revisión manual';
+  end if;
+  perform inventory_private.save_record(p_request,'product',p_product,0,v_fields);
+  update public.inventory_record_audit set import_source_key=p_source_key,import_source_row=p_source_row,import_part_hash=v_part_hash
+    where request_id=p_request;
+  return p_product;
+end
+$confirm_product$;
+revoke all on function inventory_private.confirm_product_import(uuid,text,integer,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.confirm_product_import(uuid,text,integer,uuid,text,text) to authenticated;
+create or replace function public.inventory_confirm_product_import(
+  p_request uuid,p_source_key text,p_source_row integer,p_product uuid,p_label text,p_part_number text
+) returns uuid language sql security invoker set search_path=''
+as $product_wrapper$ select inventory_private.confirm_product_import(p_request,p_source_key,p_source_row,p_product,p_label,p_part_number); $product_wrapper$;
+revoke all on function public.inventory_confirm_product_import(uuid,text,integer,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_confirm_product_import(uuid,text,integer,uuid,text,text) to authenticated;
 
 -- Fase 3B: aggregate dashboard, no personal data or unbounded asset list.
 create or replace function public.inventory_dashboard()

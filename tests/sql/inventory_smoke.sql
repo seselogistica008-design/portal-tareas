@@ -1021,3 +1021,73 @@ begin
 end
 $sim_smoke$;
 rollback;
+
+-- Catalog-only accessory import: admin, provenance, replay and no stock.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $product_smoke$
+declare item uuid:=gen_random_uuid(); req uuid:=gen_random_uuid();
+  origin text:='IMPRESORA.XLSX|CABLE DE LINEA';
+  label text:='Synthetic catalog cable'; part text:='SYNTHETIC-PART-0001';
+  snap jsonb; before_stock bigint; before_moves bigint;
+begin
+  select count(*) into before_stock from public.inventory_stock;
+  select count(*) into before_moves from public.inventory_stock_movements;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_confirm_product_import(req,origin,3,item,label,part);
+    raise exception using errcode='XX000',message='member product import accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_confirm_product_import(req,origin,3,item,label,part);
+    raise exception using errcode='XX000',message='HR product import accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+  begin
+    perform public.inventory_confirm_product_import(req,'PC.XLSM|HISTORICO',3,item,label,part);
+    raise exception using errcode='XX000',message='invalid source product import accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_product_import(req,origin,3,item,label,'N/A');
+    raise exception using errcode='XX000',message='placeholder P/N accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_confirm_product_import(req,origin,3,item,label,part) is distinct from item
+    or public.inventory_confirm_product_import(req,origin,3,item,label,part) is distinct from item then raise exception 'product retry failed'; end if;
+  if not exists(select 1 from public.inventory_record_audit where request_id=req and record_id=item and entity='product'
+    and import_source_key=origin and import_source_row=3 and new_revision=1) then raise exception 'missing product provenance'; end if;
+  snap:=public.inventory_import_snapshot();
+  if not exists(select 1 from jsonb_array_elements(snap->'products') x where x->>'id'=item::text and x->>'category_code'='accessory'
+    and x->>'part_number'=part and x->'active'='true'::jsonb) then raise exception 'catalog snapshot incorrect'; end if;
+  begin
+    perform import_part_hash from public.inventory_record_audit;
+    raise exception using errcode='XX000',message='private part hash visible';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_confirm_product_import(req,origin,4,item,label,part);
+    raise exception using errcode='XX000',message='source row replay accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(req,'product',item,0,jsonb_build_object('category_code','accessory','label',label,'part_number',part));
+    raise exception using errcode='XX000',message='manual replay of import accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_product_import(gen_random_uuid(),origin,4,gen_random_uuid(),'Different description',lower(part));
+    raise exception using errcode='XX000',message='duplicate P/N accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_confirm_product_import(gen_random_uuid(),origin,4,gen_random_uuid(),lower(label),'OTHER-PART');
+    raise exception using errcode='XX000',message='duplicate description accepted';
+  exception when unique_violation then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'product',item,1,'{"label":"Edited description","part_number":"EDITED-PART"}');
+  begin
+    perform public.inventory_confirm_product_import(gen_random_uuid(),origin,4,gen_random_uuid(),label,part);
+    raise exception using errcode='XX000',message='old imported P/N duplicated';
+  exception when unique_violation then null; end;
+  if public.inventory_confirm_product_import(req,origin,3,item,label,part) is distinct from item then raise exception 'historic product replay failed'; end if;
+  if (select count(*) from public.inventory_stock)<>before_stock or (select count(*) from public.inventory_stock_movements)<>before_moves then
+    raise exception 'catalog import wrote stock'; end if;
+end
+$product_smoke$;
+rollback;

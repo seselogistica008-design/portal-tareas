@@ -126,6 +126,51 @@
         declared:r.fields.sim_serial||null,phone:r.fields.phone_number||null,assetTag:r.fields.asset_tag||null};
     });
   }
+  const productSources=new Set(['IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE']);
+  const validText=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v)&&!/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/i.test(v);
+  function productProposals(special,products){
+    const source=special.filter(r=>r.mode==='stock_review'&&productSources.has(r.sourceKey)&&r.category==='accessory');
+    const parts=new Map(),labels=new Map(),currentParts=new Set(),currentLabels=new Set(),ids=new Set();
+    const bump=(m,k)=>{if(k)m.set(k,(m.get(k)||0)+1);};
+    const complete=Array.isArray(products)&&products.length<=10000&&products.every(p=>{
+      if(!p||!uuidPattern.test(p.id)||ids.has(p.id)||typeof p.category_code!=='string'||!Number.isSafeInteger(p.revision)||p.revision<1||
+        typeof p.active!=='boolean'||typeof p.label!=='string'||!(p.part_number===null||typeof p.part_number==='string'))return false;
+      ids.add(p.id);currentParts.add(serialKey(p.part_number));currentLabels.add(serialKey(p.label));return true;
+    });
+    for(const r of source){bump(parts,serialKey(r.fields.part_number));bump(labels,serialKey(r.fields.label));}
+    return source.map(r=>{
+      if(!Number.isSafeInteger(r.row)||r.row<3||r.row>10002)throw invalid();
+      const issues=r.issues.filter(i=>!(i.field==='quantity'&&i.code==='quantity_not_provided'));
+      const warn=(field,code)=>issues.push({field,code});
+      const pn=r.fields.part_number,label=r.fields.label,pk=serialKey(pn),lk=serialKey(label);
+      if(!validText(pn,180))warn('part_number','product_part_review');
+      if(!validText(label,160))warn('label','product_label_missing');
+      if(!complete)warn('part_number','product_snapshot_unverified');
+      if((parts.get(pk)||0)>1||(labels.get(lk)||0)>1)warn('part_number','product_duplicate');
+      if(complete&&(currentParts.has(pk)||currentLabels.has(lk)))warn('part_number','product_exists');
+      return {key:rowKey(r),sourceKey:r.sourceKey,row:r.row,category:r.category,issues,status:issues.length?'review':'product_candidate',label,partNumber:pn};
+    });
+  }
+  // Historic rows are evidence for inspection only. Never reconstruct a
+  // movement, custodian, date, state, location or asset from them.
+  function historyReview(special,assets,oldSerials){
+    const serials=new Map(),tags=new Map();
+    const add=(m,k,a)=>{if(k){const list=m.get(k)||[];list.push(a);m.set(k,list);}};
+    for(const a of assets){add(serials,serialKey(a.serial_number),a);if(a.category_code==='computer')add(tags,serialKey(a.asset_tag),a);}
+    return special.filter(r=>r.mode==='history_review'&&r.sourceKey==='PC.XLSM|HISTORICO'&&r.category==='computer').map(r=>{
+      const issues=[...r.issues],warn=(field,code)=>issues.push({field,code});
+      const k=serialKey(r.fields.serial_number),matches=serials.get(k)||[],a=matches.length===1&&matches[0].category_code==='computer'?matches[0]:null;
+      if(!validText(r.fields.serial_number,180)||!a)warn('serial_number','link_identity_review');
+      if(a){
+        if([...(oldSerials.get(k)||[])].some(id=>id!==a.id))warn('serial_number','historical_serial_conflict');
+        const tag=serialKey(r.fields.asset_tag),localTag=serialKey(a.asset_tag);
+        if((tag&&tag!==localTag)||(tags.get(localTag)||[]).length>1)warn('asset_tag','link_tag_review');
+        for(const field of ['brand','model','model_number','device_name'])if(r.fields[field]&&a[field]&&serialKey(r.fields[field])!==serialKey(a[field]))warn(field,'link_description_review');
+      }
+      return {key:rowKey(r),sourceKey:r.sourceKey,row:r.row,issues,status:issues.length?'review':'evidence_match',
+        match:!issues.length&&a?{id:a.id,serial:a.serial_number,assetTag:a.asset_tag||null,revision:a.revision}:null};
+    });
+  }
   function buildPreview(sheets,data){
     const idx=snapshotIndex(data),p=preview.plan(sheets,data.assets,idx.fields);
     const withHistory=r=>{
@@ -137,7 +182,8 @@
       return {...r,key:rowKey(r),match};
     };
     const rows=p.rows.map(withHistory),intakeRows=p.intakeRows.map(withHistory),relationshipRows=batteryProposals(p.specialRows,data.assets,idx.oldSerials),simRows=simProposals(p.specialRows,data.assets,idx.oldSerials);
-    return freeze({sheets:p.sheets,rows,intakeRows,relationshipRows,simRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
+    const productRows=productProposals(p.specialRows,data.products),historyRows=historyReview(p.specialRows,data.assets,idx.oldSerials);
+    return freeze({sheets:p.sheets,rows,intakeRows,relationshipRows,simRows,productRows,historyRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
       {review:0,new_candidate:0,match_candidate:0,conflict:0})});
   }
   function createFlow(client,options={}){
@@ -207,6 +253,13 @@
       pending=freeze({batchId:id(),relationship:{sourceKey:r.sourceKey,row:r.row,parent:r.parent,child:r.child}});
       return pending;
     }
+    function prepareProduct(key){
+      if(busy||!analysis||!actor||pending)throw invalid();
+      const r=analysis.productRows.find(row=>row.key===key);
+      if(!r||r.status!=='product_candidate'||r.issues.length||!productSources.has(r.sourceKey)||!validText(r.label,160)||!validText(r.partNumber,180))throw invalid();
+      pending=freeze({batchId:id(),product:{sourceKey:r.sourceKey,row:r.row,id:id(),label:r.label,partNumber:r.partNumber}});
+      return pending;
+    }
     async function prepareSim(key,verifiedIccid){
       if(busy||!analysis||!actor||pending)throw invalid();
       const r=analysis.simRows.find(row=>row.key===key);
@@ -235,13 +288,15 @@
         sessionCheck(expected,await who());
         if(current!==generation)throw invalid();
         let result;
-        const rel=batch.relationship;
-        try{result=rel?await client.rpc(rel.sourceKey==='ESCANER.XLSX|SIM'?'inventory_confirm_sim_link':'inventory_confirm_battery_link',{
+        const rel=batch.relationship,prod=batch.product;
+        try{result=prod?await client.rpc('inventory_confirm_product_import',{
+          p_request:batch.batchId,p_source_key:prod.sourceKey,p_source_row:prod.row,p_product:prod.id,p_label:prod.label,p_part_number:prod.partNumber
+        }):rel?await client.rpc(rel.sourceKey==='ESCANER.XLSX|SIM'?'inventory_confirm_sim_link':'inventory_confirm_battery_link',{
           p_request:batch.batchId,p_source_row:rel.row,p_parent:rel.parent.id,p_child:rel.child.id,
           p_parent_revision:rel.parent.revision,p_child_revision:rel.child.revision
         }):await client.rpc('inventory_confirm_import',{p_batch:batch.batchId,p_rows:batch.rows});}
         catch(_){throw error('No se confirmó el resultado del lote; revisa o reintenta el mismo lote','CONFIRM_UNVERIFIED');}
-        if(!result||result.error||(rel?typeof result.data!=='string'||!uuidPattern.test(result.data):result.data!==batch.batchId)){
+        if(!result||result.error||(prod?result.data!==prod.id:rel?typeof result.data!=='string'||!uuidPattern.test(result.data):result.data!==batch.batchId)){
           // A network failure may have committed. Preserve pending unless
           // invalidated by the caller; retry must use the identical object.
           throw error('No se confirmó el resultado del lote; revisa o reintenta el mismo lote','CONFIRM_UNVERIFIED');
@@ -249,10 +304,10 @@
         try{sessionCheck(expected,await who());}
         catch(_){reset();throw error('Sesión invalidada; consulta historial antes de continuar','CONFIRM_UNVERIFIED');}
         if(current!==generation)throw error('Sesión o vista invalidada; consulta historial antes de continuar','CONFIRM_UNVERIFIED');
-        reset();return rel?{batchId:batch.batchId,count:1,kind:'relationship',resultId:result.data}:{batchId:batch.batchId,count:batch.rows.length};
+        reset();return prod?{batchId:batch.batchId,count:1,kind:'product',resultId:result.data}:rel?{batchId:batch.batchId,count:1,kind:'relationship',resultId:result.data}:{batchId:batch.batchId,count:batch.rows.length};
       }finally{busy=false;}
     }
-    return Object.freeze({analyze,prepare,prepareIntake,prepareRelationship,prepareSim,confirm,reset});
+    return Object.freeze({analyze,prepare,prepareIntake,prepareRelationship,prepareProduct,prepareSim,confirm,reset});
   }
   return Object.freeze({buildPreview,createFlow});
 });

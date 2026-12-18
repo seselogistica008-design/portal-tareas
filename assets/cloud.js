@@ -3416,7 +3416,7 @@
       return result;
     }
     async function rpc(name,payload) {
-      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||
+      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
       if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
@@ -3646,12 +3646,14 @@
           throw new Error('Identificador de solicitud inválido.');
         await who();guard(false);
         const result=await client.from('inventory_record_audit')
-          .select('request_id,entity,record_id,new_revision,occurred_at').eq('request_id',id).eq('actor_id',owner)
+          .select('request_id,entity,record_id,new_revision,occurred_at,import_source_key,import_source_row').eq('request_id',id).eq('actor_id',owner)
           .in('entity',admin?['asset','person','location','product','stock']:['asset','person']).maybeSingle();
         await who();guard(false);
         if(result.error)throw new Error('No se pudo verificar la solicitud.');
         if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product','stock']:['asset','person']).includes(result.data.entity)||
-          !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1))
+          !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1||
+          !(result.data.import_source_key===null&&result.data.import_source_row===null||
+            result.data.entity==='product'&&result.data.new_revision===1&&['IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE'].includes(result.data.import_source_key)&&Number.isSafeInteger(result.data.import_source_row)&&result.data.import_source_row>=3&&result.data.import_source_row<=10002)))
           throw new Error('Respuesta de solicitud inválida.');
         return result.data;
       },

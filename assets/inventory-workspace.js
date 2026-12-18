@@ -1216,7 +1216,7 @@
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
               :type==='movement'&&data.action==='stock'?'Movimiento confirmado · '+stockReasons[data.reason]+' · Variación '+data.delta+' · Movimiento '+data.result_id+' · Existencia '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'?'Movimiento confirmado · '+({assign:'Entrega',return:'Devolución',link:'Vinculación',unlink:'Desvinculación'}[data.action])+' · '+(['link','unlink'].includes(data.action)?'Vínculo ':'Asignación ')+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'')
-              :'Guardado confirmado · '+({asset:'Activo',person:'Empleado',location:'Ubicación',product:'Producto',stock:'Existencia'}[data.entity])+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX');
+              :'Guardado confirmado · '+({asset:'Activo',person:'Empleado',location:'Ubicación',product:'Producto',stock:'Existencia'}[data.entity])+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'');
           }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
           finally{if(alive&&seq===recordRequest){recordSubmit.disabled=false;recordType.disabled=false;recordInput.disabled=false;}}
         });

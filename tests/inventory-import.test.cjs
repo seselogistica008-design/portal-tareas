@@ -17,6 +17,7 @@ function fixture(data,rows,simMatch=null){
       if(name==='inventory_import_snapshot')return {data};
       if(fail)return {error:{code:'network'}};
       if(name==='inventory_verify_sim')return {data:simMatch};
+      if(name==='inventory_confirm_product_import')return {data:payload.p_product};
       return {data:['inventory_confirm_battery_link','inventory_confirm_sim_link'].includes(name)?uid(999):payload.p_batch};
     }};
   const flow=createFlow(client,{readFiles:async()=>rows,uuid:()=>uid(++n)});
@@ -219,4 +220,47 @@ test('SIM duplicate, ambiguous, occupied or nontext source requires review; miss
   assert.equal(x.calls.length,2);
   const y=fixture(data,[simSheet(simRow())],{id:simId,revision:1,asset_tag:'WRONG'});const q=await y.flow.analyze([]);
   await assert.rejects(y.flow.prepareSim(q.simRows[0].key,iccid),{code:'SIM_NOT_VERIFIED'});
+});
+
+const productSheet=(...specialRows)=>({key:'IMPRESORA.XLSX|CABLE DE LINEA',result:{status:'stock_review',rows:[],specialRows}});
+const productRow=(n=3,fields={},issues=[{field:'quantity',code:'quantity_not_provided'}])=>({row:n,category:'accessory',fields:{label:'Synthetic cable',part_number:'P-0001',asset_tag:'F-0001',...fields},issues,status:'review'});
+test('catalog creation is separate from assets and stock; exact request retry',async()=>{
+  const x=fixture({assets:[],baselines:[],products:[]},[productSheet(productRow())]);
+  const p=await x.flow.analyze([]);
+  assert.equal(p.rows.length,0);assert.equal(p.intakeRows.length,0);assert.equal(p.productRows[0].status,'product_candidate');
+  assert.equal(p.specialRows[0].issues[0].code,'quantity_not_provided');
+  const key=p.productRows[0].key;
+  assert.throws(()=>x.flow.prepare([key]));assert.throws(()=>x.flow.prepareIntake([key]));
+  const batch=x.flow.prepareProduct(key);
+  assert.equal(x.calls.length,1);assert.ok(Object.isFrozen(batch.product));
+  x.setFail(true);await assert.rejects(x.flow.confirm(batch),{code:'CONFIRM_UNVERIFIED'});
+  x.setFail(false);const result=await x.flow.confirm(batch);
+  assert.equal(result.kind,'product');assert.equal(result.resultId,batch.product.id);
+  assert.equal(x.calls[1].name,'inventory_confirm_product_import');
+  assert.deepEqual(x.calls[1].payload,x.calls[2].payload);
+  assert.deepEqual(x.calls[2].payload,{p_request:batch.batchId,p_source_key:'IMPRESORA.XLSX|CABLE DE LINEA',p_source_row:3,p_product:batch.product.id,p_label:'Synthetic cable',p_part_number:'P-0001'});
+});
+test('catalog blocks missing or ambiguous descriptions and part numbers across sheets and existing inactive products',async()=>{
+  const data={assets:[],baselines:[],products:[]};
+  const missing=productRow(5,{label:'Missing part'});delete missing.fields.part_number;
+  const p=buildPreview([productSheet(productRow(),productRow(4,{label:'Another description',part_number:'p-0001'}),missing,productRow(6,{label:'Synthetic cable',part_number:'P-0002'}))],data);
+  assert.ok(p.productRows.every(r=>r.status==='review'));
+  const duplicate=productSheet(productRow(5,{label:'Other sheet part',part_number:'P-0001'}));duplicate.key='IMPRESORA.XLSX|CABLE TRANSF DATOS';
+  assert.ok(buildPreview([productSheet(productRow()),duplicate],data).productRows.every(r=>r.status==='review'));
+  const existing={id:uid(98),category_code:'charger',revision:2,label:'Already here',part_number:'p-0001',active:false};
+  assert.equal(buildPreview([productSheet(productRow())],{...data,products:[existing]}).productRows[0].status,'review');
+  assert.equal(buildPreview([productSheet(productRow())],{assets:[],baselines:[]}).productRows[0].status,'review');
+  const x=fixture(data,[productSheet(productRow(3,{},[{field:'part_number',code:'formula_review'},{field:'quantity',code:'quantity_not_provided'}]))]);
+  const review=await x.flow.analyze([]);assert.throws(()=>x.flow.prepareProduct(review.productRows[0].key));assert.equal(x.calls.length,1);
+});
+test('historic repeats may indicate current identity only; no write path',async()=>{
+  const sheet={key:'PC.XLSM|HISTORICO',result:{status:'history_review',rows:[],specialRows:[3,4,5].map(n=>({row:n,category:'computer',status:'review',fields:{serial_number:'0001',asset_tag:n===5?'OTHER':'TAG',movement_type:'synthetic'},issues:[]}))}};
+  const data={assets:[local({category_code:'computer',asset_tag:'TAG'})],baselines:[],products:[]};
+  const x=fixture(data,[sheet]);const p=await x.flow.analyze([]);
+  assert.deepEqual(p.historyRows.map(r=>r.status),['evidence_match','evidence_match','review']);
+  assert.equal(p.historyRows[0].match.id,asset);assert.equal(p.historyRows[2].match,null);
+  for(const r of p.historyRows){assert.throws(()=>x.flow.prepare([r.key]));assert.throws(()=>x.flow.prepareIntake([r.key]));assert.throws(()=>x.flow.prepareProduct(r.key));}
+  assert.equal(x.calls.length,1);
+  const ambiguous={...data,assets:[...data.assets,local({id:uid(55),category_code:'phone'})]};
+  assert.ok(buildPreview([sheet],ambiguous).historyRows.every(r=>r.status==='review'));
 });

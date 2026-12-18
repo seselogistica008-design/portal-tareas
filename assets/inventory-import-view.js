@@ -11,10 +11,10 @@
   'use strict';
   const LABELS=Object.freeze({new_candidate:'Nuevo',match_candidate:'Coincidencia',conflict:'Conflicto',review:'Revisión'});
   const FIELDS=Object.freeze({asset_tag:'Folio',serial_number:'Número de serie',brand:'Marca',model:'Modelo',model_number:'Número de modelo',device_name:'Nombre del equipo',operational_state:'Estado'});
-  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías (vínculo controlado)',sim_review:'SIM (verificación individual)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (alta controlada)',stock_review:'Productos/stock (solo revisión)'});
+  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías (vínculo controlado)',sim_review:'SIM (verificación individual)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (alta controlada)',stock_review:'Productos (alta de catálogo controlada)'});
   const SPECIAL_FIELDS=Object.freeze({...FIELDS,part_number:'Número de parte',parent_serial:'Serie del equipo asociado',sim_serial:'Serie SIM declarada (sin interpretar)',phone_number:'Teléfono declarado',provider:'Proveedor',movement_type:'Tipo de movimiento declarado',label:'Producto / descripción',quantity:'Cantidad'});
-  const SPECIAL_NOTES=Object.freeze({relationship_review:'Solo baterías y escáneres ya registrados, sin custodia vigente ni historial previo de vínculo de la batería. Verifica físicamente ambos equipos.',sim_review:'La serie SIM no se presume ICCID. Escribe el ICCID físico confirmado para cotejarlo con un registro ya existente; si hay teléfono declarado, debe coincidir. No se leen PIN ni chip code.',history_review:'Evidencia histórica; no crea activos, entregas o devoluciones.',intake_review:'Solo altas nuevas verificadas, sin asignación ni estado físico inferido.',stock_review:'La hoja no contiene cantidades verificadas; ni las filas ni los folios equivalen a unidades de stock.'});
-  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_batch:'Serie repetida en el análisis',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo',link_identity_review:'No hay una coincidencia única de la categoría correcta',link_snapshot_unverified:'Estado de custodia no verificable',link_assigned:'Activo con custodia vigente',link_history:'Vínculo actual o histórico: no se restaura ni modifica',link_state:'Estado no apto para vincular',link_tag_review:'Folio no coincide o es ambiguo',link_description_review:'Descripción no coincide con el activo',sim_format_review:'Serie declarada no tiene formato de ICCID verificable',sim_parent_occupied:'El equipo ya tiene una SIM vinculada; revisar manualmente'});
+  const SPECIAL_NOTES=Object.freeze({relationship_review:'Solo baterías y escáneres ya registrados, sin custodia vigente ni historial previo de vínculo de la batería. Verifica físicamente ambos equipos.',sim_review:'La serie SIM no se presume ICCID. Escribe el ICCID físico confirmado para cotejarlo con un registro ya existente; si hay teléfono declarado, debe coincidir. No se leen PIN ni chip code.',history_review:'Cotejo informativo con la identidad actual. No acredita custodia ni reconstruye movimientos; conserva el Excel original.',intake_review:'Solo altas nuevas verificadas, sin asignación ni estado físico inferido.',stock_review:'Sin cantidades verificadas. Solo se permite una alta nueva de catálogo por descripción y P/N únicos; no crea existencias. Los folios no equivalen a unidades.'});
+  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_batch:'Serie repetida en el análisis',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo',link_identity_review:'No hay una coincidencia única de la categoría correcta',link_snapshot_unverified:'Estado de custodia no verificable',link_assigned:'Activo con custodia vigente',link_history:'Vínculo actual o histórico: no se restaura ni modifica',link_state:'Estado no apto para vincular',link_tag_review:'Folio no coincide o es ambiguo',link_description_review:'Descripción no coincide con el activo',sim_format_review:'Serie declarada no tiene formato de ICCID verificable',sim_parent_occupied:'El equipo ya tiene una SIM vinculada; revisar manualmente',product_part_review:'Número de parte verificable requerido',product_snapshot_unverified:'Catálogo no verificable',product_duplicate:'Descripción o P/N repetido en hojas analizadas; revisar manualmente',product_exists:'Descripción o P/N ya registrado, incluso inactivo; revisar ficha'});
   const resolvable=new Set(['brand','model','model_number','device_name']);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const decisions=row=>row.comparison?.decisions?.filter(d=>d.action==='conflict'||d.action==='review')||[];
@@ -29,6 +29,7 @@
   function canSelectIntake(row){return !!row&&row.sourceKey==='PC.XLSM|INGRESO'&&row.category==='computer'&&row.status==='new_candidate'&&!row.match&&Array.isArray(row.issues)&&!row.issues.length;}
   function canSelectRelationship(row){return !!row&&row.sourceKey==='ESCANER.XLSX|BATERIAS'&&row.category==='battery'&&row.status==='link_candidate'&&!!row.parent&&!!row.child&&row.parent.id!==row.child.id&&Array.isArray(row.issues)&&!row.issues.length;}
   function canVerifySim(row){return !!row&&row.sourceKey==='ESCANER.XLSX|SIM'&&row.category==='sim'&&row.status==='verify_sim'&&!!row.parent&&Array.isArray(row.issues)&&!row.issues.length;}
+  function canPrepareProduct(row){return !!row&&['IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE'].includes(row.sourceKey)&&row.category==='accessory'&&row.status==='product_candidate'&&!!row.label&&!!row.partNumber&&Array.isArray(row.issues)&&!row.issues.length;}
   function filterRows(rows,status,query){
     const term=String(query||'').trim().toLocaleLowerCase('es');
     return rows.filter(r=>(status==='all'||r.status===status)&&(!term||
@@ -45,7 +46,7 @@
     return {keys:[...keys],resolutions:resolved};
   }
   function mount(host,flow){
-    if(!host||!host.ownerDocument||!flow||['analyze','prepare','prepareIntake','prepareRelationship','prepareSim','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
+    if(!host||!host.ownerDocument||!flow||['analyze','prepare','prepareIntake','prepareRelationship','prepareSim','prepareProduct','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
     const doc=host.ownerDocument;
     let alive=true,busy=false,files=[],analysis=null,prepared=null,attempted=false,completed=null,physicalVerified=false;
     let status='all',query='',page=0,specialSheet='',specialPage=0,selected=new Set(),selectedIntake=new Set(),choices=new Map(),message='',tone='info';
@@ -68,7 +69,7 @@
       try{
         const result=await flow.analyze(files);
         if(!alive)return;
-        analysis=result;notify('Revisa los resultados. Activos básicos, ingresos y vínculos de batería/SIM se confirman por separado.');
+        analysis=result;notify('Revisa los resultados. Activos básicos, ingresos, productos y vínculos de batería/SIM se confirman por separado.');
       }catch(_){if(alive)notify('No se pudo analizar. Comprueba permisos, archivos y conexión.','error');}
       finally{if(alive){busy=false;render();}}
     }
@@ -99,6 +100,15 @@
       render();
       if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});
     }
+    function prepareProduct(key){
+      if(busy||prepared||!analysis)return;
+      try{
+        prepared=flow.prepareProduct(key);attempted=false;physicalVerified=false;
+        notify('Revisa la descripción y el número de parte. No se crearán existencias.');
+      }catch(_){notify('No se pudo preparar el producto. Vuelve a analizar.','error');}
+      render();
+      if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});
+    }
     async function prepareSim(key,iccid){
       if(busy||prepared||!analysis)return;
       busy=true;notify('Cotejando ICCID físico y registro existente…');render();
@@ -114,21 +124,21 @@
       }finally{if(alive){busy=false;render();if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});}}
     }
     async function confirm(){
-      if(!prepared||busy||(prepared.relationship&&!attempted&&!physicalVerified))return;
-      busy=true;attempted=true;notify(prepared.relationship?'Confirmando vínculo…':'Confirmando lote…');render();
+      if(!prepared||busy||((prepared.relationship||prepared.product)&&!attempted&&!physicalVerified))return;
+      busy=true;attempted=true;notify(prepared.product?'Confirmando alta de catálogo…':prepared.relationship?'Confirmando vínculo…':'Confirmando lote…');render();
       const batch=prepared;
       try{
         const result=await flow.confirm(batch);
         if(!alive)return;
         completed=result;prepared=null;attempted=false;clearPreview();
-        notify(result.kind==='relationship'?'Vínculo confirmado. Analiza nuevamente para preparar otro movimiento.':'Lote confirmado. Analiza nuevamente los archivos para preparar otro lote.','success');
+        notify(result.kind==='product'?'Producto confirmado sin existencias. Analiza nuevamente para preparar otro registro.':result.kind==='relationship'?'Vínculo confirmado. Analiza nuevamente para preparar otro movimiento.':'Lote confirmado. Analiza nuevamente los archivos para preparar otro lote.','success');
       }catch(e){
         if(!alive)return;
         if(e?.code==='SESSION_CHANGED'){
           flow.reset();clearPreview();files=[];prepared=null;attempted=false;
           notify('La sesión cambió. Los datos de esta vista se descartaron.','error');
         }else{
-          notify(batch.relationship?'Resultado no verificado. Conserva la solicitud y consulta «Movimiento de inventario» en el resumen antes de descartarla. Puedes reintentar la misma solicitud.':'Resultado no verificado. Conserva el identificador del lote y consulta el historial antes de descartarlo. Puedes reintentar exactamente el mismo lote.','error');
+          notify(batch.product?'Resultado no verificado. Consulta «Guardado de datos, identificadores o alta de existencia» en el resumen con la misma solicitud antes de descartarla. Puedes reintentar exactamente la misma solicitud.':batch.relationship?'Resultado no verificado. Conserva la solicitud y consulta «Movimiento de inventario» en el resumen antes de descartarla. Puedes reintentar la misma solicitud.':'Resultado no verificado. Conserva el identificador del lote y consulta el historial antes de descartarlo. Puedes reintentar exactamente el mismo lote.','error');
         }
       }finally{if(alive){busy=false;render();}}
     }
@@ -139,9 +149,9 @@
     function discardUncertain(){
       if(busy||!prepared||!attempted)return;
       // Deliberately separate from cancel before sending. Never infer failure.
-      const batchId=prepared.batchId,rel=!!prepared.relationship;
+      const batchId=prepared.batchId,rel=!!prepared.relationship,prod=!!prepared.product;
       flow.reset();prepared=null;attempted=false;clearPreview();files=[];
-      notify('Vista descartada. Verifica '+(rel?'la solicitud de movimiento ':'el lote ')+batchId+' antes de volver a importar.','error');render();
+      notify('Vista descartada. Verifica '+(prod?'la solicitud de alta de catálogo ':rel?'la solicitud de movimiento ':'el lote ')+batchId+' antes de volver a importar.','error');render();
     }
     function render(){
       if(!alive)return;
@@ -166,7 +176,7 @@
       append(picker,list,button('Analizar archivos',analyze,busy||!!prepared||!files.length,true));root.append(picker);
       const banner=el('p',message,'inv-status');banner.dataset.tone=tone;banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');root.append(banner);
       if(completed){
-        root.append(el('p',completed.kind==='relationship'?'Solicitud '+completed.batchId+' · vínculo '+completed.resultId+' confirmado.':'Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
+        root.append(el('p',completed.kind==='product'?'Solicitud '+completed.batchId+' · producto '+completed.resultId+' confirmado (sin existencias).':completed.kind==='relationship'?'Solicitud '+completed.batchId+' · vínculo '+completed.resultId+' confirmado.':'Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
       }
       if(!analysis)return;
       root.append(el('h3','Resultados de activos básicos'));
@@ -182,10 +192,12 @@
       const intakeByKey=new Map((analysis.intakeRows||[]).map(r=>[r.key,r]));
       const linkByKey=new Map((analysis.relationshipRows||[]).map(r=>[r.key,r]));
       const simByKey=new Map((analysis.simRows||[]).map(r=>[r.key,r]));
+      const productByKey=new Map((analysis.productRows||[]).map(r=>[r.key,r]));
+      const historyByKey=new Map((analysis.historyRows||[]).map(r=>[r.key,r]));
       const specialReports=analysis.sheets.filter(sh=>own(SPECIAL_NOTES,sh.status));
       if(specialReports.length){
         const panel=el('div',null,'inv-panel');
-        append(panel,el('h3','Hojas especiales · revisión local'),el('p',special.length+' filas especiales. Los ingresos elegibles se preparan por lote y los vínculos de batería/SIM individualmente.','inv-muted'));
+        append(panel,el('h3','Hojas especiales · revisión local'),el('p',special.length+' filas especiales. Los ingresos elegibles se preparan por lote; los productos y vínculos de batería/SIM individualmente.','inv-muted'));
         const specialLabel=el('label','Hoja de revisión'),specialSelect=el('select');
         for(const sh of specialReports){const o=el('option',sh.key+' · '+sh.count+' filas');o.value=sh.key;specialSelect.append(o);}
         if(!specialReports.some(sh=>sh.key===specialSheet)){specialSheet=specialReports[0].key;specialPage=0;}
@@ -198,14 +210,17 @@
         const isIntake=report.status==='intake_review'&&report.key==='PC.XLSM|INGRESO';
         const isLink=report.status==='relationship_review'&&report.key==='ESCANER.XLSX|BATERIAS';
         const isSim=report.status==='sim_review'&&report.key==='ESCANER.XLSX|SIM';
-        for(const title of ['Fila','Campos permitidos','Advertencias / coincidencias',...(isIntake?['Alta nueva']:isLink?['Vínculo']:isSim?['Verificar SIM']:[])]){const th=el('th',title);th.scope='col';hr.append(th);}thead.append(hr);table.append(thead);
+        const isProduct=report.status==='stock_review';
+        for(const title of ['Fila','Campos permitidos','Advertencias / coincidencias',...(isIntake?['Alta nueva']:isLink?['Vínculo']:isSim?['Verificar SIM']:isProduct?['Alta de catálogo']:[])]){const th=el('th',title);th.scope='col';hr.append(th);}thead.append(hr);table.append(thead);
         for(const r of filteredSpecial.slice(specialPage*pageSize,(specialPage+1)*pageSize)){
           const tr=el('tr'),values=el('td'),notes=el('td');
           for(const [k,val] of Object.entries(r.fields))values.append(el('p',(SPECIAL_FIELDS[k]||'Campo')+': '+val));
           if(!Object.keys(r.fields).length)values.append(el('p','Sin valores verificables.','inv-muted'));
           const key=JSON.stringify([r.sourceKey,r.row]);
-          const intake=intakeByKey.get(key),link=linkByKey.get(key),sim=simByKey.get(key);
-          for(const i of (sim?.issues||link?.issues||intake?.issues||r.issues))notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
+          const intake=intakeByKey.get(key),link=linkByKey.get(key),sim=simByKey.get(key),prod=productByKey.get(key),historic=historyByKey.get(key);
+          for(const i of (prod?.issues||historic?.issues||sim?.issues||link?.issues||intake?.issues||r.issues))notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
+          if(prod)notes.append(el('p','Cantidad no indicada; esta fila no representa unidades.','inv-muted'));
+          if(historic?.match)notes.append(el('p','Coincidencia de identidad actual: '+historic.match.serial+' · Folio '+(historic.match.assetTag||'sin folio')+' · UUID '+historic.match.id+' · revisión '+historic.match.revision+'. No confirma movimiento histórico.','inv-muted'));
           for(const hint of r.hints||[])notes.append(el('p',(SPECIAL_FIELDS[hint.field]||'Serie')+': '+hint.total+' coincidencia(s) exactas de serie en la instantánea, '+hint.compatible+' de categoría compatible. No confirma identidad.','inv-muted'));
           append(tr,el('td',r.row),values,notes);
           if(isIntake){
@@ -237,14 +252,21 @@
             }else pick.append(el('span','Solo revisión','inv-muted'));
             tr.append(pick);
           }
+          if(isProduct){
+            const pick=el('td');
+            if(canPrepareProduct(prod))pick.append(button('Revisar alta de catálogo',()=>prepareProduct(key),busy||!!prepared));
+            else pick.append(el('span','Solo revisión','inv-muted'));
+            tr.append(pick);
+          }
           body.append(tr);
         }
-        if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake||isLink||isSim?4:3;tr.append(td);body.append(tr);}
+        if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake||isLink||isSim||isProduct?4:3;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);panel.append(wrap);
         const nav=el('div',null,'inv-controls');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);
         if(isIntake){const eligible=filteredSpecial.filter(r=>canSelectIntake(intakeByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' candidatos a alta · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));const actions=el('div',null,'inv-controls');append(actions,el('span',selectedIntake.size+' / 100 ingresos seleccionados (incluye otras páginas)'),button('Limpiar ingresos',()=>{selectedIntake.clear();render();},busy||!!prepared||!selectedIntake.size),button('Preparar lote de ingresos',prepareIntake,busy||!!prepared||!selectedIntake.size,true));panel.append(actions);}
         if(isLink){const eligible=filteredSpecial.filter(r=>canSelectRelationship(linkByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' propuestas de vínculo · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
         if(isSim){const eligible=filteredSpecial.filter(r=>canVerifySim(simByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' filas aptas para cotejo físico · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
+        if(isProduct){const eligible=filteredSpecial.filter(r=>canPrepareProduct(productByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' propuestas de catálogo · '+(filteredSpecial.length-eligible)+' para revisión. No representa unidades.','inv-muted'));}
         root.append(panel);
       }
       const controls=el('div',null,'inv-controls');
@@ -307,8 +329,17 @@
       if(!prepared)root.append(button('Preparar lote de activos básicos',prepare,busy||!selected.size,true));
       else{
         const confirmPanel=el('div',null,'inv-panel');confirmPanel.dataset.invConfirm='1';
-        const rel=prepared.relationship;
-        if(rel){
+        const rel=prepared.relationship,prod=prepared.product;
+        if(prod){
+          append(confirmPanel,el('h3','Confirmar producto nuevo'),el('p',prod.sourceKey+' / fila '+prod.row+' · solicitud '+prepared.batchId),
+            el('p','Descripción: '+prod.label),el('p','Número de parte: '+prod.partNumber),el('p','Categoría: Accesorio · UUID '+prod.id),
+            el('p','Solo se registra el producto de catálogo. No se crea stock, saldo ni movimiento.'));
+          const verified=el('label',' Verifiqué el número de parte y la descripción como producto distinto.');
+          const check=el('input');check.type='checkbox';check.checked=physicalVerified;check.disabled=busy||attempted;verified.prepend(check);
+          const save=button(attempted?'Reintentar misma solicitud':'Confirmar alta de catálogo',confirm,busy||(!attempted&&!physicalVerified),true);
+          check.addEventListener('change',()=>{physicalVerified=check.checked;save.disabled=busy||(!attempted&&!physicalVerified);});
+          append(confirmPanel,verified,save);
+        }else if(rel){
           const isSim=rel.sourceKey==='ESCANER.XLSX|SIM';
           append(confirmPanel,el('h3',isSim?'Confirmar vínculo de SIM':'Confirmar vínculo de batería'),el('p',rel.sourceKey+' / fila '+rel.row+' · solicitud '+prepared.batchId),
             el('p',(isSim?'Equipo ('+rel.parent.category+'): ':'Escáner: ')+rel.parent.serial+' · Folio '+(rel.parent.assetTag||'sin folio')+' · UUID '+rel.parent.id+' · revisión '+rel.parent.revision),
@@ -338,7 +369,7 @@
         exact.append(exactList);confirmPanel.append(exact);
         append(confirmPanel,button(attempted?'Reintentar mismo lote':'Confirmar y guardar',confirm,busy,true));
         }
-        if(!attempted)confirmPanel.append(button(rel?'Cancelar vínculo':'Cancelar lote',cancelPrepared,busy));
+        if(!attempted)confirmPanel.append(button(prod?'Cancelar alta':rel?'Cancelar vínculo':'Cancelar lote',cancelPrepared,busy));
         else{
           const acknowledge=el('label',' He consultado el historial y entiendo que descartar la vista no revierte la operación.');
           const ack=el('input');ack.type='checkbox';ack.disabled=busy;acknowledge.prepend(ack);
@@ -352,5 +383,5 @@
     }
     render();return Object.freeze({destroy});
   }
-  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,canVerifySim,filterRows,selectedPayload,mount});
+  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,canVerifySim,canPrepareProduct,filterRows,selectedPayload,mount});
 });

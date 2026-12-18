@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {canSelect,canSelectIntake,canSelectRelationship,canVerifySim,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
+const {canSelect,canSelectIntake,canSelectRelationship,canVerifySim,canPrepareProduct,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
 const row=(key,status,extra={})=>({key,status,sourceKey:'DEMO.XLSX|DEMO',row:3,category:'scanner',fields:{brand:'Zebra',serial_number:'0001'},...extra});
 const conflict=(field,action='conflict')=>({field,action});
 test('new and matching rows are selectable; review rows are not',()=>{
@@ -70,4 +70,12 @@ test('SIM verification is a separate action before any proposal',()=>{
   assert.equal(canVerifySim(r),true);assert.equal(canSelect(r),false);assert.equal(canSelectRelationship(r),false);
   assert.equal(canVerifySim({...r,issues:[{field:'sim_serial',code:'sim_format_review'}]}),false);
   assert.equal(canVerifySim({...r,parent:null}),false);
+});
+
+test('only an eligible accessory catalog candidate can enter separate product preparation',()=>{
+  const r=row('product','product_candidate',{sourceKey:'IMPRESORA.XLSX|ADAPTADOR BASE',category:'accessory',label:'Synthetic',partNumber:'P-00',issues:[]});
+  assert.equal(canPrepareProduct(r),true);assert.equal(canSelect(r),false);
+  assert.equal(canPrepareProduct({...r,issues:[{field:'part_number',code:'product_exists'}]}),false);
+  assert.equal(canPrepareProduct({...r,partNumber:null}),false);
+  assert.equal(canPrepareProduct({...r,sourceKey:'PC.XLSM|HISTORICO'}),false);
 });
