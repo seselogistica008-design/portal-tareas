@@ -7296,6 +7296,7 @@ declare
   v_applied text[];
   v_resolutions jsonb;
   v_used_resolutions jsonb;
+  v_intake boolean;
 begin
   if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
     raise exception using errcode='42501',message='Importación reservada a administradores autorizados';
@@ -7351,14 +7352,21 @@ begin
     v_category:=case
       when v_source in ('ESCANER.XLSX|ESCANER','ESCANER.XLSX|RENTA','ESCANER.XLSX|PRUEBA') then 'scanner'
       when v_source in ('TELEFONIA V2.XLSX|TELEFONIA','TELEFONIA V2.XLSX|APLICATIVOS') then 'phone'
-      when v_source='PC.XLSM|COMPUTO' then 'computer'
+      when v_source in ('PC.XLSM|COMPUTO','PC.XLSM|INGRESO') then 'computer'
       when v_source='TABLET.XLSX|TABLET' then 'tablet'
       when v_source='IMPRESORA.XLSX|IMPRESORA' then 'printer'
       when v_source='CARGADOR Y BATERIA ESCANER.XLSX|CARGADOR' then 'charger'
       when v_source='CARGADOR Y BATERIA ESCANER.XLSX|BATERIA' then 'battery'
       when v_source='CARGADOR Y BATERIA ESCANER.XLSX|ADAPTADORES DE CORRIENTE' then 'accessory'
       else null end;
-    if v_category is null or v_action not in ('new','match') or v_row not between 3 and 10002
+    if v_intake is null then v_intake:=(v_source='PC.XLSM|INGRESO'); end if;
+    if v_intake is distinct from (v_source='PC.XLSM|INGRESO') then
+      raise exception using errcode='22023',message='El lote de ingresos debe ser independiente';
+    end if;
+    if v_source='PC.XLSM|INGRESO' and (v_action<>'new' or v_row not between 2 and 10001) then
+      raise exception using errcode='22023',message='Ingreso solo admite altas nuevas';
+    end if;
+    if v_category is null or v_action not in ('new','match') or v_row not between (case when v_intake then 2 else 3 end) and 10002
       or octet_length(v_fields::text)>4096 or not(v_fields ? 'serial_number') then
       raise exception using errcode='22023',message='Origen o identificación inválidos';
     end if;

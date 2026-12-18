@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {canSelect,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
+const {canSelect,canSelectIntake,filterRows,selectedPayload}=require('../assets/inventory-import-view.js');
 const row=(key,status,extra={})=>({key,status,sourceKey:'DEMO.XLSX|DEMO',row:3,category:'scanner',fields:{brand:'Zebra',serial_number:'0001'},...extra});
 const conflict=(field,action='conflict')=>({field,action});
 test('new and matching rows are selectable; review rows are not',()=>{
@@ -43,4 +43,14 @@ test('prepare only chosen eligible rows, copies decisions and enforces 100 limit
 test('only basic candidate statuses can enter selected payload',()=>{
   assert.equal(canSelect(row('special','special_review')),false);
   assert.throws(()=>selectedPayload([row('special','special_review')],new Set(['special']),new Map()));
+});
+
+test('only eligible new computer entries are selectable in the separate intake panel',()=>{
+  const r=row('intake','new_candidate',{sourceKey:'PC.XLSM|INGRESO',category:'computer',issues:[],match:null});
+  assert.equal(canSelectIntake(r),true);assert.equal(canSelect(r),false);
+  assert.equal(canSelectIntake({...r,status:'review'}),false);
+  assert.equal(canSelectIntake({...r,match:{id:'existing'}}),false);
+  assert.equal(canSelectIntake({...r,issues:[{field:'asset_tag',code:'intake_existing'}]}),false);
+  assert.equal(canSelectIntake({...r,sourceKey:'PC.XLSM|HISTORICO'}),false);
+  assert.equal(canSelectIntake({...r,category:'scanner'}),false);
 });

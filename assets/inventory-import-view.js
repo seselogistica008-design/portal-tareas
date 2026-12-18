@@ -11,21 +11,22 @@
   'use strict';
   const LABELS=Object.freeze({new_candidate:'Nuevo',match_candidate:'Coincidencia',conflict:'Conflicto',review:'Revisión'});
   const FIELDS=Object.freeze({asset_tag:'Folio',serial_number:'Número de serie',brand:'Marca',model:'Modelo',model_number:'Número de modelo',device_name:'Nombre del equipo',operational_state:'Estado'});
-  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías y relaciones (solo revisión)',sim_review:'SIM (solo revisión)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (solo revisión)',stock_review:'Productos/stock (solo revisión)'});
+  const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías y relaciones (solo revisión)',sim_review:'SIM (solo revisión)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (alta controlada)',stock_review:'Productos/stock (solo revisión)'});
   const SPECIAL_FIELDS=Object.freeze({...FIELDS,part_number:'Número de parte',parent_serial:'Serie del equipo asociado',sim_serial:'Serie SIM declarada (sin interpretar)',phone_number:'Teléfono declarado',provider:'Proveedor',movement_type:'Tipo de movimiento declarado',label:'Producto / descripción',quantity:'Cantidad'});
-  const SPECIAL_NOTES=Object.freeze({relationship_review:'Verifica ambas series y el vínculo físico; no se crea batería ni se vincula un equipo.',sim_review:'La serie SIM no se presume ICCID; no se leen PIN ni chip code. Verifica identidad y asociación.',history_review:'Evidencia histórica; no crea activos, entregas o devoluciones.',intake_review:'Registro de ingreso; verifica contra el catálogo antes de dar un alta.',stock_review:'La hoja no contiene cantidades verificadas; ni las filas ni los folios equivalen a unidades de stock.'});
-  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante'});
+  const SPECIAL_NOTES=Object.freeze({relationship_review:'Verifica ambas series y el vínculo físico; no se crea batería ni se vincula un equipo.',sim_review:'La serie SIM no se presume ICCID; no se leen PIN ni chip code. Verifica identidad y asociación.',history_review:'Evidencia histórica; no crea activos, entregas o devoluciones.',intake_review:'Solo altas nuevas verificadas, sin asignación ni estado físico inferido.',stock_review:'La hoja no contiene cantidades verificadas; ni las filas ni los folios equivalen a unidades de stock.'});
+  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_batch:'Serie repetida en el análisis',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo'});
   const resolvable=new Set(['brand','model','model_number','device_name']);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const decisions=row=>row.comparison?.decisions?.filter(d=>d.action==='conflict'||d.action==='review')||[];
   function canSelect(row,choices={}){
-    if(!row||!choices||typeof choices!=='object'||Array.isArray(choices))return false;
+    if(!row||row.sourceKey==='PC.XLSM|INGRESO'||!choices||typeof choices!=='object'||Array.isArray(choices))return false;
     const ds=decisions(row);
     if(['new_candidate','match_candidate'].includes(row.status))return !ds.length&&!Object.keys(choices).length;
     return row.status==='conflict'&&!!row.match&&ds.length>0&&
       ds.every(d=>d.action==='conflict'&&resolvable.has(d.field)&&own(choices,d.field)&&['keep_local','accept_source'].includes(choices[d.field]))&&
       Object.keys(choices).every(k=>ds.some(d=>d.field===k));
   }
+  function canSelectIntake(row){return !!row&&row.sourceKey==='PC.XLSM|INGRESO'&&row.category==='computer'&&row.status==='new_candidate'&&!row.match&&Array.isArray(row.issues)&&!row.issues.length;}
   function filterRows(rows,status,query){
     const term=String(query||'').trim().toLocaleLowerCase('es');
     return rows.filter(r=>(status==='all'||r.status===status)&&(!term||
@@ -42,10 +43,10 @@
     return {keys:[...keys],resolutions:resolved};
   }
   function mount(host,flow){
-    if(!host||!host.ownerDocument||!flow||['analyze','prepare','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
+    if(!host||!host.ownerDocument||!flow||['analyze','prepare','prepareIntake','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
     const doc=host.ownerDocument;
     let alive=true,busy=false,files=[],analysis=null,prepared=null,attempted=false,completed=null;
-    let status='all',query='',page=0,specialSheet='',specialPage=0,selected=new Set(),choices=new Map(),message='',tone='info';
+    let status='all',query='',page=0,specialSheet='',specialPage=0,selected=new Set(),selectedIntake=new Set(),choices=new Map(),message='',tone='info';
     const pageSize=25;
     const root=doc.createElement('section');root.className='inventory-import-view';host.replaceChildren(root);
     const el=(tag,text,cls)=>{
@@ -57,7 +58,7 @@
       b.addEventListener('click',action);return b;
     };
     const notify=(text,kind='info')=>{message=text;tone=kind;};
-    function clearPreview(){analysis=null;selected.clear();choices.clear();page=0;status='all';query='';specialSheet='';specialPage=0;}
+    function clearPreview(){analysis=null;selected.clear();selectedIntake.clear();choices.clear();page=0;status='all';query='';specialSheet='';specialPage=0;}
     function destroy(){if(!alive)return;alive=false;flow.reset();files=[];clearPreview();prepared=null;completed=null;message='';root.remove();}
     async function analyze(){
       if(busy||prepared||!files.length)return;
@@ -65,7 +66,7 @@
       try{
         const result=await flow.analyze(files);
         if(!alive)return;
-        analysis=result;notify('Revisa los resultados. Solo los activos básicos elegibles pueden seleccionarse para confirmar.');
+        analysis=result;notify('Revisa los resultados. Los activos básicos e ingresos elegibles se preparan en lotes independientes.');
       }catch(_){if(alive)notify('No se pudo analizar. Comprueba permisos, archivos y conexión.','error');}
       finally{if(alive){busy=false;render();}}
     }
@@ -77,6 +78,15 @@
         notify('Revisa el lote antes de guardar. Esta acción aún no ha modificado el inventario.');
       }catch(_){notify('No se pudo preparar el lote. Revisa la selección y los conflictos.','error');}
       render();
+    }
+    function prepareIntake(){
+      if(busy||prepared||!analysis)return;
+      try{
+        prepared=flow.prepareIntake([...selectedIntake]);attempted=false;
+        notify('Revisa el lote independiente de altas de ingreso; aún no se ha guardado.');
+      }catch(_){notify('No se pudo preparar el lote de ingreso. Revisa la selección.','error');}
+      render();
+      if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});
     }
     async function confirm(){
       if(!prepared||busy)return;
@@ -134,6 +144,7 @@
         root.append(el('p','Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
       }
       if(!analysis)return;
+      root.append(el('h3','Resultados de activos básicos'));
       const stats=el('div',null,'inv-stats');
       Object.entries(LABELS).forEach(([k,label])=>{
         const card=el('div',null,'inv-panel');append(card,el('strong',analysis.summary[k]||0),el('span',label,'inv-muted'));stats.append(card);
@@ -143,10 +154,11 @@
       for(const sh of analysis.sheets)reportsList.append(el('li',sh.key+' — '+(SHEETS[sh.status]||'Revisión necesaria')+' · '+sh.count+' filas analizadas'));
       reports.append(reportsList);root.append(reports);
       const special=Array.isArray(analysis.specialRows)?analysis.specialRows:[];
+      const intakeByKey=new Map((analysis.intakeRows||[]).map(r=>[r.key,r]));
       const specialReports=analysis.sheets.filter(sh=>own(SPECIAL_NOTES,sh.status));
       if(specialReports.length){
         const panel=el('div',null,'inv-panel');
-        append(panel,el('h3','Hojas especiales · revisión local'),el('p',special.length+' filas no seleccionables. Estos datos nunca se incluirán en un lote de altas o ediciones de activos.','inv-muted'));
+        append(panel,el('h3','Hojas especiales · revisión local'),el('p',special.length+' filas especiales. Solo los ingresos elegibles pueden seleccionarse para un lote independiente de altas.','inv-muted'));
         const specialLabel=el('label','Hoja de revisión'),specialSelect=el('select');
         for(const sh of specialReports){const o=el('option',sh.key+' · '+sh.count+' filas');o.value=sh.key;specialSelect.append(o);}
         if(!specialReports.some(sh=>sh.key===specialSheet)){specialSheet=specialReports[0].key;specialPage=0;}
@@ -156,18 +168,34 @@
         panel.append(el('p',SPECIAL_NOTES[report.status],'inv-muted'));
         const filteredSpecial=special.filter(r=>r.sourceKey===specialSheet),maxPages=Math.max(1,Math.ceil(filteredSpecial.length/pageSize));specialPage=Math.min(specialPage,maxPages-1);
         const wrap=el('div',null,'inv-table-wrap'),table=el('table',null,'inv-table'),thead=el('thead'),hr=el('tr'),body=el('tbody');
-        for(const title of ['Fila','Campos permitidos','Advertencias / coincidencias']){const th=el('th',title);th.scope='col';hr.append(th);}thead.append(hr);table.append(thead);
+        const isIntake=report.status==='intake_review'&&report.key==='PC.XLSM|INGRESO';
+        for(const title of ['Fila','Campos permitidos','Advertencias / coincidencias',...(isIntake?['Alta nueva']:[])]){const th=el('th',title);th.scope='col';hr.append(th);}thead.append(hr);table.append(thead);
         for(const r of filteredSpecial.slice(specialPage*pageSize,(specialPage+1)*pageSize)){
           const tr=el('tr'),values=el('td'),notes=el('td');
           for(const [k,val] of Object.entries(r.fields))values.append(el('p',(SPECIAL_FIELDS[k]||'Campo')+': '+val));
           if(!Object.keys(r.fields).length)values.append(el('p','Sin valores verificables.','inv-muted'));
-          for(const i of r.issues)notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
+          const intake=intakeByKey.get(JSON.stringify([r.sourceKey,r.row]));
+          for(const i of (intake?.issues||r.issues))notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
           for(const hint of r.hints||[])notes.append(el('p',(SPECIAL_FIELDS[hint.field]||'Serie')+': '+hint.total+' coincidencia(s) exactas de serie en la instantánea, '+hint.compatible+' de categoría compatible. No confirma identidad.','inv-muted'));
-          append(tr,el('td',r.row),values,notes);body.append(tr);
+          append(tr,el('td',r.row),values,notes);
+          if(isIntake){
+            const pick=el('td');
+            if(canSelectIntake(intake)){
+              const check=el('input');check.type='checkbox';check.checked=selectedIntake.has(intake.key);
+              check.setAttribute('aria-label','Seleccionar alta de ingreso, fila '+r.row);
+              check.disabled=busy||!!prepared||(!check.checked&&selectedIntake.size>=100);
+              check.addEventListener('change',()=>{if(check.checked)selectedIntake.add(intake.key);else selectedIntake.delete(intake.key);render();});
+              append(pick,check,el('span',' Nuevo ingreso'));
+            }else pick.append(el('span','Solo revisión','inv-muted'));
+            tr.append(pick);
+          }
+          body.append(tr);
         }
-        if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=3;tr.append(td);body.append(tr);}
+        if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake?4:3;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);panel.append(wrap);
-        const nav=el('div',null,'inv-controls');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);root.append(panel);
+        const nav=el('div',null,'inv-controls');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);
+        if(isIntake){const eligible=filteredSpecial.filter(r=>canSelectIntake(intakeByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' candidatos a alta · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));const actions=el('div',null,'inv-controls');append(actions,el('span',selectedIntake.size+' / 100 ingresos seleccionados (incluye otras páginas)'),button('Limpiar ingresos',()=>{selectedIntake.clear();render();},busy||!!prepared||!selectedIntake.size),button('Preparar lote de ingresos',prepareIntake,busy||!!prepared||!selectedIntake.size,true));panel.append(actions);}
+        root.append(panel);
       }
       const controls=el('div',null,'inv-controls');
       const searchLabel=el('label','Buscar registros');const search=el('input');search.type='search';search.value=query;search.dataset.invSearch='1';search.disabled=busy||!!prepared;
@@ -226,10 +254,13 @@
       table.append(t);root.append(table);
       const nav=el('div',null,'inv-controls');
       append(nav,button('Anterior',()=>{page--;render();},busy||page===0),el('span','Página '+(page+1)+' de '+pages),button('Siguiente',()=>{page++;render();},busy||page>=pages-1));root.append(nav);
-      if(!prepared)root.append(button('Preparar lote',prepare,busy||!selected.size,true));
+      if(!prepared)root.append(button('Preparar lote de activos básicos',prepare,busy||!selected.size,true));
       else{
-        const confirmPanel=el('div',null,'inv-panel');append(confirmPanel,el('h3','Confirmar lote'),el('p',prepared.rows.length+' registros · '+prepared.batchId),
+        const confirmPanel=el('div',null,'inv-panel');confirmPanel.dataset.invConfirm='1';
+        const intake=prepared.rows.every(r=>r.source_key==='PC.XLSM|INGRESO');
+        append(confirmPanel,el('h3',intake?'Confirmar altas de ingreso':'Confirmar lote'),el('p',prepared.rows.length+' registros · '+prepared.batchId),
           el('p','Solo se enviarán los campos autorizados. La base volverá a validar permisos, identidad y revisiones.'));
+        if(intake)confirmPanel.append(el('p','Se crearán computadoras nuevas con estado desconocido, sin responsable, ubicación ni movimiento de custodia. Verifica la identidad de cada equipo antes de confirmar.'));
         const exact=el('details');exact.append(el('summary','Revisar los '+prepared.rows.length+' registros del lote'));
         const exactList=el('ul',null,'inv-file-list');
         for(const r of prepared.rows){
@@ -257,5 +288,5 @@
     }
     render();return Object.freeze({destroy});
   }
-  return Object.freeze({canSelect,filterRows,selectedPayload,mount});
+  return Object.freeze({canSelect,canSelectIntake,filterRows,selectedPayload,mount});
 });

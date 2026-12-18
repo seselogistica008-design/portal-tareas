@@ -51,15 +51,16 @@
   }
   function buildPreview(sheets,data){
     const idx=snapshotIndex(data),p=preview.plan(sheets,data.assets,idx.fields);
-    const rows=p.rows.map(r=>{
+    const withHistory=r=>{
       const historical=idx.oldSerials.get(serialKey(r.fields.serial_number));
       const historicalConflict=historical&&Array.from(historical).some(id=>!r.match||r.match.id!==id);
       const match=r.match?{...r.match,baselineRevision:idx.versions.get(JSON.stringify([r.match.id,r.sourceKey]))||0}:null;
       if(historicalConflict)return {...r,key:rowKey(r),match:null,status:'review',
         issues:[...r.issues,{field:'serial_number',code:'historical_serial_conflict'}]};
       return {...r,key:rowKey(r),match};
-    });
-    return freeze({sheets:p.sheets,rows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
+    };
+    const rows=p.rows.map(withHistory),intakeRows=p.intakeRows.map(withHistory);
+    return freeze({sheets:p.sheets,rows,intakeRows,specialRows:p.specialRows,summary:rows.reduce((acc,r)=>{acc[r.status]++;return acc;},
       {review:0,new_candidate:0,match_candidate:0,conflict:0})});
   }
   function createFlow(client,options={}){
@@ -94,13 +95,17 @@
         analysis=result;actor=user;return result;
       }finally{busy=false;}
     }
-    function prepare(keys,resolutions={}){
+    function prepare(keys,resolutions={}){return prepareRows(keys,resolutions,false);}
+    function prepareIntake(keys){return prepareRows(keys,{},true);}
+    function prepareRows(keys,resolutions,intake){
       if(busy||!analysis||!actor||pending||!Array.isArray(keys)||keys.length<1||keys.length>100||new Set(keys).size!==keys.length)throw invalid();
       if(!resolutions||typeof resolutions!=='object'||Array.isArray(resolutions)||Object.keys(resolutions).some(k=>!keys.includes(k)))throw invalid();
-      const lookup=new Map(analysis.rows.map(r=>[r.key,r]));
+      const lookup=new Map((intake?analysis.intakeRows:analysis.rows).map(r=>[r.key,r]));
       const rows=keys.map(k=>{
         const r=lookup.get(k);
         if(!r||!['new_candidate','match_candidate','conflict'].includes(r.status))throw invalid();
+        if(!intake&&r.sourceKey==='PC.XLSM|INGRESO')throw invalid();
+        if(intake&&(r.status!=='new_candidate'||r.match||r.sourceKey!=='PC.XLSM|INGRESO'||r.category!=='computer'))throw invalid();
         const match=r.match;
         const chosen=own(resolutions,k)?resolutions[k]:{};
         if(!chosen||typeof chosen!=='object'||Array.isArray(chosen))throw invalid();
@@ -140,7 +145,7 @@
         reset();return {batchId:batch.batchId,count:batch.rows.length};
       }finally{busy=false;}
     }
-    return Object.freeze({analyze,prepare,confirm,reset});
+    return Object.freeze({analyze,prepare,prepareIntake,confirm,reset});
   }
   return Object.freeze({buildPreview,createFlow});
 });

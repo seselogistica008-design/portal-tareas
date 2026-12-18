@@ -111,3 +111,30 @@ test('special rows cannot enter an import batch even if serial matches an existi
   assert.throws(()=>x.flow.prepare([JSON.stringify([history.key,3])]),{code:'INVALID_PREVIEW'});
   assert.deepEqual(x.calls.map(c=>c.name),['inventory_import_snapshot']);
 });
+
+test('intake has an independent immutable new-only batch and no basic or historical selection',async()=>{
+  const intake={key:'PC.XLSM|INGRESO',result:{status:'intake_review',rows:[],specialRows:[
+    {row:2,category:'computer',status:'review',fields:{serial_number:'NEW-PC',asset_tag:'PC-001',device_name:'Synthetic'},issues:[]},
+    {row:3,category:'computer',status:'review',fields:{serial_number:'0001'},issues:[]},
+    {row:4,category:'computer',status:'review',fields:{serial_number:'0002'},issues:[]}
+  ]}};
+  const x=fixture({assets:[local({serial_number:'0002'})],baselines:[baseline()]},[intake,...sheets(row(3,'BASIC'))]);
+  const p=await x.flow.analyze([]);
+  assert.equal(p.rows.length,1);assert.equal(p.intakeRows.length,3);
+  assert.ok(p.intakeRows[1].issues.some(i=>i.code==='historical_serial_conflict'));
+  assert.ok(p.intakeRows[2].issues.some(i=>i.code==='intake_existing'));
+  const key=p.intakeRows[0].key;
+  assert.throws(()=>x.flow.prepare([key]),{code:'INVALID_PREVIEW'});
+  assert.throws(()=>x.flow.prepareIntake([p.rows[0].key]),{code:'INVALID_PREVIEW'});
+  assert.throws(()=>x.flow.prepareIntake([p.intakeRows[1].key]),{code:'INVALID_PREVIEW'});
+  assert.throws(()=>x.flow.prepareIntake([p.intakeRows[2].key]),{code:'INVALID_PREVIEW'});
+  assert.throws(()=>x.flow.prepareIntake([key,p.rows[0].key]),{code:'INVALID_PREVIEW'});
+  const batch=x.flow.prepareIntake([key]);
+  const record=batch.rows[0];
+  assert.equal(record.action,'new');assert.equal(record.source_key,intake.key);assert.equal(record.source_row,2);
+  assert.equal(record.expected_revision,0);assert.equal(record.expected_baseline_revision,0);
+  assert.deepEqual({...record.fields},{serial_number:'NEW-PC',asset_tag:'PC-001',device_name:'Synthetic'});
+  assert.ok(Object.isFrozen(record.fields));assert.equal(x.calls.length,1);
+  x.setFail(true);await assert.rejects(x.flow.confirm(batch),{code:'CONFIRM_UNVERIFIED'});
+  x.setFail(false);await x.flow.confirm(batch);assert.deepEqual(x.calls[1].payload,x.calls[2].payload);
+});

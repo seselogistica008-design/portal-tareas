@@ -773,3 +773,56 @@ begin
   exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
+
+-- Separate, new-only PC intake; no automatic assignment, location or custody.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $$
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); batch uuid:=gen_random_uuid();
+  mixed uuid:=gen_random_uuid(); item jsonb; other_item jsonb;
+begin
+  item:=jsonb_build_object('action','new','source_key','PC.XLSM|INGRESO','source_row',2,
+    'asset_id',a,'expected_revision',0,'expected_baseline_revision',0,
+    'fields',jsonb_build_object('serial_number','SYNTHETIC-PC-001','asset_tag','0001','brand','Synthetic'));
+  if public.inventory_confirm_import(batch,jsonb_build_array(item)) is distinct from batch
+    or public.inventory_confirm_import(batch,jsonb_build_array(item)) is distinct from batch then raise exception 'intake create or retry failed'; end if;
+  if not exists(select 1 from public.inventory_assets where id=a and category_code='computer' and operational_state='unknown' and revision=1 and location_id is null)
+    or not exists(select 1 from public.inventory_import_rows where import_id=batch and asset_id=a and source_key='PC.XLSM|INGRESO' and source_row=2 and action='new')
+    or not exists(select 1 from public.inventory_import_baselines where asset_id=a and source_key='PC.XLSM|INGRESO' and revision=1)
+    or exists(select 1 from public.inventory_assignments where asset_id=a) then raise exception 'intake audit or custody invalid'; end if;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||jsonb_build_object('action','match','expected_revision',1,'expected_baseline_revision',1)));
+    raise exception using errcode='XX000',message='intake editing accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||jsonb_build_object('asset_id',b)));
+    raise exception using errcode='XX000',message='intake duplicate accepted';
+  exception when invalid_parameter_value then null; end;
+  other_item:=item||jsonb_build_object('asset_id',b,'fields',jsonb_build_object('serial_number','SYNTHETIC-PC-002'));
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(other_item||jsonb_build_object('source_row',1)));
+    raise exception using errcode='XX000',message='intake header accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_confirm_import(mixed,jsonb_build_array(other_item,other_item||jsonb_build_object('asset_id',gen_random_uuid(),'source_key','PC.XLSM|COMPUTO','source_row',3,'fields',jsonb_build_object('serial_number','SYNTHETIC-PC-003'))));
+    raise exception using errcode='XX000',message='mixed intake accepted';
+  exception when invalid_parameter_value then null; end;
+  if exists(select 1 from public.inventory_assets where id=b) or exists(select 1 from public.inventory_imports where id=mixed) then raise exception 'mixed intake did not roll back'; end if;
+  perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"serial_number":"SYNTHETIC-CHANGED"}');
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(item||jsonb_build_object('asset_id',b,'fields',jsonb_build_object('serial_number','SYNTHETIC-PC-001'))));
+    raise exception using errcode='XX000',message='historical intake serial accepted';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(other_item));
+    raise exception using errcode='XX000',message='member intake accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_confirm_import(gen_random_uuid(),jsonb_build_array(other_item));
+    raise exception using errcode='XX000',message='HR intake accepted';
+  exception when insufficient_privilege then null; end;
+end; $$;
+rollback;

@@ -45,6 +45,7 @@
         continue;
       }
       if(mode!=='preview_only')continue;
+      if(sheet.key==='PC.XLSM|INGRESO')throw new TypeError('Intake must use special review');
       const seenRows=new Set();
       for(const r of sheet.result.rows){
         if(!r||!Number.isSafeInteger(r.row)||r.row<1||seenRows.has(r.row)||!r.fields||
@@ -92,6 +93,33 @@
       return {...result,status:comparison.summary.conflict||comparison.summary.review?'conflict':'match_candidate',
         match:{id:asset.id,revision:asset.revision},comparison};
     });
+    // Ingreso is a separate, new-only intake. Its duplicates never block
+    // ordinary basic candidates; every overlap blocks the intake instead.
+    const intakeSource=specialRows.filter(r=>r.mode==='intake_review'&&r.sourceKey==='PC.XLSM|INGRESO'&&r.category==='computer');
+    const intakeSerials=new Map(),intakeTags=new Map();
+    for(const r of intakeSource){
+      group(intakeSerials,serialKey(r.fields.serial_number),r);
+      group(intakeTags,tagKey(r.category,r.fields.asset_tag),r);
+    }
+    const intakeRows=intakeSource.map(r=>{
+      const serial=serialKey(r.fields.serial_number),tag=tagKey(r.category,r.fields.asset_tag);
+      const issues=[...r.issues];
+      if(!serial)issues.push({field:'serial_number',code:'identity_missing'});
+      if(r.row<2||r.row>10001)throw new TypeError('Invalid intake row');
+      reconcile.compareAsset({}, {}, r.fields);
+      for(const [field,value] of Object.entries(r.fields)){
+        const max=field==='serial_number'?180:['asset_tag','brand'].includes(field)?120:160;
+        if(value.length>max)issues.push({field,code:'invalid_text'});
+        if(/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/i.test(value))issues.push({field,code:'placeholder_review'});
+      }
+      if((byAsset.get(serial)||[]).length)issues.push({field:'serial_number',code:'intake_existing'});
+      if((byTag.get(tag)||[]).length)issues.push({field:'asset_tag',code:'intake_existing'});
+      if((bySource.get(serial)||[]).length||(intakeSerials.get(serial)||[]).length>1)
+        issues.push({field:'serial_number',code:'duplicate_in_batch'});
+      if((sourceTags.get(tag)||[]).length||(intakeTags.get(tag)||[]).length>1)
+        issues.push({field:'asset_tag',code:'duplicate_tag_in_batch'});
+      return {...r,issues,status:issues.length?'review':'new_candidate',match:null,comparison:null};
+    });
     // Match hints are counts only, using existing asset snapshot. They are not
     // proposed writes, identity proof, or links; SIM serial semantics are unknown.
     const special=specialRows.map(r=>{
@@ -107,7 +135,7 @@
       }
       return {...r,hints};
     });
-    return {sheets:sheetReports,rows,specialRows:special,summary:rows.reduce((acc,row)=>{
+    return {sheets:sheetReports,rows,intakeRows,specialRows:special,summary:rows.reduce((acc,row)=>{
       acc[row.status]++;return acc;
     },{review:0,new_candidate:0,match_candidate:0,conflict:0})};
   }

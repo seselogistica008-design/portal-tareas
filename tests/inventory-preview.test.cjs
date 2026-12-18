@@ -56,3 +56,23 @@ test('special previews are isolated from candidates and provide only counts of c
   assert.equal(x.sheets[0].count,1);
   assert.throws(()=>plan([{...relationship,result:{...relationship.result,rows:[row('001')]}}],[]));
 });
+
+const intakeRow=(n,serial,extra={},issues=[])=>({row:n,category:'computer',status:'review',fields:{serial_number:serial,...extra},issues});
+const intakeSheet=(...specialRows)=>({key:'PC.XLSM|INGRESO',result:{status:'intake_review',rows:[],specialRows}});
+test('intake is new-only and isolated from basic and historical rows',()=>{
+  const history={key:'PC.XLSM|HISTORICO',result:{status:'history_review',rows:[],specialRows:[intakeRow(3,'FREE')]}};
+  const p=plan([intakeSheet(intakeRow(2,'FREE'),intakeRow(3,'EXISTS'),intakeRow(4,'COMPUTO'),intakeRow(5,'TAG',{asset_tag:'T'}),intakeRow(6,'DUP'),intakeRow(7,'dup'),intakeRow(8,'ISSUE',{},[{field:'brand',code:'formula_review'}]),intakeRow(9,'NA')),sheet('basic',row('COMPUTO')),history],
+    [asset('id','exists'),asset('pc','OTHER',{category_code:'computer',asset_tag:'t'})]);
+  assert.equal(p.rows[0].status,'new_candidate');
+  assert.equal(p.intakeRows[0].status,'new_candidate');
+  assert.ok(p.intakeRows.slice(1).every(r=>r.status==='review'));
+  assert.ok(p.intakeRows.every(r=>r.match===null));
+  assert.equal(p.specialRows.length,9);
+  assert.throws(()=>plan([sheet('PC.XLSM|INGRESO',row('FREE'))],[]));
+});
+test('intake duplicate folios block both and basic overlap blocks only intake',()=>{
+  const basic={...row('B',{asset_tag:'folio-basic'}),category:'computer'};
+  const p=plan([intakeSheet(intakeRow(2,'A',{asset_tag:'T'}),intakeRow(3,'B2',{asset_tag:'t'}),intakeRow(4,'C',{asset_tag:'FOLIO-BASIC'})),sheet('basic',basic)],[]);
+  assert.ok(p.intakeRows.every(r=>r.status==='review'&&r.issues.some(i=>i.code==='duplicate_tag_in_batch')));
+  assert.equal(p.rows[0].status,'new_candidate');
+});
