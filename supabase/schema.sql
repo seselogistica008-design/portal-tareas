@@ -8233,7 +8233,7 @@ begin
     or (p_person is not null and not exists(select 1 from public.inventory_people where id=p_person)) then
     return null;
   end if;
-  with overlaps as (
+  with linked_intersections as (
     select l.id as link_id,s.id as assignment_id,l.child_asset_id,l.parent_asset_id,s.person_id,
       l.linked_at,l.unlinked_at,s.assigned_at,s.returned_at,
       greatest(l.linked_at,s.assigned_at) as started_at,
@@ -8244,7 +8244,7 @@ begin
       and (l.unlinked_at is null or l.unlinked_at>s.assigned_at)
       and (s.returned_at is null or s.returned_at>l.linked_at)
   ), candidates as (
-    select * from overlaps where ended_at is null or started_at<ended_at
+    select * from linked_intersections where ended_at is null or started_at<ended_at
     order by started_at desc,link_id desc,assignment_id desc limit 26 offset p_offset
   ), page as (
     select o.*,p.display_name,

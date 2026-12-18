@@ -1452,7 +1452,8 @@ begin
     or jsonb_array_length(public.inventory_linked_custody_history(null,p2,0)->'rows')<>1
     or jsonb_array_length(public.inventory_linked_custody_history(other,null,0)->'rows')<>0
     or jsonb_array_length(public.inventory_linked_custody_history(a,null,0)->'rows')<>0
-    or public.inventory_linked_custody_history(gen_random_uuid(),null,0) is not null then raise exception 'incorrect narrow scope'; end if;
+    or public.inventory_linked_custody_history(gen_random_uuid(),null,0) is not null
+    or public.inventory_linked_custody_history(null,gen_random_uuid(),0) is not null then raise exception 'incorrect narrow scope'; end if;
   begin
     perform public.inventory_linked_custody_history(b,p,0);
     raise exception using errcode='XX000',message='ambiguous custody scope accepted';
