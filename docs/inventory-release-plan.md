@@ -1,6 +1,6 @@
 # Portal360 · Inventarios — plan de salida y verificación
 
-Estado: **borrador técnico; NO aprobado para producción**. Referencia funcional `b25c3ae9e19c17528bc359bcc51914656825592a`, CI [132](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50393792131) aprobada. Rama `chatgpt/inventory-phase-1-foundation`, PR [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base `main` `01f4a34073c30c3499721400a3c21b0cda2d4f00`. Esta guía no autoriza migraciones, importaciones, conexión SharePoint ni merge.
+Estado: **borrador técnico; NO aprobado para producción**. La conexión automática a SharePoint queda fuera de alcance: no es requisito del importador manual ni de la generación local de DOCX. El uso de archivos y datos reales permanece sujeto a las autorizaciones correspondientes. Referencia funcional `b25c3ae9e19c17528bc359bcc51914656825592a`, CI [132](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50393792131) aprobada. Rama `chatgpt/inventory-phase-1-foundation`, PR [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base `main` `01f4a34073c30c3499721400a3c21b0cda2d4f00`. Esta guía no autoriza migraciones, importaciones, conexión SharePoint ni merge.
 
 ## 1. Alcance de la entrega inicial
 
@@ -18,18 +18,18 @@ Estado: **borrador técnico; NO aprobado para producción**. Referencia funciona
 - La rama añade solo el bloque de inventarios de `supabase/schema.sql`; el resto de la referencia SQL de producción permanece sin diff respecto de la base verificada. Se usan `auth.uid()`, `is_it()`, `is_admin()`, `is_super_admin()`, `can_view_task(uuid)` y `can_view_task_row_ids(text,uuid[],uuid)`; se consulta `public.tasks` y se mantiene su RLS.
 - No hay dependencias externas nuevas, cambios a vendor/fuentes, datos corporativos publicados ni Edge Functions nuevas. `index.html` y `sw.js` incorporan el código estático; el worker v149 no debe almacenar respuestas privadas. No reactivar Teams.
 - Public RPC invoker, permisos de ejecución acotados, definer privados con search_path vacío y verificación de perfil. El esquema `inventory_private` **no debe exponerse en Data API/PostgREST**, ni concederse a roles de login de clientes. El único privilegio de esquema del cliente es USAGE de authenticated, necesario a wrappers.
-- El nuevo contrato de CI prueba el inventario exacto de objetos, RLS, políticas exclusivamente SELECT, ACL efectivas (incluyendo ACL por defecto amplias del fixture), huellas internas no visibles, funciones y grants, trigger de revisión de stock, e instalación vacía excepto nueve categorías genéricas. No sustituye verificación de roles/revocaciones en Supabase real.
+- El contrato de CI prueba en PostgreSQL 16 y 17 (incluido MAINTAIN en 17) el inventario exacto de objetos, RLS, políticas exclusivamente SELECT, ACL efectivas (incluyendo ACL por defecto amplias del fixture), huellas internas no visibles, funciones y grants, trigger de revisión de stock, e instalación vacía excepto nueve categorías genéricas. No sustituye verificación de roles/revocaciones en Supabase real.
 - No existe aún validación de entorno real ni prueba multi-sesión. No prometer seguridad total por CI; abordar hallazgos de staging/advisors antes de autorizar.
 
 ## 3. Puertas de publicación
 
 **G0 — revisión de cambios, autorización y respaldo (pendiente).**
 - Confirmar cabeza exacta de PR, CI verde de esa cabeza, base actual y diff; si cambia main, sincronizar/revisar y volver a ejecutar CI. Confirmar protección de main sin cambiar configuración sin permiso.
-- Obtener autorización expresa del propietario para ambiente de pruebas autorizado y acciones SQL delimitadas. Crear respaldo restaurable según capacidades del proyecto y revisar plan de recuperación con responsable. No copiar datos reales al entorno de pruebas. No usar credenciales/passwords en Git, chat, comandos compartidos o logs.
+- Obtener autorización expresa del propietario para ambiente de pruebas autorizado y acciones SQL delimitadas. No crear un proyecto o branch remoto con costo potencial sin verificar y confirmar costo/organización con el propietario. Crear respaldo restaurable según capacidades del proyecto y revisar plan de recuperación con responsable. No copiar datos reales al entorno de pruebas. No usar credenciales/passwords en Git, chat, comandos compartidos o logs.
 - Confirmar que hay un ambiente aislado para pruebas (o acordarlo). El portal actual es GitHub Pages de producción; no apuntar un frontend de pruebas a DB real. No fusionar para "probar".
 
 **G1 — preflight de DB de destino (pendiente, solo lectura autorizada).**
-- Verificar instancia y versión de PostgreSQL compatible con 16 usado en CI. Verificar roles anon/authenticated/service_role y helper auth.uid / 5 predicados públicos, firma, semántica activa y grants; revisar sin volcar perfiles/datos.
+- Verificar instancia y versión de PostgreSQL. Según metadatos del destino previsto, el motor mayor es 17; CI se amplía para validar 16 y 17 en fixtures desechables, ambos con DDL transaccional. Comprobar versión y configuración efectiva en staging antes de la migración. Verificar roles anon/authenticated/service_role y helper auth.uid / 5 predicados públicos, firma, semántica activa y grants; revisar sin volcar perfiles/datos.
 - Confirmar tipos de tasks.id uuid, department text, assignee_ids uuid[], created_by uuid, title text, status text, due_date date; comparar políticas y permisos reales con fixture. Confirmar que inventarios no existe; detener si hay objetos parciales/preexistentes, **no** ejecutar DDL fresco ni reemplazar objetos existentes.
 - Confirmar en configuración efectiva Data API que inventory_private **no** es esquema expuesto; verificar propietarios y default ACLs, grants y configuración de acceso a datos con administrador. Verificar advisors sin alterar políticas. Resolver incompatibilidades de forma incremental revisada.
 
