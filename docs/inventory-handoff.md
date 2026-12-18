@@ -7,7 +7,7 @@
 - Repo: seselogistica008-design/portal-tareas.
 - Rama de trabajo: chatgpt/inventory-phase-1-foundation.
 - PR abierto, borrador: [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base main. Verificar estado, SHA de cabeza y base en GitHub antes de escribir; los SHA de esta bitácora son hitos históricos, no instrucciones para reset.
-- Último hito de código de esta entrega: ebc82a966653fa1ee50da36ab26134688add4a2d (confirmación individual de primer vínculo batería/escáner; caché v128). El commit documental posterior puede tener otra cabeza.
+- Último hito de código de esta entrega: e8178890a59d650f854a44b7b9c190faaf231056 (corrección de delimitador SQL sobre ebc82a966653fa1ee50da36ab26134688add4a2d) (confirmación individual de primer vínculo batería/escáner; caché v128). El commit documental posterior puede tener otra cabeza.
 - Última validación confirmada antes de esta entrega: [ejecución 106](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50210689985), éxito, commit 157513f0f97879dee459c4ee1ad17019443a124e.
 - Fase 2G (primer vínculo batería/escáner, confirmado individualmente) implementada en borrador sobre 2F (alta de Ingreso); las seis otras hojas especiales siguen en revisión local. Verificar CI de la cabeza nueva. Ninguna parte de inventarios está desplegada. Sin merge, migración ni datos reales cargados.
 - Próximo bloque recomendado: confirmación explícita de identidad/asociación SIM sin presumir que serie SIM equivale a ICCID, definir importación de stock sin cantidad y política de históricos; filtro de ubicación, bajas, transferencias y responsivas siguen pendientes. No asumir acceso a originales en otro chat; si son necesarios, obtenerlos por canal privado autorizado y verificar encabezados, no guardar su contenido en Git.
@@ -56,7 +56,7 @@ Los commits son ejemplos de hitos por entrega; Git conserva el detalle de todos 
 | 4G | e1566d0 | Existencias, alta en cero, entradas/salidas/ajustes diferenciales, historial y caché v125 | [104](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50208615525) éxito |
 | 2E | 57dda0d | Ocho hojas especiales leídas y revisadas localmente, separadas de los lotes básicos, caché v126 | [105](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50209720771) éxito |
 | 2F | 54ba957 | Ingreso solo altas nuevas, separación de lotes, trazabilidad y validación SQL, caché v127 | [106](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50210689985) éxito |
-| 2G | ebc82a9 | Primer vínculo individual batería/escáner, bloqueo de custodia e historial, trazabilidad de origen, caché v128 | Pendiente verificar CI de la nueva cabeza |
+| 2G | ebc82a9 / e817889 | Primer vínculo individual batería/escáner, bloqueo de custodia e historial, trazabilidad de origen, caché v128 | [107](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50212092187) detectó delimitador SQL inválido; corregido, nueva CI pendiente |
 
 ## Mapa del código y validaciones
 
