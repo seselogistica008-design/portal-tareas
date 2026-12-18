@@ -35,12 +35,61 @@
   const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',repair:'En reparación',retired:'Retirado',lost:'Extraviado'});
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const nameOf=a=>[a.brand,a.model].filter(Boolean).join(' ')||a.category_label||a.category_code||'Activo';
-  function normalizeAssetPage(data){
+  // Location filters refer to the asset's own registered location, not
+  // an inferred location by custody, linked equipment, or a textual name.
+  function decodeLocationFilter(value,includeUnlocated){
+    if(value==='')return Object.freeze({locationId:null,unlocated:false});
+    if(value==='unlocated'&&includeUnlocated===true)return Object.freeze({locationId:null,unlocated:true});
+    if(typeof value!=='string'||!uuid.test(value))throw new Error('Filtro de ubicación inválido.');
+    return Object.freeze({locationId:value,unlocated:false});
+  }
+  function locationFilterChoices(locations,includeUnlocated){
+    if(!Array.isArray(locations)||locations.length>500)throw new Error('Ubicaciones no verificables.');
+    const choices=[['','Todas las ubicaciones']],seen=new Set();
+    if(includeUnlocated===true)choices.push(['unlocated','Sin ubicación registrada']);
+    for(const l of locations){
+      if(!l||typeof l.id!=='string'||!uuid.test(l.id)||seen.has(l.id.toLowerCase())||
+        typeof l.name!=='string'||!l.name.trim()||typeof l.active!=='boolean')throw new Error('Ubicación inválida.');
+      seen.add(l.id.toLowerCase());choices.push([l.id,l.name+(l.active?'':' · Inactiva')+' · '+l.id]);
+    }
+    return choices;
+  }
+  function createLocationFilter(doc,api,includeUnlocated,isAlive){
+    const wrap=doc.createElement('div');wrap.className='inv-location-filter';
+    const label=doc.createElement('label');label.textContent='Ubicación registrada';
+    const select=doc.createElement('select');label.append(select);
+    const refresh=doc.createElement('button');refresh.type='button';refresh.className='btn btn-ghost';refresh.textContent='Actualizar ubicaciones';
+    const status=doc.createElement('p');status.className='inv-muted';status.setAttribute('role','status');
+    let loading=false;
+    function fill(choices){
+      const selected=select.value;
+      if(selected&&!choices.some(([key])=>key===selected))choices.push([selected,'Ubicación no disponible · '+selected]);
+      select.replaceChildren();
+      for(const [key,text] of choices){const option=doc.createElement('option');option.value=key;option.textContent=text;select.append(option);}
+      select.value=selected||'';
+    }
+    fill(locationFilterChoices([],includeUnlocated));
+    async function load(){
+      if(loading||!isAlive())return;
+      loading=true;refresh.disabled=true;status.textContent='Consultando ubicaciones…';
+      try{
+        const choices=locationFilterChoices(await api.locationFilterOptions(),includeUnlocated);
+        if(!isAlive())return;fill(choices);status.textContent='';
+      }catch(_){if(isAlive())status.textContent='No se pudo verificar la lista completa de ubicaciones. Puedes consultar todos los registros o reintentar.';}
+      finally{if(isAlive()){loading=false;refresh.disabled=false;}}
+    }
+    refresh.addEventListener('click',load);wrap.append(label,refresh,status);void load();
+    return {wrap,select};
+  }
+  function normalizeAssetPage(data,filter={locationId:null,unlocated:false}){
     if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||!Array.isArray(data.categories)
       ||(data.more&&data.rows.length!==25))throw new Error('Listado inválido');
     const ids=new Set();
     for(const a of data.rows){
-      if(!a||!uuid.test(a.id)||ids.has(a.id)||!Object.hasOwn(states,a.operational_state)||typeof a.category_label!=='string')
+      if(!a||!uuid.test(a.id)||ids.has(a.id)||!Object.hasOwn(states,a.operational_state)||typeof a.category_label!=='string'||
+        !(a.location_id===null?a.location_name===null&&a.location_active===null:
+          typeof a.location_id==='string'&&uuid.test(a.location_id)&&typeof a.location_name==='string'&&!!a.location_name.trim()&&typeof a.location_active==='boolean')||
+        (filter.locationId!==null&&a.location_id!==filter.locationId)||(filter.unlocated&&a.location_id!==null))
         throw new Error('Activo inválido');
       ids.add(a.id);
     }
@@ -60,11 +109,11 @@
       (r.part_number!==null&&typeof r.part_number!=='string'))throw new Error('Existencia no verificable.');
     return r;
   }
-  function normalizeStockPage(data){
+  function normalizeStockPage(data,locationId=null){
     if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
       throw new Error('Listado de existencias inválido.');
     const seen=new Set();
-    for(const row of data.rows){normalizeStockRow(row);if(seen.has(row.id))throw new Error('Existencia repetida.');seen.add(row.id);}
+    for(const row of data.rows){normalizeStockRow(row);if(seen.has(row.id)||(locationId!==null&&row.location_id!==locationId))throw new Error('Existencia repetida o fuera del filtro.');seen.add(row.id);}
     return data;
   }
   function normalizeStockDetail(data,id){
@@ -155,16 +204,18 @@
     host.replaceChildren(form);update();
   }
   function mountStock(host,api,manage){
-    const doc=host.ownerDocument;let alive=true,seq=0,query='',cursors=[null],page=null;
+    const doc=host.ownerDocument;let alive=true,seq=0,query='',locationId=null,cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
     const fmt=n=>n.toLocaleString('es-MX'),signed=n=>(n>0?'+':'')+fmt(n);
     const form=el('form',null,'inv-panel'),controls=el('div',null,'inv-controls'),label=el('label','Buscar existencias');
     const input=el('input');input.type='search';input.maxLength=180;input.placeholder='Producto, número de parte o ubicación';input.autocomplete='off';label.append(input);
-    const search=el('button','Buscar','btn btn-primary');search.type='submit';controls.append(label,search);
+    const location=createLocationFilter(doc,api,false,()=>alive);
+    const search=el('button','Buscar','btn btn-primary');search.type='submit';controls.append(label,location.wrap,search,
+      btn('Limpiar filtros',()=>{input.value='';location.select.value='';query='';locationId=null;cursors=[null];void load();}));
     if(manage)controls.append(btn('Registrar existencia',()=>void create()));
-    form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();query=input.value.trim();cursors=[null];void load();});
+    form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();query=input.value.trim();locationId=decodeLocationFilter(location.select.value,false).locationId;cursors=[null];void load();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
     root.append(el('h2','Existencias'),el('p','Inventario por producto y ubicación, separado de los activos con custodia individual.','inv-muted'),form,content);
     function table(headings,rows){
@@ -177,7 +228,7 @@
     async function load(){
       if(!alive)return;const token=++seq;form.hidden=false;content.replaceChildren(el('p','Consultando existencias…','inv-panel'));
       try{
-        const data=normalizeStockPage(await api.stockPage(query,cursors[cursors.length-1]));
+        const data=normalizeStockPage(await api.stockPage(query,cursors[cursors.length-1],locationId),locationId);
         if(!alive||token!==seq)return;page=data;
         const list=table(['Producto','Ubicación','Cantidad','Acción'],page.rows.map(r=>{
           const product=el('div');product.append(el('div',r.product_label),el('div',r.category_label+(r.part_number?' · '+r.part_number:'')+' · '+r.product_id.slice(0,8)+(r.product_active?'':' · Inactivo'),'inv-muted'));
@@ -896,7 +947,7 @@
   }
 
   function mountCatalog(host,api){
-    const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:''},cursors=[null],page=null;
+    const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
@@ -904,19 +955,20 @@
     const field=(label,node)=>{const wrap=el('label',label);wrap.append(node);controls.append(wrap);return node;};
     const query=field('Buscar equipo',el('input'));query.type='search';query.maxLength=180;query.placeholder='Serie, folio, IMEI, ICCID o modelo';query.autocomplete='off';
     const category=field('Categoría',el('select')),state=field('Estado físico',el('select'));
+    const location=createLocationFilter(doc,api,true,()=>alive);controls.append(location.wrap);
     function options(node,items,value){node.replaceChildren();for(const [key,label] of items){const o=el('option',label);o.value=key;node.append(o);}node.value=value;}
     options(category,[['','Todas']],'');options(state,[['','Todos'],...Object.entries(states)],'');
     const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
-    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';search();}),btn('Registrar activo',()=>void editor(null)));
+    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';location.select.value='';search();}),btn('Registrar activo',()=>void editor(null)));
     form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
     root.append(el('h2','Catálogo de activos'),el('p','Busca por datos del equipo o por identificador completo (IMEI, ICCID, teléfono o número de parte). Las existencias por cantidad se gestionan por separado.','inv-muted'),form,content);
-    function search(){filters={query:query.value.trim(),category:category.value,state:state.value};cursors=[null];void load();}
+    function search(){filters={query:query.value.trim(),category:category.value,state:state.value,...decodeLocationFilter(location.select.value,true)};cursors=[null];void load();}
     const busy=()=>{content.replaceChildren(el('p','Consultando…','inv-panel'));};
     async function load(){
       if(!alive)return;const token=++seq;form.hidden=false;busy();
       try{
-        const data=normalizeAssetPage(await api.assetPage({...filters,after:cursors[cursors.length-1]}));
+        const data=normalizeAssetPage(await api.assetPage({...filters,after:cursors[cursors.length-1]}),filters);
         if(!alive||token!==seq)return;page=data;
         options(category,[['','Todas'],...data.categories.map(c=>[c.code,c.label])],filters.category);
         renderList();
@@ -924,15 +976,18 @@
     }
     function renderList(){
       const wrap=el('div',null,'inv-table-wrap'),table=el('table',null,'inv-table'),thead=el('thead'),hr=el('tr');
-      for(const label of ['Equipo','Categoría','Serie / folio','Estado físico','Ficha']){const h=el('th',label);h.scope='col';hr.append(h);}thead.append(hr);table.append(thead);
+      for(const label of ['Equipo','Categoría','Serie / folio','Estado físico','Ubicación registrada','Ficha']){const h=el('th',label);h.scope='col';hr.append(h);}thead.append(hr);table.append(thead);
       const body=el('tbody');
       for(const a of page.rows){
         const tr=el('tr'),identity=el('td'),action=el('td');
         identity.append(el('div',a.serial_number||'Sin serie'),el('div',a.asset_tag||'Sin folio','inv-muted'));
         action.append(btn('Ver ficha',()=>void detail(a.id)));
-        tr.append(el('td',nameOf(a)),el('td',a.category_label),identity,el('td',states[a.operational_state]),action);body.append(tr);
+        const place=el('td');
+        place.append(el('div',a.location_name||'Sin ubicación registrada'));
+        if(a.location_id)place.append(el('div',a.location_id.slice(0,8)+(a.location_active?'':' · Inactiva'),'inv-muted'));
+        tr.append(el('td',nameOf(a)),el('td',a.category_label),identity,el('td',states[a.operational_state]),place,action);body.append(tr);
       }
-      if(!page.rows.length){const tr=el('tr'),td=el('td','No hay activos con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
+      if(!page.rows.length){const tr=el('tr'),td=el('td','No hay activos con estos filtros.');td.colSpan=6;tr.append(td);body.append(tr);}
       table.append(body);wrap.append(table);
       const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
       prev.disabled=cursors.length===1;next.disabled=!page.more;
@@ -1240,5 +1295,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,mount});
 });

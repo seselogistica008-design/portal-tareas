@@ -7767,9 +7767,15 @@ $inventory_dashboard$;
 revoke all on function public.inventory_dashboard() from public,anon,authenticated,service_role;
 grant execute on function public.inventory_dashboard() to authenticated;
 
--- Fase 3C: bounded, read-only asset directory and individual detail.
+create index if not exists inventory_assets_location_page_idx on public.inventory_assets(location_id,id);
+create index if not exists inventory_stock_location_page_idx on public.inventory_stock(location_id,id);
+
+-- Fase 3C/4H: bounded, read-only asset directory, including registered location.
+-- Replace the old signature without leaving conflicting PostgREST overloads.
+drop function if exists public.inventory_asset_page(text,text,text,uuid);
 create or replace function public.inventory_asset_page(
-  p_query text default '',p_category text default null,p_state text default null,p_after uuid default null
+  p_query text default '',p_category text default null,p_state text default null,p_after uuid default null,
+  p_location uuid default null,p_unlocated boolean default false
 ) returns jsonb language plpgsql stable security invoker set search_path=''
 as $inventory_asset_page$
 declare v_data jsonb; v_query text:=lower(btrim(coalesce(p_query,'')));
@@ -7778,14 +7784,18 @@ begin
     raise exception using errcode='42501',message='Acceso a inventarios denegado';
   end if;
   if char_length(v_query)>180 or (p_category is not null and char_length(p_category)>40)
-    or (p_state is not null and p_state not in ('unknown','operational','repair','retired','lost')) then
+    or (p_state is not null and p_state not in ('unknown','operational','repair','retired','lost'))
+    or p_unlocated is null or (p_unlocated and p_location is not null) then
     raise exception using errcode='22023',message='Filtros inválidos';
   end if;
   with candidates as (
     select a.id,a.category_code,c.label as category_label,a.asset_tag,a.serial_number,a.brand,a.model,
-      a.model_number,a.device_name,a.operational_state
+      a.model_number,a.device_name,a.operational_state,a.location_id,l.name as location_name,l.active as location_active
     from public.inventory_assets a join public.inventory_categories c on c.code=a.category_code
+    left join public.inventory_locations l on l.id=a.location_id
     where (p_after is null or a.id>p_after)
+      and (p_location is null or a.location_id=p_location)
+      and (not p_unlocated or a.location_id is null)
       and (p_category is null or a.category_code=p_category)
       and (p_state is null or a.operational_state=p_state)
       and (v_query='' or exists(select 1 from unnest(array[a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name]) s(value)
@@ -7802,8 +7812,8 @@ begin
   return v_data;
 end
 $inventory_asset_page$;
-revoke all on function public.inventory_asset_page(text,text,text,uuid) from public,anon,authenticated,service_role;
-grant execute on function public.inventory_asset_page(text,text,text,uuid) to authenticated;
+revoke all on function public.inventory_asset_page(text,text,text,uuid,uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_asset_page(text,text,text,uuid,uuid,boolean) to authenticated;
 
 create or replace function public.inventory_asset_detail(p_asset uuid)
 returns jsonb language plpgsql stable security invoker set search_path=''
@@ -7945,8 +7955,10 @@ $inventory_person_detail$;
 revoke all on function public.inventory_person_detail(uuid,integer,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_person_detail(uuid,integer,integer) to authenticated;
 
--- Fase 4G: bounded stock reads. Existing RLS and write RPCs stay authoritative.
-create or replace function public.inventory_stock_page(p_query text default '',p_after uuid default null)
+-- Fase 4G/4H: bounded stock reads, including exact location filter.
+-- Existing RLS and write RPCs stay authoritative.
+drop function if exists public.inventory_stock_page(text,uuid);
+create or replace function public.inventory_stock_page(p_query text default '',p_after uuid default null,p_location uuid default null)
 returns jsonb language plpgsql stable security invoker set search_path=''
 as $inventory_stock_page$
 declare v_data jsonb; v_query text:=lower(btrim(coalesce(p_query,'')));
@@ -7963,6 +7975,7 @@ begin
     join public.inventory_categories c on c.code=p.category_code
     join public.inventory_locations l on l.id=s.location_id
     where (p_after is null or s.id>p_after)
+      and (p_location is null or s.location_id=p_location)
       and (v_query='' or exists(select 1 from unnest(array[p.label,p.part_number,l.name,c.label]) q(value)
         where strpos(lower(q.value),v_query)>0))
     order by s.id limit 26
@@ -7972,8 +7985,8 @@ begin
   return v_data;
 end
 $inventory_stock_page$;
-revoke all on function public.inventory_stock_page(text,uuid) from public,anon,authenticated,service_role;
-grant execute on function public.inventory_stock_page(text,uuid) to authenticated;
+revoke all on function public.inventory_stock_page(text,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_stock_page(text,uuid,uuid) to authenticated;
 
 create or replace function public.inventory_stock_detail(p_stock uuid,p_offset integer default 0)
 returns jsonb language plpgsql stable security invoker set search_path=''

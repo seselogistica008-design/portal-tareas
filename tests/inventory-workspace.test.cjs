@@ -42,7 +42,7 @@ test('catalog route is permitted for IT members but not other areas',()=>{
 });
 test('asset page validates bounded rows and unique identities',()=>{
   const {normalizeAssetPage}=require('../assets/inventory-workspace.js');
-  const a={id:'94000000-0000-4000-8000-000000000001',category_label:'Escáneres',operational_state:'operational'};
+  const a={id:'94000000-0000-4000-8000-000000000001',category_label:'Escáneres',operational_state:'operational',location_id:null,location_name:null,location_active:null};
   const p={rows:[a],more:false,categories:[{code:'scanner',label:'Escáneres'}]};
   assert.deepEqual(normalizeAssetPage(p),p);
   assert.throws(()=>normalizeAssetPage({...p,rows:[a,a]}));
@@ -299,4 +299,37 @@ test('stock read validation rejects malformed, duplicated and inconsistent quant
   assert.equal(productOptions([p])[1][0],product);
   assert.throws(()=>productOptions([p,p]));
   assert.throws(()=>productOptions([{...p,active:false}]));
+});
+
+test('location filters distinguish all, unlocated and exact UUIDs, including inactive or duplicate names',()=>{
+  const {decodeLocationFilter,locationFilterChoices}=require('../assets/inventory-workspace.js');
+  const a='a1000000-0000-4000-8000-000000000001',b='a1000000-0000-4000-8000-000000000002';
+  assert.deepEqual(decodeLocationFilter('',true),{locationId:null,unlocated:false});
+  assert.deepEqual(decodeLocationFilter('unlocated',true),{locationId:null,unlocated:true});
+  assert.deepEqual(decodeLocationFilter(a,false),{locationId:a,unlocated:false});
+  assert.throws(()=>decodeLocationFilter('unlocated',false));
+  assert.throws(()=>decodeLocationFilter('Warehouse',true));
+  const rows=[{id:a,name:'Synthetic',active:true},{id:b,name:'Synthetic',active:false}];
+  const c=locationFilterChoices(rows,true);
+  assert.deepEqual(c.map(x=>x[0]),['','unlocated',a,b]);
+  assert.notEqual(c[2][1],c[3][1]);assert.match(c[3][1],/Inactiva/);
+  assert.deepEqual(locationFilterChoices(rows,false).map(x=>x[0]),['',a,b]);
+  assert.throws(()=>locationFilterChoices([rows[0],rows[0]],true));
+  assert.throws(()=>locationFilterChoices([{...rows[0],active:null}],false));
+});
+test('location-filtered pages verify rows match exact requested location and validate unlocated state',()=>{
+  const {normalizeAssetPage,normalizeStockPage}=require('../assets/inventory-workspace.js');
+  const id='94000000-0000-4000-8000-000000000001',loc='94000000-0000-4000-8000-000000000002',other='94000000-0000-4000-8000-000000000003';
+  const a={id,category_label:'Synthetic',operational_state:'operational',location_id:loc,location_name:'Synthetic',location_active:false};
+  const page={rows:[a],categories:[],more:false};
+  assert.deepEqual(normalizeAssetPage(page,{locationId:loc,unlocated:false}),page);
+  assert.throws(()=>normalizeAssetPage(page,{locationId:other,unlocated:false}));
+  assert.throws(()=>normalizeAssetPage(page,{locationId:null,unlocated:true}));
+  const empty={...page,rows:[{...a,location_id:null,location_name:null,location_active:null}]};
+  assert.equal(normalizeAssetPage(empty,{locationId:null,unlocated:true}),empty);
+  assert.throws(()=>normalizeAssetPage({...page,rows:[{...a,location_name:null}]}));
+  const stock={id,product_id:other,location_id:loc,quantity:0,product_label:'Synthetic',location_name:'Synthetic',
+    category_code:'accessory',category_label:'Accessory',part_number:null,product_active:true,location_active:false};
+  assert.deepEqual(normalizeStockPage({rows:[stock],more:false},loc),{rows:[stock],more:false});
+  assert.throws(()=>normalizeStockPage({rows:[stock],more:false},other));
 });

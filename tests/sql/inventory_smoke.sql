@@ -1091,3 +1091,61 @@ begin
 end
 $product_smoke$;
 rollback;
+
+-- 4H: exact location, including inactive and unlocated, never inferred custody.
+begin;
+insert into public.inventory_locations(id,name,active) values
+ ('ee100000-0000-4000-8000-000000000001','Synthetic same location',true),
+ ('ee100000-0000-4000-8000-000000000002','Synthetic same location',false);
+insert into public.inventory_assets(id,category_code,serial_number,operational_state,location_id) values
+ ('ee200000-0000-4000-8000-000000000001','scanner','SYNTHETIC-LOC-1','operational','ee100000-0000-4000-8000-000000000001'),
+ ('ee200000-0000-4000-8000-000000000002','scanner','SYNTHETIC-LOC-2','operational','ee100000-0000-4000-8000-000000000002'),
+ ('ee200000-0000-4000-8000-000000000003','scanner','SYNTHETIC-LOC-3','operational',null);
+insert into public.inventory_products(id,category_code,label,part_number) values
+ ('ee300000-0000-4000-8000-000000000001','accessory','Synthetic location product','LOC-PART');
+insert into public.inventory_stock(id,product_id,location_id,quantity) values
+ ('ee400000-0000-4000-8000-000000000001','ee300000-0000-4000-8000-000000000001','ee100000-0000-4000-8000-000000000001',2),
+ ('ee400000-0000-4000-8000-000000000002','ee300000-0000-4000-8000-000000000001','ee100000-0000-4000-8000-000000000002',3);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $location_filters$
+declare a uuid:='ee100000-0000-4000-8000-000000000001'; b uuid:='ee100000-0000-4000-8000-000000000002';
+  p jsonb;
+begin
+  p:=public.inventory_asset_page('SYNTHETIC-LOC','scanner','operational',null,b,false);
+  if jsonb_array_length(p->'rows')<>1 or p#>>'{rows,0,location_id}'<>b::text
+    or p#>'{rows,0,location_active}' is distinct from 'false'::jsonb then raise exception 'inactive exact location failed'; end if;
+  p:=public.inventory_asset_page('SYNTHETIC-LOC','scanner','operational',null,null,true);
+  if jsonb_array_length(p->'rows')<>1 or p#>'{rows,0,location_id}' is distinct from 'null'::jsonb
+    or p#>'{rows,0,location_name}' is distinct from 'null'::jsonb then raise exception 'unlocated filter failed'; end if;
+  p:=public.inventory_asset_page('SYNTHETIC-LOC','scanner','operational',null,a,false);
+  if jsonb_array_length(p->'rows')<>1 or p#>>'{rows,0,location_id}'<>a::text then raise exception 'active exact location failed'; end if;
+  p:=public.inventory_asset_page('SYNTHETIC-LOC','scanner','operational',(p#>>'{rows,0,id}')::uuid,a,false);
+  if jsonb_array_length(p->'rows')<>0 then raise exception 'location pagination failed'; end if;
+  p:=public.inventory_asset_page('SYNTHETIC-LOC','scanner','operational',null);
+  if jsonb_array_length(p->'rows')<>3 then raise exception 'unfiltered default changed'; end if;
+  p:=public.inventory_asset_page('SYNTHETIC-LOC','scanner','operational',null,gen_random_uuid(),false);
+  if jsonb_array_length(p->'rows')<>0 then raise exception 'unknown location broadened results'; end if;
+  begin
+    perform public.inventory_asset_page('',null,null,null,a,true);
+    raise exception using errcode='XX000',message='contradictory filter accepted';
+  exception when invalid_parameter_value then null; end;
+  p:=public.inventory_stock_page('LOC-PART',null,b);
+  if jsonb_array_length(p->'rows')<>1 or p#>>'{rows,0,location_id}'<>b::text
+    or p#>>'{rows,0,quantity}'<>'3' then raise exception 'stock inactive exact location failed'; end if;
+  p:=public.inventory_stock_page('LOC-PART',(p#>>'{rows,0,id}')::uuid,b);
+  if jsonb_array_length(p->'rows')<>0 then raise exception 'stock location pagination failed'; end if;
+  p:=public.inventory_stock_page('LOC-PART',null);
+  if jsonb_array_length(p->'rows')<>2 then raise exception 'stock default changed'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_asset_page('',null,null,null,b,false);
+    raise exception using errcode='XX000',message='HR filtered assets accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_stock_page('',null,b);
+    raise exception using errcode='XX000',message='HR filtered stock accepted';
+  exception when insufficient_privilege then null; end;
+end
+$location_filters$;
+rollback;

@@ -60,3 +60,9 @@
 
 .inventory-workspace .inv-stock-review[hidden] { display:none; }
 .inventory-workspace .inv-stock-review { overflow-wrap:anywhere; }
+
+/* Location filters keep the exact identity selector bounded on small screens. */
+.inventory-import-view .inv-location-filter { display:grid; gap:6px; flex:1 1 260px; min-width:0; max-width:440px; }
+.inventory-import-view .inv-location-filter .btn { justify-self:start; }
+.inventory-import-view .inv-location-filter .inv-muted:empty { display:none; }
+.inventory-import-view .inv-location-filter .inv-muted { overflow-wrap:anywhere; }

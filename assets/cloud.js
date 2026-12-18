@@ -3451,8 +3451,14 @@
         return result.data;
       },
       assetPage:async function(filters){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const locationId=filters?.locationId??null,unlocated=filters?.unlocated??false;
+        if((locationId!==null&&(typeof locationId!=='string'||!uuid.test(locationId)))||typeof unlocated!=='boolean'||(locationId!==null&&unlocated))
+          throw new Error('Filtro de ubicación inválido.');
         const result=await rpc('inventory_asset_page',{
-          p_query:filters.query,p_category:filters.category||null,p_state:filters.state||null,p_after:filters.after||null
+          p_query:filters.query,p_category:filters.category||null,p_state:filters.state||null,p_after:filters.after||null,
+          p_location:locationId,p_unlocated:unlocated
         });
         if(result.error)throw new Error('No se pudo consultar el catálogo.');
         return result.data;
@@ -3476,12 +3482,13 @@
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
       },
-      stockPage:async function(query,after){
+      stockPage:async function(query,after,locationId=null){
         guard(false);
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if(typeof query!=='string'||query.length>180||(after!==null&&(typeof after!=='string'||!uuid.test(after))))
+        if(typeof query!=='string'||query.length>180||(after!==null&&(typeof after!=='string'||!uuid.test(after)))||
+          (locationId!==null&&(typeof locationId!=='string'||!uuid.test(locationId))))
           throw new Error('Filtro de existencias inválido.');
-        const result=await rpc('inventory_stock_page',{p_query:query,p_after:after});
+        const result=await rpc('inventory_stock_page',{p_query:query,p_after:after,p_location:locationId});
         if(result.error)throw new Error('No se pudo consultar existencias.');
         return result.data;
       },
@@ -3535,6 +3542,15 @@
           }
           return typeof result.data==='string'&&uuid.test(result.data)?{status:'saved',resultId:result.data}:{status:'unknown'};
         }catch(_){return {status:'unknown'};}
+      },
+      locationFilterOptions:async function(){
+        guard(false);await who();guard(false);
+        const result=await client.from('inventory_locations').select('id,name,active',{count:'exact'})
+          .order('name',{ascending:true}).order('id',{ascending:true}).limit(501);
+        await who();guard(false);
+        if(result.error||!Array.isArray(result.data)||result.data.length>500||result.count!==result.data.length)
+          throw new Error('No se pudo verificar el listado de ubicaciones.');
+        return result.data;
       },
       activeLocations:async function(){
         guard(false);await who();guard(false);
