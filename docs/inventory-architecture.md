@@ -1,6 +1,6 @@
 # Portal360 · Inventarios — arquitectura y plan de entrega
 
-Estado: borrador Fases 1A–1D, 2A–2E, 3A–3C y 4A–4G (directorio/ficha, formularios básicos, entregas/devoluciones, vínculos, identificadores, catálogos y existencias). Consulta `inventory-handoff.md` para continuar desde otro chat. No desplegar ni ejecutar schema.sql completo. No contiene datos corporativos reales.
+Estado actual: backend de Inventarios instalado y verificado; frontend v150 pendiente de integración al momento de esta actualización. Consultar PR #104 y Pages. Los estados de las fases anteriores son históricos. No reejecutar schema.sql completo.
 
 ## Decisiones de alcance
 

@@ -1,6 +1,6 @@
 # Portal360 · Inventarios — plan de salida y verificación
 
-Estado: **borrador técnico; NO aprobado para producción**. La conexión automática a SharePoint queda fuera de alcance: no es requisito del importador manual ni de la generación local de DOCX. El uso de archivos y datos reales permanece sujeto a las autorizaciones correspondientes. Referencia funcional `b25c3ae9e19c17528bc359bcc51914656825592a`, CI [132](https://github.com/seselogistica008-design/portal-tareas/actions/runs/50393792131) aprobada. Rama `chatgpt/inventory-phase-1-foundation`, PR [#104](https://github.com/seselogistica008-design/portal-tareas/pull/104), base `main` `01f4a34073c30c3499721400a3c21b0cda2d4f00`. Esta guía no autoriza migraciones, importaciones, conexión SharePoint ni merge.
+Estado actual: **backend instalado y verificado; frontend listo para integración autorizada**. CI 137 aprobada sobre la cabeza funcional `cdfd8b72d285e675e4137a2863353504eaed4553`. Excepción operativa aprobada: sin respaldo recuperable ni staging remoto. Aceptación manual pendiente. SharePoint automático queda fuera de alcance. El plan histórico no autoriza nuevas migraciones, importaciones ni conexiones; consultar PR #104 y publicación Pages.
 
 ## 1. Alcance de la entrega inicial
 
