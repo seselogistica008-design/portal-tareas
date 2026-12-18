@@ -103,6 +103,36 @@ jobs:
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_fixture.sql
           sed -n '/^-- Inventarios · fase 1A:/,$p' supabase/schema.sql > /tmp/inventory-reference.sql
           test -s /tmp/inventory-reference.sql
-          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 --single-transaction < /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql
+
+  inventory-drafts-pg17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-local-only
+          POSTGRES_DB: inventory_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inventory_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate inventory reference in isolated PostgreSQL 17
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_fixture.sql
+          sed -n '/^-- Inventarios · fase 1A:/,$p' supabase/schema.sql > /tmp/inventory-reference.sql
+          test -s /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 --single-transaction < /tmp/inventory-reference.sql
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql

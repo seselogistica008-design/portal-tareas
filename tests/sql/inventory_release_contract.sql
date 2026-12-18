@@ -117,6 +117,12 @@ begin
       if has_table_privilege(v_role,r.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         or has_any_column_privilege(v_role,r.oid,'INSERT,UPDATE,REFERENCES') then
         raise exception 'Direct write privilege %.% / %',r.nspname,r.relname,v_role; end if;
+      -- PostgreSQL 17 adds the table-level MAINTAIN privilege. It must
+      -- not leak to any API role through defaults or role membership.
+      if current_setting('server_version_num')::integer>=170000 then
+        if has_table_privilege(v_role,r.oid,'MAINTAIN') then
+          raise exception 'Unexpected MAINTAIN privilege %.% / %',r.nspname,r.relname,v_role; end if;
+      end if;
       if (v_role='authenticated' and r.nspname='public') is distinct from has_any_column_privilege(v_role,r.oid,'SELECT') then
         raise exception 'Unexpected SELECT privilege %.% / %',r.nspname,r.relname,v_role; end if;
     end loop;
