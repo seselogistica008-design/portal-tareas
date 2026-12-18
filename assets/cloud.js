@@ -3417,7 +3417,7 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_operation'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3477,6 +3477,38 @@
           }
           return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
         }catch(_){return {status:'unknown'};}
+      },
+      assignmentOperation:async function(request){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||!['assign','return'].includes(request.action)||
+          ![request.requestId,request.subjectId,request.relatedId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Solicitud de movimiento inválida.');
+        try{
+          const result=await rpc('inventory_operation',{
+            p_request:request.requestId,p_action:request.action,p_subject:request.subjectId,p_related:request.relatedId,p_delta:null,p_reason:null
+          });
+          if(result.error){
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return typeof result.data==='string'&&uuid.test(result.data)&&(request.action!=='return'||result.data===request.relatedId)
+            ?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupMovement:async function(id){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id))throw new Error('Identificador de solicitud inválido.');
+        await who();guard(false);
+        const result=await client.from('inventory_audit').select('request_id,action,subject_id,result_id,occurred_at')
+          .eq('request_id',id).eq('actor_id',owner).in('action',['assign','return']).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar el movimiento.');
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return'].includes(result.data.action)||
+          ![result.data.subject_id,result.data.result_id].every(v=>typeof v==='string'&&uuid.test(v))))
+          throw new Error('Respuesta de movimiento inválida.');
+        return result.data;
       },
       lookupRecord:async function(id){
         guard(false);

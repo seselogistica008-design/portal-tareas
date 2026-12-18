@@ -166,6 +166,120 @@
     host.replaceChildren(form);
   }
 
+
+  // Custody is derived from current assignments and links, never from physical state alone.
+  function assignmentAction(data){
+    const a=data?.asset;
+    if(!a||!uuid.test(a.id)||!Array.isArray(data.custody)||!Array.isArray(data.links))return null;
+    if(data.links.some(l=>l.direction==='parent'))return null;
+    if(data.custody.length===1){
+      const s=data.custody[0];
+      if(s.mode==='direct'&&uuid.test(s.assignment_id)&&uuid.test(s.person_id)&&typeof s.display_name==='string')
+        return {action:'return',assignmentId:s.assignment_id,personName:s.display_name,assignedAt:s.assigned_at};
+      return null;
+    }
+    return data.custody.length===0&&data.links_more===false&&a.operational_state==='operational'?{action:'assign'}:null;
+  }
+  function buildAssignmentRequest(action,subjectId,relatedId,requestId){
+    if(!['assign','return'].includes(action)||![subjectId,relatedId,requestId].every(v=>typeof v==='string'&&uuid.test(v)))
+      throw new Error('Solicitud de movimiento inválida.');
+    return Object.freeze({requestId,action,subjectId,relatedId});
+  }
+  function mountAssignmentEditor(host,api,data,actions){
+    const choice=assignmentAction(data);if(!choice)throw new Error('Movimiento no disponible');
+    const doc=host.ownerDocument,a=data.asset,isAssign=choice.action==='assign';
+    const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const root=el('section',null,'inv-panel');
+    root.append(el('h3',isAssign?'Registrar entrega':'Registrar devolución'),el('p',nameOf(a)+' · '+(a.serial_number||'Sin serie')+' · '+(a.asset_tag||'Sin folio')));
+    const picker=el('div',null,'inv-movement-picker'),searchForm=el('form',null,'inv-controls');
+    const searchLabel=el('label','Buscar responsable activo'),search=el('input');search.type='search';search.maxLength=180;search.placeholder='Nombre, número o empresa';search.autocomplete='off';searchLabel.append(search);
+    const find=el('button','Buscar','btn btn-primary');find.type='submit';searchForm.append(searchLabel,find);
+    const results=el('div',null,'inv-dashboard-content');results.setAttribute('aria-live','polite');picker.append(searchForm,results);
+    const confirmForm=el('form',null,'inv-panel'),target=el('p'),ackLabel=el('label',null,'inv-editor-confirm'),ack=el('input');
+    ack.type='checkbox';ack.required=true;
+    ackLabel.append(ack,el('span',isAssign?'Confirmo que la entrega física se realizó a la persona seleccionada.':'Confirmo que recibí físicamente el equipo de esta asignación.'));
+    const reason=el('p','Se registrará la fecha y hora del servidor. Este movimiento no genera una responsiva ni acredita una firma.','inv-muted');
+    const save=el('button',isAssign?'Confirmar entrega':'Confirmar devolución','btn btn-primary');save.type='submit';
+    const change=btn('Cambiar responsable',()=>{if(!pending&&!busy&&!finished){selected=null;ack.checked=false;refresh();void loadPeople();}});
+    const cancel=btn('Cancelar',()=>{
+      if(busy||!actions.valid())return;
+      if(uncertain&&!exitConfirmed){
+        exitConfirmed=true;report('Salir no revierte un movimiento. Conserva su identificador para verificarlo en el resumen. Pulsa Salir sin verificar otra vez para continuar.','error');return;
+      }
+      actions.open();
+    });
+    const status=el('p',null,'inv-status');status.setAttribute('role','status');
+    const ref=el('p',null,'inv-muted'),controls=el('div',null,'inv-controls');controls.append(save);
+    if(isAssign)controls.append(change);
+    confirmForm.append(target,ackLabel,reason,controls);
+    root.append(picker,confirmForm,cancel,status,ref);host.replaceChildren(root);
+    let selected=null,pending=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,rejected=false;
+    let seq=0,cursors=[null],query='';
+    const date=value=>{const d=new Date(value);return value&&Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';};
+    function report(message,tone){status.textContent=message;status.dataset.tone=tone||'';}
+    function refresh(){
+      picker.hidden=!isAssign||!!selected;
+      confirmForm.hidden=isAssign&&!selected;
+      if(isAssign&&selected)target.textContent=selected.display_name+' · '+(selected.employee_code||'Sin número')+' · '+(selected.company||'Sin empresa')+' · ID '+selected.id;
+      if(!isAssign)target.textContent=choice.personName+' · Entrega: '+date(choice.assignedAt)+' · Asignación '+choice.assignmentId;
+      ack.disabled=busy||!!pending||finished||rejected;
+      save.disabled=busy||finished||rejected;
+      change.disabled=busy||!!pending||finished||rejected;
+      save.textContent=busy?'Registrando…':pending?'Reintentar el mismo movimiento':isAssign?'Confirmar entrega':'Confirmar devolución';
+      cancel.disabled=busy;
+      cancel.textContent=finished||rejected?'Volver a la ficha':uncertain?'Salir sin verificar':'Cancelar';
+    }
+    async function loadPeople(){
+      if(!actions.valid()||selected||!isAssign)return;
+      const token=++seq;find.disabled=true;results.replaceChildren(el('p','Consultando…','inv-muted'));
+      try{
+        const page=normalizePeoplePage(await api.personPage({query,active:true,after:cursors[cursors.length-1]}));
+        if(!actions.valid()||token!==seq||selected)return;
+        if(page.rows.some(p=>!p.active))throw new Error('Listado inválido');
+        const list=el('div');
+        for(const p of page.rows){
+          const row=el('div',null,'inv-category-row'),info=el('div');
+          info.append(el('strong',p.display_name),el('p',(p.employee_code||'Sin número')+' · '+(p.company||'Sin empresa'),'inv-muted'),el('p','ID '+p.id,'inv-muted'));
+          row.append(info,btn('Elegir',()=>{if(!actions.valid()||token!==seq||selected)return;selected=p;ack.checked=false;report('');refresh();}));
+          list.append(row);
+        }
+        if(!page.rows.length)list.append(el('p','No se encontraron responsables activos.','inv-muted'));
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void loadPeople();}}),
+          next=btn('Siguiente',()=>{if(page.more){cursors.push(page.rows[page.rows.length-1].id);void loadPeople();}});
+        prev.disabled=cursors.length===1;next.disabled=!page.more;
+        nav.append(prev,el('span','Página '+cursors.length),next);results.replaceChildren(list,nav);
+      }catch(_){if(actions.valid()&&token===seq)results.replaceChildren(el('p','No se pudo consultar el directorio.','inv-status'),btn('Reintentar',loadPeople));}
+      finally{if(actions.valid()&&token===seq)find.disabled=false;}
+    }
+    searchForm.addEventListener('submit',e=>{e.preventDefault();if(!actions.valid()||selected)return;query=search.value.trim();cursors=[null];void loadPeople();});
+    confirmForm.addEventListener('submit',async e=>{
+      e.preventDefault();
+      if(!actions.valid()||busy||finished||rejected||isAssign&&!selected)return;
+      if(!pending){
+        if(!ack.checked)return;
+        try{pending=buildAssignmentRequest(choice.action,a.id,isAssign?selected.id:choice.assignmentId,globalThis.crypto.randomUUID());}
+        catch(_){report('No se pudo preparar el movimiento.','error');return;}
+      }
+      busy=true;exitConfirmed=false;refresh();ref.textContent='Solicitud: '+pending.requestId+' · Equipo: '+a.id;report('Confirmando en el servidor…');
+      let result;
+      try{result=await api.assignmentOperation(pending);}catch(_){result={status:'unknown'};}
+      if(!actions.valid())return;
+      busy=false;
+      if(result?.status==='saved'&&uuid.test(result.resultId)&&(isAssign||result.resultId===choice.assignmentId)){
+        finished=true;uncertain=false;pending=null;
+        report('Movimiento confirmado · Asignación '+result.resultId+'.','success');
+      }else if(!uncertain&&result?.status==='rejected'){
+        rejected=true;pending=null;report('El servidor rechazó el movimiento. Revisa custodia, estado físico, responsable y permisos en la ficha actualizada.','error');
+      }else{
+        uncertain=true;report('Resultado sin verificar. No registres otro movimiento hasta comprobarlo; reintenta esta misma solicitud o consúltala en el resumen.','error');
+      }
+      refresh();
+    });
+    refresh();
+    if(isAssign)void loadPeople();
+  }
+
   function mountCatalog(host,api){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:''},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
@@ -210,6 +324,11 @@
       nav.append(prev,el('span','Página '+cursors.length),next);
       content.replaceChildren(wrap,nav);
     }
+    function movement(data){
+      if(!alive)return;const token=++seq;form.hidden=true;
+      try{mountAssignmentEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
+      catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el movimiento.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
+    }
     async function editor(original){
       if(!alive)return;
       const token=++seq;form.hidden=true;busy();
@@ -245,6 +364,9 @@
         const custody=section('Custodia actual');
         for(const item of data.custody)custody.append(el('p',item.display_name+' · '+(item.mode==='linked'?'Por equipo principal vinculado':'Asignación directa')+' · '+date(item.assigned_at)));
         if(!data.custody.length)custody.append(el('p','Sin custodia vigente registrada. Esto no implica disponibilidad.','inv-muted'));
+        const availableAction=assignmentAction(data);
+        if(availableAction)custody.append(btn(availableAction.action==='assign'?'Registrar entrega':'Registrar devolución',()=>movement(data)));
+        else if(data.custody.some(item=>item.mode==='linked'))custody.append(el('p','La devolución se registra desde la ficha del equipo principal.','inv-muted'));
         const links=section('Equipos vinculados');
         for(const item of data.links){
           const row=el('div',null,'inv-category-row');
@@ -439,21 +561,26 @@
           finally{if(alive&&seq===request)refresh.disabled=false;}
         }
         const recordLookup=el('div',null,'inv-panel');
-        recordLookup.append(el('h3','Verificar una solicitud de guardado'));
+        recordLookup.append(el('h3','Verificar una solicitud'));
+        const typeLabel=el('label','Tipo de solicitud'),recordType=el('select');
+        for(const [value,label] of [['record','Guardado de datos'],['movement','Entrega o devolución']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
         const recordLabel=el('label','Identificador de solicitud'),recordInput=el('input');
         recordInput.type='text';recordInput.maxLength=36;recordInput.autocomplete='off';recordLabel.append(recordInput);
         const recordResult=el('p');recordResult.setAttribute('role','status');
         const recordSubmit=button('Consultar',async()=>{
           if(!alive)return;
-          const seq=++recordRequest;recordSubmit.disabled=true;recordResult.textContent='Consultando…';
+          const seq=++recordRequest,type=recordType.value;recordSubmit.disabled=true;recordType.disabled=true;recordInput.disabled=true;recordResult.textContent='Consultando…';
           try{
-            const data=await api.lookupRecord(recordInput.value.trim());
+            const id=recordInput.value.trim();
+            const data=type==='movement'?await api.lookupMovement(id):await api.lookupRecord(id);
             if(!alive||seq!==recordRequest)return;
-            recordResult.textContent=data?'Guardado confirmado · '+(data.entity==='asset'?'Activo':'Empleado')+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX'):'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.';
+            recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
+              :type==='movement'?'Movimiento confirmado · '+(data.action==='assign'?'Entrega':'Devolución')+' · Asignación '+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
+              :'Guardado confirmado · '+(data.entity==='asset'?'Activo':'Empleado')+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX');
           }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
-          finally{if(alive&&seq===recordRequest)recordSubmit.disabled=false;}
+          finally{if(alive&&seq===recordRequest){recordSubmit.disabled=false;recordType.disabled=false;recordInput.disabled=false;}}
         });
-        recordLookup.append(recordLabel,recordSubmit,recordResult);root.append(recordLookup);
+        recordLookup.append(typeLabel,recordLabel,recordSubmit,recordResult);root.append(recordLookup);
         if(access(user).manage){
           const lookup=el('div',null,'inv-panel');lookup.append(el('h3','Consultar un lote de importación'),el('p','Verifica el identificador antes de volver a importar si hubo una desconexión.','inv-muted'));
           const label=el('label','Identificador de lote');const input=el('input');input.type='text';input.maxLength=36;input.autocomplete='off';label.append(input);
@@ -473,5 +600,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,mount});
 });

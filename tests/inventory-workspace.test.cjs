@@ -109,3 +109,28 @@ test('asset editor sends only permitted changes, no synthetic custody or retirem
   const patch=buildRecordFields('asset',old,{brand:'New brand'});
   assert.ok(Object.isFrozen(patch));
 });
+
+test('assignment actions distinguish operational availability, direct and inherited custody',()=>{
+  const {assignmentAction}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',assignment='a2000000-0000-4000-8000-000000000001',person='a3000000-0000-4000-8000-000000000001';
+  const asset={id,operational_state:'operational'},empty={asset,custody:[],links:[],links_more:false};
+  assert.deepEqual(assignmentAction(empty),{action:'assign'});
+  assert.equal(assignmentAction({...empty,asset:{...asset,operational_state:'repair'}}),null);
+  assert.equal(assignmentAction({...empty,links:[{direction:'parent'}]}),null);
+  assert.equal(assignmentAction({...empty,links_more:true}),null);
+  const direct={mode:'direct',assignment_id:assignment,person_id:person,display_name:'Synthetic',assigned_at:'2026-01-01T12:00:00Z'};
+  assert.deepEqual(assignmentAction({...empty,custody:[direct],asset:{...asset,operational_state:'repair'}}),
+    {action:'return',assignmentId:assignment,personName:'Synthetic',assignedAt:direct.assigned_at});
+  assert.equal(assignmentAction({...empty,custody:[{...direct,mode:'linked'}]}),null);
+  assert.equal(assignmentAction({...empty,custody:[direct,direct]}),null);
+});
+test('movement requests retain expected assignment UUID and do not allow other operations',()=>{
+  const {buildAssignmentRequest}=require('../assets/inventory-workspace.js');
+  const subject='a1000000-0000-4000-8000-000000000001',related='a2000000-0000-4000-8000-000000000001',request='a3000000-0000-4000-8000-000000000001';
+  const payload=buildAssignmentRequest('return',subject,related,request);
+  assert.deepEqual(payload,{requestId:request,action:'return',subjectId:subject,relatedId:related});
+  assert.ok(Object.isFrozen(payload));
+  assert.throws(()=>buildAssignmentRequest('link',subject,related,request));
+  assert.throws(()=>buildAssignmentRequest('return',subject,'not-a-uuid',request));
+  assert.throws(()=>buildAssignmentRequest('assign',subject,related,null));
+});
