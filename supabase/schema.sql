@@ -7589,7 +7589,7 @@ grant execute on function inventory_private.confirm_battery_link(uuid,integer,uu
 create or replace function public.inventory_confirm_battery_link(
   p_request uuid,p_source_row integer,p_parent uuid,p_child uuid,p_parent_revision bigint,p_child_revision bigint
 ) returns uuid language sql security invoker set search_path=''
-as $ select inventory_private.confirm_battery_link(p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $;
+as $battery_wrapper$ select inventory_private.confirm_battery_link(p_request,p_source_row,p_parent,p_child,p_parent_revision,p_child_revision); $battery_wrapper$;
 revoke all on function public.inventory_confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_confirm_battery_link(uuid,integer,uuid,uuid,bigint,bigint) to authenticated;
 
