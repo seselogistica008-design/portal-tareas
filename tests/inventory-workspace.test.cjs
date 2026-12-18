@@ -393,3 +393,31 @@ test('location history verifies exact asset, distinct locations, reason, revisio
   assert.throws(()=>normalizeTransferHistory({...page,rows:[{...r,reason:'register'}]},id));
   assert.throws(()=>normalizeTransferHistory({...page,more:true},id));
 });
+
+test('linked custody history validates exact scope, positive interval intersection and source identifiers',()=>{
+  const {normalizeLinkedCustodyHistory}=require('../assets/inventory-workspace.js');
+  const id=n=>'94000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const peer=n=>({id:id(n),category_label:'Synthetic',brand:null,model:null,serial_number:null,asset_tag:null});
+  const d=n=>'2026-01-'+String(n).padStart(2,'0')+'T00:00:00+00:00';
+  const r={link_id:id(1),assignment_id:id(2),child_asset_id:id(3),parent_asset_id:id(4),person_id:id(5),
+    child:peer(3),parent:peer(4),display_name:'Synthetic',linked_at:d(1),unlinked_at:d(4),
+    assigned_at:d(2),returned_at:d(5),started_at:d(2),ended_at:d(4)};
+  const page={rows:[r],more:false},scope={assetId:id(3)},check=row=>normalizeLinkedCustodyHistory({rows:[row],more:false},scope);
+  assert.equal(normalizeLinkedCustodyHistory(page,scope),page);
+  assert.equal(normalizeLinkedCustodyHistory(page,{personId:id(5)}),page);
+  for(const invalid of [{},{assetId:id(4)},{personId:id(6)},{...scope,personId:id(5)}])
+    assert.throws(()=>normalizeLinkedCustodyHistory(page,invalid));
+  for(const invalid of [{...r,started_at:d(1)},{...r,ended_at:d(5)},{...r,ended_at:null},
+    {...r,unlinked_at:d(2),ended_at:d(2)},{...r,child:peer(4)},{...r,assignment_id:'bad'}])
+    assert.throws(()=>check(invalid));
+  assert.throws(()=>normalizeLinkedCustodyHistory({rows:[r,r],more:false},scope));
+  assert.throws(()=>normalizeLinkedCustodyHistory({...page,more:true},scope));
+  assert.doesNotThrow(()=>check({...r,unlinked_at:null,returned_at:d(5),ended_at:d(5)}));
+  assert.doesNotThrow(()=>check({...r,unlinked_at:null,returned_at:null,ended_at:null}));
+  assert.doesNotThrow(()=>check({...r,assigned_at:'2026-01-02T00:00:00.000001+00:00',
+    started_at:'2026-01-02T00:00:00.000001+00:00',unlinked_at:'2026-01-02T00:00:00.000002+00:00',
+    ended_at:'2026-01-02T00:00:00.000002+00:00'}));
+  const later={...r,link_id:id(7),linked_at:d(3),started_at:d(3)};
+  assert.doesNotThrow(()=>normalizeLinkedCustodyHistory({rows:[later,r],more:false},scope));
+  assert.throws(()=>normalizeLinkedCustodyHistory({rows:[r,later],more:false},scope));
+});

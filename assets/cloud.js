@@ -3419,7 +3419,7 @@
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3480,6 +3480,16 @@
           p_person:id,p_custody_offset:custodyOffset,p_history_offset:historyOffset
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
+        return result.data;
+      },
+      linkedCustodyHistory:async function(scope,offset){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const asset=scope?.assetId??null,person=scope?.personId??null;
+        if((asset===null)===(person===null)||![asset,person].every(id=>id===null||typeof id==='string'&&uuid.test(id))||
+          !Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_linked_custody_history',{p_asset:asset,p_person:person,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar la custodia indirecta.');
         return result.data;
       },
       stockPage:async function(query,after,locationId=null){

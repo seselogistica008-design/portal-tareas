@@ -1378,3 +1378,113 @@ begin
 end
 $transfer_smoke$;
 rollback;
+
+
+-- Phase 4K: reconstruct only positive intersections of recorded intervals.
+begin;
+insert into public.inventory_people(id,display_name,active) values
+ ('fa100000-0000-4000-8000-000000000001','Synthetic A',true),
+ ('fa100000-0000-4000-8000-000000000002','Synthetic B',false);
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('fa200000-0000-4000-8000-000000000001','scanner','operational'),
+ ('fa200000-0000-4000-8000-000000000002','battery','operational'),
+ ('fa200000-0000-4000-8000-000000000003','scanner','operational'),
+ ('fa200000-0000-4000-8000-000000000004','battery','operational');
+do $custody_fixture$
+declare a uuid:='fa200000-0000-4000-8000-000000000001'; b uuid:='fa200000-0000-4000-8000-000000000002';
+  c uuid:='fa200000-0000-4000-8000-000000000003'; other uuid:='fa200000-0000-4000-8000-000000000004';
+  p uuid:='fa100000-0000-4000-8000-000000000001'; p2 uuid:='fa100000-0000-4000-8000-000000000002';
+  actor uuid:='00000000-0000-4000-8000-000000000001'; i int; dt timestamptz;
+begin
+  -- 26 closed assignments to the same parent; first starts at touching boundary.
+  for i in 0..25 loop
+    dt:='2020-01-01 00:00+00'::timestamptz + i*interval '1 day';
+    insert into public.inventory_assignments(asset_id,person_id,assigned_at,assigned_by,returned_at,returned_by)
+    values(a,p,dt,actor,dt+interval '1 hour',actor);
+  end loop;
+  -- Exactly 25 of the 26 assignments intersect this link: first only touches.
+  insert into public.inventory_asset_links(parent_asset_id,child_asset_id,linked_at,linked_by,unlinked_at,unlinked_by)
+  values(a,b,'2020-01-01 01:00+00',actor,'2020-01-26 00:30+00',actor),
+        (a,other,'2020-01-01 01:00+00',actor,'2020-01-01 01:00+00',actor),
+        (a,b,'2020-02-01 00:00+00',actor,'2020-02-02 00:00+00',actor);
+  -- Closed link begins during parent assignment and parent returns first.
+  insert into public.inventory_assignments(asset_id,person_id,assigned_at,assigned_by,returned_at,returned_by)
+  values(c,p,'2020-03-01 00:00+00',actor,'2020-03-03 00:00+00',actor),
+        (b,p,'2020-04-01 00:00+00',actor,'2020-04-02 00:00+00',actor),
+        (c,p,'2020-03-05 00:00+00',actor,'2020-03-05 00:00+00',actor);
+  insert into public.inventory_asset_links(parent_asset_id,child_asset_id,linked_at,linked_by,unlinked_at,unlinked_by)
+  values(c,b,'2020-03-02 00:00+00',actor,'2020-03-06 00:00+00',actor);
+  -- Open intersection for an inactive historical person.
+  insert into public.inventory_assignments(asset_id,person_id,assigned_at,assigned_by)
+  values(c,p2,'2020-05-01 00:00+00',actor);
+  insert into public.inventory_asset_links(parent_asset_id,child_asset_id,linked_at,linked_by)
+  values(c,b,'2020-05-02 00:00+00',actor);
+end
+$custody_fixture$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $custody_history_smoke$
+declare a uuid:='fa200000-0000-4000-8000-000000000001'; b uuid:='fa200000-0000-4000-8000-000000000002';
+  c uuid:='fa200000-0000-4000-8000-000000000003'; other uuid:='fa200000-0000-4000-8000-000000000004';
+  p uuid:='fa100000-0000-4000-8000-000000000001'; p2 uuid:='fa100000-0000-4000-8000-000000000002';
+  data jsonb; second_page jsonb; i int;
+begin
+  data:=public.inventory_linked_custody_history(b,null,0);
+  if jsonb_array_length(data->'rows')<>25 or (data->>'more')::boolean is not true
+    or data#>>'{rows,0,person_id}' is distinct from p2::text or data#>>'{rows,0,ended_at}' is not null
+    or (data#>>'{rows,0,started_at}')::timestamptz is distinct from '2020-05-02 00:00+00'::timestamptz
+    or (data#>>'{rows,1,started_at}')::timestamptz is distinct from '2020-03-02 00:00+00'::timestamptz
+    or (data#>>'{rows,1,ended_at}')::timestamptz is distinct from '2020-03-03 00:00+00'::timestamptz
+    or (data#>>'{rows,2,ended_at}')::timestamptz is distinct from '2020-01-26 00:30+00'::timestamptz
+    or data#>>'{rows,1,parent,id}' is distinct from c::text
+    or data#>>'{rows,1,child,id}' is distinct from b::text then raise exception 'incorrect derived intervals'; end if;
+  second_page:=public.inventory_linked_custody_history(b,null,25);
+  if jsonb_array_length(second_page->'rows')<>2 or (second_page->>'more')::boolean is not false
+    or (second_page#>>'{rows,1,started_at}')::timestamptz is distinct from '2020-01-02 00:00+00'::timestamptz then
+    raise exception 'incorrect custody pagination or touching interval'; end if;
+  if exists(select 1 from jsonb_array_elements(data->'rows') r join jsonb_array_elements(second_page->'rows') t
+    on r->>'link_id'=t->>'link_id' and r->>'assignment_id'=t->>'assignment_id') then raise exception 'duplicate custody page'; end if;
+  data:=public.inventory_linked_custody_history(null,p,0);
+  if jsonb_array_length(data->'rows')<>25 or (data->>'more')::boolean is not true
+    or exists(select 1 from jsonb_array_elements(data->'rows') r where r->>'person_id'<>p::text or r->>'child_asset_id'<>b::text)
+    then raise exception 'incorrect person scope'; end if;
+  if jsonb_array_length(public.inventory_linked_custody_history(null,p,25)->'rows')<>1
+    or jsonb_array_length(public.inventory_linked_custody_history(null,p2,0)->'rows')<>1
+    or jsonb_array_length(public.inventory_linked_custody_history(other,null,0)->'rows')<>0
+    or jsonb_array_length(public.inventory_linked_custody_history(a,null,0)->'rows')<>0
+    or public.inventory_linked_custody_history(gen_random_uuid(),null,0) is not null then raise exception 'incorrect narrow scope'; end if;
+  begin
+    perform public.inventory_linked_custody_history(b,p,0);
+    raise exception using errcode='XX000',message='ambiguous custody scope accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_linked_custody_history(null,null,0);
+    raise exception using errcode='XX000',message='unbounded custody scope accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_linked_custody_history(b,null,1);
+    raise exception using errcode='XX000',message='invalid custody page accepted';
+  exception when invalid_parameter_value then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    if i in (1,3,5) then
+      if jsonb_array_length(public.inventory_linked_custody_history(b,null,0)->'rows')<>25 then raise exception 'authorized custody read failed'; end if;
+    else
+      begin
+        perform public.inventory_linked_custody_history(b,null,0);
+        raise exception using errcode='XX000',message='unauthorized custody read accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end
+$custody_history_smoke$;
+set local role anon;
+do $custody_anon$
+begin
+  begin
+    perform public.inventory_linked_custody_history('fa200000-0000-4000-8000-000000000002',null,0);
+    raise exception using errcode='XX000',message='anonymous custody history accepted';
+  exception when insufficient_privilege then null; end;
+end
+$custody_anon$;
+rollback;

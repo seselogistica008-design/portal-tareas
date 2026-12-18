@@ -1043,6 +1043,79 @@
     panel.append(el('p','Se muestran únicamente cambios documentados por este flujo. Los nombres corresponden al catálogo actual; los UUID conservan la identidad histórica.','inv-muted'));
     content.append(btn('Consultar historial',load));panel.append(content);
   }
+  // Postgres emits microseconds; do not round away positive sub-ms intervals.
+  function custodyTime(value){
+    if(typeof value!=='string')throw new Error('Fecha de custodia inválida');
+    const parts=value.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}:\d{2})$/);
+    const ms=Date.parse(value);
+    if(!parts||!Number.isFinite(ms))throw new Error('Fecha de custodia inválida');
+    return BigInt(ms)*1000n+BigInt((parts[1]||'').padEnd(6,'0').slice(3));
+  }
+  function normalizeLinkedCustodyHistory(data,scope){
+    const validId=id=>typeof id==='string'&&uuid.test(id),asset=scope?.assetId??null,person=scope?.personId??null;
+    if((asset===null)===(person===null)||![asset,person].every(id=>id===null||validId(id))||
+      !data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
+      throw new Error('Historial de custodia inválido');
+    const pairs=new Set();let prior=null;
+    const peer=(p,id)=>p&&p.id===id&&typeof p.category_label==='string'&&
+      ['brand','model','serial_number','asset_tag'].every(k=>p[k]===null||typeof p[k]==='string');
+    for(const r of data.rows){
+      if(!r||![r.link_id,r.assignment_id,r.person_id,r.child_asset_id,r.parent_asset_id].every(validId)||
+        r.child_asset_id===r.parent_asset_id||(asset!==null&&r.child_asset_id!==asset)||(person!==null&&r.person_id!==person)||
+        typeof r.display_name!=='string'||!peer(r.child,r.child_asset_id)||!peer(r.parent,r.parent_asset_id))
+        throw new Error('Registro de custodia inválido');
+      const key=r.link_id+':'+r.assignment_id;
+      const l=custodyTime(r.linked_at),a=custodyTime(r.assigned_at),start=custodyTime(r.started_at);
+      const u=r.unlinked_at===null?null:custodyTime(r.unlinked_at),ret=r.returned_at===null?null:custodyTime(r.returned_at);
+      const end=r.ended_at===null?null:custodyTime(r.ended_at);
+      const expectedEnd=u===null?ret:ret===null?u:u<ret?u:ret;
+      if(pairs.has(key)||start!==(l>a?l:a)||end!==expectedEnd||(end!==null&&end<=start)||
+        (prior&&(start>prior.start||start===prior.start&&key>=prior.key)))
+        throw new Error('Intervalo de custodia inválido');
+      pairs.add(key);prior={start,key};
+    }
+    return data;
+  }
+  function mountLinkedCustodyHistory(panel,api,scope,actions){
+    const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    const date=v=>v===null?'Sin cierre registrado':new Date(v).toLocaleString('es-MX');
+    const identity=p=>nameOf(p)+' · '+(p.serial_number||'Sin serie')+' · '+(p.asset_tag||'Sin folio')+' · '+p.id;
+    let seq=0,offset=0;
+    async function load(){
+      if(!actions.valid())return;
+      const token=++seq;content.replaceChildren(el('p','Consultando custodia indirecta…','inv-muted'));
+      try{
+        const page=normalizeLinkedCustodyHistory(await api.linkedCustodyHistory(scope,offset),scope);
+        if(!actions.valid()||token!==seq)return;
+        const list=el('div',null,'inv-dashboard-content');
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');
+          item.append(el('strong',scope.assetId?r.display_name:nameOf(r.child)),
+            el('p','Accesorio: '+identity(r.child)),el('p','Equipo principal: '+identity(r.parent)),
+            el('p','Desde: '+date(r.started_at)+' · '+(r.ended_at===null?'Sin cierre registrado':'Hasta: '+date(r.ended_at))));
+          const details=el('details'),summary=el('summary','Registros de origen'),info=el('dl',null,'inv-record-fields');
+          for(const [label,value] of [['Vínculo',r.link_id],['Vinculado',r.linked_at],['Desvinculado',r.unlinked_at],
+            ['Asignación',r.assignment_id],['Asignado',r.assigned_at],['Devuelto',r.returned_at],['Inicio calculado',r.started_at],['Fin calculado',r.ended_at]])
+            info.append(el('dt',label),el('dd',value??'Sin cierre registrado'));
+          details.append(summary,info);item.append(details);
+          if(actions.open) item.append(btn('Ver equipo principal',()=>{if(actions.valid())actions.open(r.parent_asset_id);}));
+          list.append(item);
+        }
+        if(!page.rows.length)list.append(el('p','No hay períodos coincidentes registrados en esta página.','inv-muted'));
+        const nav=el('div',null,'inv-controls'),
+          prev=btn('Anterior',()=>{if(offset>0){offset-=25;void load();}}),
+          next=btn('Siguiente',()=>{if(page.more&&offset+25<=100000){offset+=25;void load();}}),
+          reload=btn('Actualizar',()=>{offset=0;void load();});
+        prev.disabled=offset===0;next.disabled=!page.more||offset+25>100000;
+        nav.append(prev,el('span','Página '+(offset/25+1)),next,reload);content.replaceChildren(list,nav);
+        if(page.more&&offset+25>100000)content.append(el('p','Se alcanzó el límite de consulta.','inv-muted'));
+      }catch(_){if(actions.valid()&&token===seq)content.replaceChildren(el('p','No se pudo verificar el historial de custodia indirecta.','inv-status'),btn('Reintentar',load),btn('Volver a la primera página',()=>{offset=0;void load();}));}
+    }
+    panel.append(el('p','Períodos calculados únicamente a partir de vínculos y asignaciones registrados. No acreditan entrega, devolución física ni firma. Los nombres y descripciones son los actuales.','inv-muted'));
+    content.append(btn('Consultar historial',load));panel.append(content);
+  }
   function mountCatalog(host,api,manage){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
@@ -1243,6 +1316,8 @@
         for(const item of data.history)history.append(el('p',item.display_name+' · Entrega: '+date(item.assigned_at)+' · '+(item.returned_at?'Devolución: '+date(item.returned_at):'Vigente')));
         if(!data.history.length)history.append(el('p','Sin asignaciones directas registradas.','inv-muted'));
         if(data.history_more)history.append(el('p','Se muestran las 25 asignaciones más recientes.','inv-muted'));
+        const indirect=section('Historial de custodia indirecta como accesorio');
+        mountLinkedCustodyHistory(indirect,api,{assetId:id},{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
       }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',load),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
     }
     void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
@@ -1370,7 +1445,9 @@
         }
         if(!data.history.length)history.append(el('p','Sin asignaciones directas registradas.','inv-muted'));
         pager(history,ho,data.history_total,v=>{historyOffset=v;void detail();});
-        content.append(el('p','El historial describe asignaciones registradas, no acredita una firma ni reconstruye la custodia histórica de accesorios.','inv-muted'));
+        history.append(el('p','Las asignaciones registradas no acreditan una firma.','inv-muted'));
+        const indirect=section('Historial de custodia indirecta de accesorios');
+        mountLinkedCustodyHistory(indirect,api,{personId:id},{valid:()=>alive&&token===seq});
       }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al directorio',load),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',detail));}
     }
     void load();return Object.freeze({destroy(){alive=false;seq++;page=null;current=null;cursors=[];root.replaceChildren();root.remove();}});
@@ -1471,5 +1548,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,mount});
 });

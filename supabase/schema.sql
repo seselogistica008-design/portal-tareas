@@ -8210,3 +8210,60 @@ end
 $inventory_stock_detail$;
 revoke all on function public.inventory_stock_detail(uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_stock_detail(uuid,integer) to authenticated;
+
+
+-- Fase 4K: read-only intersection of recorded link and assignment intervals.
+-- Half-open intervals: touching boundaries or zero-duration records do not count.
+create index if not exists inventory_assignment_asset_history_idx
+  on public.inventory_assignments(asset_id,assigned_at desc);
+create or replace function public.inventory_linked_custody_history(
+  p_asset uuid default null,p_person uuid default null,p_offset integer default 0
+) returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_linked_custody_history$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if (p_asset is null)=(p_person is null) or p_offset is null
+    or p_offset not between 0 and 100000 or mod(p_offset,25)<>0 then
+    raise exception using errcode='22023',message='Consulta inválida';
+  end if;
+  if (p_asset is not null and not exists(select 1 from public.inventory_assets where id=p_asset))
+    or (p_person is not null and not exists(select 1 from public.inventory_people where id=p_person)) then
+    return null;
+  end if;
+  with overlaps as (
+    select l.id as link_id,s.id as assignment_id,l.child_asset_id,l.parent_asset_id,s.person_id,
+      l.linked_at,l.unlinked_at,s.assigned_at,s.returned_at,
+      greatest(l.linked_at,s.assigned_at) as started_at,
+      least(l.unlinked_at,s.returned_at) as ended_at
+    from public.inventory_asset_links l
+    join public.inventory_assignments s on s.asset_id=l.parent_asset_id
+    where (p_asset is null or l.child_asset_id=p_asset) and (p_person is null or s.person_id=p_person)
+      and (l.unlinked_at is null or l.unlinked_at>s.assigned_at)
+      and (s.returned_at is null or s.returned_at>l.linked_at)
+  ), candidates as (
+    select * from overlaps where ended_at is null or started_at<ended_at
+    order by started_at desc,link_id desc,assignment_id desc limit 26 offset p_offset
+  ), page as (
+    select o.*,p.display_name,
+      jsonb_build_object('id',a.id,'brand',a.brand,'model',a.model,'category_label',ac.label,
+        'serial_number',a.serial_number,'asset_tag',a.asset_tag) as child,
+      jsonb_build_object('id',b.id,'brand',b.brand,'model',b.model,'category_label',bc.label,
+        'serial_number',b.serial_number,'asset_tag',b.asset_tag) as parent
+    from (select * from candidates order by started_at desc,link_id desc,assignment_id desc limit 25) o
+    join public.inventory_people p on p.id=o.person_id
+    join public.inventory_assets a on a.id=o.child_asset_id
+    join public.inventory_categories ac on ac.code=a.category_code
+    join public.inventory_assets b on b.id=o.parent_asset_id
+    join public.inventory_categories bc on bc.code=b.category_code
+  )
+  select jsonb_build_object(
+    'rows',coalesce((select jsonb_agg(to_jsonb(r) order by r.started_at desc,r.link_id desc,r.assignment_id desc) from page r),'[]'::jsonb),
+    'more',(select count(*)>25 from candidates)) into v_data;
+  return v_data;
+end
+$inventory_linked_custody_history$;
+revoke all on function public.inventory_linked_custody_history(uuid,uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_linked_custody_history(uuid,uuid,integer) to authenticated;
