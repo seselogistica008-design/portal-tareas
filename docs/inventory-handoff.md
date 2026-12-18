@@ -99,3 +99,7 @@ Antes de finalizar un bloque de desarrollo, añadir una entrada con fecha, alcan
 ## Mensaje de reanudación para un chat nuevo
 
 "Continuemos Portal360 Inventarios. Repositorio seselogistica008-design/portal-tareas; revisa el PR #104 y su rama actual, AGENTS.md, docs/inventory-handoff.md y docs/inventory-architecture.md. Verifica el SHA y CI actuales; retoma el siguiente pendiente documentado sin tocar producción, importar datos reales ni hacer merge sin mi autorización expresa. Documenta cada entrega en la bitácora."
+
+## Sincronización de producción — reenvío de detalles especiales (2026-12-18)
+
+Main 896abf0492df97af55a3b617d6412ad93ad403c4 incorpora el PR #106 de reenvío. Integramos esa cabeza en la rama de Inventarios preservando el alcance canónico de Inventarios, sin modificar sus 25 tablas ni sus funciones. Archivos: assets/app.js, supabase/schema.sql, sw.js v150, SECURITY.md y ambas bitácoras. Se conserva el cierre reversible de sorpresa, el par autorizado, la preferencia de la destinataria y el bloqueo de edición de detalles entregados. La migración puntual de la función preexistente se verificó en producción mediante metadatos, sin consultar contenido ni aplicar cambios de Inventarios. CI 136 del PR #106 aprobada; CI de la integración pendiente. El PR de Inventarios sigue sin fusionar, con respaldo recuperable y validación real pendientes; no ejecutar schema.sql completo. Próximo: validar la cabeza integrada, confirmar explícitamente el riesgo y las condiciones de salida, aplicar solo el bloque incremental y verificar antes de fusionar.
