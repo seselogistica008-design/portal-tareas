@@ -1407,6 +1407,138 @@
     }
     content.append(btn('Consultar responsivas',()=>load()));panel.append(content);
   }
+  const inventoryTaskStatus=Object.freeze({todo:'Por hacer',doing:'En progreso',review:'En revisión',done:'Completada'});
+  function normalizeAssetTaskHistory(data,assetId,offset){
+    const id=v=>typeof v==='string'&&uuid.test(v);
+    if(!id(assetId)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0||
+      !data||data.asset_id!==assetId||data.offset!==offset||!Array.isArray(data.rows)||data.rows.length>25||
+      typeof data.more!=='boolean'||data.more&&data.rows.length!==25)throw new Error('Historial de tareas inválido');
+    const links=new Set(),active=new Set();let previous=null;
+    for(const r of data.rows){
+      if(!r||r.asset_id!==assetId||![r.link_id,r.task_id,r.linked_by].every(id)||links.has(r.link_id)||
+        typeof r.title!=='string'||r.title.length<1||r.title.length>400||!Object.hasOwn(inventoryTaskStatus,r.status))
+        throw new Error('Vínculo de tarea inválido');
+      const time=custodyTime(r.linked_at);
+      if(previous&&(time>previous.time||time===previous.time&&r.link_id>=previous.id))throw new Error('Orden de historial inválido');
+      if(r.unlinked_at===null){
+        if(r.unlinked_by!==null||r.unlink_request_id!==null||active.has(r.task_id))throw new Error('Vínculo vigente inválido');
+        active.add(r.task_id);
+      }else if(!id(r.unlinked_by)||!id(r.unlink_request_id)||custodyTime(r.unlinked_at)<time)
+        throw new Error('Cierre de vínculo inválido');
+      links.add(r.link_id);previous={id:r.link_id,time};
+    }
+    return data;
+  }
+  function normalizeTaskCandidates(data,assetId,after){
+    const id=v=>typeof v==='string'&&uuid.test(v);
+    if(!id(assetId)||(after!==null&&!id(after))||!data||data.asset_id!==assetId||data.after!==after||
+      !Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
+      throw new Error('Tareas candidatas inválidas');
+    let previous=after;
+    for(const r of data.rows){
+      if(!r||!id(r.id)||previous!==null&&r.id<=previous||typeof r.title!=='string'||r.title.length<1||r.title.length>400||
+        !Object.hasOwn(inventoryTaskStatus,r.status))throw new Error('Tarea candidata inválida');
+      previous=r.id;
+    }
+    return data;
+  }
+  function buildTaskLinkRequest(assetId,action,page,rowId,requestId,confirmed){
+    const id=v=>typeof v==='string'&&uuid.test(v);
+    if(!id(rowId)||!id(requestId)||confirmed!==true||!['link','unlink'].includes(action))throw new Error('Vinculación inválida');
+    const row=action==='link'?normalizeTaskCandidates(page,assetId,page?.after).rows.find(r=>r.id===rowId)
+      :normalizeAssetTaskHistory(page,assetId,page?.offset).rows.find(r=>r.link_id===rowId&&r.unlinked_at===null);
+    if(!row)throw new Error('Vínculo no verificable');
+    return Object.freeze({requestId,assetId,taskId:action==='link'?row.id:row.task_id,action,linkId:action==='link'?null:row.link_id});
+  }
+  function mountAssetTaskLinks(panel,api,assetId,manage,retired,actions){
+    const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    let seq=0,busy=false,pending=null,offset=0,query='',cursors=[null];
+    const valid=token=>actions.valid()&&token===seq;
+    const noticeNode=notice=>el('p',notice,'inv-status');
+    function confirm(page,row,action){
+      if(!actions.valid()||busy||pending||!manage)return;
+      ++seq;
+      const view=el('div',null,'inv-panel'),check=el('input');check.type='checkbox';
+      const label=el('label');label.append(check,doc.createTextNode(action==='link'?' Confirmo que esta tarea corresponde al equipo seleccionado.':' Confirmo cerrar este vínculo; la tarea y el historial se conservarán.'));
+      const submit=btn(action==='link'?'Confirmar vínculo':'Confirmar desvinculación',()=>{
+        if(!actions.valid()||busy||pending)return;
+        try{pending=buildTaskLinkRequest(assetId,action,page,action==='link'?row.id:row.link_id,globalThis.crypto.randomUUID(),check.checked);void save();}
+        catch(_){view.append(noticeNode('Confirma la operación antes de continuar.'));}
+      });
+      submit.disabled=true;check.addEventListener('change',()=>{submit.disabled=!check.checked;});
+      view.append(el('strong',row.title),el('p',inventoryTaskStatus[row.status],'inv-muted'),label,submit,
+        btn('Cancelar',()=>action==='link'?void candidates():void history()));
+      content.replaceChildren(view);
+    }
+    async function history(notice=null){
+      if(!actions.valid()||busy)return;
+      const token=++seq;content.replaceChildren(el('p','Consultando tareas vinculadas…','inv-muted'));
+      try{
+        const page=normalizeAssetTaskHistory(await api.assetTaskHistory(assetId,offset),assetId,offset);
+        if(!valid(token))return;
+        if(pending&&page.rows.some(r=>r.task_id===pending.taskId&&(pending.action==='link'?r.link_id===pending.requestId:
+          r.link_id===pending.linkId&&r.unlink_request_id===pending.requestId))){
+          pending=null;notice='Operación confirmada en el historial.';
+        }
+        const view=el('div',null,'inv-dashboard-content');
+        if(notice)view.append(noticeNode(notice));
+        if(!page.rows.length)view.append(el('p','No hay vínculos visibles en esta página.','inv-muted'));
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');item.append(el('strong',r.title),el('p',inventoryTaskStatus[r.status]+' · '+(r.unlinked_at?'Vínculo cerrado':'Vínculo vigente'),'inv-muted'),
+            el('p','Tarea: '+r.task_id,'inv-muted'),el('p','Vinculada: '+new Date(r.linked_at).toLocaleString('es-MX')+' · Actor: '+r.linked_by,'inv-muted'));
+          if(r.unlinked_at)item.append(el('p','Desvinculada: '+new Date(r.unlinked_at).toLocaleString('es-MX')+' · Actor: '+r.unlinked_by,'inv-muted'));
+          else if(manage&&!pending)item.append(btn('Desvincular tarea',()=>confirm(page,r,'unlink')));
+          view.append(item);
+        }
+        const controls=el('div',null,'inv-controls');
+        if(offset>0)controls.append(btn('Anterior',()=>{offset-=25;void history();}));
+        if(page.more&&offset<100000)controls.append(btn('Siguiente',()=>{offset+=25;void history();}));
+        controls.append(btn('Actualizar',()=>void history()));
+        if(manage&&!retired&&!pending)controls.append(btn('Vincular tarea existente',()=>{query='';cursors=[null];void candidates();}));
+        if(pending)view.append(noticeNode('Resultado sin verificar. Conserva esta solicitud y reintenta exactamente la misma: '+pending.requestId),btn('Reintentar solicitud',()=>void save()));
+        view.append(controls);content.replaceChildren(view);
+      }catch(_){
+        if(valid(token))content.replaceChildren(noticeNode('No se pudo verificar el historial.'),btn('Reintentar consulta',()=>void history(notice)),
+          ...(pending?[btn('Reintentar solicitud',()=>void save())]:[]));
+      }
+    }
+    async function candidates(){
+      if(!actions.valid()||!manage||retired||busy||pending)return;
+      const token=++seq,after=cursors.at(-1);content.replaceChildren(el('p','Consultando tareas de IT…','inv-muted'));
+      try{
+        const page=normalizeTaskCandidates(await api.taskCandidates(assetId,query,after),assetId,after);
+        if(!valid(token))return;
+        const view=el('div',null,'inv-dashboard-content'),label=el('label','Buscar título o identificador de tarea'),input=el('input');
+        input.type='text';input.maxLength=120;input.autocomplete='off';input.value=query;label.append(input);
+        view.append(label,btn('Buscar',()=>{query=input.value.trim();cursors=[null];void candidates();}));
+        if(!page.rows.length)view.append(el('p','No hay tareas de IT visibles disponibles con ese filtro.','inv-muted'));
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');item.append(el('strong',r.title),el('p',inventoryTaskStatus[r.status]+' · '+r.id,'inv-muted'),
+            btn('Seleccionar',()=>confirm(page,r,'link')));view.append(item);
+        }
+        const controls=el('div',null,'inv-controls');
+        if(cursors.length>1)controls.append(btn('Anterior',()=>{cursors.pop();void candidates();}));
+        if(page.more)controls.append(btn('Siguiente',()=>{cursors.push(page.rows.at(-1).id);void candidates();}));
+        controls.append(btn('Volver al historial',()=>void history()));view.append(controls);content.replaceChildren(view);
+      }catch(_){if(valid(token))content.replaceChildren(noticeNode('No se pudieron verificar las tareas candidatas.'),
+        btn('Reintentar',()=>void candidates()),btn('Volver al historial',()=>void history()));}
+    }
+    async function save(){
+      if(!actions.valid()||busy||!pending||!manage)return;
+      const token=++seq,request=pending;busy=true;content.replaceChildren(el('p','Registrando vínculo de mantenimiento…','inv-muted'));
+      let result;try{result=await api.changeTaskLink(request);}catch(_){result={status:'unknown'};}
+      busy=false;if(!valid(token))return;
+      if(result?.status==='saved'&&result.resultId===(request.action==='link'?request.requestId:request.linkId)){
+        pending=null;offset=0;void history('Operación registrada.');return;
+      }
+      if(result?.status==='rejected'){pending=null;offset=0;void history('La operación no fue aceptada; consulta el estado actual.');return;}
+      void history('Resultado sin confirmar; no inicies otra operación hasta verificarlo.');
+    }
+    panel.append(el('p','Se muestran tareas de IT actualmente visibles para tu sesión. El vínculo no cambia la tarea, su estado, responsable ni el estado del equipo.','inv-muted'));
+    content.append(btn('Consultar tareas vinculadas',()=>void history()));panel.append(content);
+  }
   function mountCatalog(host,api,manage){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
@@ -1603,6 +1735,8 @@
         if(linkCategories(data).length)links.append(btn('Vincular accesorio',()=>linkEditor(data,null)));
         const linkHistory=section('Historial de vínculos');
         mountLinkHistory(linkHistory,api,id,{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
+        const maintenance=section('Tareas relacionadas y mantenimiento');
+        mountAssetTaskLinks(maintenance,api,id,manage,a.operational_state==='retired',{valid:()=>alive&&token===seq});
         const history=section('Historial de asignaciones directas');
         for(const item of data.history){
           const row=el('div',null,'inv-panel');
@@ -1848,5 +1982,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,mount});
 });

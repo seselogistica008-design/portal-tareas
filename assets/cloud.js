@@ -3417,10 +3417,10 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
-        name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||
+        name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3482,6 +3482,37 @@
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
         return result.data;
+      },
+      assetTaskHistory:async function(assetId,offset=0){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof assetId!=='string'||!uuid.test(assetId)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_asset_task_history',{p_asset:assetId,p_offset:offset});
+        if(result.error)throw new Error('No se pudieron consultar tareas vinculadas.');
+        return result.data;
+      },
+      taskCandidates:async function(assetId,query='',after=null){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof assetId!=='string'||!uuid.test(assetId)||typeof query!=='string'||query.length>120||
+          (after!==null&&(typeof after!=='string'||!uuid.test(after))))throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_task_candidates',{p_asset:assetId,p_query:query,p_after:after});
+        if(result.error)throw new Error('No se pudieron consultar tareas de IT.');
+        return result.data;
+      },
+      changeTaskLink:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||![request.requestId,request.assetId,request.taskId].every(id)||!['link','unlink'].includes(request.action)||
+          (request.action==='link'?request.linkId!==null:!id(request.linkId)))throw new Error('Vinculación inválida.');
+        const payload={p_request:request.requestId,p_asset:request.assetId,p_task:request.taskId,p_action:request.action,p_link:request.linkId};
+        try{
+          const result=await rpc('inventory_change_task_link',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===(request.action==='link'?payload.p_request:payload.p_link)?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
       },
       responsivaReferencesAllowed:admin,
       responsivaReference:async function(scope){

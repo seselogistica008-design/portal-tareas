@@ -8712,3 +8712,133 @@ as $inventory_change_responsiva_reference$
 $inventory_change_responsiva_reference$;
 revoke all on function public.inventory_change_responsiva_reference(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,uuid,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_change_responsiva_reference(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,uuid,boolean) to authenticated;
+
+-- Fase 6A: explicit audited associations with existing IT tasks; never update a task.
+-- Task deletion must retain historical identity, without blocking existing task deletion or
+-- reviving the link if a UUID is reused. Hidden/deleted/non-IT tasks are never exposed by RLS.
+create table if not exists public.inventory_task_links (
+  request_id uuid primary key,
+  asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  task_id uuid references public.tasks(id) on delete set null,
+  original_task_id uuid not null,
+  linked_by uuid not null,
+  linked_at timestamptz not null default clock_timestamp(),
+  unlink_request_id uuid unique,
+  unlinked_by uuid,
+  unlinked_at timestamptz,
+  check(task_id is null or task_id=original_task_id),
+  check((unlink_request_id is null and unlinked_by is null and unlinked_at is null) or
+    (unlink_request_id is not null and unlinked_by is not null and unlinked_at is not null and unlinked_at>=linked_at))
+);
+create unique index if not exists inventory_task_links_active_idx on public.inventory_task_links(asset_id,task_id)
+  where unlinked_at is null and task_id is not null;
+create index if not exists inventory_task_links_asset_history_idx on public.inventory_task_links(asset_id,linked_at desc,request_id desc);
+create index if not exists inventory_task_links_task_idx on public.inventory_task_links(task_id);
+alter table public.inventory_task_links enable row level security;
+revoke all on public.inventory_task_links from public,anon,authenticated,service_role;
+drop policy if exists inventory_task_links_read on public.inventory_task_links;
+create policy inventory_task_links_read on public.inventory_task_links for select to authenticated
+  using (((select public.is_it()) or (select public.is_super_admin())) and
+    exists(select 1 from public.tasks t where t.id=task_id and t.department='it' and public.can_view_task(t.id)));
+grant select on public.inventory_task_links to authenticated;
+
+-- Scoped history: both the task's actual SELECT RLS and link policy apply. No task description,
+-- assigned person, comments, or inaccessible counts; titles/status are live, not historical snapshots.
+create or replace function public.inventory_asset_task_history(p_asset uuid,p_offset integer default 0)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_asset_task_history$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado'; end if;
+  if p_asset is null or p_offset is null or p_offset<0 or p_offset>100000 or p_offset%25<>0 then
+    raise exception using errcode='22023',message='Consulta inválida'; end if;
+  if not exists(select 1 from public.inventory_assets where id=p_asset) then return null; end if;
+  with page as (
+    select l.request_id as link_id,l.asset_id,l.task_id,t.title,t.status,l.linked_at,l.linked_by,
+      l.unlink_request_id,l.unlinked_at,l.unlinked_by
+      from public.inventory_task_links l join public.tasks t on t.id=l.task_id
+      where l.asset_id=p_asset and t.department='it' order by l.linked_at desc,l.request_id desc offset p_offset limit 26
+  ), visible as (select * from page order by linked_at desc,link_id desc limit 25)
+  select jsonb_build_object('asset_id',p_asset,'offset',p_offset,'more',(select count(*)>25 from page),
+    'rows',coalesce((select jsonb_agg(to_jsonb(v) order by linked_at desc,link_id desc) from visible v),'[]'::jsonb))
+    into v_data;
+  return v_data;
+end
+$inventory_asset_task_history$;
+revoke all on function public.inventory_asset_task_history(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_asset_task_history(uuid,integer) to authenticated;
+
+-- Candidate discovery is admin-only: existing visible IT tasks, exact asset, no active link.
+create or replace function public.inventory_task_candidates(p_asset uuid,p_query text default '',p_after uuid default null)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_task_candidates$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_admin() and (public.is_it() or public.is_super_admin())) then
+    raise exception using errcode='42501',message='Acceso a vinculación denegado'; end if;
+  if p_asset is null or p_query is null or char_length(p_query)>120 then
+    raise exception using errcode='22023',message='Consulta inválida'; end if;
+  if not exists(select 1 from public.inventory_assets where id=p_asset and operational_state<>'retired') then return null; end if;
+  with page as (
+    select t.id,t.title,t.status from public.tasks t
+    where t.department='it' and public.can_view_task(t.id) and (p_after is null or t.id>p_after)
+      and (p_query='' or position(lower(p_query) in lower(t.title))>0 or t.id::text=lower(p_query))
+      and not exists(select 1 from public.inventory_task_links l where l.asset_id=p_asset and l.task_id=t.id and l.unlinked_at is null)
+    order by t.id limit 26
+  ), visible as (select * from page order by id limit 25)
+  select jsonb_build_object('asset_id',p_asset,'after',p_after,'more',(select count(*)>25 from page),
+    'rows',coalesce((select jsonb_agg(to_jsonb(v) order by id) from visible v),'[]'::jsonb))
+    into v_data;
+  return v_data;
+end
+$inventory_task_candidates$;
+revoke all on function public.inventory_task_candidates(uuid,text,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_task_candidates(uuid,text,uuid) to authenticated;
+
+create or replace function inventory_private.change_task_link(p_request uuid,p_asset uuid,p_task uuid,p_action text,p_link uuid)
+returns uuid language plpgsql security definer set search_path=''
+as $inventory_change_task_link$
+declare v_actor uuid:=auth.uid(); v_asset_state text; v_task public.tasks%rowtype; v_old public.inventory_task_links%rowtype;
+begin
+  if v_actor is null or not (public.is_admin() and (public.is_it() or public.is_super_admin())) then
+    raise exception using errcode='42501',message='Acceso a vinculación denegado'; end if;
+  if p_request is null or p_asset is null or p_task is null or p_action is null or p_action not in ('link','unlink')
+    or (p_action='link' and p_link is not null) or (p_action='unlink' and p_link is null) then
+    raise exception using errcode='22023',message='Vinculación inválida'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:task:link:'||p_request::text,0));
+  select operational_state into v_asset_state from public.inventory_assets where id=p_asset for share;
+  if not found then raise exception using errcode='22023',message='Activo no verificable'; end if;
+  -- Lock the actual task before consulting any link. Scope cannot change during mutation.
+  select * into v_task from public.tasks where id=p_task and department='it' for share;
+  if not found or not public.can_view_task(p_task) or not public.can_view_task_row_ids(v_task.department,v_task.assignee_ids,v_task.created_by) then
+    raise exception using errcode='22023',message='Tarea no verificable'; end if;
+  select * into v_old from public.inventory_task_links where request_id=p_request or unlink_request_id=p_request;
+  if found then
+    if v_old.asset_id=p_asset and v_old.task_id=p_task and
+      ((p_action='link' and v_old.request_id=p_request and v_old.linked_by=v_actor) or
+       (p_action='unlink' and v_old.request_id=p_link and v_old.unlink_request_id=p_request and v_old.unlinked_by=v_actor))
+      then return v_old.request_id; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado'; end if;
+  if p_action='link' then
+    if v_asset_state='retired' then raise exception using errcode='22023',message='Activo retirado'; end if;
+    insert into public.inventory_task_links(request_id,asset_id,task_id,original_task_id,linked_by)
+      values(p_request,p_asset,p_task,p_task,v_actor);
+    return p_request;
+  end if;
+  update public.inventory_task_links set unlink_request_id=p_request,unlinked_by=v_actor,unlinked_at=clock_timestamp()
+    where request_id=p_link and asset_id=p_asset and task_id=p_task and unlinked_at is null;
+  if not found then raise exception using errcode='22023',message='Vinculación vigente no encontrada'; end if;
+  return p_link;
+end
+$inventory_change_task_link$;
+revoke all on function inventory_private.change_task_link(uuid,uuid,uuid,text,uuid) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.change_task_link(uuid,uuid,uuid,text,uuid) to authenticated;
+
+create or replace function public.inventory_change_task_link(p_request uuid,p_asset uuid,p_task uuid,p_action text,p_link uuid default null)
+returns uuid language sql security invoker set search_path=''
+as $inventory_change_task_link$
+  select inventory_private.change_task_link(p_request,p_asset,p_task,p_action,p_link);
+$inventory_change_task_link$;
+revoke all on function public.inventory_change_task_link(uuid,uuid,uuid,text,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_change_task_link(uuid,uuid,uuid,text,uuid) to authenticated;

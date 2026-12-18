@@ -1928,4 +1928,151 @@ begin
   exception when insufficient_privilege then null; end;
 end
 $responsiva_anon$;
+
+-- Fase 6A: maintenance associations never bypass either module's visibility or edit tasks.
+reset role;
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('fd100000-0000-4000-8000-000000000001','computer','repair'),
+ ('fd100000-0000-4000-8000-000000000002','computer','retired');
+insert into public.tasks(id,title,status,department,assignee_ids,created_by) values
+ ('fd200000-0000-4000-8000-000000000001','Synthetic maintenance A','todo','it','{}','00000000-0000-4000-8000-000000000005'),
+ ('fd200000-0000-4000-8000-000000000002','Synthetic maintenance B','doing','it',array['00000000-0000-4000-8000-000000000005']::uuid[],'00000000-0000-4000-8000-000000000005'),
+ ('fd200000-0000-4000-8000-000000000003','Synthetic HR','todo','hr',array['00000000-0000-4000-8000-000000000001']::uuid[],'00000000-0000-4000-8000-000000000002'),
+ ('fd200000-0000-4000-8000-000000000004','Synthetic general','done','general',array['00000000-0000-4000-8000-000000000001']::uuid[],'00000000-0000-4000-8000-000000000003');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $task_link_smoke$
+declare a uuid:='fd100000-0000-4000-8000-000000000001'; retired uuid:='fd100000-0000-4000-8000-000000000002';
+  ta uuid:='fd200000-0000-4000-8000-000000000001'; tb uuid:='fd200000-0000-4000-8000-000000000002';
+  hr uuid:='fd200000-0000-4000-8000-000000000003'; general uuid:='fd200000-0000-4000-8000-000000000004';
+  ra uuid:=gen_random_uuid(); rb uuid:=gen_random_uuid(); close_req uuid:=gen_random_uuid(); relink uuid:=gen_random_uuid();
+  data jsonb; i int; n int;
+begin
+  data:=public.inventory_task_candidates(a,'',null);
+  if jsonb_array_length(data->'rows')<>2 or data#>>'{rows,0,id}' is distinct from ta::text or data#>>'{rows,1,id}' is distinct from tb::text
+    or (select count(*) from jsonb_object_keys(data#>'{rows,0}'))<>3 then raise exception 'candidate scope or projection incorrect'; end if;
+  if jsonb_array_length(public.inventory_task_candidates(a,'maintenance B',null)->'rows')<>1
+    or jsonb_array_length(public.inventory_task_candidates(a,'%',null)->'rows')<>0
+    or jsonb_array_length(public.inventory_task_candidates(a,'',ta)->'rows')<>1
+    or public.inventory_task_candidates(retired,'',null) is not null then raise exception 'candidate filter incorrect'; end if;
+  begin
+    perform public.inventory_change_task_link(ra,a,hr,'link',null);
+    raise exception using errcode='XX000',message='HR task linked';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_task_link(ra,a,general,'link',null);
+    raise exception using errcode='XX000',message='general task linked';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_task_link(ra,retired,ta,'link',null);
+    raise exception using errcode='XX000',message='retired asset linked';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_task_link(ra,a,ta,'link',null) is distinct from ra
+    or public.inventory_change_task_link(ra,a,ta,'link',null) is distinct from ra
+    or public.inventory_change_task_link(rb,a,tb,'link',null) is distinct from rb then raise exception 'link retry failed'; end if;
+  if jsonb_array_length(public.inventory_task_candidates(a,'',null)->'rows')<>0 then raise exception 'active links offered as candidates'; end if;
+  begin
+    perform public.inventory_change_task_link(gen_random_uuid(),a,ta,'link',null);
+    raise exception using errcode='XX000',message='duplicate active link';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_change_task_link(close_req,a,tb,'unlink',ra);
+    raise exception using errcode='XX000',message='wrong task unlink';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_task_link(close_req,a,ta,'unlink',ra) is distinct from ra
+    or public.inventory_change_task_link(close_req,a,ta,'unlink',ra) is distinct from ra then raise exception 'unlink retry failed'; end if;
+  if public.inventory_change_task_link(relink,a,ta,'link',null) is distinct from relink then raise exception 'relink failed'; end if;
+  begin
+    perform public.inventory_change_task_link(gen_random_uuid(),a,ta,'unlink',ra);
+    raise exception using errcode='XX000',message='stale unlink accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    update public.inventory_task_links set task_id=null;
+    raise exception using errcode='XX000',message='direct link update accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.inventory_task_links;
+    raise exception using errcode='XX000',message='direct link delete accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.inventory_task_links(request_id,asset_id,task_id,original_task_id,linked_by)
+      values(gen_random_uuid(),a,ta,ta,auth.uid());
+    raise exception using errcode='XX000',message='direct link insert accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_task_links where asset_id=a;
+    if i in (1,3,5) then
+      data:=public.inventory_asset_task_history(a,0);
+      if n<>(case when i=1 then 2 else 3 end) or jsonb_array_length(data->'rows')<>n
+        or (i=1 and exists(select 1 from jsonb_array_elements(data->'rows') r where r->>'task_id'=tb::text))
+        or (select count(*) from jsonb_object_keys(data#>'{rows,0}'))<>10 then raise exception 'intersection read failure %',i; end if;
+    else
+      if n<>0 then raise exception 'inventory role leak %',i; end if;
+      begin
+        perform public.inventory_asset_task_history(a,0);
+        raise exception using errcode='XX000',message='unauthorized history';
+      exception when insufficient_privilege then null; end;
+    end if;
+    if i not in (3,5) then
+      begin
+        perform public.inventory_task_candidates(a,'',null);
+        raise exception using errcode='XX000',message='unauthorized candidates';
+      exception when insufficient_privilege then null; end;
+      begin
+        perform public.inventory_change_task_link(gen_random_uuid(),a,tb,'unlink',rb);
+        raise exception using errcode='XX000',message='unauthorized link mutation';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end
+$task_link_smoke$;
+reset role;
+do $task_unchanged$
+begin
+  if (select count(*) from public.tasks)<>4 or not exists(select 1 from public.tasks
+    where id='fd200000-0000-4000-8000-000000000001' and title='Synthetic maintenance A' and status='todo' and department='it'
+      and assignee_ids='{}'::uuid[]) then raise exception 'task changed by inventory'; end if;
+end
+$task_unchanged$;
+-- Current task visibility is rechecked. Deletion nullifies only the live FK, retains original ID.
+update public.tasks set department='hr' where id='fd200000-0000-4000-8000-000000000002';
+delete from public.tasks where id='fd200000-0000-4000-8000-000000000001';
+insert into public.tasks(id,title,status,department,assignee_ids,created_by) values
+ ('fd200000-0000-4000-8000-000000000001','Synthetic recreated','todo','it','{}','00000000-0000-4000-8000-000000000005');
+do $task_deleted_integrity$
+begin
+  if (select count(*) from public.inventory_task_links where original_task_id='fd200000-0000-4000-8000-000000000001' and task_id is null)<>2
+    then raise exception 'deleted task audit not preserved'; end if;
+end
+$task_deleted_integrity$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $task_visibility_changes$
+declare a uuid:='fd100000-0000-4000-8000-000000000001';
+begin
+  if jsonb_array_length(public.inventory_asset_task_history(a,0)->'rows')<>0
+    or exists(select 1 from public.inventory_task_links where asset_id=a)
+    or jsonb_array_length(public.inventory_task_candidates(a,'',null)->'rows')<>1 then
+    raise exception 'hidden/deleted links leaked or revived'; end if;
+end
+$task_visibility_changes$;
+set local role anon;
+do $task_link_anon$
+begin
+  begin
+    perform public.inventory_asset_task_history(gen_random_uuid(),0);
+    raise exception using errcode='XX000',message='anonymous history';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_task_candidates(gen_random_uuid(),'',null);
+    raise exception using errcode='XX000',message='anonymous candidates';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_change_task_link(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'link',null);
+    raise exception using errcode='XX000',message='anonymous mutation';
+  exception when insufficient_privilege then null; end;
+end
+$task_link_anon$;
+
 rollback;

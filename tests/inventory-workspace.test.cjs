@@ -499,3 +499,34 @@ test('responsiva reference history is a linear typed chain, with stale revision,
   assert.throws(()=>buildResponsivaChange(voided,scope,'void','review_failed',null,null,id(12),true));
   assert.throws(()=>buildResponsivaChange(voided,scope,'correct','wrong_file',0,id(12),id(13),true));
 });
+
+test('inventory maintenance task associations validate asset scope, visible page, active link and explicit confirmation',()=>{
+  const {normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest}=require('../assets/inventory-workspace.js');
+  const id=n=>'97000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const a=id(1),time='2026-12-18T00:00:00.123456+00:00';
+  const candidate={id:id(2),title:'Synthetic maintenance',status:'doing'};
+  const candidates={asset_id:a,after:null,rows:[candidate],more:false};
+  assert.equal(normalizeTaskCandidates(candidates,a,null),candidates);
+  assert.deepEqual(buildTaskLinkRequest(a,'link',candidates,id(2),id(3),true),
+    {requestId:id(3),assetId:a,taskId:id(2),action:'link',linkId:null});
+  assert.throws(()=>normalizeTaskCandidates(candidates,id(4),null));
+  assert.throws(()=>normalizeTaskCandidates({...candidates,rows:[candidate,candidate]},a,null));
+  assert.throws(()=>normalizeTaskCandidates({...candidates,rows:[{...candidate,status:'unknown'}]},a,null));
+  assert.throws(()=>normalizeTaskCandidates({...candidates,after:id(2)},a,id(2)));
+  assert.throws(()=>buildTaskLinkRequest(a,'link',candidates,id(4),id(3),true));
+  assert.throws(()=>buildTaskLinkRequest(a,'link',candidates,id(2),id(3),false));
+  const link={link_id:id(3),asset_id:a,task_id:id(2),title:candidate.title,status:'doing',linked_at:time,linked_by:id(5),
+    unlinked_at:null,unlinked_by:null,unlink_request_id:null};
+  const page={asset_id:a,offset:0,rows:[link],more:false};
+  assert.equal(normalizeAssetTaskHistory(page,a,0),page);
+  assert.deepEqual(buildTaskLinkRequest(a,'unlink',page,id(3),id(6),true),
+    {requestId:id(6),assetId:a,taskId:id(2),action:'unlink',linkId:id(3)});
+  const closed={...link,unlinked_at:time,unlinked_by:id(5),unlink_request_id:id(6)};
+  assert.equal(normalizeAssetTaskHistory({...page,rows:[closed]},a,0).rows[0],closed);
+  assert.throws(()=>buildTaskLinkRequest(a,'unlink',{...page,rows:[closed]},id(3),id(7),true));
+  for(const bad of [{...link,asset_id:id(4)},{...link,linked_at:'bad'},{...link,unlink_request_id:id(6)},
+    {...closed,unlinked_by:null},{...closed,unlinked_at:'2026-12-18T00:00:00.123455+00:00'}])
+    assert.throws(()=>normalizeAssetTaskHistory({...page,rows:[bad]},a,0));
+  assert.throws(()=>normalizeAssetTaskHistory({...page,rows:[{...link,link_id:id(7)},link]},a,0));
+  assert.throws(()=>normalizeAssetTaskHistory(page,a,25));
+});
