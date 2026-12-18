@@ -80,3 +80,32 @@ test('employee detail validates custody counts, identity and page bounds',()=>{
   assert.throws(()=>normalizePersonDetail({...d,custody:[a,a],direct_count:2,custody_total:2},id));
   assert.throws(()=>normalizePersonDetail({...d,history_total:0},id));
 });
+
+test('record editor preserves leading zeros, exact textual identifiers and absent fields',()=>{
+  const {buildRecordFields}=require('../assets/inventory-workspace.js');
+  assert.deepEqual(buildRecordFields('person',null,{display_name:'  Synthetic employee  ',employee_code:'0001',company:''}),
+    {display_name:'Synthetic employee',employee_code:'0001'});
+  const original={display_name:'Synthetic employee',employee_code:'0001',company:'Synthetic company',active:true};
+  assert.deepEqual(buildRecordFields('person',original,{display_name:'Synthetic employee',company:''}),{company:null});
+  assert.throws(()=>buildRecordFields('person',original,{display_name:'Synthetic employee'}),/No hay cambios/);
+  assert.throws(()=>buildRecordFields('person',null,{display_name:'',company:'Synthetic'}));
+  assert.throws(()=>buildRecordFields('person',null,{display_name:'Synthetic',employee_code:123}));
+  assert.throws(()=>buildRecordFields('person',original,{active:false}));
+  assert.throws(()=>buildRecordFields('person',original,{display_name:'x'.repeat(181)}));
+});
+test('asset editor sends only permitted changes, no synthetic custody or retirement',()=>{
+  const {buildRecordFields}=require('../assets/inventory-workspace.js');
+  assert.deepEqual(buildRecordFields('asset',null,{category_code:'scanner',serial_number:'0000123',operational_state:'unknown',brand:''}),
+    {category_code:'scanner',serial_number:'0000123',operational_state:'unknown'});
+  const old={category_code:'scanner',operational_state:'operational',serial_number:'0000123',brand:'Synthetic',location_id:'unchanged'};
+  assert.deepEqual(buildRecordFields('asset',old,{serial_number:'0000123',brand:'New brand'}),{brand:'New brand'});
+  assert.throws(()=>buildRecordFields('asset',old,{category_code:'phone'}));
+  assert.throws(()=>buildRecordFields('asset',old,{operational_state:'assigned'}));
+  assert.throws(()=>buildRecordFields('asset',old,{operational_state:'retired'}));
+  assert.throws(()=>buildRecordFields('asset',{...old,operational_state:'retired'},{operational_state:'operational'}));
+  assert.throws(()=>buildRecordFields('asset',old,{pin:'0000'}));
+  assert.throws(()=>buildRecordFields('asset',old,{serial_number:'BAD\nVALUE'}));
+  assert.throws(()=>buildRecordFields('asset',null,{category_code:'scanner'}));
+  const patch=buildRecordFields('asset',old,{brand:'New brand'});
+  assert.ok(Object.isFrozen(patch));
+});

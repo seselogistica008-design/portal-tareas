@@ -38,3 +38,9 @@
 .inventory-workspace .inv-record-fields dd { margin:0; overflow-wrap:anywhere; }
 .inventory-workspace form[hidden] { display:none; }
 @media(max-width:480px) { .inventory-workspace .inv-record-fields { grid-template-columns:1fr; gap:4px; } .inventory-workspace .inv-record-fields dd { margin-bottom:10px; } }
+
+.inventory-workspace .inv-editor-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:14px; min-width:0; border:0; padding:0; margin:0; }
+.inventory-workspace .inv-editor-fields input:not([type=checkbox]), .inventory-workspace .inv-editor-fields select { width:100%; box-sizing:border-box; }
+.inventory-workspace .inv-editor-confirm { display:flex; align-items:flex-start; grid-column:1/-1; gap:8px; }
+.inventory-workspace .inv-editor-confirm input { flex:none; margin-top:2px; }
+.inventory-workspace .inv-panel > .inv-muted { overflow-wrap:anywhere; }

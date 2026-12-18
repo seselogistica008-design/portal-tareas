@@ -47,6 +47,125 @@
     for(const c of data.categories)if(!c||typeof c.code!=='string'||typeof c.label!=='string')throw new Error('Categoría inválida');
     return data;
   }
+
+  // Forms edit only explicit basic fields. The server remains the authority.
+  const recordSpecs=Object.freeze({
+    person:[['display_name','Nombre completo',180,true],['employee_code','Número de empleado',80,false],['company','Empresa',160,false]],
+    asset:[['category_code','Categoría',40,true],['asset_tag','Folio',120,false],['serial_number','Número de serie',180,false],
+      ['brand','Marca',120,false],['model','Modelo',160,false],['model_number','Número de modelo',160,false],
+      ['device_name','Nombre del equipo',160,false],['operational_state','Estado físico',20,true]]
+  });
+  function buildRecordFields(entity,original,values){
+    if(!Object.hasOwn(recordSpecs,entity)||!values||typeof values!=='object'||Array.isArray(values))throw new Error('Datos inválidos.');
+    const specs=recordSpecs[entity],allowed=new Set(specs.map(s=>s[0])),out={};
+    if(Object.keys(values).some(k=>!allowed.has(k)))throw new Error('Campo no permitido.');
+    for(const [key,label,max,required] of specs){
+      if(!Object.hasOwn(values,key)){
+        if(!original&&required)throw new Error('Completa '+label+'.');
+        continue;
+      }
+      if(typeof values[key]!=='string')throw new Error('Valor inválido: '+label+'.');
+      const value=values[key].trim();
+      if(required&&!value)throw new Error('Completa '+label+'.');
+      if(Array.from(value).length>max||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Valor inválido: '+label+'.');
+      if(key==='category_code'&&(!/^[a-z][a-z0-9_]{1,39}$/.test(value)||original&&original[key]!==value))
+        throw new Error('No se permite cambiar la categoría.');
+      if(key==='operational_state'&&(!Object.hasOwn(states,value)||
+        ((value==='retired'||original?.operational_state==='retired')&&original?.operational_state!==value)))
+        throw new Error('Utiliza el flujo de baja controlada cuando esté disponible.');
+      const next=value||null;
+      if(original?(original[key]??null)!==next:next!==null)out[key]=next;
+    }
+    if(!Object.keys(out).length)throw new Error('No hay cambios para guardar.');
+    return Object.freeze(out);
+  }
+  function mountRecordEditor(host,api,entity,original,categories,actions){
+    const doc=host.ownerDocument,el=(tag,text,cls)=>{
+      const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;
+    };
+    const form=el('form',null,'inv-panel'),fieldset=el('fieldset',null,'inv-editor-fields');
+    const isAsset=entity==='asset',noun=isAsset?'activo':'empleado',inputs=new Map();
+    const recordId=original?.id||globalThis.crypto.randomUUID(),expected=original?.revision||0;
+    const status=el('p',null,'inv-status');status.setAttribute('role','status');
+    const reference=el('p',null,'inv-muted');
+    const controls=el('div',null,'inv-controls');
+    const save=el('button','Guardar','btn btn-primary');save.type='submit';
+    const cancel=el('button','Cancelar','btn btn-ghost');cancel.type='button';
+    let pending=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,stale=false;
+    for(const [key,label,max,required] of recordSpecs[entity]){
+      if(original&&(key==='category_code'||key==='operational_state'&&original.operational_state==='retired'))continue;
+      const wrap=el('label',label),selected=key==='category_code'||key==='operational_state';
+      const input=el(selected?'select':'input');
+      input.required=required;
+      if(selected){
+        const choices=key==='category_code'?[['','Selecciona una categoría'],...categories.map(c=>[c.code,c.label])]
+          :Object.entries(states).filter(([code])=>code!=='retired');
+        for(const [value,name] of choices){const option=el('option',name);option.value=value;input.append(option);}
+        input.value=original?.[key]||(key==='operational_state'?'unknown':'');
+      }else{
+        input.type='text';input.maxLength=max;input.autocomplete='off';input.value=original?.[key]??'';
+      }
+      inputs.set(key,input);wrap.append(input);fieldset.append(wrap);
+    }
+    if(!original){
+      const confirm=el('label',null,'inv-editor-confirm'),check=el('input');check.type='checkbox';check.required=true;
+      confirm.append(check,el('span',isAsset?'Verifiqué que este equipo no esté registrado en el catálogo.':'Verifiqué que esta persona no esté registrada en el directorio.'));
+      fieldset.append(confirm);
+    }
+    function report(message,tone){status.textContent=message;status.dataset.tone=tone||'';}
+    function update(){
+      fieldset.disabled=busy||!!pending||finished||stale;
+      save.disabled=busy||finished||stale;
+      save.textContent=busy?'Guardando…':pending?'Reintentar misma solicitud':'Guardar';
+      cancel.disabled=busy;
+      cancel.textContent=finished?'Ver ficha':stale?'Volver a consultar':uncertain?'Salir sin verificar':'Cancelar';
+    }
+    cancel.addEventListener('click',()=>{
+      if(busy||!actions.valid())return;
+      if(finished||stale){actions.open(recordId);return;}
+      if(uncertain&&!exitConfirmed){
+        exitConfirmed=true;
+        report('Salir no revierte una escritura. Conserva el identificador de solicitud y verifícalo en el resumen antes de crear otro registro. Pulsa Salir sin verificar otra vez para continuar.','error');
+        return;
+      }
+      actions.cancel();
+    });
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();if(busy||finished||stale||!actions.valid())return;
+      if(!pending){
+        try{
+          const values=Object.fromEntries([...inputs].map(([key,input])=>[key,input.value]));
+          const fields=buildRecordFields(entity,original,values);
+          pending=Object.freeze({requestId:globalThis.crypto.randomUUID(),entity,id:recordId,expected,fields});
+        }catch(error){report(error.message||'No se pudo preparar el registro.','error');return;}
+      }
+      busy=true;exitConfirmed=false;update();
+      reference.textContent='Solicitud: '+pending.requestId+' · Registro: '+recordId;
+      report('Confirmando en el servidor…');
+      let result;
+      try{result=await api.saveRecord(pending);}catch(_){result={status:'unknown'};}
+      if(!actions.valid())return;
+      busy=false;
+      if(result?.status==='saved'&&result.revision===expected+1){
+        finished=true;uncertain=false;pending=null;
+        report('Guardado confirmado · revisión '+result.revision+'.','success');
+      }else if(!uncertain&&result?.status==='stale'){
+        stale=true;pending=null;report('El registro cambió desde que abriste la ficha. Vuelve a consultarlo antes de editar.','error');
+      }else if(!uncertain&&result?.status==='rejected'){
+        pending=null;report('El servidor rechazó estos datos o permisos. Revisa los campos y el acceso antes de intentar de nuevo.','error');
+      }else{
+        uncertain=true;
+        report('No se pudo confirmar el resultado. No crees un registro nuevo: reintenta exactamente esta solicitud o consulta su identificador en el resumen.','error');
+      }
+      update();
+    });
+    controls.append(save,cancel);
+    form.append(el('h3',(original?'Editar ':'Registrar ')+noun));
+    if(original&&isAsset)form.append(el('p',original.category_label+' · Revisión '+expected+(original.operational_state==='retired'?' · Retirado':''),'inv-muted'));
+    form.append(fieldset,controls,status,reference);
+    host.replaceChildren(form);
+  }
+
   function mountCatalog(host,api){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:''},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
@@ -59,7 +178,7 @@
     function options(node,items,value){node.replaceChildren();for(const [key,label] of items){const o=el('option',label);o.value=key;node.append(o);}node.value=value;}
     options(category,[['','Todas']],'');options(state,[['','Todos'],...Object.entries(states)],'');
     const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
-    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';search();}));
+    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';search();}),btn('Registrar activo',()=>void editor(null)));
     form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
     root.append(el('h2','Catálogo de activos'),el('p','Busca equipos individuales. Las existencias por cantidad se gestionan por separado.','inv-muted'),form,content);
@@ -91,6 +210,18 @@
       nav.append(prev,el('span','Página '+cursors.length),next);
       content.replaceChildren(wrap,nav);
     }
+    async function editor(original){
+      if(!alive)return;
+      const token=++seq;form.hidden=true;busy();
+      try{
+        const categories=original?[]:normalizeDashboard(await api.dashboard()).categories.filter(c=>c.active);
+        if(!alive||token!==seq)return;
+        if(!original&&!categories.length)throw new Error('Sin categorías activas');
+        mountRecordEditor(content,api,'asset',original,categories,{
+          valid:()=>alive&&token===seq,cancel:()=>original?void detail(original.id):void load(),open:id=>void detail(id)
+        });
+      }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el formulario.','inv-status'),btn('Volver',()=>original?void detail(original.id):void load()));}
+    }
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
     async function detail(id){
@@ -98,10 +229,10 @@
       try{
         const data=await api.assetDetail(id);
         if(!alive||token!==seq)return;
-        if(!data||!data.asset||data.asset.id!==id||!Object.hasOwn(states,data.asset.operational_state)||
+        if(!data||!data.asset||data.asset.id!==id||!Number.isSafeInteger(data.asset.revision)||data.asset.revision<1||!Object.hasOwn(states,data.asset.operational_state)||
           !['identifiers','custody','links','history'].every(k=>Array.isArray(data[k])))throw new Error('Ficha no disponible');
         const a=data.asset;
-        content.replaceChildren(btn('Volver al catálogo',load),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
+        content.replaceChildren(btn('Volver al catálogo',load),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'),btn('Editar activo',()=>void editor(a)));
         const fields=section('Datos del equipo'),dl=el('dl',null,'inv-record-fields');
         for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Ubicación',a.location_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
           dl.append(el('dt',label),el('dd',value??'—'));
@@ -176,7 +307,7 @@
     for(const [v,label] of [['','Todos'],['true','Activos'],['false','Inactivos']]){const o=el('option',label);o.value=v;status.append(o);}
     statusLabel.append(status);
     const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
-    controls.append(searchLabel,statusLabel,submit,btn('Limpiar filtros',()=>{query.value='';status.value='';search();}));
+    controls.append(searchLabel,statusLabel,submit,btn('Limpiar filtros',()=>{query.value='';status.value='';search();}),btn('Registrar empleado',()=>editor(null)));
     form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
     root.append(el('h2','Empleados'),el('p','Directorio interno de responsables de equipos. No son cuentas de acceso a Portal360.','inv-muted'),form,content);
@@ -201,6 +332,12 @@
         nav.append(prev,el('span','Página '+cursors.length),next);content.replaceChildren(wrap,nav);
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar el directorio.','inv-status'),btn('Reintentar',load));}
     }
+    function editor(original){
+      if(!alive)return;
+      const token=++seq;form.hidden=true;
+      try{mountRecordEditor(content,api,'person',original,[],{valid:()=>alive&&token===seq,cancel:()=>original?open(original.id):void load(),open});}
+      catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el formulario.','inv-status'),btn('Volver',()=>original?open(original.id):void load()));}
+    }
     function open(id){if(!uuid.test(id))return;current=id;custodyOffset=0;historyOffset=0;void detail();}
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
@@ -223,7 +360,7 @@
         const lastHo=Math.max(0,Math.floor((data.history_total-1)/25)*25);
         if(co>lastCo||ho>lastHo){custodyOffset=Math.min(co,lastCo);historyOffset=Math.min(ho,lastHo);void detail();return;}
         const p=data.person;
-        content.replaceChildren(btn('Volver al directorio',load),el('h3',p.display_name),el('p',p.active?'Registro activo':'Registro inactivo · La custodia pendiente permanece visible','inv-muted'));
+        content.replaceChildren(btn('Volver al directorio',load),el('h3',p.display_name),el('p',p.active?'Registro activo':'Registro inactivo · La custodia pendiente permanece visible','inv-muted'),btn('Editar empleado',()=>editor(p)));
         const stats=el('div',null,'inv-stats');
         for(const [label,k] of [['Activos en custodia','custody_total'],['Asignaciones directas','direct_count'],['Accesorios vinculados','linked_count'],['Asignaciones registradas','history_total']]){
           const card=el('div',null,'inv-panel');card.append(el('strong',data[k].toLocaleString('es-MX')),el('span',label,'inv-muted'));stats.append(card);
@@ -257,12 +394,12 @@
     if(!key||!host||!host.ownerDocument||!api)throw new Error('Acceso a inventarios denegado');
     const doc=host.ownerDocument,root=doc.createElement('section');
     root.className='inventory-import-view inventory-workspace';host.replaceChildren(root);
-    let alive=true,child=null,unsubscribe=null,request=0,batchRequest=0;
+    let alive=true,child=null,unsubscribe=null,request=0,batchRequest=0,recordRequest=0;
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const button=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
     const link=(label,href)=>{const n=el('a',label,'btn btn-ghost');n.href=href;return n;};
     function destroy(){
-      if(!alive)return;alive=false;request++;batchRequest++;
+      if(!alive)return;alive=false;request++;batchRequest++;recordRequest++;
       if(child)child.destroy();if(unsubscribe)unsubscribe();root.remove();host.replaceChildren();
     }
     try{
@@ -301,6 +438,22 @@
           }catch(_){if(alive&&seq===request)content.replaceChildren(el('p','Resumen no disponible. Comprueba conexión, permisos y que la base de inventarios esté habilitada.','inv-status'));}
           finally{if(alive&&seq===request)refresh.disabled=false;}
         }
+        const recordLookup=el('div',null,'inv-panel');
+        recordLookup.append(el('h3','Verificar una solicitud de guardado'));
+        const recordLabel=el('label','Identificador de solicitud'),recordInput=el('input');
+        recordInput.type='text';recordInput.maxLength=36;recordInput.autocomplete='off';recordLabel.append(recordInput);
+        const recordResult=el('p');recordResult.setAttribute('role','status');
+        const recordSubmit=button('Consultar',async()=>{
+          if(!alive)return;
+          const seq=++recordRequest;recordSubmit.disabled=true;recordResult.textContent='Consultando…';
+          try{
+            const data=await api.lookupRecord(recordInput.value.trim());
+            if(!alive||seq!==recordRequest)return;
+            recordResult.textContent=data?'Guardado confirmado · '+(data.entity==='asset'?'Activo':'Empleado')+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX'):'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.';
+          }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
+          finally{if(alive&&seq===recordRequest)recordSubmit.disabled=false;}
+        });
+        recordLookup.append(recordLabel,recordSubmit,recordResult);root.append(recordLookup);
         if(access(user).manage){
           const lookup=el('div',null,'inv-panel');lookup.append(el('h3','Consultar un lote de importación'),el('p','Verifica el identificador antes de volver a importar si hubo una desconexión.','inv-muted'));
           const label=el('label','Identificador de lote');const input=el('input');input.type='text';input.maxLength=36;input.autocomplete='off';label.append(input);
@@ -320,5 +473,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,normalizePeoplePage,normalizePersonDetail,buildRecordFields,mount});
 });

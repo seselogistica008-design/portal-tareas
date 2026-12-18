@@ -3417,7 +3417,7 @@
     }
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3453,6 +3453,44 @@
           p_person:id,p_custody_offset:custodyOffset,p_history_offset:historyOffset
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
+        return result.data;
+      },
+      saveRecord:async function(request){
+        guard(false);
+        const allowed=request?.entity==='asset'
+          ? ['category_code','asset_tag','serial_number','brand','model','model_number','device_name','operational_state']
+          : request?.entity==='person'?['display_name','employee_code','company']:null;
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!allowed||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          !Number.isSafeInteger(request.expected)||request.expected<0||request.expected>=Number.MAX_SAFE_INTEGER||
+          !request.fields||typeof request.fields!=='object'||Array.isArray(request.fields)||!Object.keys(request.fields).length||
+          Object.entries(request.fields).some(([k,v])=>!allowed.includes(k)||(v!==null&&typeof v!=='string')))
+          throw new Error('Solicitud de inventario inválida.');
+        try{
+          const result=await rpc('inventory_save_record',{
+            p_request:request.requestId,p_entity:request.entity,p_id:request.id,p_expected:request.expected,p_fields:request.fields
+          });
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupRecord:async function(id){
+        guard(false);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+          throw new Error('Identificador de solicitud inválido.');
+        await who();guard(false);
+        const result=await client.from('inventory_record_audit')
+          .select('request_id,entity,record_id,new_revision,occurred_at').eq('request_id',id).eq('actor_id',owner)
+          .in('entity',['asset','person']).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar la solicitud.');
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['asset','person'].includes(result.data.entity)||
+          !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1))
+          throw new Error('Respuesta de solicitud inválida.');
         return result.data;
       },
       importFlow:function(){
