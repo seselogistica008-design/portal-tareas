@@ -8526,3 +8526,189 @@ as $inventory_register_responsiva_reference$
 $inventory_register_responsiva_reference$;
 revoke all on function public.inventory_register_responsiva_reference(uuid,uuid,uuid,uuid,uuid,uuid,uuid,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_register_responsiva_reference(uuid,uuid,uuid,uuid,uuid,uuid,uuid,boolean) to authenticated;
+
+-- Fase 5E: append-only decisions, with a private current-head uniqueness guard.
+-- Original 5D records and every decision are preserved, even when a file is reassigned.
+create table if not exists public.inventory_responsiva_reference_changes (
+  request_id uuid primary key,
+  reference_id uuid not null references public.inventory_responsiva_references(request_id) on delete restrict,
+  previous_request_id uuid not null,
+  revision integer not null check(revision between 1 and 100),
+  action text not null check(action in ('correct','void','restore')),
+  reason text not null check(reason in ('wrong_file','wrong_library','wrong_movement','review_failed','other_verified')),
+  web_id uuid,
+  library_id uuid,
+  file_id uuid check(file_id <> '00000000-0000-0000-0000-000000000000'),
+  recorded_by uuid not null,
+  recorded_at timestamptz not null default clock_timestamp(),
+  unique(reference_id,revision),
+  unique(previous_request_id),
+  foreign key(web_id,library_id) references public.inventory_responsiva_sources(web_id,library_id) on delete restrict,
+  check((action='void' and web_id is null and library_id is null and file_id is null) or
+    (action in ('correct','restore') and web_id is not null and library_id is not null and file_id is not null))
+);
+alter table public.inventory_responsiva_reference_changes enable row level security;
+revoke all on public.inventory_responsiva_reference_changes from public,anon,authenticated,service_role;
+drop policy if exists inventory_responsiva_reference_change_read on public.inventory_responsiva_reference_changes;
+create policy inventory_responsiva_reference_change_read on public.inventory_responsiva_reference_changes for select to authenticated
+  using ((select public.is_admin()) and ((select public.is_it()) or (select public.is_super_admin())));
+grant select on public.inventory_responsiva_reference_changes to authenticated;
+
+-- Mutable private index of current claims only; authoritative history remains append-only.
+create table if not exists inventory_private.responsiva_reference_heads (
+  reference_id uuid primary key references public.inventory_responsiva_references(request_id) on delete restrict,
+  head_request_id uuid not null unique,
+  revision integer not null check(revision between 0 and 100),
+  web_id uuid,
+  library_id uuid,
+  file_id uuid check(file_id <> '00000000-0000-0000-0000-000000000000'),
+  foreign key(web_id,library_id) references public.inventory_responsiva_sources(web_id,library_id) on delete restrict,
+  unique(web_id,library_id,file_id),
+  check((web_id is null and library_id is null and file_id is null) or
+    (web_id is not null and library_id is not null and file_id is not null))
+);
+alter table inventory_private.responsiva_reference_heads enable row level security;
+revoke all on inventory_private.responsiva_reference_heads from public,anon,authenticated,service_role;
+-- Safe ordered upgrade from 5D: seed only records without a current head or decisions.
+insert into inventory_private.responsiva_reference_heads(reference_id,head_request_id,revision,web_id,library_id,file_id)
+select r.request_id,r.request_id,0,r.web_id,r.library_id,r.file_id
+from public.inventory_responsiva_references r
+where not exists(select 1 from inventory_private.responsiva_reference_heads h where h.reference_id=r.request_id)
+  and not exists(select 1 from public.inventory_responsiva_reference_changes c where c.reference_id=r.request_id);
+-- After initial claims exist, historical originals need not reserve a file forever.
+alter table public.inventory_responsiva_references
+  drop constraint if exists inventory_responsiva_references_web_id_library_id_file_id_key;
+
+-- Current reference query includes the complete typed chain; original remains immutable.
+create or replace function public.inventory_responsiva_reference(p_assignment uuid,p_movement uuid,p_draft uuid)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_responsiva_reference$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_admin() and (public.is_it() or public.is_super_admin())) then
+    raise exception using errcode='42501',message='Acceso a referencias denegado';
+  end if;
+  if public.inventory_responsiva_context(p_assignment,p_movement,p_draft) is null then return null; end if;
+  select jsonb_build_object('assignment_id',p_assignment,'movement_request_id',p_movement,'draft_request_id',p_draft,
+    'reference',(select to_jsonb(r) from public.inventory_responsiva_references r where r.draft_request_id=p_draft),
+    'changes',coalesce((select jsonb_agg(to_jsonb(c) order by c.revision) from public.inventory_responsiva_reference_changes c
+      join public.inventory_responsiva_references r on r.request_id=c.reference_id where r.draft_request_id=p_draft),'[]'::jsonb),
+    'sources',coalesce((select jsonb_agg(jsonb_build_object('web_id',s.web_id,'library_id',s.library_id)
+      order by s.web_id,s.library_id) from public.inventory_responsiva_sources s where s.active),'[]'::jsonb))
+    into v_data;
+  return v_data;
+end
+$inventory_responsiva_reference$;
+revoke all on function public.inventory_responsiva_reference(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_responsiva_reference(uuid,uuid,uuid) to authenticated;
+
+
+-- Initial registration now also atomically claims the active file.
+create or replace function inventory_private.register_responsiva_reference(
+  p_request uuid,p_assignment uuid,p_movement uuid,p_draft uuid,p_web uuid,p_library uuid,p_file uuid,p_confirmed boolean)
+returns uuid language plpgsql security definer set search_path=''
+as $inventory_register_responsiva_reference$
+declare v_actor uuid:=auth.uid(); v_old public.inventory_responsiva_references%rowtype;
+begin
+  if v_actor is null or not (public.is_admin() and (public.is_it() or public.is_super_admin())) then
+    raise exception using errcode='42501',message='Acceso a referencias denegado';
+  end if;
+  if p_request is null or p_assignment is null or p_movement is null or p_draft is null or p_web is null
+    or p_library is null or p_file is null or p_file='00000000-0000-0000-0000-000000000000' or p_confirmed is distinct from true then
+    raise exception using errcode='22023',message='Referencia o confirmación inválida';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:responsiva:reference:'||p_request::text,0));
+  -- Serialize competitors per draft. The existing preparation and its movement must match exactly.
+  perform request_id from public.inventory_responsiva_drafts where request_id=p_draft for update;
+  if not found or public.inventory_responsiva_context(p_assignment,p_movement,p_draft) is null then
+    raise exception using errcode='22023',message='Preparación no verificable';
+  end if;
+  select * into v_old from public.inventory_responsiva_references where request_id=p_request;
+  if found then
+    if v_old.recorded_by=v_actor and v_old.draft_request_id=p_draft and v_old.web_id=p_web
+      and v_old.library_id=p_library and v_old.file_id=p_file then return v_old.request_id; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  if exists(select 1 from public.inventory_responsiva_reference_changes where request_id=p_request) then
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado'; end if;
+  -- Hold the approved source stable while registering; disabled sources cannot accept new references.
+  perform web_id from public.inventory_responsiva_sources where web_id=p_web and library_id=p_library and active for share;
+  if not found then raise exception using errcode='22023',message='Biblioteca no aprobada o inactiva'; end if;
+  insert into public.inventory_responsiva_references(request_id,draft_request_id,web_id,library_id,file_id,recorded_by)
+    values(p_request,p_draft,p_web,p_library,p_file,v_actor);
+  insert into inventory_private.responsiva_reference_heads(reference_id,head_request_id,revision,web_id,library_id,file_id)
+    values(p_request,p_request,0,p_web,p_library,p_file);
+  return p_request;
+end
+$inventory_register_responsiva_reference$;
+revoke all on function inventory_private.register_responsiva_reference(uuid,uuid,uuid,uuid,uuid,uuid,uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.register_responsiva_reference(uuid,uuid,uuid,uuid,uuid,uuid,uuid,boolean) to authenticated;
+
+
+create or replace function inventory_private.change_responsiva_reference(
+  p_request uuid,p_assignment uuid,p_movement uuid,p_draft uuid,p_expected uuid,p_action text,p_reason text,
+  p_web uuid,p_library uuid,p_file uuid,p_confirmed boolean)
+returns uuid language plpgsql security definer set search_path=''
+as $inventory_change_responsiva_reference$
+declare v_actor uuid:=auth.uid(); v_original public.inventory_responsiva_references%rowtype;
+  v_head inventory_private.responsiva_reference_heads%rowtype; v_old public.inventory_responsiva_reference_changes%rowtype;
+begin
+  if v_actor is null or not (public.is_admin() and (public.is_it() or public.is_super_admin())) then
+    raise exception using errcode='42501',message='Acceso a referencias denegado';
+  end if;
+  if p_request is null or p_assignment is null or p_movement is null or p_draft is null or p_expected is null
+    or p_action is null or p_action not in ('correct','void','restore')
+    or p_reason is null or p_reason not in ('wrong_file','wrong_library','wrong_movement','review_failed','other_verified')
+    or p_confirmed is distinct from true
+    or (p_action='void' and (p_web is not null or p_library is not null or p_file is not null))
+    or (p_action in ('correct','restore') and (p_web is null or p_library is null or p_file is null
+      or p_file='00000000-0000-0000-0000-000000000000')) then
+    raise exception using errcode='22023',message='Cambio o confirmación inválido';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:responsiva:reference:'||p_request::text,0));
+  perform request_id from public.inventory_responsiva_drafts where request_id=p_draft for update;
+  if not found or public.inventory_responsiva_context(p_assignment,p_movement,p_draft) is null then
+    raise exception using errcode='22023',message='Preparación no verificable'; end if;
+  select * into v_original from public.inventory_responsiva_references where draft_request_id=p_draft;
+  if not found then raise exception using errcode='22023',message='Referencia inicial no encontrada'; end if;
+  select * into v_old from public.inventory_responsiva_reference_changes where request_id=p_request;
+  if found then
+    if v_old.recorded_by=v_actor and v_old.reference_id=v_original.request_id and v_old.previous_request_id=p_expected
+      and v_old.action=p_action and v_old.reason=p_reason and v_old.web_id is not distinct from p_web
+      and v_old.library_id is not distinct from p_library and v_old.file_id is not distinct from p_file then return v_old.request_id; end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  if exists(select 1 from public.inventory_responsiva_references where request_id=p_request) then
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado'; end if;
+  select * into v_head from inventory_private.responsiva_reference_heads where reference_id=v_original.request_id for update;
+  if not found or v_head.head_request_id<>p_expected or v_head.revision>=100 then
+    raise exception using errcode='22023',message='Referencia cambió o requiere revisión administrativa'; end if;
+  if (p_action in ('void','correct') and v_head.file_id is null) or (p_action='restore' and v_head.file_id is not null)
+    or (p_action='correct' and (v_head.web_id,v_head.library_id,v_head.file_id)=(p_web,p_library,p_file)) then
+    raise exception using errcode='22023',message='Cambio incompatible con el estado actual'; end if;
+  if p_action in ('correct','restore') then
+    perform web_id from public.inventory_responsiva_sources where web_id=p_web and library_id=p_library and active for share;
+    if not found then raise exception using errcode='22023',message='Biblioteca no aprobada o inactiva'; end if;
+  end if;
+  -- The unique current-claim constraint rejects competing assignments of the same active file.
+  update inventory_private.responsiva_reference_heads set head_request_id=p_request,revision=v_head.revision+1,
+    web_id=p_web,library_id=p_library,file_id=p_file where reference_id=v_original.request_id;
+  insert into public.inventory_responsiva_reference_changes(request_id,reference_id,previous_request_id,revision,
+    action,reason,web_id,library_id,file_id,recorded_by)
+    values(p_request,v_original.request_id,p_expected,v_head.revision+1,p_action,p_reason,p_web,p_library,p_file,v_actor);
+  return p_request;
+end
+$inventory_change_responsiva_reference$;
+revoke all on function inventory_private.change_responsiva_reference(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.change_responsiva_reference(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,uuid,boolean) to authenticated;
+
+create or replace function public.inventory_change_responsiva_reference(
+  p_request uuid,p_assignment uuid,p_movement uuid,p_draft uuid,p_expected uuid,p_action text,p_reason text,
+  p_web uuid,p_library uuid,p_file uuid,p_confirmed boolean)
+returns uuid language sql security invoker set search_path=''
+as $inventory_change_responsiva_reference$
+  select inventory_private.change_responsiva_reference(p_request,p_assignment,p_movement,p_draft,p_expected,p_action,
+    p_reason,p_web,p_library,p_file,p_confirmed);
+$inventory_change_responsiva_reference$;
+revoke all on function public.inventory_change_responsiva_reference(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_change_responsiva_reference(uuid,uuid,uuid,uuid,uuid,text,text,uuid,uuid,uuid,boolean) to authenticated;

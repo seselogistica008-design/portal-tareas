@@ -1150,23 +1150,41 @@
       throw new Error('Solicitud de preparación inválida');
     return Object.freeze({requestId,assignmentId:data.assignment_id,movementId});
   }
+  const responsivaChangeReasons=Object.freeze({wrong_file:'Archivo incorrecto',wrong_library:'Biblioteca incorrecta',wrong_movement:'Movimiento incorrecto',review_failed:'Revisión no satisfactoria',other_verified:'Otro error verificado'});
+  const responsivaChangeActions=Object.freeze({correct:'Corrección',void:'Anulación',restore:'Nuevo registro tras anulación'});
   function normalizeResponsivaReference(data,scope){
     const id=v=>typeof v==='string'&&uuid.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
     if(!scope||![scope.assignmentId,scope.movementId,scope.draftId].every(id)||
       !data||data.assignment_id!==scope.assignmentId||data.movement_request_id!==scope.movementId||data.draft_request_id!==scope.draftId||
-      !Array.isArray(data.sources))throw new Error('Referencia de responsiva inválida');
+      !Array.isArray(data.sources)||!Array.isArray(data.changes)||data.changes.length>100)throw new Error('Referencia de responsiva inválida');
     const seen=new Set();
     for(const s of data.sources){
       if(!s||!id(s.web_id)||!id(s.library_id)||seen.has(s.web_id+'/'+s.library_id))throw new Error('Biblioteca inválida');
       seen.add(s.web_id+'/'+s.library_id);
     }
     const r=data.reference;
-    if(r!==null){
-      if(!r||r.draft_request_id!==scope.draftId||![r.request_id,r.web_id,r.library_id,r.file_id,r.recorded_by].every(id))
-        throw new Error('Registro de referencia inválido');
-      custodyTime(r.recorded_at);
+    if(r===null){if(data.changes.length)throw new Error('Historial sin registro inicial');return data;}
+    if(!r||r.draft_request_id!==scope.draftId||![r.request_id,r.web_id,r.library_id,r.file_id,r.recorded_by].every(id))
+      throw new Error('Registro de referencia inválido');
+    custodyTime(r.recorded_at);
+    const requests=new Set([r.request_id]);let previous=r,active=true;
+    for(let i=0;i<data.changes.length;i++){
+      const c=data.changes[i];
+      if(!c||c.reference_id!==r.request_id||c.previous_request_id!==previous.request_id||c.revision!==i+1||
+        !id(c.request_id)||requests.has(c.request_id)||!id(c.recorded_by)||!Object.hasOwn(responsivaChangeActions,c.action)||
+        !Object.hasOwn(responsivaChangeReasons,c.reason)||
+        (c.action==='void'?(!active||![c.web_id,c.library_id,c.file_id].every(v=>v===null)):
+          ((c.action==='restore')===active||![c.web_id,c.library_id,c.file_id].every(id)))||
+        (c.action==='correct'&&c.web_id===previous.web_id&&c.library_id===previous.library_id&&c.file_id===previous.file_id))
+        throw new Error('Cadena de referencia inválida');
+      custodyTime(c.recorded_at);requests.add(c.request_id);previous=c;active=c.action!=='void';
     }
     return data;
+  }
+  function responsivaReferenceState(data,scope){
+    normalizeResponsivaReference(data,scope);
+    const head=data.changes.at(-1)||data.reference;
+    return Object.freeze({head,active:!!head&&head.action!=='void',revision:data.changes.length});
   }
   function buildResponsivaReference(data,scope,sourceIndex,fileId,requestId,confirmed){
     normalizeResponsivaReference(data,scope);
@@ -1175,6 +1193,20 @@
     if(data.reference!==null||!source||!id(fileId)||!id(requestId)||confirmed!==true)throw new Error('Referencia inválida');
     return Object.freeze({requestId,assignmentId:scope.assignmentId,movementId:scope.movementId,draftId:scope.draftId,
       webId:source.web_id,libraryId:source.library_id,fileId:fileId.toLowerCase(),confirmed:true});
+  }
+  function buildResponsivaChange(data,scope,action,reason,sourceIndex,fileId,requestId,confirmed){
+    const state=responsivaReferenceState(data,scope);
+    const id=v=>typeof v==='string'&&uuid.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
+    const source=Number.isSafeInteger(sourceIndex)&&sourceIndex>=0?data.sources[sourceIndex]:null;
+    if(!state.head||state.revision>=100||!Object.hasOwn(responsivaChangeActions,action)||!Object.hasOwn(responsivaChangeReasons,reason)||
+      !id(requestId)||confirmed!==true||requestId===data.reference.request_id||data.changes.some(c=>c.request_id===requestId)||
+      (action==='restore')===state.active||
+      (action==='void'?(sourceIndex!==null||fileId!==null):(!source||!id(fileId)))||
+      (action==='correct'&&source.web_id===state.head.web_id&&source.library_id===state.head.library_id&&fileId.toLowerCase()===state.head.file_id))
+      throw new Error('Cambio de referencia inválido');
+    return Object.freeze({requestId,assignmentId:scope.assignmentId,movementId:scope.movementId,draftId:scope.draftId,
+      expectedId:state.head.request_id,action,reason,webId:action==='void'?null:source.web_id,
+      libraryId:action==='void'?null:source.library_id,fileId:action==='void'?null:fileId.toLowerCase(),confirmed:true});
   }
   function mountResponsivaEvents(panel,api,expected,actions){
     const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
@@ -1251,40 +1283,78 @@
       const back=()=>{referencePending=null;void load();};
       function display(data,notice){
         if(!current())return;
-        const view=el('div',null,'inv-dashboard-content');
+        const state=responsivaReferenceState(data,scope),view=el('div',null,'inv-dashboard-content');
         view.append(el('h3','Referencia privada · '+responsivaDirections[event.direction]),el('p','Movimiento: '+scope.movementId,'inv-muted'));
         if(notice)view.append(el('p',notice,'inv-status'));
+        const describe=(r)=>el('p','Sitio: '+r.web_id+' · Biblioteca: '+r.library_id+' · Archivo: '+r.file_id);
         if(data.reference){
-          const r=data.reference;
-          referencePending=null;
-          view.append(el('p','Referencia registrada tras revisión manual. No certifica firma ni acceso actual al archivo.','inv-muted'),
-            el('p','Sitio (Web ID): '+r.web_id),el('p','Biblioteca (List ID): '+r.library_id),
-            el('p','Archivo (Unique ID): '+r.file_id),el('p','Registrada: '+new Date(r.recorded_at).toLocaleString('es-MX')+' · Actor: '+r.recorded_by),
-            el('p','Solicitud: '+r.request_id,'inv-muted'));
-        }else if(referencePending){
+          view.append(el('strong',state.active?'Referencia vigente por revisión manual':'Referencia anulada'),
+            el('p','No certifica firma, vigencia del archivo ni acceso actual.','inv-muted'));
+          if(state.active)view.append(describe(state.head));
+          view.append(el('p','Último registro: '+new Date(state.head.recorded_at).toLocaleString('es-MX')+' · Actor: '+state.head.recorded_by));
+          const history=el('details');history.append(el('summary','Historial de referencias ('+(1+data.changes.length)+')'));
+          for(const r of [data.reference,...data.changes]){
+            const item=el('div',null,'inv-panel');
+            item.append(el('strong',r.action?responsivaChangeActions[r.action]:'Registro inicial'),
+              el('p',new Date(r.recorded_at).toLocaleString('es-MX')+' · Actor: '+r.recorded_by+' · Solicitud: '+r.request_id,'inv-muted'));
+            if(r.action)item.append(el('p','Motivo: '+responsivaChangeReasons[r.reason]));
+            if(r.file_id)item.append(describe(r));
+            history.append(item);
+          }
+          view.append(history);
+        }
+        if(referencePending){
           view.append(el('p','Resultado no verificado. Reintenta la misma solicitud o consulta otra vez.','inv-status'),
             el('p','Solicitud: '+referencePending.requestId,'inv-muted'),btn('Reintentar la misma solicitud',()=>void saveReference()),btn('Consultar',()=>void read()));
-        }else if(!data.sources.length){
+        }else if(state.revision>=100){
+          view.append(el('p','El historial alcanzó su límite de revisiones. Solicita revisión administrativa.','inv-status'));
+        }else if(!data.reference&&!data.sources.length){
           view.append(el('p','No hay bibliotecas aprobadas activas. Solicita autorización y configuración antes de registrar referencias.','inv-status'));
         }else{
-          view.append(el('p','Abre el PDF únicamente desde SharePoint corporativo. Verifica ambas páginas, la firma, el equipo y el movimiento exactos. Copia solo los identificadores autorizados; no enlaces compartidos, nombres, tokens ni archivos. El registro no se puede editar ni eliminar desde el portal.','inv-muted'));
-          const label=el('label','Biblioteca aprobada'),select=el('select');
-          const empty=el('option','Seleccionar biblioteca');empty.value='';select.append(empty);
-          data.sources.forEach((s,i)=>{const option=el('option','Sitio '+s.web_id+' / Biblioteca '+s.library_id);option.value=String(i);select.append(option);});label.append(select);
+          view.append(el('p','No se elimina el historial ni se altera SharePoint. Para registrar o corregir, verifica manualmente las dos páginas, la firma, el equipo y el movimiento exactos del PDF en SharePoint autorizado.','inv-muted'));
+          const action=el('select'),reason=el('select'),actionLabel=el('label','Operación'),reasonLabel=el('label','Motivo');
+          const addOption=(select,value,label)=>{const o=el('option',label);o.value=value;select.append(o);};
+          addOption(action,'','Seleccionar operación');
+          if(data.reference){
+            if(state.active){
+              if(data.sources.length)addOption(action,'correct','Corregir referencia');
+              addOption(action,'void','Anular referencia');
+            }else if(data.sources.length)addOption(action,'restore','Registrar nueva referencia tras anulación');
+            addOption(reason,'','Seleccionar motivo');
+            for(const [value,label] of Object.entries(responsivaChangeReasons))addOption(reason,value,label);
+            actionLabel.append(action);reasonLabel.append(reason);view.append(actionLabel,reasonLabel);
+          }
+          const sourceLabel=el('label','Biblioteca aprobada'),select=el('select');
+          addOption(select,'','Seleccionar biblioteca');
+          data.sources.forEach((s,i)=>addOption(select,String(i),'Sitio '+s.web_id+' / Biblioteca '+s.library_id));sourceLabel.append(select);
           const fileLabel=el('label','Unique ID del archivo PDF'),file=el('input');
           file.type='text';file.maxLength=36;file.autocomplete='off';file.spellcheck=false;fileLabel.append(file);
-          const confirm=el('input');confirm.type='checkbox';const confirmation=el('label');
-          confirmation.append(confirm,doc.createTextNode(' Confirmo que revisé manualmente el PDF firmado correspondiente y que su ubicación está autorizada. Entiendo que esto no certifica la firma.'));
-          const submit=btn('Registrar referencia privada',()=>{
+          const sourceFields=el('div',null,'inv-dashboard-content');sourceFields.append(sourceLabel,fileLabel);
+          const confirm=el('input');confirm.type='checkbox';const confirmation=el('label'),confirmText=doc.createTextNode('');
+          confirmation.append(confirm,confirmText);
+          const submit=btn('Confirmar operación',()=>{
             if(!current()||busy||reading||referencePending)return;
             try{
-              referencePending=buildResponsivaReference(data,scope,select.value===''?-1:Number(select.value),file.value.trim(),globalThis.crypto.randomUUID(),confirm.checked);
+              const requestId=globalThis.crypto.randomUUID(),index=select.value===''?-1:Number(select.value),fileId=file.value.trim();
+              referencePending=data.reference
+                ?buildResponsivaChange(data,scope,action.value,reason.value,action.value==='void'?null:index,action.value==='void'?null:fileId,requestId,confirm.checked)
+                :buildResponsivaReference(data,scope,index,fileId,requestId,confirm.checked);
               void saveReference();
-            }catch(_){view.append(el('p','Selecciona la biblioteca, un identificador UUID válido y confirma la revisión.','inv-status'));}
+            }catch(_){view.append(el('p','Revisa la operación, motivo, identificadores y confirmación.','inv-status'));}
           });
-          const update=()=>{submit.disabled=!confirm.checked||select.value===''||!uuid.test(file.value.trim());};
-          submit.disabled=true;select.addEventListener('change',update);file.addEventListener('input',update);confirm.addEventListener('change',update);
-          view.append(label,fileLabel,confirmation,submit);
+          const update=(reset=false)=>{
+            if(reset)confirm.checked=false;
+            const isVoid=action.value==='void',needsFile=!data.reference||!isVoid;
+            sourceFields.hidden=!needsFile;select.disabled=!needsFile;file.disabled=!needsFile;
+            confirmText.nodeValue=isVoid?' Confirmo que esta referencia debe dejar de estar vigente; no se eliminará ningún PDF ni el historial.'
+              :' Confirmo que verifiqué manualmente el PDF firmado y la ubicación autorizada; esto no certifica firma.';
+            submit.disabled=!confirm.checked||(data.reference&&(!action.value||!reason.value))||
+              (needsFile&&(select.value===''||!uuid.test(file.value.trim())));
+          };
+          action.addEventListener('change',()=>update(true));reason.addEventListener('change',()=>update(true));
+          select.addEventListener('change',()=>update(true));file.addEventListener('input',()=>update(true));confirm.addEventListener('change',()=>update());
+          update();view.append(sourceFields,confirmation,submit);
+          if(data.reference&&!state.active&&!data.sources.length)view.append(el('p','No hay bibliotecas aprobadas activas para registrar una nueva referencia.','inv-status'));
         }
         view.append(btn('Volver a movimientos',back));content.replaceChildren(view);
       }
@@ -1294,8 +1364,17 @@
         try{
           const data=normalizeResponsivaReference(await api.responsivaReference(scope),scope);
           if(!current())return;
-          if(referencePending&&data.reference&&data.reference.request_id!==referencePending.requestId)
-            notice='Existe una referencia registrada distinta de la solicitud pendiente. No se harán cambios.';
+          if(referencePending){
+            const request=referencePending,state=responsivaReferenceState(data,scope);
+            const matched=request.action?data.changes.find(c=>c.request_id===request.requestId):data.reference?.request_id===request.requestId?data.reference:null;
+            if(matched){
+              const exact=matched.web_id===request.webId&&matched.library_id===request.libraryId&&matched.file_id===request.fileId&&
+                (!request.action||(matched.action===request.action&&matched.reason===request.reason&&matched.previous_request_id===request.expectedId));
+              referencePending=null;notice=exact?'Registro confirmado en el historial.':'La solicitud visible no coincide con la operación pendiente. Revisa el historial.';
+            }else if(request.action?state.head?.request_id!==request.expectedId:!!data.reference){
+              referencePending=null;notice='La referencia cambió. Revisa el historial antes de iniciar otra operación.';
+            }
+          }
           display(data,notice);
         }catch(_){
           if(current())content.replaceChildren(el('p','No se pudo verificar la referencia.','inv-status'),
@@ -1306,7 +1385,7 @@
         if(!current()||busy||reading||!referencePending)return;
         const request=referencePending;busy=true;content.replaceChildren(el('p','Registrando referencia privada…','inv-muted'));
         let result;
-        try{result=await api.registerResponsivaReference(request);}catch(_){result={status:'unknown'};}
+        try{result=await (request.action?api.changeResponsivaReference(request):api.registerResponsivaReference(request));}catch(_){result={status:'unknown'};}
         busy=false;if(!current())return;
         if(result?.status==='rejected'){referencePending=null;void read('Registro no aceptado. Revisa el estado antes de continuar.');return;}
         if(result?.status==='saved'&&result.resultId===request.requestId){void read();return;}
@@ -1769,5 +1848,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,buildResponsivaReference,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,mount});
 });

@@ -1764,6 +1764,134 @@ begin
 end
 $reference_anon$;
 
+
+-- Append-only correction, void and restoration; released active claims can be reassigned.
+reset role;
+update public.inventory_responsiva_sources set active=true where library_id='fc200000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $reference_changes_smoke$
+declare r public.inventory_responsiva_references%rowtype; d public.inventory_responsiva_drafts%rowtype;
+  ret public.inventory_responsiva_drafts%rowtype; correction uuid:=gen_random_uuid(); annul uuid:=gen_random_uuid();
+  restore_req uuid:=gen_random_uuid(); next_file uuid:=gen_random_uuid(); other_req uuid:=gen_random_uuid();
+  data jsonb; i int; n int;
+begin
+  select * into strict r from public.inventory_responsiva_references;
+  select * into strict d from public.inventory_responsiva_drafts where request_id=r.draft_request_id;
+  select * into strict ret from public.inventory_responsiva_drafts where assignment_id=d.assignment_id and direction='return';
+  data:=public.inventory_responsiva_reference(d.assignment_id,d.movement_request_id,d.request_id);
+  if data->'changes' is distinct from '[]'::jsonb then raise exception 'unexpected changes'; end if;
+  begin
+    perform public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'correct','wrong_file',r.web_id,r.library_id,next_file,false);
+    raise exception using errcode='XX000',message='unconfirmed correction accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'void','wrong_file',r.web_id,r.library_id,next_file,true);
+    raise exception using errcode='XX000',message='void with a file accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'correct','invalid',r.web_id,r.library_id,next_file,true);
+    raise exception using errcode='XX000',message='invalid reason accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'restore','wrong_file',r.web_id,r.library_id,next_file,true);
+    raise exception using errcode='XX000',message='restore active accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(correction,d.assignment_id,ret.movement_request_id,d.request_id,r.request_id,'correct','wrong_file',r.web_id,r.library_id,next_file,true);
+    raise exception using errcode='XX000',message='wrong movement accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'correct','wrong_file',r.web_id,r.library_id,r.file_id,true);
+    raise exception using errcode='XX000',message='same current file accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'correct','wrong_file',r.web_id,r.library_id,next_file,true)
+    is distinct from correction then raise exception 'correction failed'; end if;
+  -- Initial file is released for the correct movement, while the original remains immutable.
+  if public.inventory_register_responsiva_reference(other_req,ret.assignment_id,ret.movement_request_id,ret.request_id,r.web_id,r.library_id,r.file_id,true)
+    is distinct from other_req then raise exception 'released file could not be assigned'; end if;
+  begin
+    perform public.inventory_change_responsiva_reference(gen_random_uuid(),d.assignment_id,d.movement_request_id,d.request_id,correction,'correct','wrong_file',r.web_id,r.library_id,r.file_id,true);
+    raise exception using errcode='XX000',message='active file collision accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(annul,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'void','wrong_file',null,null,null,true);
+    raise exception using errcode='XX000',message='stale head accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_responsiva_reference(annul,d.assignment_id,d.movement_request_id,d.request_id,correction,'void','review_failed',null,null,null,true)
+    is distinct from annul then raise exception 'void failed'; end if;
+  if public.inventory_change_responsiva_reference(correction,d.assignment_id,d.movement_request_id,d.request_id,r.request_id,'correct','wrong_file',r.web_id,r.library_id,next_file,true)
+    is distinct from correction then raise exception 'historical retry failed'; end if;
+  begin
+    perform public.inventory_change_responsiva_reference(gen_random_uuid(),d.assignment_id,d.movement_request_id,d.request_id,annul,'void','review_failed',null,null,null,true);
+    raise exception using errcode='XX000',message='repeat void accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_change_responsiva_reference(restore_req,d.assignment_id,d.movement_request_id,d.request_id,annul,'restore','wrong_file',r.web_id,'fc200000-0000-4000-8000-000000000002',next_file,true);
+    raise exception using errcode='XX000',message='inactive source accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_change_responsiva_reference(restore_req,d.assignment_id,d.movement_request_id,d.request_id,annul,'restore','review_failed',r.web_id,r.library_id,next_file,true)
+    is distinct from restore_req then raise exception 'restore failed'; end if;
+  data:=public.inventory_responsiva_reference(d.assignment_id,d.movement_request_id,d.request_id);
+  if data#>>'{reference,file_id}' is distinct from r.file_id::text or jsonb_array_length(data->'changes')<>3
+    or data#>>'{changes,0,previous_request_id}' is distinct from r.request_id::text
+    or data#>>'{changes,0,file_id}' is distinct from next_file::text
+    or data#>>'{changes,1,action}' is distinct from 'void' or data#>'{changes,1,file_id}' is distinct from 'null'::jsonb
+    or data#>>'{changes,2,previous_request_id}' is distinct from annul::text or data#>>'{changes,2,request_id}' is distinct from restore_req::text
+    or data#>>'{changes,2,recorded_by}' is distinct from auth.uid()::text
+    then raise exception 'incorrect immutable chain'; end if;
+  begin
+    update public.inventory_responsiva_reference_changes set reason='wrong_file';
+    raise exception using errcode='XX000',message='direct changes update accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.inventory_responsiva_reference_changes;
+    raise exception using errcode='XX000',message='direct changes delete accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    update inventory_private.responsiva_reference_heads set revision=0;
+    raise exception using errcode='XX000',message='direct head update accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_responsiva_reference_changes;
+    if i in (3,5) then
+      if n<>3 then raise exception 'admin change history missing'; end if;
+      if i=5 then
+        begin
+          perform public.inventory_change_responsiva_reference(restore_req,d.assignment_id,d.movement_request_id,d.request_id,annul,'restore','review_failed',r.web_id,r.library_id,next_file,true);
+          raise exception using errcode='XX000',message='cross-actor retry accepted';
+        exception when invalid_parameter_value then null; end;
+      end if;
+    else
+      if n<>0 then raise exception 'change RLS bypass'; end if;
+      begin
+        perform public.inventory_change_responsiva_reference(gen_random_uuid(),d.assignment_id,d.movement_request_id,d.request_id,restore_req,'void','review_failed',null,null,null,true);
+        raise exception using errcode='XX000',message='unauthorized change accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end
+$reference_changes_smoke$;
+reset role;
+do $reference_head_integrity$
+begin
+  if (select count(*) from inventory_private.responsiva_reference_heads)<>2
+    or not exists(select 1 from inventory_private.responsiva_reference_heads h join public.inventory_responsiva_reference_changes c
+      on c.request_id=h.head_request_id and c.revision=h.revision where c.action='restore' and h.file_id=c.file_id and h.revision=3)
+    then raise exception 'private claims inconsistent'; end if;
+end
+$reference_head_integrity$;
+set local role anon;
+do $reference_change_anon$
+begin
+  begin
+    perform public.inventory_change_responsiva_reference(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'void','review_failed',null,null,null,true);
+    raise exception using errcode='XX000',message='anonymous change accepted';
+  exception when insufficient_privilege then null; end;
+end
+$reference_change_anon$;
+
 -- A duplicate legacy audit event is ambiguous, not a second candidate.
 reset role;
 insert into public.inventory_audit(request_id,actor_id,action,subject_id,related_id,result_id)

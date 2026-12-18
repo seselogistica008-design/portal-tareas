@@ -452,7 +452,7 @@ test('signed PDF references accept only a verified scope, approved library, UUID
   const id=n=>'95000000-0000-4000-8000-'+String(n).padStart(12,'0');
   const scope={assignmentId:id(1),movementId:id(2),draftId:id(3)};
   const source={web_id:id(4),library_id:id(5)};
-  const data={assignment_id:id(1),movement_request_id:id(2),draft_request_id:id(3),reference:null,sources:[source]};
+  const data={assignment_id:id(1),movement_request_id:id(2),draft_request_id:id(3),reference:null,changes:[],sources:[source]};
   assert.equal(normalizeResponsivaReference(data,scope),data);
   assert.deepEqual(buildResponsivaReference(data,scope,0,id(6),id(7),true),
     {requestId:id(7),assignmentId:id(1),movementId:id(2),draftId:id(3),webId:id(4),libraryId:id(5),fileId:id(6),confirmed:true});
@@ -467,4 +467,35 @@ test('signed PDF references accept only a verified scope, approved library, UUID
   assert.doesNotThrow(()=>normalizeResponsivaReference({...data,sources:[],reference},scope));
   assert.throws(()=>normalizeResponsivaReference({...data,reference:{...reference,draft_request_id:id(9)}},scope));
   assert.throws(()=>buildResponsivaReference({...data,reference},scope,0,id(9),id(10),true));
+});
+
+test('responsiva reference history is a linear typed chain, with stale revision, void and restore controls',()=>{
+  const {normalizeResponsivaReference,responsivaReferenceState,buildResponsivaChange}=require('../assets/inventory-workspace.js');
+  const id=n=>'96000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const scope={assignmentId:id(1),movementId:id(2),draftId:id(3)};
+  const source={web_id:id(4),library_id:id(5)},time='2026-12-18T00:00:00.123456+00:00';
+  const reference={request_id:id(6),draft_request_id:id(3),...source,file_id:id(7),recorded_by:id(8),recorded_at:time};
+  const base={assignment_id:id(1),movement_request_id:id(2),draft_request_id:id(3),reference,sources:[source],changes:[]};
+  const correction={request_id:id(9),reference_id:id(6),previous_request_id:id(6),revision:1,action:'correct',reason:'wrong_file',
+    ...source,file_id:id(10),recorded_by:id(8),recorded_at:time};
+  const annul={...correction,request_id:id(11),previous_request_id:id(9),revision:2,action:'void',reason:'review_failed',web_id:null,library_id:null,file_id:null};
+  const restore={...correction,request_id:id(12),previous_request_id:id(11),revision:3,action:'restore'};
+  assert.deepEqual(buildResponsivaChange(base,scope,'correct','wrong_file',0,id(10),id(9),true),
+    {requestId:id(9),assignmentId:id(1),movementId:id(2),draftId:id(3),expectedId:id(6),action:'correct',reason:'wrong_file',
+      webId:id(4),libraryId:id(5),fileId:id(10),confirmed:true});
+  const voided={...base,changes:[correction,annul]};
+  assert.deepEqual(responsivaReferenceState(voided,scope),{head:annul,active:false,revision:2});
+  assert.equal(buildResponsivaChange(voided,scope,'restore','review_failed',0,id(10),id(12),true).expectedId,id(11));
+  assert.equal(buildResponsivaChange({...base,changes:[correction]},scope,'void','review_failed',null,null,id(11),true).fileId,null);
+  assert.deepEqual(responsivaReferenceState({...base,changes:[correction,annul,restore]},scope),{head:restore,active:true,revision:3});
+  for(const wrong of [[{...correction,previous_request_id:id(99)}],[{...correction,revision:2}],
+    [{...correction,file_id:id(7)}],[correction,{...annul,file_id:id(10)}],[correction,{...annul,reason:'arbitrary'}],
+    [correction,{...annul,request_id:id(9)}],[{...restore,previous_request_id:id(6),revision:1}]])
+    assert.throws(()=>normalizeResponsivaReference({...base,changes:wrong},scope));
+  for(const args of [['correct','wrong_file',0,id(7),id(9),true],['restore','review_failed',0,id(10),id(12),true],
+    ['void','wrong_file',0,id(10),id(11),true],['void','unknown',null,null,id(11),true],['void','wrong_file',null,null,id(6),true],
+    ['void','wrong_file',null,null,id(11),false]])
+    assert.throws(()=>buildResponsivaChange(base,scope,...args));
+  assert.throws(()=>buildResponsivaChange(voided,scope,'void','review_failed',null,null,id(12),true));
+  assert.throws(()=>buildResponsivaChange(voided,scope,'correct','wrong_file',0,id(12),id(13),true));
 });
