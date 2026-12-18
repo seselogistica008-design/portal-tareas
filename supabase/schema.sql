@@ -8267,3 +8267,119 @@ end
 $inventory_linked_custody_history$;
 revoke all on function public.inventory_linked_custody_history(uuid,uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_linked_custody_history(uuid,uuid,integer) to authenticated;
+
+
+-- Fase 5A: immutable document preparation records, never signature evidence.
+-- Only typed metadata is persisted; no form content, files, URLs or secrets.
+create table if not exists public.inventory_responsiva_drafts (
+  request_id uuid primary key,
+  movement_request_id uuid not null unique references public.inventory_audit(request_id) on delete restrict,
+  assignment_id uuid not null references public.inventory_assignments(id) on delete restrict,
+  direction text not null check (direction in ('assign','return')),
+  template_family text not null check (template_family in ('scanner','phone','computer')),
+  event_at timestamptz not null,
+  status text not null default 'draft' check (status='draft'),
+  created_by uuid not null,
+  created_at timestamptz not null default clock_timestamp(),
+  unique(assignment_id,direction)
+);
+alter table public.inventory_responsiva_drafts enable row level security;
+revoke all on public.inventory_responsiva_drafts from public,anon,authenticated,service_role;
+drop policy if exists inventory_responsiva_draft_read on public.inventory_responsiva_drafts;
+create policy inventory_responsiva_draft_read on public.inventory_responsiva_drafts for select to authenticated
+  using ((select public.is_it()) or (select public.is_super_admin()));
+grant select on public.inventory_responsiva_drafts to authenticated;
+
+create index if not exists inventory_audit_assignment_event_idx on public.inventory_audit(result_id,action)
+  where action in ('assign','return');
+
+-- One explicit assignment, at most two verified source movements.
+-- A legacy assignment without a matching audit event is not a document candidate.
+create or replace function public.inventory_responsiva_events(p_assignment uuid)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_responsiva_events$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_assignment is null then raise exception using errcode='22023',message='Asignación inválida'; end if;
+  with source_assignment as (
+    select s.id,s.asset_id,s.person_id,s.assigned_at,s.assigned_by,s.returned_at,s.returned_by,
+      case when a.category_code in ('scanner','phone','computer') then a.category_code end as template_family
+    from public.inventory_assignments s join public.inventory_assets a on a.id=s.asset_id where s.id=p_assignment
+  ), audit_candidates as (
+    select m.request_id as movement_request_id,m.action as direction,
+      case when m.action='assign' then s.assigned_at else s.returned_at end as event_at,
+      count(*) over(partition by m.action) as occurrences
+    from source_assignment s join public.inventory_audit m on m.result_id=s.id and m.subject_id=s.asset_id
+    where s.template_family is not null and m.action in ('assign','return') and m.import_source_key is null
+  ), verified as (
+    select c.movement_request_id,c.direction,c.event_at,
+      case when d.request_id is null then null else jsonb_build_object(
+        'request_id',d.request_id,'movement_request_id',d.movement_request_id,'assignment_id',d.assignment_id,
+        'direction',d.direction,'template_family',d.template_family,'event_at',d.event_at,
+        'status',d.status,'created_at',d.created_at) end as draft
+    from audit_candidates c
+    join public.inventory_audit m on m.request_id=c.movement_request_id
+    cross join source_assignment s
+    left join public.inventory_responsiva_drafts d on d.assignment_id=s.id and d.direction=c.direction
+    where c.occurrences=1 and c.event_at is not null and m.delta is null and m.reason is null
+      and ((c.direction='assign' and m.related_id=s.person_id and m.actor_id=s.assigned_by)
+        or (c.direction='return' and m.related_id=s.id and m.actor_id=s.returned_by))
+  )
+  select jsonb_build_object('assignment_id',s.id,'asset_id',s.asset_id,'person_id',s.person_id,'template_family',s.template_family,
+    'events',coalesce((select jsonb_agg(to_jsonb(v) order by v.event_at,v.direction) from verified v),'[]'::jsonb))
+    into v_data from source_assignment s;
+  return v_data;
+end
+$inventory_responsiva_events$;
+revoke all on function public.inventory_responsiva_events(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_responsiva_events(uuid) to authenticated;
+
+-- Atomic registration, explicit actor and a single draft per audited direction.
+-- No ability to issue, sign, update, delete, or modify underlying custody.
+create or replace function inventory_private.create_responsiva_draft(p_request uuid,p_assignment uuid,p_movement uuid)
+returns uuid language plpgsql security definer set search_path=''
+as $inventory_responsiva_draft$
+declare v_actor uuid:=auth.uid(); v_old public.inventory_responsiva_drafts%rowtype; v_data jsonb; v_event jsonb;
+begin
+  if v_actor is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_request is null or p_assignment is null or p_movement is null then
+    raise exception using errcode='22023',message='Solicitud inválida';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory:responsiva:'||p_request::text,0));
+  select * into v_old from public.inventory_responsiva_drafts where request_id=p_request;
+  if found then
+    if v_old.created_by=v_actor and v_old.assignment_id=p_assignment and v_old.movement_request_id=p_movement then
+      return v_old.request_id;
+    end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  -- Serialize competing preparations for either event of this assignment.
+  perform id from public.inventory_assignments where id=p_assignment for update;
+  if not found then raise exception using errcode='22023',message='Asignación no encontrada'; end if;
+  v_data:=public.inventory_responsiva_events(p_assignment);
+  select e into v_event from jsonb_array_elements(v_data->'events') e
+    where e->>'movement_request_id'=p_movement::text;
+  if v_event is null then raise exception using errcode='22023',message='Movimiento no verificable o sin plantilla'; end if;
+  if v_event->'draft'<>'null'::jsonb then
+    raise exception using errcode='23505',message='Ya existe preparación para este movimiento';
+  end if;
+  insert into public.inventory_responsiva_drafts(request_id,movement_request_id,assignment_id,direction,template_family,event_at,created_by)
+    values(p_request,p_movement,p_assignment,v_event->>'direction',v_data->>'template_family',(v_event->>'event_at')::timestamptz,v_actor);
+  return p_request;
+end
+$inventory_responsiva_draft$;
+revoke all on function inventory_private.create_responsiva_draft(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.create_responsiva_draft(uuid,uuid,uuid) to authenticated;
+
+create or replace function public.inventory_create_responsiva_draft(p_request uuid,p_assignment uuid,p_movement uuid)
+returns uuid language sql security invoker set search_path=''
+as $inventory_create_responsiva_draft$
+  select inventory_private.create_responsiva_draft(p_request,p_assignment,p_movement);
+$inventory_create_responsiva_draft$;
+revoke all on function public.inventory_create_responsiva_draft(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_create_responsiva_draft(uuid,uuid,uuid) to authenticated;

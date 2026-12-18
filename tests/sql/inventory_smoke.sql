@@ -1489,3 +1489,151 @@ begin
 end
 $custody_anon$;
 rollback;
+
+
+-- Phase 5A: document preparations refer to an actual audited assignment event.
+begin;
+insert into public.inventory_people(id,display_name) values ('fb100000-0000-4000-8000-000000000001','Synthetic');
+insert into public.inventory_assets(id,category_code,operational_state) values
+ ('fb200000-0000-4000-8000-000000000001','scanner','operational'),
+ ('fb200000-0000-4000-8000-000000000002','phone','operational'),
+ ('fb200000-0000-4000-8000-000000000003','computer','operational'),
+ ('fb200000-0000-4000-8000-000000000004','tablet','operational'),
+ ('fb200000-0000-4000-8000-000000000005','scanner','operational');
+-- Legacy assignment deliberately has no source operation.
+insert into public.inventory_assignments(id,asset_id,person_id,assigned_by) values
+ ('fb300000-0000-4000-8000-000000000001','fb200000-0000-4000-8000-000000000005',
+ 'fb100000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $responsiva_smoke$
+declare a uuid:='fb200000-0000-4000-8000-000000000001'; p uuid:='fb100000-0000-4000-8000-000000000001';
+  movement uuid:=gen_random_uuid(); returned uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); ret_req uuid:=gen_random_uuid();
+  assn uuid; second_assn uuid; peer uuid; m uuid; data jsonb; n int; i int; category text;
+begin
+  assn:=public.inventory_operation(movement,'assign',a,p);
+  data:=public.inventory_responsiva_events(assn);
+  if data->>'template_family' is distinct from 'scanner' or data->>'asset_id' is distinct from a::text
+    or data->>'person_id' is distinct from p::text or jsonb_array_length(data->'events')<>1
+    or data#>>'{events,0,movement_request_id}' is distinct from movement::text
+    or data#>>'{events,0,direction}' is distinct from 'assign'
+    or data#>'{events,0,draft}' is distinct from 'null'::jsonb then raise exception 'incorrect responsiva candidate'; end if;
+  if public.inventory_create_responsiva_draft(req,assn,movement)<>req
+    or public.inventory_create_responsiva_draft(req,assn,movement)<>req then raise exception 'draft retry failed'; end if;
+  data:=public.inventory_responsiva_events(assn);
+  if not exists(select 1 from public.inventory_responsiva_drafts where request_id=req and created_by=auth.uid() and movement_request_id=movement)
+    or data#>>'{events,0,draft,request_id}' is distinct from req::text
+    or data#>>'{events,0,draft,status}' is distinct from 'draft'
+    or (data#>>'{events,0,draft,event_at}')::timestamptz is distinct from (select assigned_at from public.inventory_assignments where id=assn)
+    then raise exception 'draft provenance missing'; end if;
+  begin
+    perform public.inventory_create_responsiva_draft(gen_random_uuid(),assn,movement);
+    raise exception using errcode='XX000',message='duplicate draft accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_create_responsiva_draft(gen_random_uuid(),assn,returned);
+    raise exception using errcode='XX000',message='unrecorded return accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    update public.inventory_responsiva_drafts set status='draft' where request_id=req;
+    raise exception using errcode='XX000',message='client draft update accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.inventory_responsiva_drafts where request_id=req;
+    raise exception using errcode='XX000',message='client draft delete accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.inventory_responsiva_drafts(request_id,movement_request_id,assignment_id,direction,template_family,event_at,created_by)
+    values(gen_random_uuid(),movement,assn,'assign','scanner',clock_timestamp(),auth.uid());
+    raise exception using errcode='XX000',message='client draft insert accepted';
+  exception when insufficient_privilege then null; end;
+  perform public.inventory_operation(returned,'return',a,assn);
+  if public.inventory_create_responsiva_draft(ret_req,assn,returned)<>ret_req then raise exception 'return draft failed'; end if;
+  data:=public.inventory_responsiva_events(assn);
+  if jsonb_array_length(data->'events')<>2 or data#>>'{events,1,draft,request_id}' is distinct from ret_req::text
+    or data#>>'{events,1,direction}' is distinct from 'return' then raise exception 'return preparation missing'; end if;
+  second_assn:=public.inventory_operation(gen_random_uuid(),'assign',a,p);
+  begin
+    perform public.inventory_create_responsiva_draft(gen_random_uuid(),second_assn,movement);
+    raise exception using errcode='XX000',message='wrong assignment accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_create_responsiva_draft(req,assn,returned);
+    raise exception using errcode='XX000',message='changed request accepted';
+  exception when invalid_parameter_value then null; end;
+  if not exists(select 1 from public.inventory_assignments where id=second_assn and returned_at is null)
+    or (select count(*) from public.inventory_responsiva_drafts where assignment_id=assn)<>2 then raise exception 'custody or draft count changed'; end if;
+  for i in 2..4 loop
+    m:=gen_random_uuid();
+    peer:=public.inventory_operation(m,'assign',('fb200000-0000-4000-8000-00000000000'||i)::uuid,p);
+    data:=public.inventory_responsiva_events(peer);
+    category:=case i when 2 then 'phone' when 3 then 'computer' else null end;
+    if data->>'template_family' is distinct from category then raise exception 'wrong format family'; end if;
+    if i=4 then
+      if jsonb_array_length(data->'events')<>0 then raise exception 'unsupported candidate'; end if;
+      begin
+        perform public.inventory_create_responsiva_draft(gen_random_uuid(),peer,m);
+        raise exception using errcode='XX000',message='unsupported format accepted';
+      exception when invalid_parameter_value then null; end;
+    else
+      perform public.inventory_create_responsiva_draft(gen_random_uuid(),peer,m);
+    end if;
+  end loop;
+  if jsonb_array_length(public.inventory_responsiva_events('fb300000-0000-4000-8000-000000000001')->'events')<>0
+    or public.inventory_responsiva_events(gen_random_uuid()) is not null then raise exception 'unaudited or nonexistent candidate'; end if;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_responsiva_drafts;
+    if i in (1,3,5) then
+      if n<>4 or jsonb_array_length(public.inventory_responsiva_events(assn)->'events')<>2 then raise exception 'authorized draft read failed'; end if;
+      if i<>1 then
+        begin
+          perform public.inventory_create_responsiva_draft(req,assn,movement);
+          raise exception using errcode='XX000',message='other actor replay accepted';
+        exception when invalid_parameter_value then null; end;
+      end if;
+    else
+      if n<>0 then raise exception 'draft RLS bypass'; end if;
+      begin
+        perform public.inventory_responsiva_events(assn);
+        raise exception using errcode='XX000',message='unauthorized event read accepted';
+      exception when insufficient_privilege then null; end;
+      begin
+        perform public.inventory_create_responsiva_draft(gen_random_uuid(),assn,movement);
+        raise exception using errcode='XX000',message='unauthorized draft accepted';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+end
+$responsiva_smoke$;
+-- A duplicate legacy audit event is ambiguous, not a second candidate.
+reset role;
+insert into public.inventory_audit(request_id,actor_id,action,subject_id,related_id,result_id)
+select gen_random_uuid(),m.actor_id,m.action,m.subject_id,m.related_id,m.result_id
+from public.inventory_audit m join public.inventory_responsiva_drafts d on d.movement_request_id=m.request_id
+where d.direction='assign' and d.template_family='scanner';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $responsiva_ambiguous$
+declare a uuid; d jsonb;
+begin
+  select assignment_id into a from public.inventory_responsiva_drafts where template_family='scanner' and direction='assign';
+  d:=public.inventory_responsiva_events(a);
+  if jsonb_array_length(d->'events')<>1 or d#>>'{events,0,direction}' is distinct from 'return' then
+    raise exception 'ambiguous audit candidate exposed'; end if;
+end
+$responsiva_ambiguous$;
+set local role anon;
+do $responsiva_anon$
+begin
+  begin
+    perform public.inventory_responsiva_events('fb300000-0000-4000-8000-000000000001');
+    raise exception using errcode='XX000',message='anonymous draft read accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_create_responsiva_draft(gen_random_uuid(),'fb300000-0000-4000-8000-000000000001',gen_random_uuid());
+    raise exception using errcode='XX000',message='anonymous draft accepted';
+  exception when insufficient_privilege then null; end;
+end
+$responsiva_anon$;
+rollback;

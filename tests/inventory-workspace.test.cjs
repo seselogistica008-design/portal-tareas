@@ -421,3 +421,28 @@ test('linked custody history validates exact scope, positive interval intersecti
   assert.doesNotThrow(()=>normalizeLinkedCustodyHistory({rows:[later,r],more:false},scope));
   assert.throws(()=>normalizeLinkedCustodyHistory({rows:[r,later],more:false},scope));
 });
+
+test('responsiva preparation is scoped to one direct assignment, event and supported format; never signed',()=>{
+  const {normalizeResponsivaEvents,buildResponsivaDraft}=require('../assets/inventory-workspace.js');
+  const id=n=>'94000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const expected={assignmentId:id(1),assetId:id(2),personId:id(3)},time='2026-12-18T00:00:00.123456+00:00';
+  const event={movement_request_id:id(4),direction:'assign',event_at:time,draft:null};
+  const data={assignment_id:id(1),asset_id:id(2),person_id:id(3),template_family:'scanner',events:[event]};
+  assert.equal(normalizeResponsivaEvents(data,expected),data);
+  assert.deepEqual(buildResponsivaDraft(data,expected,id(4),id(5),true),{requestId:id(5),assignmentId:id(1),movementId:id(4)});
+  assert.throws(()=>buildResponsivaDraft(data,expected,id(4),id(5),false));
+  assert.throws(()=>buildResponsivaDraft(data,expected,id(6),id(5),true));
+  for(const wrong of [{...expected,assignmentId:id(7)},{...expected,assetId:id(7)},{...expected,personId:id(7)}])
+    assert.throws(()=>normalizeResponsivaEvents(data,wrong));
+  for(const invalid of [{...data,template_family:'tablet'},{...data,template_family:null},{...data,events:[event,event]},
+    {...data,events:[{...event,event_at:'invalid'}]},{...data,events:[{...event,direction:'link'}]}])
+    assert.throws(()=>normalizeResponsivaEvents(invalid,expected));
+  const draft={request_id:id(5),movement_request_id:id(4),assignment_id:id(1),direction:'assign',template_family:'scanner',event_at:time,created_at:time,status:'draft'};
+  const prepared={...data,events:[{...event,draft}]};
+  assert.equal(normalizeResponsivaEvents(prepared,expected),prepared);
+  assert.throws(()=>buildResponsivaDraft(prepared,expected,id(4),id(6),true));
+  for(const d of [{...draft,status:'signed'},{...draft,template_family:'phone'},{...draft,direction:'return'},
+    {...draft,event_at:'2026-12-18T00:00:00.123455+00:00'},{...draft,movement_request_id:id(8)}])
+    assert.throws(()=>normalizeResponsivaEvents({...data,events:[{...event,draft:d}]},expected));
+  assert.equal(normalizeResponsivaEvents({...data,template_family:null,events:[]},expected).events.length,0);
+});
