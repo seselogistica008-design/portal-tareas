@@ -9,10 +9,11 @@
     const read=user.department==='it'||(user.role==='admin'&&user.isSuperAdmin===true);
     return {read,manage:read&&user.role==='admin'};
   }
-  function contextKey(user,route){
+  function contextKey(user,route,assetId=null){
     const p=access(user);
-    if(!p.read||!user.id||!['dashboard','assets','people','stock','catalogs','import'].includes(route)||['import','catalogs'].includes(route)&&!p.manage)return null;
-    return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route]);
+    if(!p.read||!user.id||!['dashboard','assets','people','stock','catalogs','import'].includes(route)||['import','catalogs'].includes(route)&&!p.manage||
+      (assetId!==null&&(route!=='assets'||typeof assetId!=='string'||!uuid.test(assetId))))return null;
+    return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route,assetId]);
   }
   function normalizeDashboard(value){
     const keys=['total','in_custody','available','repair','unknown','retired','lost','stock_units'];
@@ -1450,6 +1451,82 @@
     if(!row)throw new Error('Vínculo no verificable');
     return Object.freeze({requestId,assetId,taskId:action==='link'?row.id:row.task_id,action,linkId:action==='link'?null:row.link_id});
   }
+  function normalizeTaskAssetHistory(data,taskId,offset){
+    const id=v=>typeof v==='string'&&uuid.test(v),optional=(v,max)=>v===null||typeof v==='string'&&v.length>0&&v.length<=max;
+    if(!id(taskId)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0||
+      !data||data.task_id!==taskId||data.offset!==offset||!Array.isArray(data.rows)||data.rows.length>25||
+      typeof data.more!=='boolean'||data.more&&data.rows.length!==25)throw new Error('Historial de activos inválido');
+    const links=new Set(),active=new Set();let previous=null;
+    for(const r of data.rows){
+      if(!r||Object.keys(r).length!==11||r.task_id!==taskId||![r.link_id,r.asset_id].every(id)||links.has(r.link_id)||
+        typeof r.category_code!=='string'||!/^[a-z][a-z0-9_]{1,39}$/.test(r.category_code)||
+        typeof r.category_label!=='string'||r.category_label.length<1||r.category_label.length>160||
+        !optional(r.brand,240)||!optional(r.model,320)||!optional(r.asset_tag,240)||!Object.hasOwn(states,r.operational_state))
+        throw new Error('Activo vinculado inválido');
+      const time=custodyTime(r.linked_at);
+      if(previous&&(time>previous.time||time===previous.time&&r.link_id>=previous.id))throw new Error('Orden de historial inválido');
+      if(r.unlinked_at===null){
+        if(active.has(r.asset_id))throw new Error('Activo vigente repetido');
+        active.add(r.asset_id);
+      }else if(custodyTime(r.unlinked_at)<time)throw new Error('Cierre de vínculo inválido');
+      links.add(r.link_id);previous={id:r.link_id,time};
+    }
+    return data;
+  }
+  function taskNavigationAssetId(data,taskId,offset,linkId,assetId){
+    const page=normalizeTaskAssetHistory(data,taskId,offset);
+    if(!page.rows.some(r=>r.link_id===linkId&&r.asset_id===assetId))throw new Error('Vínculo no verificable');
+    return assetId;
+  }
+  function mountTaskAssetPanel(host,api,taskId,actions){
+    if(!host||!host.ownerDocument||!api||typeof taskId!=='string'||!uuid.test(taskId)||
+      typeof actions?.valid!=='function'||typeof actions?.openAsset!=='function')throw new Error('Consulta no disponible');
+    const doc=host.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost btn-sm');n.type='button';n.addEventListener('click',fn);return n;};
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    let alive=true,seq=0,offset=0,requested=false,unsubscribe=null;
+    const valid=token=>alive&&token===seq&&actions.valid();
+    function destroy(){
+      if(!alive)return;alive=false;seq++;if(unsubscribe)unsubscribe();host.replaceChildren();
+    }
+    async function load(notice=null){
+      if(!alive||!actions.valid())return;
+      requested=true;const token=++seq;content.replaceChildren(el('p','Consultando activos vinculados…','inv-muted'));
+      try{
+        const page=normalizeTaskAssetHistory(await api.taskAssetHistory(taskId,offset),taskId,offset);
+        if(!valid(token))return;
+        const view=el('div',null,'inv-dashboard-content');
+        if(notice)view.append(el('p',notice,'inv-status'));
+        if(!page.rows.length)view.append(el('p','No hay vínculos visibles en esta página.','inv-muted'));
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');
+          item.append(el('strong',[r.brand,r.model].filter(Boolean).join(' ')||r.category_label),
+            el('p',r.category_label+' · Folio: '+(r.asset_tag||'Sin folio')+' · '+states[r.operational_state],'inv-muted'),
+            el('p',r.unlinked_at?'Vínculo cerrado':'Vínculo vigente'),el('p','Vinculado: '+new Date(r.linked_at).toLocaleString('es-MX'),'inv-muted'));
+          if(r.unlinked_at)item.append(el('p','Desvinculado: '+new Date(r.unlinked_at).toLocaleString('es-MX'),'inv-muted'));
+          item.append(btn('Abrir ficha del activo',()=>void open(page,r)));view.append(item);
+        }
+        const controls=el('div',null,'inv-controls');
+        if(offset>0)controls.append(btn('Anterior',()=>{offset-=25;void load();}));
+        if(page.more&&offset<100000)controls.append(btn('Siguiente',()=>{offset+=25;void load();}));
+        controls.append(btn('Actualizar',()=>void load()));view.append(controls);content.replaceChildren(view);
+      }catch(_){if(valid(token))content.replaceChildren(el('p','No se pudo verificar el acceso a los activos relacionados.','inv-status'),btn('Reintentar',()=>void load()));}
+    }
+    async function open(page,row){
+      if(!alive||!actions.valid())return;
+      const token=++seq;content.replaceChildren(el('p','Verificando vínculo antes de abrir…','inv-muted'));
+      try{
+        const id=taskNavigationAssetId(await api.taskAssetHistory(taskId,page.offset),taskId,page.offset,row.link_id,row.asset_id);
+        if(valid(token))actions.openAsset(id);
+      }catch(_){if(valid(token))void load('El vínculo cambió o no pudo verificarse. Consulta de nuevo.');}
+    }
+    try{
+      unsubscribe=api.onInvalidated(()=>{destroy();host.textContent='La sesión cambió. Vuelve a iniciar sesión.';});
+      host.classList.add('inventory-workspace','inventory-import-view');host.replaceChildren(el('p','Activos relacionados con esta tarea. El cierre de un vínculo o de la tarea no certifica una reparación.','inv-muted'),content);
+      content.append(btn('Consultar activos relacionados',()=>void load()));
+      return Object.freeze({destroy,refresh(){if(requested&&alive)void load();}});
+    }catch(e){destroy();throw e;}
+  }
   function mountAssetTaskLinks(panel,api,assetId,manage,retired,actions){
     const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
@@ -1490,6 +1567,7 @@
             el('p','Tarea: '+r.task_id,'inv-muted'),el('p','Vinculada: '+new Date(r.linked_at).toLocaleString('es-MX')+' · Actor: '+r.linked_by,'inv-muted'));
           if(r.unlinked_at)item.append(el('p','Desvinculada: '+new Date(r.unlinked_at).toLocaleString('es-MX')+' · Actor: '+r.unlinked_by,'inv-muted'));
           else if(manage&&!pending)item.append(btn('Desvincular tarea',()=>confirm(page,r,'unlink')));
+          if(!pending&&typeof actions.openTask==='function')item.append(btn('Abrir tarea',()=>void openTask(page,r)));
           view.append(item);
         }
         const controls=el('div',null,'inv-controls');
@@ -1503,6 +1581,16 @@
         if(valid(token))content.replaceChildren(noticeNode('No se pudo verificar el historial.'),btn('Reintentar consulta',()=>void history(notice)),
           ...(pending?[btn('Reintentar solicitud',()=>void save())]:[]));
       }
+    }
+    async function openTask(page,row){
+      if(!actions.valid()||busy||pending||typeof actions.openTask!=='function')return;
+      const token=++seq;content.replaceChildren(el('p','Verificando tarea antes de abrir…','inv-muted'));
+      try{
+        const current=normalizeAssetTaskHistory(await api.assetTaskHistory(assetId,page.offset),assetId,page.offset);
+        if(!valid(token))return;
+        if(!current.rows.some(r=>r.link_id===row.link_id&&r.task_id===row.task_id))throw new Error('Vínculo no verificable');
+        actions.openTask(row.task_id);
+      }catch(_){if(valid(token))void history('El vínculo cambió o no pudo verificarse. Consulta de nuevo.');}
     }
     async function candidates(){
       if(!actions.valid()||!manage||retired||busy||pending)return;
@@ -1539,7 +1627,7 @@
     panel.append(el('p','Se muestran tareas de IT actualmente visibles para tu sesión. El vínculo no cambia la tarea, su estado, responsable ni el estado del equipo.','inv-muted'));
     content.append(btn('Consultar tareas vinculadas',()=>void history()));panel.append(content);
   }
-  function mountCatalog(host,api,manage){
+  function mountCatalog(host,api,manage,options={}){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
@@ -1674,6 +1762,7 @@
           finishLabel:'Ver ficha del activo',staleId:a.id,successMessage:'Baja confirmada. El activo y su historial permanecen disponibles para consulta.',
           rejectMessage:'Baja rechazada. Verifica permisos, estado actual, custodia y vínculos; consulta de nuevo la ficha.'});
     }
+    function backCatalog(){if(options.assetId&&typeof options.openCatalog==='function')options.openCatalog();else void load();}
     async function detail(id){
       if(!alive||!uuid.test(id))return;const token=++seq;form.hidden=true;busy();
       try{
@@ -1682,7 +1771,7 @@
         if(!data||!data.asset||data.asset.id!==id||!Number.isSafeInteger(data.asset.revision)||data.asset.revision<1||!Object.hasOwn(states,data.asset.operational_state)||
           !['identifiers','custody','links','history'].every(k=>Array.isArray(data[k])))throw new Error('Ficha no disponible');
         const a=data.asset,retirement=normalizeRetirement(data.retirement,a);
-        content.replaceChildren(btn('Volver al catálogo',load),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
+        content.replaceChildren(btn('Volver al catálogo',backCatalog),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
         if(a.operational_state!=='retired')content.append(btn('Editar activo',()=>void editor(a)));
         const fields=section('Datos del equipo'),dl=el('dl',null,'inv-record-fields');
         for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Ubicación',a.location_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
@@ -1736,7 +1825,7 @@
         const linkHistory=section('Historial de vínculos');
         mountLinkHistory(linkHistory,api,id,{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
         const maintenance=section('Tareas relacionadas y mantenimiento');
-        mountAssetTaskLinks(maintenance,api,id,manage,a.operational_state==='retired',{valid:()=>alive&&token===seq});
+        mountAssetTaskLinks(maintenance,api,id,manage,a.operational_state==='retired',{valid:()=>alive&&token===seq,openTask:options.openTask});
         const history=section('Historial de asignaciones directas');
         for(const item of data.history){
           const row=el('div',null,'inv-panel');
@@ -1749,9 +1838,9 @@
         if(data.history_more)history.append(el('p','Se muestran las 25 asignaciones más recientes.','inv-muted'));
         const indirect=section('Historial de custodia indirecta como accesorio');
         mountLinkedCustodyHistory(indirect,api,{assetId:id},{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
-      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',load),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
+      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',backCatalog),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
     }
-    void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
+    if(options.assetId)void detail(options.assetId);else void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
   }
   function normalizePeoplePage(data){
     if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||
@@ -1886,8 +1975,8 @@
     }
     void load();return Object.freeze({destroy(){alive=false;seq++;page=null;current=null;cursors=[];root.replaceChildren();root.remove();}});
   }
-  function mount(host,user,route,api){
-    const key=contextKey(user,route);
+  function mount(host,user,route,api,options={}){
+    const key=contextKey(user,route,options.assetId??null);
     if(!key||!host||!host.ownerDocument||!api)throw new Error('Acceso a inventarios denegado');
     const doc=host.ownerDocument,root=doc.createElement('section');
     root.className='inventory-import-view inventory-workspace';host.replaceChildren(root);
@@ -1910,7 +1999,7 @@
         if(!globalThis.InventoryImportView)throw new Error('Vista no disponible');
         child=globalThis.InventoryImportView.mount(node,api.importFlow());
       }else if(route==='assets'){
-        child=mountCatalog(root,api,access(user).manage);
+        child=mountCatalog(root,api,access(user).manage,options);
       }else if(route==='people'){
         child=mountPeople(root,api);
       }else if(route==='catalogs'){
@@ -1982,5 +2071,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,mount});
 });

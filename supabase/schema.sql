@@ -8842,3 +8842,32 @@ as $inventory_change_task_link$
 $inventory_change_task_link$;
 revoke all on function public.inventory_change_task_link(uuid,uuid,uuid,text,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_change_task_link(uuid,uuid,uuid,text,uuid) to authenticated;
+
+-- Fase 6B: reverse read-only navigation. Never enrich task cache or task rows.
+create or replace function public.inventory_task_asset_history(p_task uuid,p_offset integer default 0)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $inventory_task_asset_history$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado'; end if;
+  if p_task is null or p_offset is null or p_offset<0 or p_offset>100000 or p_offset%25<>0 then
+    raise exception using errcode='22023',message='Consulta inválida'; end if;
+  -- A nonexistent, non-IT or invisible task is deliberately indistinguishable.
+  if not exists(select 1 from public.tasks t where t.id=p_task and t.department='it' and public.can_view_task(t.id)) then return null; end if;
+  with page as (
+    select l.request_id as link_id,l.task_id,l.asset_id,a.category_code,c.label as category_label,
+      a.brand,a.model,a.asset_tag,a.operational_state,l.linked_at,l.unlinked_at
+    from public.inventory_task_links l
+      join public.inventory_assets a on a.id=l.asset_id
+      join public.inventory_categories c on c.code=a.category_code
+    where l.task_id=p_task order by l.linked_at desc,l.request_id desc offset p_offset limit 26
+  ), visible as (select * from page order by linked_at desc,link_id desc limit 25)
+  select jsonb_build_object('task_id',p_task,'offset',p_offset,'more',(select count(*)>25 from page),
+    'rows',coalesce((select jsonb_agg(to_jsonb(v) order by linked_at desc,link_id desc) from visible v),'[]'::jsonb))
+    into v_data;
+  return v_data;
+end
+$inventory_task_asset_history$;
+revoke all on function public.inventory_task_asset_history(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_task_asset_history(uuid,integer) to authenticated;

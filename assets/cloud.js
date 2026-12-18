@@ -3420,7 +3420,7 @@
         name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3481,6 +3481,15 @@
           p_person:id,p_custody_offset:custodyOffset,p_history_offset:historyOffset
         });
         if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
+        return result.data;
+      },
+      taskAssetHistory:async function(taskId,offset=0){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof taskId!=='string'||!uuid.test(taskId)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_task_asset_history',{p_task:taskId,p_offset:offset});
+        if(result.error)throw new Error('No se pudieron consultar activos vinculados.');
         return result.data;
       },
       assetTaskHistory:async function(assetId,offset=0){

@@ -2007,11 +2007,28 @@ begin
       if n<>(case when i=1 then 2 else 3 end) or jsonb_array_length(data->'rows')<>n
         or (i=1 and exists(select 1 from jsonb_array_elements(data->'rows') r where r->>'task_id'=tb::text))
         or (select count(*) from jsonb_object_keys(data#>'{rows,0}'))<>10 then raise exception 'intersection read failure %',i; end if;
+      data:=public.inventory_task_asset_history(ta,0);
+      if jsonb_array_length(data->'rows')<>2 or data#>>'{rows,0,asset_id}' is distinct from a::text
+        or (select count(*) from jsonb_object_keys(data#>'{rows,0}'))<>11
+        or (data#>'{rows,0}') ?| array['serial_number','person_id','imei','iccid','identifiers','custody','device_name','location_id']
+        or jsonb_array_length(public.inventory_task_asset_history(ta,25)->'rows')<>0
+        or public.inventory_task_asset_history(hr,0) is not null or public.inventory_task_asset_history(general,0) is not null
+        or public.inventory_task_asset_history(gen_random_uuid(),0) is not null
+        then raise exception 'reverse history scope/projection incorrect %',i; end if;
+      data:=public.inventory_task_asset_history(tb,0);
+      if (i=1 and data is not null) or (i<>1 and (data is null or jsonb_array_length(data->'rows')<>1)) then
+        raise exception 'reverse task visibility bypass %',i; end if;
     else
       if n<>0 then raise exception 'inventory role leak %',i; end if;
       begin
         perform public.inventory_asset_task_history(a,0);
         raise exception using errcode='XX000',message='unauthorized history';
+      exception when insufficient_privilege then null; end;
+    end if;
+    if i not in (1,3,5) then
+      begin
+        perform public.inventory_task_asset_history(ta,0);
+        raise exception using errcode='XX000',message='unauthorized reverse history';
       exception when insufficient_privilege then null; end;
     end if;
     if i not in (3,5) then
@@ -2053,13 +2070,19 @@ declare a uuid:='fd100000-0000-4000-8000-000000000001';
 begin
   if jsonb_array_length(public.inventory_asset_task_history(a,0)->'rows')<>0
     or exists(select 1 from public.inventory_task_links where asset_id=a)
-    or jsonb_array_length(public.inventory_task_candidates(a,'',null)->'rows')<>1 then
+    or jsonb_array_length(public.inventory_task_candidates(a,'',null)->'rows')<>1
+    or jsonb_array_length(public.inventory_task_asset_history('fd200000-0000-4000-8000-000000000001',0)->'rows')<>0
+    or public.inventory_task_asset_history('fd200000-0000-4000-8000-000000000002',0) is not null then
     raise exception 'hidden/deleted links leaked or revived'; end if;
 end
 $task_visibility_changes$;
 set local role anon;
 do $task_link_anon$
 begin
+  begin
+    perform public.inventory_task_asset_history(gen_random_uuid(),0);
+    raise exception using errcode='XX000',message='anonymous reverse history';
+  exception when insufficient_privilege then null; end;
   begin
     perform public.inventory_asset_task_history(gen_random_uuid(),0);
     raise exception using errcode='XX000',message='anonymous history';

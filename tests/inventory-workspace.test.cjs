@@ -530,3 +530,31 @@ test('inventory maintenance task associations validate asset scope, visible page
   assert.throws(()=>normalizeAssetTaskHistory({...page,rows:[{...link,link_id:id(7)},link]},a,0));
   assert.throws(()=>normalizeAssetTaskHistory(page,a,25));
 });
+
+test('task-side assets validate exact task, pagination, minimal projection and navigation scope',()=>{
+  const {normalizeTaskAssetHistory,taskNavigationAssetId,contextKey}=require('../assets/inventory-workspace.js');
+  const id=n=>'98000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const task=id(1),time='2026-12-18T00:00:00.123456+00:00';
+  const r={link_id:id(2),task_id:task,asset_id:id(3),category_code:'computer',category_label:'Computadora',
+    brand:'Synthetic',model:null,asset_tag:'Synthetic',operational_state:'repair',linked_at:time,unlinked_at:null};
+  const page={task_id:task,offset:0,rows:[r],more:false};
+  assert.equal(normalizeTaskAssetHistory(page,task,0),page);
+  assert.equal(taskNavigationAssetId(page,task,0,id(2),id(3)),id(3));
+  assert.throws(()=>taskNavigationAssetId(page,task,0,id(2),id(4)));
+  assert.throws(()=>taskNavigationAssetId(page,task,0,id(4),id(3)));
+  assert.throws(()=>normalizeTaskAssetHistory(page,id(4),0));
+  assert.throws(()=>normalizeTaskAssetHistory(page,task,25));
+  for(const invalid of [{...r,task_id:id(4)},{...r,serial_number:'not allowed'},{...r,operational_state:'bad'},
+    {...r,unlinked_at:'2026-12-18T00:00:00.123455+00:00'},{...r,asset_id:'bad'}])
+    assert.throws(()=>normalizeTaskAssetHistory({...page,rows:[invalid]},task,0));
+  assert.throws(()=>normalizeTaskAssetHistory({...page,rows:[{...r,link_id:id(4)},r]},task,0));
+  const closed={...r,unlinked_at:time};
+  assert.equal(normalizeTaskAssetHistory({...page,rows:[closed]},task,0).rows[0],closed);
+  const user={id:id(5),role:'member',department:'it',active:true,isSuperAdmin:false};
+  assert.ok(contextKey(user,'assets',id(3)));
+  assert.notEqual(contextKey(user,'assets',id(3)),contextKey(user,'assets'));
+  assert.notEqual(contextKey(user,'assets',id(3)),contextKey(user,'assets',id(4)));
+  assert.equal(contextKey(user,'people',id(3)),null);
+  assert.equal(contextKey(user,'assets','bad'),null);
+  assert.equal(contextKey({...user,department:'hr'},'assets',id(3)),null);
+});
