@@ -6229,6 +6229,19 @@ begin
     return jsonb_build_object('ok',true);
   end if;
   if v_actor <> v_pair.sender_id then raise exception 'forbidden' using errcode = '42501'; end if;
+  -- Re-enable the same due detail, without changing its content, delivery
+  -- timestamp, images or recipient preference. A dismissal is not a read receipt.
+  -- The message row lock above serializes resend with dismissal and deletion.
+  if p_action = 'resend' then
+    if v_message.state <> 'published' or v_message.published_at is null
+        or v_message.published_at > v_now or v_message.deliver_at > v_now then
+      raise exception 'conflict' using errcode = '22023';
+    end if;
+    delete from public.special_message_dismissals where message_id=v_message.id;
+    -- Identical response whether it was dismissed or already pending; do not
+    -- disclose the recipient's viewing state or popup preference to the sender.
+    return jsonb_build_object('ok',true);
+  end if;
   -- Deletion is two-phase: stop delivery before touching Storage, and keep
   -- metadata until all files have actually been removed via the Storage API.
   if p_action = 'delete_prepare' then
