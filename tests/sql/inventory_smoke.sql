@@ -2480,4 +2480,121 @@ begin
 end
 $stock_transfer_anon$;
 
+-- Fase 4M: group relocation; exact identities, same-origin, no custody, all-or-nothing.
+reset role;
+insert into public.inventory_assets(id,category_code,operational_state,location_id) values
+ ('f8100000-0000-4000-8000-000000000001','scanner','operational','f7100000-0000-4000-8000-000000000001'),
+ ('f8100000-0000-4000-8000-000000000002','battery','operational','f7100000-0000-4000-8000-000000000001'),
+ ('f8100000-0000-4000-8000-000000000003','charger','operational','f7100000-0000-4000-8000-000000000001'),
+ ('f8100000-0000-4000-8000-000000000004','accessory','operational','f7100000-0000-4000-8000-000000000002');
+insert into public.inventory_people(id,display_name) values ('f8100000-0000-4000-8000-000000000005','Synthetic group custodian');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $group_transfer_test$
+declare root uuid:='f8100000-0000-4000-8000-000000000001';
+  child uuid:='f8100000-0000-4000-8000-000000000002';
+  child2 uuid:='f8100000-0000-4000-8000-000000000003';
+  mixed uuid:='f8100000-0000-4000-8000-000000000004';
+  person uuid:='f8100000-0000-4000-8000-000000000005';
+  src uuid:='f7100000-0000-4000-8000-000000000001';
+  dst uuid:='f7100000-0000-4000-8000-000000000002';
+  inactive uuid:='f7100000-0000-4000-8000-000000000003';
+  req uuid:=gen_random_uuid(); l uuid; l2 uuid; lx uuid; assignment uuid;
+  m jsonb; old jsonb; d jsonb; i int; n int;
+begin
+  l:=public.inventory_operation(gen_random_uuid(),'link',root,child);
+  m:=public.inventory_group_transfer_preview(root)->'manifest';
+  if jsonb_array_length(m)<>2 or m#>>'{0,asset_id}' is distinct from root::text
+    or m#>>'{1,link_id}' is distinct from l::text then raise exception 'group preview failed'; end if;
+  l2:=public.inventory_operation(gen_random_uuid(),'link',root,child2);
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),root,src,dst,m,true);
+    raise exception using errcode='XX000',message='partial membership accepted';
+  exception when serialization_failure then null; end;
+  m:=public.inventory_group_transfer_preview(root)->'manifest';
+  old:=m;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',root,l);
+  l:=public.inventory_operation(gen_random_uuid(),'link',root,child);
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),root,src,dst,old,true);
+    raise exception using errcode='XX000',message='stale link identity accepted';
+  exception when serialization_failure then null; end;
+  m:=public.inventory_group_transfer_preview(root)->'manifest';
+  assignment:=public.inventory_operation(gen_random_uuid(),'assign',root,person);
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),root,src,dst,m,true);
+    raise exception using errcode='XX000',message='active custody accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'return',root,assignment);
+  lx:=public.inventory_operation(gen_random_uuid(),'link',root,mixed);
+  begin
+    perform public.inventory_group_transfer_preview(root);
+    raise exception using errcode='XX000',message='mixed origins accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',root,lx);
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),root,src,inactive,m,true);
+    raise exception using errcode='XX000',message='inactive destination accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),root,src,dst,m,false);
+    raise exception using errcode='XX000',message='unconfirmed group accepted';
+  exception when invalid_parameter_value then null; end;
+  if (select count(*) from public.inventory_assets where id in(root,child,child2) and location_id=src and revision=1)<>3
+    or (select count(*) from public.inventory_group_transfers where parent_asset_id=root)<>0 then raise exception 'failed request changed assets'; end if;
+  if public.inventory_transfer_group(req,root,src,dst,m,true) is distinct from req
+    or public.inventory_transfer_group(req,root,src,dst,m,true) is distinct from req then raise exception 'group commit/retry failed'; end if;
+  if (select count(*) from public.inventory_assets where id in(root,child,child2) and location_id=dst and revision=2)<>3
+    or (select count(*) from public.inventory_asset_links where id in(l,l2) and unlinked_at is null)<>2
+    or (select count(*) from public.inventory_record_audit where group_transfer_id=req and actor_id=auth.uid() and transfer_reason='relocation')<>3
+    or (select count(*) from public.inventory_group_transfers where request_id=req)<>1 then raise exception 'atomic group or history failure'; end if;
+  d:=public.inventory_transfer_history(child,null);
+  if d#>>'{rows,0,group_transfer_id}' is distinct from req::text or d#>>'{rows,0,to_id}' is distinct from dst::text then raise exception 'group history missing'; end if;
+  begin
+    perform public.inventory_transfer_group(req,root,src,dst,old,true);
+    raise exception using errcode='XX000',message='mismatched retry accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),root,dst,src,m,true);
+    raise exception using errcode='XX000',message='stale revisions accepted';
+  exception when serialization_failure then null; end;
+  begin
+    update public.inventory_group_transfers set from_id=dst where request_id=req;
+    raise exception using errcode='XX000',message='direct group audit write accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_group_transfers where request_id=req;
+    if n<>(case when i in(1,3,5) then 1 else 0 end) then raise exception 'group RLS failure %',i; end if;
+    if i not in(3,5) then
+      begin
+        perform public.inventory_group_transfer_preview(root);
+        raise exception using errcode='XX000',message='unauthorized group preview';
+      exception when insufficient_privilege then null; end;
+      begin
+        perform public.inventory_transfer_group(req,root,src,dst,m,true);
+        raise exception using errcode='XX000',message='unauthorized group write';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+  begin
+    perform public.inventory_transfer_group(req,root,src,dst,m,true);
+    raise exception using errcode='XX000',message='other actor group retry accepted';
+  exception when invalid_parameter_value then null; end;
+  m:=public.inventory_group_transfer_preview(root)->'manifest';
+  perform public.inventory_transfer_group(gen_random_uuid(),root,dst,src,m,true);
+  if (select count(*) from public.inventory_assets where id in(root,child,child2) and location_id=src and revision=3)<>3 then raise exception 'group reverse failed'; end if;
+end
+$group_transfer_test$;
+set local role anon;
+do $group_anon$
+begin
+  begin
+    perform public.inventory_transfer_group(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'[]',true);
+    raise exception using errcode='XX000',message='anonymous group write';
+  exception when insufficient_privilege then null; end;
+end
+$group_anon$;
+
 rollback;

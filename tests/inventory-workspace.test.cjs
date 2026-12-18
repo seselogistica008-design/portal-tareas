@@ -639,3 +639,29 @@ test('stock transfer requires exact product, distinct active rows, verified bala
   for(const bad of [{...movement,peer_stock_id:id},{...movement,transfer_request_id:null},{...movement,reason:'transfer_in'},
     {...movement,reason:'issue'}])assert.throws(()=>normalizeStockDetail({...detail,rows:[bad]},id));
 });
+
+test('group relocation requires complete exact reviewed membership and active destination',()=>{
+  const {groupTransferEligible,normalizeGroupPreview,buildGroupTransfer}=require('../assets/inventory-workspace.js');
+  const id=n=>'f8100000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const parent=id(1),child=id(2),link=id(3),from=id(4),to=id(5),req=id(6);
+  const data={asset:{id:parent,location_id:from,operational_state:'operational'},retirement:null,custody:[],
+    links:[{direction:'child'}],links_more:false};
+  assert.equal(groupTransferEligible(data,true),true);
+  for(const bad of [{...data,custody:[{}]},{...data,links:[{direction:'parent'}]},{...data,links_more:true},{...data,links:[]}])
+    assert.equal(groupTransferEligible(bad,true),false);
+  assert.equal(groupTransferEligible(data,false),false);
+  const manifest=[{asset_id:parent,revision:1,link_id:null},{asset_id:child,revision:2,link_id:link}];
+  const group={parent_id:parent,from_id:from,from_name:'Synthetic A',manifest,
+    members:manifest.map(m=>({...m,category_label:'Synthetic asset',serial_number:null,asset_tag:null,brand:null,model:null}))};
+  const locs=[{id:from,name:'Synthetic A',active:true},{id:to,name:'Synthetic B',active:true}];
+  assert.equal(normalizeGroupPreview(group,parent),group);
+  const request=buildGroupTransfer(group,parent,locs,to,true,req);
+  assert.deepEqual(request,{requestId:req,parentId:parent,from,to,members:manifest,confirmed:true});
+  assert.ok(Object.isFrozen(request)&&Object.isFrozen(request.members)&&Object.isFrozen(request.members[0]));
+  for(const bad of [from,'',null,id(7)])assert.throws(()=>buildGroupTransfer(group,parent,locs,bad,true,req));
+  assert.throws(()=>buildGroupTransfer(group,parent,locs,to,false,req));
+  assert.throws(()=>normalizeGroupPreview({...group,manifest:[manifest[0]]},parent));
+  assert.throws(()=>normalizeGroupPreview({...group,members:[group.members[0],group.members[0]]},parent));
+  assert.throws(()=>normalizeGroupPreview({...group,manifest:[manifest[0],{...manifest[1],revision:3}]},parent));
+  assert.throws(()=>normalizeGroupPreview({...group,parent_id:child},parent));
+});

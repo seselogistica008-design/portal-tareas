@@ -118,6 +118,40 @@
       throw new Error('Verifica equipo, origen, destino activo y motivo de cambio.');
     return Object.freeze({requestId,id:data.asset.id,expected:data.asset.revision,from:data.asset.location_id,to,reason});
   }
+  function groupTransferEligible(data,manage){
+    const a=data?.asset;
+    return manage===true&&!!a&&typeof a.id==='string'&&uuid.test(a.id)&&typeof a.location_id==='string'&&uuid.test(a.location_id)&&
+      ['unknown','operational','repair'].includes(a.operational_state)&&data.retirement===null&&
+      Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length>=1&&data.links.length<=50&&
+      data.links_more===false&&data.links.every(l=>l?.direction==='child');
+  }
+  function normalizeGroupPreview(data,parentId){
+    const validId=v=>typeof v==='string'&&uuid.test(v)&&v===v.toLowerCase();
+    if(!data||data.parent_id!==parentId||!validId(parentId)||!validId(data.from_id)||
+      typeof data.from_name!=='string'||!data.from_name.trim()||!Array.isArray(data.members)||
+      data.members.length<2||data.members.length>51||!Array.isArray(data.manifest)||data.manifest.length!==data.members.length)
+      throw new Error('Conjunto no verificable.');
+    let previous='',roots=0;const links=new Set();
+    for(let i=0;i<data.members.length;i++){
+      const m=data.members[i],ref=data.manifest[i];
+      if(!m||!ref||!validId(m.asset_id)||m.asset_id<=previous||!Number.isSafeInteger(m.revision)||m.revision<1||m.revision>=Number.MAX_SAFE_INTEGER||
+        typeof m.category_label!=='string'||!m.category_label.trim()||['asset_tag','serial_number','brand','model'].some(k=>m[k]!==null&&typeof m[k]!=='string')||
+        Object.keys(ref).length!==3||ref.asset_id!==m.asset_id||ref.revision!==m.revision||ref.link_id!==m.link_id)
+        throw new Error('Identidad o revisión del conjunto no verificable.');
+      if(m.asset_id===parentId){if(m.link_id!==null)throw new Error('Equipo principal inválido.');roots++;}
+      else{if(!validId(m.link_id)||links.has(m.link_id))throw new Error('Vínculo inválido.');links.add(m.link_id);}
+      previous=m.asset_id;
+    }
+    if(roots!==1)throw new Error('Equipo principal no verificable.');
+    return data;
+  }
+  function buildGroupTransfer(data,parentId,locations,to,confirmed,requestId){
+    normalizeGroupPreview(data,parentId);
+    if(confirmed!==true||typeof requestId!=='string'||!uuid.test(requestId)||typeof to!=='string'||!uuid.test(to)||to===data.from_id||
+      !locationOptions(locations,null).some(([id])=>id===to))throw new Error('Verifica conjunto y destino activo.');
+    const members=Object.freeze(data.manifest.map(m=>Object.freeze({asset_id:m.asset_id,revision:m.revision,link_id:m.link_id})));
+    return Object.freeze({requestId,parentId,from:data.from_id,to,members,confirmed:true});
+  }
   function normalizeTransferHistory(data,assetId,beforeRevision=null){
     if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
       throw new Error('Historial de ubicación inválido.');
@@ -127,6 +161,7 @@
         typeof r.actor_id!=='string'||!uuid.test(r.actor_id)||!Number.isSafeInteger(r.previous_revision)||r.previous_revision<1||
         !Number.isSafeInteger(r.new_revision)||r.new_revision!==r.previous_revision+1||r.new_revision>=previous||
         !validTransferPair(r.from_id,r.to_id,r.reason)||
+        (r.group_transfer_id!=null&&(typeof r.group_transfer_id!=='string'||!uuid.test(r.group_transfer_id)||r.reason!=='relocation'))||
         !(r.from_id===null?r.from_name===null:typeof r.from_name==='string'&&!!r.from_name.trim())||
         !(r.to_id===null?r.to_name===null:typeof r.to_name==='string'&&!!r.to_name.trim())||
         typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at)))throw new Error('Cambio de ubicación no verificable.');
@@ -1081,6 +1116,7 @@
           item.append(el('strong',transferReasons[r.reason]),el('p','Origen: '+place(r.from_id,r.from_name)),el('p','Destino: '+place(r.to_id,r.to_name)),
             el('p',new Date(r.occurred_at).toLocaleString('es-MX')+' · Revisión '+r.previous_revision+' → '+r.new_revision,'inv-muted'),
             el('p','Usuario: '+r.actor_id+' · Solicitud: '+r.request_id,'inv-muted'));
+          if(r.group_transfer_id)item.append(el('p','Traslado coordinado · Solicitud del conjunto: '+r.group_transfer_id,'inv-muted'));
           list.append(item);
         }
         if(!page.rows.length)list.append(el('p','No hay cambios documentados en esta página.','inv-muted'));
@@ -1874,6 +1910,39 @@
     }
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
+    async function groupTransferEditor(data){
+      if(!alive||!groupTransferEligible(data,manage))return;
+      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq,a=data.asset;form.hidden=true;busy();
+      try{
+        const [raw,locations]=await Promise.all([api.groupTransferPreview(a.id),api.activeLocations()]);
+        if(!alive||token!==seq)return;
+        const group=normalizeGroupPreview(raw,a.id),origin=group.from_name+' · '+group.from_id;
+        locationOptions(locations,null);
+        const choices=locations.filter(l=>l.id!==group.from_id).map(l=>[l.id,l.name+' · '+l.id]);
+        const memberText=m=>(m.asset_id===a.id?'Principal: ':'Accesorio: ')+m.category_label+' · '+[m.brand,m.model].filter(Boolean).join(' ')+
+          ' · Serie '+(m.serial_number||'sin serie')+' · Folio '+(m.asset_tag||'sin folio')+' · UUID '+m.asset_id+' · Rev. '+m.revision+
+          (m.link_id?' · Vínculo '+m.link_id:'');
+        mountStockRequest(content,'Traslado coordinado de equipos',
+          group.members.length+' equipos con el mismo origen registrado: '+origin+'. No cambia vínculos, custodia, stock ni estado físico.',
+          (fields,el)=>{
+            const list=el('ul',null,'inv-record-fields');
+            for(const m of group.members)list.append(el('li',memberText(m)));
+            const destinationLabel=el('label','Destino registrado'),destination=el('select');
+            for(const [value,label] of [['','Selecciona el destino'],...choices]){const o=el('option',label);o.value=value;destination.append(o);}
+            destination.required=true;destinationLabel.append(destination);
+            const confirm=el('label',' Verifiqué físicamente todos los equipos, vínculos, origen y destino; ninguno tiene custodia vigente.');
+            const check=el('input');check.type='checkbox';check.required=true;confirm.prepend(check);
+            fields.append(list,destinationLabel,confirm);
+            return ()=>{
+              const request=buildGroupTransfer(group,a.id,locations,destination.value,check.checked,globalThis.crypto.randomUUID());
+              return {request,summary:'Traslado de '+group.members.length+' equipos · '+origin+' → '+locations.find(l=>l.id===request.to).name+' · '+request.to+
+                '. Se conservarán todos los vínculos. Revisa la lista completa antes de confirmar.'};
+            };
+          },request=>api.transferGroup(request),{valid:()=>alive&&token===seq,cancel:()=>void detail(a.id),open:()=>void detail(a.id),
+            staleId:a.id,finishLabel:'Volver a la ficha',successMessage:'Traslado coordinado confirmado. Cada equipo conserva su historial y sus vínculos.',
+            rejectMessage:'Traslado rechazado. Consulta de nuevo la ficha y verifica origen, destino, estado, vínculos y custodia.'});
+      }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo verificar el conjunto. Todos los equipos deben tener el mismo origen activo, vínculos directos y ninguna custodia vigente.','inv-status'),btn('Volver a la ficha',()=>void detail(a.id)),btn('Reintentar',()=>void groupTransferEditor(data)));}
+    }
     async function transferEditor(data){
       if(!alive||!transferEligible(data))return;
       if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq,a=data.asset;form.hidden=true;busy();
@@ -1987,7 +2056,8 @@
         mountAssetQr(section('Etiqueta QR de acceso privado'),id,token);
         const locationHistory=section('Ubicación e historial de cambios');
         if(transferEligible(data))locationHistory.append(btn('Registrar cambio de ubicación',()=>void transferEditor(data)));
-        else locationHistory.append(el('p','No se permite cambiar la ubicación si el equipo está retirado, extraviado, bajo custodia, vinculado o su información no es verificable.','inv-muted'));
+        else if(groupTransferEligible(data,manage))locationHistory.append(btn('Trasladar equipo y accesorios',()=>void groupTransferEditor(data)));
+        else locationHistory.append(el('p','No se permite cambiar la ubicación si el equipo está retirado, extraviado, bajo custodia, vinculado o su información no es verificable. El traslado coordinado se realiza desde el equipo principal por un administrador.','inv-muted'));
         mountTransferHistory(locationHistory,api,a.id,{valid:()=>alive&&token===seq});
         if(a.operational_state==='retired'){
           const panel=section('Baja registrada');
@@ -2330,7 +2400,7 @@
         const recordLookup=el('div',null,'inv-panel');
         recordLookup.append(el('h3','Verificar una solicitud'));
         const typeLabel=el('label','Tipo de solicitud'),recordType=el('select');
-        for(const [value,label] of [['record','Guardado de datos, identificadores o alta de existencia'],['movement','Movimiento de inventario'],['stock-transfer','Transferencia de existencias']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
+        for(const [value,label] of [['record','Guardado de datos, identificadores o alta de existencia'],['movement','Movimiento de inventario'],['stock-transfer','Transferencia de existencias'],['group-transfer','Traslado coordinado de equipos']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
         const recordLabel=el('label','Identificador de solicitud'),recordInput=el('input');
         recordInput.type='text';recordInput.maxLength=36;recordInput.autocomplete='off';recordLabel.append(recordInput);
         const recordResult=el('p');recordResult.setAttribute('role','status');
@@ -2339,9 +2409,10 @@
           const seq=++recordRequest,type=recordType.value;recordSubmit.disabled=true;recordType.disabled=true;recordInput.disabled=true;recordResult.textContent='Consultando…';
           try{
             const id=recordInput.value.trim();
-            const data=type==='movement'?await api.lookupMovement(id):type==='stock-transfer'?await api.lookupStockTransfer(id):await api.lookupRecord(id);
+            const data=type==='movement'?await api.lookupMovement(id):type==='stock-transfer'?await api.lookupStockTransfer(id):type==='group-transfer'?await api.lookupGroupTransfer(id):await api.lookupRecord(id);
             if(!alive||seq!==recordRequest)return;
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
+              :type==='group-transfer'?'Traslado confirmado · '+data.members.length+' equipos · Principal '+data.parent_asset_id+' · Origen '+data.from_id+' · Destino '+data.to_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='stock-transfer'?'Transferencia confirmada · '+data.units+' unidades · Origen '+data.from_stock_id+' · Destino '+data.to_stock_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'&&data.action==='stock'?'Movimiento confirmado · '+stockReasons[data.reason]+' · Variación '+data.delta+' · Movimiento '+data.result_id+' · Existencia '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'?'Movimiento confirmado · '+({assign:'Entrega',return:'Devolución',link:'Vinculación',unlink:'Desvinculación'}[data.action])+' · '+(['link','unlink'].includes(data.action)?'Vínculo ':'Asignación ')+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'')
@@ -2371,5 +2442,5 @@
       return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();if(alive&&child?.refresh)child.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });

@@ -7229,6 +7229,32 @@ as $transfer_wrapper$ select inventory_private.transfer_asset(p_request,p_asset,
 revoke all on function public.inventory_transfer_asset(uuid,uuid,bigint,uuid,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_transfer_asset(uuid,uuid,bigint,uuid,uuid,text) to authenticated;
 
+-- Fase 4M: one immutable group request and one location audit per member.
+create table if not exists public.inventory_group_transfers (
+  request_id uuid primary key,
+  actor_id uuid not null,
+  parent_asset_id uuid not null references public.inventory_assets(id) on delete restrict,
+  from_id uuid not null references public.inventory_locations(id) on delete restrict,
+  to_id uuid not null references public.inventory_locations(id) on delete restrict,
+  members jsonb not null check (jsonb_typeof(members)='array' and jsonb_array_length(members) between 2 and 51),
+  occurred_at timestamptz not null default clock_timestamp(),
+  check (from_id<>to_id)
+);
+alter table public.inventory_group_transfers enable row level security;
+revoke all on public.inventory_group_transfers from public,anon,authenticated,service_role;
+drop policy if exists inventory_group_transfer_read on public.inventory_group_transfers;
+create policy inventory_group_transfer_read on public.inventory_group_transfers for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+grant select on public.inventory_group_transfers to authenticated;
+alter table public.inventory_record_audit add column if not exists group_transfer_id uuid
+  references public.inventory_group_transfers(request_id) on delete restrict;
+alter table public.inventory_record_audit drop constraint if exists inventory_record_group_transfer_check;
+alter table public.inventory_record_audit add constraint inventory_record_group_transfer_check
+  check (group_transfer_id is null or (entity='asset' and transfer_reason is not null and transfer_reason='relocation'));
+create unique index if not exists inventory_record_group_member_idx
+  on public.inventory_record_audit(group_transfer_id,record_id) where group_transfer_id is not null;
+grant select(group_transfer_id) on public.inventory_record_audit to authenticated;
+
 -- Exact UUID history; current location labels are a convenience, not snapshots.
 create or replace function public.inventory_transfer_history(p_asset uuid,p_before_revision bigint default null)
 returns jsonb language plpgsql stable security invoker set search_path=''
@@ -7246,7 +7272,7 @@ begin
   end if;
   with candidates as (
     select r.request_id,r.record_id,r.previous_revision,r.new_revision,r.occurred_at,r.actor_id,
-      r.transfer_reason as reason,r.transfer_from_id as from_id,r.transfer_to_id as to_id,
+      r.transfer_reason as reason,r.transfer_from_id as from_id,r.transfer_to_id as to_id,r.group_transfer_id,
       f.name as from_name,t.name as to_name
     from public.inventory_record_audit r
     left join public.inventory_locations f on f.id=r.transfer_from_id
@@ -9132,3 +9158,118 @@ end
 $inventory_stock_transfer_candidates$;
 revoke all on function public.inventory_stock_transfer_candidates(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_stock_transfer_candidates(uuid) to authenticated;
+
+-- Fase 4M: explicit complete group review. Never infer a child's location
+-- from its parent. Custody-active, nested, mixed-origin and oversized groups
+-- require separate review and cannot be moved by this operation.
+create or replace function public.inventory_group_transfer_preview(p_parent uuid)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $group_preview$
+declare
+  v_source uuid; v_name text; v_ids uuid[]; v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Traslado coordinado reservado a administradores autorizados';
+  end if;
+  select a.location_id,l.name into v_source,v_name
+    from public.inventory_assets a join public.inventory_locations l on l.id=a.location_id and l.active
+    where a.id=p_parent;
+  if not found then raise exception using errcode='22023',message='Origen registrado activo requerido'; end if;
+  select array_agg(x.id order by x.id) into v_ids from (
+    select p_parent as id union all
+    select child_asset_id from public.inventory_asset_links where parent_asset_id=p_parent and unlinked_at is null limit 52
+  ) x;
+  if cardinality(v_ids) not between 2 and 51 then
+    raise exception using errcode='22023',message='Se requiere un conjunto de 1 a 50 accesorios directos';
+  end if;
+  if exists(select 1 from public.inventory_assets where id=any(v_ids)
+    and (location_id is distinct from v_source or operational_state not in ('unknown','operational','repair')
+      or revision<1 or revision>=9007199254740991))
+    or exists(select 1 from public.inventory_assignments where asset_id=any(v_ids) and returned_at is null)
+    or exists(select 1 from public.inventory_asset_links where unlinked_at is null
+      and ((child_asset_id=any(v_ids) and (child_asset_id=p_parent or parent_asset_id<>p_parent))
+        or (parent_asset_id=any(v_ids) and parent_asset_id<>p_parent))) then
+    raise exception using errcode='22023',message='Conjunto no apto: ubicación, estado, custodia o vínculos requieren revisión';
+  end if;
+  select jsonb_build_object('parent_id',p_parent,'from_id',v_source,'from_name',v_name,
+    'members',jsonb_agg(jsonb_build_object('asset_id',a.id,'revision',a.revision,'link_id',l.id,
+      'category_label',c.label,'asset_tag',a.asset_tag,'serial_number',a.serial_number,
+      'brand',a.brand,'model',a.model) order by a.id),
+    'manifest',jsonb_agg(jsonb_build_object('asset_id',a.id,'revision',a.revision,'link_id',l.id) order by a.id))
+    into v_data from public.inventory_assets a join public.inventory_categories c on c.code=a.category_code
+    left join public.inventory_asset_links l on l.child_asset_id=a.id and l.parent_asset_id=p_parent and l.unlinked_at is null
+    where a.id=any(v_ids);
+  return v_data;
+end
+$group_preview$;
+revoke all on function public.inventory_group_transfer_preview(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_group_transfer_preview(uuid) to authenticated;
+
+create or replace function inventory_private.transfer_group(
+  p_request uuid,p_parent uuid,p_from uuid,p_to uuid,p_members jsonb,p_confirmed boolean
+) returns uuid language plpgsql security definer set search_path=''
+as $group_transfer$
+declare
+  v_actor uuid:=auth.uid(); v_prior public.inventory_group_transfers%rowtype;
+  v_ids uuid[]; v_preview jsonb; v_now timestamptz; v_hash text;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Traslado coordinado reservado a administradores autorizados'; end if;
+  if p_request is null or p_parent is null or p_from is null or p_to is null or p_from=p_to
+    or p_confirmed is distinct from true or p_members is null or jsonb_typeof(p_members)<>'array'
+    or octet_length(p_members::text)>16384 then
+    raise exception using errcode='22023',message='Solicitud de traslado inválida'; end if;
+  if jsonb_array_length(p_members) not between 2 and 51 then
+    raise exception using errcode='22023',message='Conjunto fuera de rango'; end if;
+  -- Same import lock used by individual location changes. Exact group retry
+  -- comes before state checks so later legitimate edits do not break recovery.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-group-transfer:'||p_request::text,0));
+  select * into v_prior from public.inventory_group_transfers where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.parent_asset_id=p_parent and v_prior.from_id=p_from
+      and v_prior.to_id=p_to and v_prior.members=p_members then return p_request; end if;
+    raise exception using errcode='22023',message='Identificador de traslado ya utilizado';
+  end if;
+  -- Validate expected IDs, then lock all assets in the same order used by
+  -- link/unlink and custody operations. The parent lock serializes additions.
+  if exists(select 1 from jsonb_array_elements(p_members) x
+    where jsonb_typeof(x)<>'object' or not (x ?& array['asset_id','revision','link_id'])
+      or jsonb_typeof(x->'asset_id') is distinct from 'string'
+      or (x->>'asset_id') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') then
+    raise exception using errcode='22023',message='Identidades de conjunto inválidas'; end if;
+  select array_agg((x->>'asset_id')::uuid order by (x->>'asset_id')::uuid) into v_ids from jsonb_array_elements(p_members) x;
+  if not p_parent=any(v_ids) or (select count(distinct x) from unnest(v_ids) x)<>cardinality(v_ids) then
+    raise exception using errcode='22023',message='Identidades de conjunto inválidas'; end if;
+  perform id from public.inventory_assets where id=any(v_ids) order by id for update;
+  if (select count(*) from public.inventory_assets where id=any(v_ids))<>cardinality(v_ids) then
+    raise exception using errcode='40001',message='Conjunto cambió; vuelve a consultar'; end if;
+  perform id from public.inventory_locations where id in (p_from,p_to) order by id for share;
+  if (select count(*) from public.inventory_locations where id in (p_from,p_to) and active)<>2 then
+    raise exception using errcode='22023',message='Origen o destino no disponible'; end if;
+  -- Fresh comparison after locks: exact membership, link IDs and revisions,
+  -- same non-null origin and no active custody. Never partially update.
+  v_preview:=public.inventory_group_transfer_preview(p_parent);
+  if v_preview->'manifest' is distinct from p_members or v_preview->>'from_id' is distinct from p_from::text then
+    raise exception using errcode='40001',message='Conjunto, origen o revisión cambió; vuelve a consultar'; end if;
+  v_now:=clock_timestamp();
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('group-transfer:'||p_request::text,'UTF8')),'hex');
+  insert into public.inventory_group_transfers(request_id,actor_id,parent_asset_id,from_id,to_id,members,occurred_at)
+    values(p_request,v_actor,p_parent,p_from,p_to,p_members,v_now);
+  update public.inventory_assets set location_id=p_to,revision=revision+1 where id=any(v_ids);
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,
+    changed_fields,payload_hash,occurred_at,transfer_reason,transfer_from_id,transfer_to_id,group_transfer_id)
+    select gen_random_uuid(),v_actor,'asset',id,revision-1,revision,array['location_id'],v_hash,v_now,
+      'relocation',p_from,p_to,p_request from public.inventory_assets where id=any(v_ids);
+  return p_request;
+end
+$group_transfer$;
+revoke all on function inventory_private.transfer_group(uuid,uuid,uuid,uuid,jsonb,boolean) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.transfer_group(uuid,uuid,uuid,uuid,jsonb,boolean) to authenticated;
+
+create or replace function public.inventory_transfer_group(
+  p_request uuid,p_parent uuid,p_from uuid,p_to uuid,p_members jsonb,p_confirmed boolean
+) returns uuid language sql security invoker set search_path=''
+as $group_wrapper$ select inventory_private.transfer_group(p_request,p_parent,p_from,p_to,p_members,p_confirmed); $group_wrapper$;
+revoke all on function public.inventory_transfer_group(uuid,uuid,uuid,uuid,jsonb,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_transfer_group(uuid,uuid,uuid,uuid,jsonb,boolean) to authenticated;

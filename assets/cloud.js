@@ -3403,7 +3403,7 @@
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
         name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
-        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||
+        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||name==='inventory_group_transfer_preview'||name==='inventory_transfer_group'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
       if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
@@ -3786,6 +3786,48 @@
           }
           return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
         }catch(_){return {status:'unknown'};}
+      },
+      groupTransferPreview:async function(id){
+        guard(true);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Equipo inválido.');
+        const result=await rpc('inventory_group_transfer_preview',{p_parent:id});
+        if(result.error)throw new Error('Conjunto no disponible.');
+        return result.data;
+      },
+      transferGroup:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+        const valid=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||![request.requestId,request.parentId,request.from,request.to].every(valid)||request.from===request.to||
+          request.confirmed!==true||!Array.isArray(request.members)||request.members.length<2||request.members.length>51||
+          !request.members.every(m=>m&&valid(m.asset_id)&&Number.isSafeInteger(m.revision)&&m.revision>0&&m.revision<Number.MAX_SAFE_INTEGER&&
+            (m.asset_id===request.parentId?m.link_id===null:valid(m.link_id))))throw new Error('Solicitud de conjunto inválida.');
+        const payload={p_request:request.requestId,p_parent:request.parentId,p_from:request.from,p_to:request.to,
+          p_members:request.members,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_transfer_group',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','22P02','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupGroupTransfer:async function(id){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id))throw new Error('Solicitud inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_group_transfers').select('request_id,parent_asset_id,from_id,to_id,members,occurred_at')
+          .eq('request_id',id).eq('actor_id',owner).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar el traslado.');
+        const row=result.data;
+        if(row&&(![row.request_id,row.parent_asset_id,row.from_id,row.to_id].every(v=>typeof v==='string'&&uuid.test(v))||
+          row.request_id.toLowerCase()!==id.toLowerCase()||row.from_id===row.to_id||!Array.isArray(row.members)||row.members.length<2||row.members.length>51||
+          typeof row.occurred_at!=='string'||!Number.isFinite(Date.parse(row.occurred_at))))throw new Error('Respuesta inválida.');
+        return row;
       },
       transferAsset:async function(request){
         guard(false);
