@@ -220,8 +220,33 @@
         r.quantity_before+r.delta!==r.quantity_after||!Object.hasOwn(stockReasons,r.reason)||
         (['receipt','transfer_in'].includes(r.reason)&&r.delta<0)||(['issue','transfer_out'].includes(r.reason)&&r.delta>0)||
         (['transfer_in','transfer_out'].includes(r.reason)?(![r.transfer_request_id,r.peer_stock_id].every(v=>typeof v==='string'&&uuid.test(v))||r.peer_stock_id===id):r.transfer_request_id!=null||r.peer_stock_id!=null)||
+        (r.count_request_id!=null&&(r.reason!=='adjustment'||typeof r.count_request_id!=='string'||!uuid.test(r.count_request_id)))||
         typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at)))throw new Error('Movimiento no verificable.');
       seen.add(r.id);
+    }
+    return data;
+  }
+  function buildStockCount(source,raw,action,confirmed,requestId){
+    normalizeStockRow(source);
+    if(!source.product_active||!source.location_active||!Number.isSafeInteger(source.revision)||source.revision<1||source.revision>=Number.MAX_SAFE_INTEGER||
+      typeof requestId!=='string'||!uuid.test(requestId)||!['observe','reconcile'].includes(action)||confirmed!==true||
+      typeof raw!=='string'||!/^\d+$/.test(raw.trim()))throw new Error('Verifica la existencia y confirma el conteo físico.');
+    const counted=Number(raw.trim());
+    if(!stockQuantity(counted)||action==='reconcile'&&counted===source.quantity)
+      throw new Error('Cantidad inválida o sin diferencia. Si coincide, registra solo el conteo.');
+    return Object.freeze({requestId,id:source.id,expected:source.quantity,revision:source.revision,counted,action,confirmed:true});
+  }
+  function normalizeStockCounts(data,stockId){
+    if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
+      throw new Error('Historial de conteos inválido.');
+    const seen=new Set();
+    for(const r of data.rows){
+      if(!r||r.stock_id!==stockId||![r.request_id,r.actor_id].every(v=>typeof v==='string'&&uuid.test(v))||seen.has(r.request_id)||
+        !Number.isSafeInteger(r.expected_revision)||r.expected_revision<1||!stockQuantity(r.registered_quantity)||!stockQuantity(r.counted_quantity)||
+        !['observe','reconcile'].includes(r.action)||
+        (r.action==='observe'?r.movement_id!==null:typeof r.movement_id!=='string'||!uuid.test(r.movement_id)||r.registered_quantity===r.counted_quantity)||
+        typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at)))throw new Error('Conteo no verificable.');
+      seen.add(r.request_id);
     }
     return data;
   }
@@ -366,14 +391,57 @@
         for(const [key,value] of [['Producto',r.product_label],['Número de parte',r.part_number??'—'],['Categoría',r.category_label],['Ubicación',r.location_name],['Cantidad actual',fmt(r.quantity)],['Identificador de fila',r.id]]){
           stats.append(el('dt',key),el('dd',value));}
         panel.append(el('h3',r.product_label),stats);
-        if(r.product_active&&r.location_active){panel.append(btn('Registrar movimiento',()=>movement(r)));if(manage&&r.quantity>0)panel.append(btn('Transferir existencias',()=>void transfer(r)));}
+        if(r.product_active&&r.location_active){panel.append(btn('Registrar movimiento',()=>movement(r)));if(manage&&r.quantity>0)panel.append(btn('Transferir existencias',()=>void transfer(r)));if(manage)panel.append(btn('Registrar conteo físico',()=>void countEditor(r)));}
         else panel.append(el('p','El producto o ubicación está inactivo. No se admiten movimientos.','inv-muted'));
+        panel.append(btn('Historial de conteos',()=>void counts(id,0)));
         const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>void detail(id,offset-25)),next=btn('Siguiente',()=>void detail(id,offset+25));
         prev.disabled=offset===0;next.disabled=!data.more||offset>=100000;nav.append(prev,el('span','Página '+(offset/25+1)),next);
         content.replaceChildren(btn('Volver a existencias',load),btn('Actualizar ficha',()=>void detail(id,0)),panel,
-          el('h3','Historial de movimientos'),table(['Fecha','Tipo','Variación','Antes','Después','Transferencia'],data.rows.map(m=>[
-            new Date(m.occurred_at).toLocaleString('es-MX'),stockReasons[m.reason],signed(m.delta),fmt(m.quantity_before),fmt(m.quantity_after),m.transfer_request_id?(()=>{const v=el('div');v.append(el('p',m.transfer_request_id,'inv-muted'),btn('Ver otra ubicación',()=>void detail(m.peer_stock_id,0)));return v;})():'—'])),nav);
+          el('h3','Historial de movimientos'),table(['Fecha','Tipo','Variación','Antes','Después','Referencia'],data.rows.map(m=>[
+            new Date(m.occurred_at).toLocaleString('es-MX'),stockReasons[m.reason],signed(m.delta),fmt(m.quantity_before),fmt(m.quantity_after),m.transfer_request_id?(()=>{const v=el('div');v.append(el('p',m.transfer_request_id,'inv-muted'),btn('Ver otra ubicación',()=>void detail(m.peer_stock_id,0)));return v;})():m.count_request_id?'Conteo '+m.count_request_id:'—'])),nav);
       }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver a existencias',load),el('p','Ficha no disponible.','inv-status'),btn('Reintentar',()=>void detail(id,offset)));}
+    }
+    async function counts(id,offset){
+      if(!alive)return;const token=++seq;form.hidden=true;content.replaceChildren(el('p','Consultando conteos…','inv-panel'));
+      try{
+        const data=normalizeStockCounts(await api.stockCountHistory(id,offset),id);
+        if(!alive||seq!==token)return;
+        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>void counts(id,offset-25)),next=btn('Siguiente',()=>void counts(id,offset+25));
+        prev.disabled=offset===0;next.disabled=!data.more||offset>=100000;nav.append(prev,el('span','Página '+(offset/25+1)),next);
+        content.replaceChildren(btn('Volver a la ficha',()=>void detail(id,0)),el('h3','Historial de conteos físicos'),
+          table(['Fecha','Registrado','Contado','Diferencia','Acción','Usuario y solicitud'],data.rows.map(r=>[
+            new Date(r.occurred_at).toLocaleString('es-MX'),fmt(r.registered_quantity),fmt(r.counted_quantity),signed(r.counted_quantity-r.registered_quantity),
+            r.action==='reconcile'?'Ajuste confirmado':'Solo registro',r.actor_id+' · '+r.request_id+(r.movement_id?' · Movimiento '+r.movement_id:'')])),nav);
+      }catch(_){if(alive&&seq===token)content.replaceChildren(btn('Volver a la ficha',()=>void detail(id,0)),el('p','Historial no disponible.','inv-status'),btn('Reintentar',()=>void counts(id,offset)));}
+    }
+    async function countEditor(source){
+      if(!alive||!manage)return;const token=++seq;form.hidden=true;content.replaceChildren(el('p','Consultando saldo vigente…','inv-panel'));
+      try{
+        const fresh=normalizeStockDetail(await api.stockDetail(source.id,0),source.id).stock;
+        if(!alive||seq!==token)return;
+        if(!fresh.product_active||!fresh.location_active||!Number.isSafeInteger(fresh.revision))throw new Error('Saldo no verificable.');
+        mountStockRequest(content,'Registrar conteo físico',
+          fresh.product_label+' · '+fresh.location_name+' · Saldo registrado: '+fmt(fresh.quantity)+' · Revisión '+fresh.revision+'. Por defecto el conteo no cambia existencias.',
+          (fields,el)=>{
+            const countLabel=el('label','Unidades contadas físicamente'),count=el('input');
+            count.type='text';count.inputMode='numeric';count.maxLength=10;count.required=true;count.autocomplete='off';countLabel.append(count);
+            const actionLabel=el('label','Acción'),action=el('select');
+            for(const [v,t] of [['observe','Solo registrar el conteo (sin ajuste)'],['reconcile','Conciliar: ajustar al conteo físico']]){
+              const opt=el('option',t);opt.value=v;action.append(opt);}
+            actionLabel.append(action);
+            const verify=el('label',' Verifiqué físicamente este producto, la ubicación y la cantidad contada.'),check=el('input');
+            check.type='checkbox';check.required=true;verify.prepend(check);
+            fields.append(countLabel,actionLabel,verify);
+            return ()=>{
+              const request=buildStockCount(fresh,count.value,action.value,check.checked,globalThis.crypto.randomUUID());
+              const difference=request.counted-request.expected;
+              return {request,summary:'Registrado: '+fmt(request.expected)+' · Contado: '+fmt(request.counted)+' · Diferencia: '+signed(difference)+
+                ' · '+(request.action==='reconcile'?'Se registrará un ajuste de '+signed(difference)+' y el saldo pasará a '+fmt(request.counted)+'.':'Solo se guarda el conteo; el saldo permanece en '+fmt(request.expected)+'.')};
+            };
+          },request=>api.recordStockCount(request),{valid:()=>alive&&seq===token,cancel:()=>void detail(source.id,0),open:()=>void detail(source.id,0),
+            staleId:source.id,finishLabel:'Volver a la ficha',successMessage:'Conteo confirmado. Consulta su registro y, si elegiste conciliar, el movimiento de ajuste.',
+            rejectMessage:'Conteo rechazado. Verifica producto, ubicación y cantidades.'});
+      }catch(_){if(alive&&seq===token)content.replaceChildren(el('p','No se pudo verificar el saldo para el conteo.','inv-status'),btn('Volver a la ficha',()=>void detail(source.id,0)),btn('Reintentar',()=>void countEditor(source)));}
     }
     function movement(r){
       if(!alive||!r.product_active||!r.location_active)return;const token=++seq;form.hidden=true;
@@ -2400,7 +2468,7 @@
         const recordLookup=el('div',null,'inv-panel');
         recordLookup.append(el('h3','Verificar una solicitud'));
         const typeLabel=el('label','Tipo de solicitud'),recordType=el('select');
-        for(const [value,label] of [['record','Guardado de datos, identificadores o alta de existencia'],['movement','Movimiento de inventario'],['stock-transfer','Transferencia de existencias'],['group-transfer','Traslado coordinado de equipos']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
+        for(const [value,label] of [['record','Guardado de datos, identificadores o alta de existencia'],['movement','Movimiento de inventario'],['stock-transfer','Transferencia de existencias'],['group-transfer','Traslado coordinado de equipos'],['stock-count','Conteo físico de existencias']]){const o=el('option',label);o.value=value;recordType.append(o);}typeLabel.append(recordType);
         const recordLabel=el('label','Identificador de solicitud'),recordInput=el('input');
         recordInput.type='text';recordInput.maxLength=36;recordInput.autocomplete='off';recordLabel.append(recordInput);
         const recordResult=el('p');recordResult.setAttribute('role','status');
@@ -2409,9 +2477,10 @@
           const seq=++recordRequest,type=recordType.value;recordSubmit.disabled=true;recordType.disabled=true;recordInput.disabled=true;recordResult.textContent='Consultando…';
           try{
             const id=recordInput.value.trim();
-            const data=type==='movement'?await api.lookupMovement(id):type==='stock-transfer'?await api.lookupStockTransfer(id):type==='group-transfer'?await api.lookupGroupTransfer(id):await api.lookupRecord(id);
+            const data=type==='movement'?await api.lookupMovement(id):type==='stock-transfer'?await api.lookupStockTransfer(id):type==='group-transfer'?await api.lookupGroupTransfer(id):type==='stock-count'?await api.lookupStockCount(id):await api.lookupRecord(id);
             if(!alive||seq!==recordRequest)return;
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
+              :type==='stock-count'?'Conteo confirmado · Existencia '+data.stock_id+' · Registrado '+data.registered_quantity+' · Contado '+data.counted_quantity+' · '+(data.action==='reconcile'?'Ajuste confirmado':'Solo registro')+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='group-transfer'?'Traslado confirmado · '+data.members.length+' equipos · Principal '+data.parent_asset_id+' · Origen '+data.from_id+' · Destino '+data.to_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='stock-transfer'?'Transferencia confirmada · '+data.units+' unidades · Origen '+data.from_stock_id+' · Destino '+data.to_stock_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'&&data.action==='stock'?'Movimiento confirmado · '+stockReasons[data.reason]+' · Variación '+data.delta+' · Movimiento '+data.result_id+' · Existencia '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
@@ -2442,5 +2511,5 @@
       return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();if(alive&&child?.refresh)child.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });

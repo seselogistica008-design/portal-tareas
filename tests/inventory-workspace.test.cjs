@@ -665,3 +665,25 @@ test('group relocation requires complete exact reviewed membership and active de
   assert.throws(()=>normalizeGroupPreview({...group,manifest:[manifest[0],{...manifest[1],revision:3}]},parent));
   assert.throws(()=>normalizeGroupPreview({...group,parent_id:child},parent));
 });
+
+test('physical count distinguishes observation and explicit adjustment',()=>{
+  const {buildStockCount,normalizeStockCounts}=require('../assets/inventory-workspace.js');
+  const id=n=>'f9100000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const s={id:id(1),product_id:id(2),location_id:id(3),quantity:10,revision:4,product_label:'Synthetic',
+    location_name:'A',category_code:'accessory',category_label:'Accessory',part_number:null,product_active:true,location_active:true};
+  assert.deepEqual(buildStockCount(s,'0','observe',true,id(4)),{requestId:id(4),id:s.id,expected:10,revision:4,counted:0,action:'observe',confirmed:true});
+  assert.equal(buildStockCount(s,'10','observe',true,id(4)).counted,10);
+  assert.equal(buildStockCount(s,'8','reconcile',true,id(4)).counted,8);
+  for(const raw of ['','-1','1.5','1e3','2147483648'])assert.throws(()=>buildStockCount(s,raw,'observe',true,id(4)));
+  for(const bad of [{...s,revision:null},{...s,location_active:false},{...s,product_active:false}])
+    assert.throws(()=>buildStockCount(bad,'1','observe',true,id(4)));
+  assert.throws(()=>buildStockCount(s,'10','reconcile',true,id(4)));
+  assert.throws(()=>buildStockCount(s,'1','reconcile',false,id(4)));
+  const observation={request_id:id(4),stock_id:s.id,actor_id:id(8),expected_revision:4,registered_quantity:10,counted_quantity:8,action:'observe',
+    movement_id:null,occurred_at:'2026-12-18T00:00:00Z'};
+  const adjusted={...observation,request_id:id(5),action:'reconcile',movement_id:id(6)};
+  const history={rows:[observation,adjusted],more:false};
+  assert.equal(normalizeStockCounts(history,s.id),history);
+  for(const bad of [{...observation,movement_id:id(6)},{...adjusted,movement_id:null},{...adjusted,counted_quantity:10},{...observation,stock_id:id(2)}])
+    assert.throws(()=>normalizeStockCounts({rows:[bad],more:false},s.id));
+});

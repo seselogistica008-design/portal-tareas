@@ -2597,4 +2597,105 @@ begin
 end
 $group_anon$;
 
+-- Fase 4N: explicit physical observation and reconciliation (synthetic only).
+reset role;
+insert into public.inventory_products(id,category_code,label) values
+ ('f9100000-0000-4000-8000-000000000001','accessory','Synthetic count product');
+insert into public.inventory_stock(id,product_id,location_id,quantity) values
+ ('f9100000-0000-4000-8000-000000000002','f9100000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000001',10),
+ ('f9100000-0000-4000-8000-000000000003','f9100000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000002',0),
+ ('f9100000-0000-4000-8000-000000000004','f9100000-0000-4000-8000-000000000001','f7100000-0000-4000-8000-000000000003',0);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $stock_count_test$
+declare item uuid:='f9100000-0000-4000-8000-000000000002';
+  peer uuid:='f9100000-0000-4000-8000-000000000003';
+  inactive uuid:='f9100000-0000-4000-8000-000000000004';
+  obs uuid:=gen_random_uuid(); adj uuid:=gen_random_uuid(); rev bigint; data jsonb; n int; i int;
+begin
+  if public.inventory_stock_detail(item,0)#>>'{stock,revision}' is distinct from '1' then raise exception 'initial stock revision failed'; end if;
+  if public.inventory_record_stock_count(obs,item,10,1,8,'observe',true) is distinct from obs
+    or public.inventory_record_stock_count(obs,item,10,1,8,'observe',true) is distinct from obs then raise exception 'observation or retry failed'; end if;
+  perform public.inventory_record_stock_count(gen_random_uuid(),item,10,1,10,'observe',true);
+  if (select quantity from public.inventory_stock where id=item)<>10
+    or (select revision from public.inventory_stock where id=item)<>1
+    or exists(select 1 from public.inventory_stock_movements where stock_id=item)
+    or (select count(*) from public.inventory_stock_counts where stock_id=item)<>2
+    then raise exception 'observation changed stock'; end if;
+  begin
+    perform public.inventory_record_stock_count(obs,item,10,1,8,'reconcile',true);
+    raise exception using errcode='XX000',message='changed intent accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_record_stock_count(gen_random_uuid(),item,10,1,10,'reconcile',true);
+    raise exception using errcode='XX000',message='zero difference adjustment accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_record_stock_count(gen_random_uuid(),item,10,1,0,'reconcile',false);
+    raise exception using errcode='XX000',message='unconfirmed adjustment accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_record_stock_count(gen_random_uuid(),inactive,0,1,1,'observe',true);
+    raise exception using errcode='XX000',message='inactive location accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'stock',item,null,1,'receipt');
+  perform public.inventory_operation(gen_random_uuid(),'stock',item,null,-1,'issue');
+  if (select revision from public.inventory_stock where id=item)<>3 then raise exception 'stock revision not incremented'; end if;
+  begin
+    perform public.inventory_record_stock_count(gen_random_uuid(),item,10,1,8,'reconcile',true);
+    raise exception using errcode='XX000',message='stale revision with same balance accepted';
+  exception when serialization_failure then null; end;
+  if public.inventory_record_stock_count(adj,item,10,3,0,'reconcile',true) is distinct from adj
+    or public.inventory_record_stock_count(adj,item,10,3,0,'reconcile',true) is distinct from adj then raise exception 'reconciliation retry failed'; end if;
+  if (select quantity from public.inventory_stock where id=item)<>0 or (select revision from public.inventory_stock where id=item)<>4
+    or (select count(*) from public.inventory_stock_counts c join public.inventory_stock_movements m on m.id=c.movement_id
+      where c.request_id=adj and m.delta=-10 and m.reason='adjustment' and c.actor_id=m.actor_id and c.occurred_at=m.occurred_at)<>1
+    then raise exception 'reconciliation not atomic'; end if;
+  data:=public.inventory_stock_detail(item,0);
+  if data#>>'{rows,0,count_request_id}' is distinct from adj::text then raise exception 'count movement reference missing'; end if;
+  data:=public.inventory_stock_count_history(item,0);
+  if jsonb_array_length(data->'rows')<>3 or data#>>'{rows,0,request_id}' is distinct from adj::text then raise exception 'count history failed'; end if;
+  perform public.inventory_record_stock_count(gen_random_uuid(),item,0,4,3,'reconcile',true);
+  perform public.inventory_transfer_stock(gen_random_uuid(),item,peer,1,3,0,true);
+  if (select quantity from public.inventory_stock where id=item)<>2 or (select revision from public.inventory_stock where id=item)<>6
+    or (select revision from public.inventory_stock where id=peer)<>2 then raise exception 'transfer revision failed'; end if;
+  begin
+    update public.inventory_stock_counts set counted_quantity=5 where request_id=adj;
+    raise exception using errcode='XX000',message='direct count mutation accepted';
+  exception when insufficient_privilege then null; end;
+  for i in 1..9 loop
+    perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-00000000000'||i,true);
+    select count(*) into n from public.inventory_stock_counts where request_id=adj;
+    if n<>(case when i in(1,3,5) then 1 else 0 end) then raise exception 'count RLS failure %',i; end if;
+    if i not in(3,5) then
+      begin
+        perform public.inventory_record_stock_count(gen_random_uuid(),item,2,6,1,'observe',true);
+        raise exception using errcode='XX000',message='unauthorized stock count';
+      exception when insufficient_privilege then null; end;
+    end if;
+    if i not in(1,3,5) then
+      begin
+        perform public.inventory_stock_count_history(item,0);
+        raise exception using errcode='XX000',message='unauthorized stock count history';
+      exception when insufficient_privilege then null; end;
+    end if;
+  end loop;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+  begin
+    perform public.inventory_record_stock_count(adj,item,10,3,0,'reconcile',true);
+    raise exception using errcode='XX000',message='other actor count retry accepted';
+  exception when invalid_parameter_value then null; end;
+  if (select quantity from public.inventory_stock where id=item)<>2 then raise exception 'rejected count altered balance'; end if;
+end
+$stock_count_test$;
+set local role anon;
+do $count_anon$
+begin
+  begin
+    perform public.inventory_record_stock_count(gen_random_uuid(),gen_random_uuid(),0,1,0,'observe',true);
+    raise exception using errcode='XX000',message='anonymous stock count';
+  exception when insufficient_privilege then null; end;
+end
+$count_anon$;
+
 rollback;

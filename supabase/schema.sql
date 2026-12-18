@@ -6693,6 +6693,31 @@ create table if not exists public.inventory_stock_movements (
 );
 create index if not exists inventory_stock_movements_stock_idx on public.inventory_stock_movements(stock_id,occurred_at desc);
 
+-- Fase 4N: current stock version advances on every balance change, even if
+-- a later movement restores the previous balance. Existing rows start at 1.
+alter table public.inventory_stock add column if not exists revision bigint not null default 1 check (revision>0);
+create table if not exists public.inventory_stock_counts (
+  request_id uuid primary key,
+  stock_id uuid not null references public.inventory_stock(id) on delete restrict,
+  actor_id uuid not null,
+  expected_revision bigint not null check (expected_revision>0),
+  registered_quantity integer not null check (registered_quantity>=0),
+  counted_quantity integer not null check (counted_quantity>=0),
+  action text not null check (action in ('observe','reconcile')),
+  movement_id uuid unique references public.inventory_stock_movements(id) on delete restrict,
+  occurred_at timestamptz not null default clock_timestamp(),
+  check ((action='observe' and movement_id is null)
+    or (action='reconcile' and movement_id is not null and registered_quantity<>counted_quantity))
+);
+create index if not exists inventory_stock_counts_history_idx
+  on public.inventory_stock_counts(stock_id,occurred_at desc,request_id desc);
+alter table public.inventory_stock_counts enable row level security;
+revoke all on public.inventory_stock_counts from public,anon,authenticated,service_role;
+drop policy if exists inventory_stock_counts_read on public.inventory_stock_counts;
+create policy inventory_stock_counts_read on public.inventory_stock_counts for select to authenticated
+  using ((select public.is_super_admin()) or (select public.is_it()));
+grant select on public.inventory_stock_counts to authenticated;
+
 -- Paired audit of one atomic transfer. Both movement IDs are immutable.
 create table if not exists public.inventory_stock_transfers (
   request_id uuid primary key,
@@ -6767,6 +6792,24 @@ $inventory_rls$;
 create schema if not exists inventory_private;
 revoke all on schema inventory_private from public,anon,authenticated,service_role;
 grant usage on schema inventory_private to authenticated;
+
+-- Revision covers ordinary movements, transfer pairs and reconciliation.
+create or replace function inventory_private.bump_stock_revision()
+returns trigger language plpgsql set search_path=''
+as $stock_revision$
+begin
+  if new.quantity is distinct from old.quantity then
+    new.revision:=old.revision+1;
+  else
+    new.revision:=old.revision;
+  end if;
+  return new;
+end
+$stock_revision$;
+revoke all on function inventory_private.bump_stock_revision() from public,anon,authenticated,service_role;
+drop trigger if exists inventory_stock_revision on public.inventory_stock;
+create trigger inventory_stock_revision before update on public.inventory_stock
+  for each row execute function inventory_private.bump_stock_revision();
 
 create or replace function inventory_private.perform_operation(
   p_request uuid, p_action text, p_subject uuid, p_related uuid,
@@ -8192,7 +8235,7 @@ begin
     raise exception using errcode='22023',message='Consulta inválida';
   end if;
   with item as (
-    select s.id,s.product_id,s.location_id,s.quantity,p.label as product_label,p.part_number,
+    select s.id,s.product_id,s.location_id,s.quantity,s.revision,p.label as product_label,p.part_number,
       p.category_code,c.label as category_label,p.active as product_active,l.name as location_name,l.active as location_active
     from public.inventory_stock s
     join public.inventory_products p on p.id=s.product_id
@@ -8200,11 +8243,12 @@ begin
     join public.inventory_locations l on l.id=s.location_id where s.id=p_stock
   ), movements as (
     select m.id,m.stock_id,m.delta,m.quantity_before,m.quantity_after,m.reason,m.occurred_at,
-      t.request_id as transfer_request_id,
+      t.request_id as transfer_request_id,sc.request_id as count_request_id,
       case when m.reason='transfer_out' then t.to_stock_id when m.reason='transfer_in' then t.from_stock_id end as peer_stock_id
     from public.inventory_stock_movements m
     left join public.inventory_stock_transfers t on
       (m.reason='transfer_out' and t.out_movement_id=m.id) or (m.reason='transfer_in' and t.in_movement_id=m.id)
+    left join public.inventory_stock_counts sc on sc.movement_id=m.id
     where m.stock_id=p_stock
     order by m.occurred_at desc,m.id desc limit 26 offset p_offset
   )
@@ -9273,3 +9317,91 @@ create or replace function public.inventory_transfer_group(
 as $group_wrapper$ select inventory_private.transfer_group(p_request,p_parent,p_from,p_to,p_members,p_confirmed); $group_wrapper$;
 revoke all on function public.inventory_transfer_group(uuid,uuid,uuid,uuid,jsonb,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_transfer_group(uuid,uuid,uuid,uuid,jsonb,boolean) to authenticated;
+
+-- Fase 4N: physically verified observation OR explicitly chosen reconciliation.
+-- Observation never changes stock. Reconciliation is one atomic count plus
+-- adjustment movement, not a silent correction of workbook quantities.
+create or replace function inventory_private.record_stock_count(
+  p_request uuid,p_stock uuid,p_expected integer,p_revision bigint,p_counted integer,p_action text,p_confirmed boolean
+) returns uuid language plpgsql security definer set search_path=''
+as $stock_count$
+declare
+  v_actor uuid:=auth.uid(); v_prior public.inventory_stock_counts%rowtype;
+  v_stock public.inventory_stock%rowtype; v_product uuid; v_location uuid;
+  v_movement uuid; v_now timestamptz;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Conteo reservado a administradores autorizados'; end if;
+  if p_request is null or p_stock is null or p_expected is null or p_expected<0
+    or p_revision is null or p_revision<1 or p_revision>=9007199254740991
+    or p_counted is null or p_counted<0 or p_action is null or p_action not in ('observe','reconcile')
+    or p_confirmed is distinct from true or (p_action='reconcile' and p_counted=p_expected) then
+    raise exception using errcode='22023',message='Conteo o confirmación inválida'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-stock-count:'||p_request::text,0));
+  select * into v_prior from public.inventory_stock_counts where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.stock_id=p_stock and v_prior.expected_revision=p_revision
+      and v_prior.registered_quantity=p_expected and v_prior.counted_quantity=p_counted and v_prior.action=p_action then
+      return p_request;
+    end if;
+    raise exception using errcode='22023',message='Identificador de conteo ya utilizado';
+  end if;
+  select product_id,location_id into v_product,v_location from public.inventory_stock where id=p_stock;
+  if not found then raise exception using errcode='22023',message='Existencia no disponible'; end if;
+  perform id from public.inventory_products where id=v_product and active for share;
+  if not found then raise exception using errcode='22023',message='Producto no disponible'; end if;
+  perform id from public.inventory_locations where id=v_location and active for share;
+  if not found then raise exception using errcode='22023',message='Ubicación no disponible'; end if;
+  select * into v_stock from public.inventory_stock where id=p_stock for update;
+  if not found or v_stock.product_id<>v_product or v_stock.location_id<>v_location
+    or v_stock.revision<>p_revision or v_stock.quantity<>p_expected then
+    raise exception using errcode='40001',message='Saldo o revisión cambió; vuelve a verificar el conteo'; end if;
+  v_now:=clock_timestamp();
+  if p_action='reconcile' then
+    update public.inventory_stock set quantity=p_counted where id=p_stock;
+    insert into public.inventory_stock_movements(stock_id,delta,quantity_before,quantity_after,reason,actor_id,occurred_at)
+      values(p_stock,p_counted-p_expected,p_expected,p_counted,'adjustment',v_actor,v_now)
+      returning id into v_movement;
+  end if;
+  insert into public.inventory_stock_counts(request_id,stock_id,actor_id,expected_revision,registered_quantity,
+    counted_quantity,action,movement_id,occurred_at)
+    values(p_request,p_stock,v_actor,p_revision,p_expected,p_counted,p_action,v_movement,v_now);
+  return p_request;
+end
+$stock_count$;
+revoke all on function inventory_private.record_stock_count(uuid,uuid,integer,bigint,integer,text,boolean)
+  from public,anon,authenticated,service_role;
+grant execute on function inventory_private.record_stock_count(uuid,uuid,integer,bigint,integer,text,boolean) to authenticated;
+
+create or replace function public.inventory_record_stock_count(
+  p_request uuid,p_stock uuid,p_expected integer,p_revision bigint,p_counted integer,p_action text,p_confirmed boolean
+) returns uuid language sql security invoker set search_path=''
+as $stock_count_wrapper$
+  select inventory_private.record_stock_count(p_request,p_stock,p_expected,p_revision,p_counted,p_action,p_confirmed);
+$stock_count_wrapper$;
+revoke all on function public.inventory_record_stock_count(uuid,uuid,integer,bigint,integer,text,boolean)
+  from public,anon,authenticated,service_role;
+grant execute on function public.inventory_record_stock_count(uuid,uuid,integer,bigint,integer,text,boolean) to authenticated;
+
+create or replace function public.inventory_stock_count_history(p_stock uuid,p_offset integer default 0)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $stock_count_history$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado'; end if;
+  if p_stock is null or p_offset is null or p_offset not between 0 and 100000 or mod(p_offset,25)<>0 then
+    raise exception using errcode='22023',message='Consulta inválida'; end if;
+  if not exists(select 1 from public.inventory_stock where id=p_stock) then return null; end if;
+  with candidates as (
+    select request_id,stock_id,actor_id,expected_revision,registered_quantity,counted_quantity,action,movement_id,occurred_at
+    from public.inventory_stock_counts where stock_id=p_stock order by occurred_at desc,request_id desc limit 26 offset p_offset
+  )
+  select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(r) order by r.occurred_at desc,r.request_id desc)
+    from (select * from candidates order by occurred_at desc,request_id desc limit 25) r),'[]'::jsonb),
+    'more',(select count(*)>25 from candidates)) into v_data;
+  return v_data;
+end
+$stock_count_history$;
+revoke all on function public.inventory_stock_count_history(uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_stock_count_history(uuid,integer) to authenticated;

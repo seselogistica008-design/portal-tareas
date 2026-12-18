@@ -3403,9 +3403,9 @@
     async function rpc(name,payload) {
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
         name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
-        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||name==='inventory_group_transfer_preview'||name==='inventory_transfer_group'||
+        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||name==='inventory_group_transfer_preview'||name==='inventory_transfer_group'||name==='inventory_record_stock_count'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_stock_count_history','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3643,6 +3643,50 @@
         const result=await rpc('inventory_stock_detail',{p_stock:id,p_offset:offset});
         if(result.error)throw new Error('No se pudo consultar la existencia.');
         return result.data;
+      },
+      stockCountHistory:async function(id,offset){
+        guard(false);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_stock_count_history',{p_stock:id,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar conteos.');
+        return result.data;
+      },
+      recordStockCount:async function(request){
+        guard(true);
+        const valid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const qty=v=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
+        if(!request||!valid(request.id)||!valid(request.requestId)||!qty(request.expected)||!qty(request.counted)||
+          !Number.isSafeInteger(request.revision)||request.revision<1||request.revision>=Number.MAX_SAFE_INTEGER||
+          !['observe','reconcile'].includes(request.action)||request.confirmed!==true||
+          request.action==='reconcile'&&request.expected===request.counted)throw new Error('Conteo inválido.');
+        const payload={p_request:request.requestId,p_stock:request.id,p_expected:request.expected,p_revision:request.revision,
+          p_counted:request.counted,p_action:request.action,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_record_stock_count',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupStockCount:async function(id){
+        guard(false);
+        const valid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const qty=v=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
+        if(!valid(id))throw new Error('Solicitud inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_stock_counts').select('request_id,stock_id,registered_quantity,counted_quantity,action,movement_id,occurred_at')
+          .eq('request_id',id).eq('actor_id',owner).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar el conteo.');
+        const r=result.data;
+        if(r&&(!valid(r.request_id)||r.request_id.toLowerCase()!==id.toLowerCase()||!valid(r.stock_id)||
+          !qty(r.registered_quantity)||!qty(r.counted_quantity)||!['observe','reconcile'].includes(r.action)||
+          (r.action==='observe'?r.movement_id!==null:!valid(r.movement_id)||r.registered_quantity===r.counted_quantity)||
+          typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at))))throw new Error('Respuesta inválida.');
+        return r;
       },
       stockTransferCandidates:async function(id){
         guard(true);
