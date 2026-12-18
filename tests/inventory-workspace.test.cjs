@@ -238,13 +238,14 @@ test('catalog administration routes are admin-only and records use immutable cat
   assert.throws(()=>buildRecordFields('product',{category_code:'accessory'},{category_code:'battery'}));
   assert.throws(()=>buildRecordFields('product',null,{category_code:'accessory',label:'Synthetic',quantity:'3'}));
 });
-test('asset location edits distinguish omission, clear, and explicit active UUID choice',()=>{
+test('asset creation allows an initial location; existing location changes require the separate flow',()=>{
   const {buildRecordFields,locationOptions}=require('../assets/inventory-workspace.js');
   const id='a1000000-0000-4000-8000-000000000001',other='a2000000-0000-4000-8000-000000000002';
   const loc={id,name:'Synthetic',active:true},original={location_id:id,location_name:'Synthetic',brand:'A'};
   assert.deepEqual(buildRecordFields('asset',original,{brand:'B'}),{brand:'B'});
-  assert.deepEqual(buildRecordFields('asset',original,{location_id:other}),{location_id:other});
-  assert.deepEqual(buildRecordFields('asset',original,{location_id:''}),{location_id:null});
+  assert.throws(()=>buildRecordFields('asset',original,{location_id:other}));
+  assert.throws(()=>buildRecordFields('asset',original,{location_id:''}));
+  assert.deepEqual(buildRecordFields('asset',null,{category_code:'scanner',operational_state:'unknown',location_id:other}),{category_code:'scanner',operational_state:'unknown',location_id:other});
   assert.throws(()=>buildRecordFields('asset',original,{location_id:'Synthetic'}));
   assert.deepEqual(locationOptions([loc],original),[['','Sin ubicación registrada'],[id,'Synthetic · a1000000']]);
   assert.equal(locationOptions([],original)[1][0],id);
@@ -355,4 +356,40 @@ test('retirement requires an authorized administrator, complete free custody, pe
   assert.throws(()=>normalizeRetirement({...retirement,previous_state:'lost'},asset));
   assert.throws(()=>normalizeRetirement({...retirement,new_revision:6},asset));
   assert.throws(()=>buildRecordFields('asset',asset,{brand:'Synthetic'}));
+});
+
+test('location changes require a verified eligible asset, distinct UUIDs, active destination and correct reason',()=>{
+  const {transferEligible,buildTransferRequest}=require('../assets/inventory-workspace.js');
+  const a='94000000-0000-4000-8000-000000000001',b='94000000-0000-4000-8000-000000000002',id='94000000-0000-4000-8000-000000000003',req='94000000-0000-4000-8000-000000000004';
+  const data={asset:{id,revision:4,location_id:a,location_name:'Synthetic origin',operational_state:'operational'},retirement:null,custody:[],links:[],links_more:false};
+  const locations=[{id:b,name:'Synthetic destination',active:true}];
+  assert.equal(transferEligible(data),true);
+  for(const den of [{...data,custody:[{}]},{...data,links:[{}]},{...data,links_more:true},{...data,retirement:undefined},{...data,asset:{...data.asset,operational_state:'lost'}},{...data,asset:{...data.asset,operational_state:'retired'}}])
+    assert.equal(transferEligible(den),false);
+  const request=buildTransferRequest(data,locations,b,'relocation',true,req);
+  assert.deepEqual(request,{requestId:req,id,expected:4,from:a,to:b,reason:'relocation'});assert.ok(Object.isFrozen(request));
+  assert.throws(()=>buildTransferRequest(data,locations,b,'register',true,req));
+  assert.throws(()=>buildTransferRequest(data,locations,a,'relocation',true,req));
+  assert.throws(()=>buildTransferRequest(data,locations,null,'relocation',true,req));
+  assert.throws(()=>buildTransferRequest(data,locations,b,'relocation',false,req));
+  assert.throws(()=>buildTransferRequest(data,[{...locations[0],active:false}],b,'relocation',true,req));
+  assert.equal(buildTransferRequest(data,locations,null,'correction',true,req).to,null);
+  const unknown={...data,asset:{...data.asset,location_id:null,location_name:null}};
+  assert.equal(buildTransferRequest(unknown,locations,b,'register',true,req).from,null);
+  assert.throws(()=>buildTransferRequest(unknown,locations,null,'correction',true,req));
+});
+test('location history verifies exact asset, distinct locations, reason, revision order and cursor',()=>{
+  const {normalizeTransferHistory}=require('../assets/inventory-workspace.js');
+  const id='94000000-0000-4000-8000-000000000001',req='94000000-0000-4000-8000-000000000002',actor='94000000-0000-4000-8000-000000000003';
+  const a='94000000-0000-4000-8000-000000000004',b='94000000-0000-4000-8000-000000000005';
+  const r={record_id:id,request_id:req,actor_id:actor,previous_revision:2,new_revision:3,occurred_at:'2026-12-18T00:00:00Z',reason:'relocation',from_id:a,to_id:b,from_name:'Synthetic',to_name:'Synthetic'};
+  const page={rows:[r],more:false};
+  assert.equal(normalizeTransferHistory(page,id,4),page);
+  assert.throws(()=>normalizeTransferHistory(page,id,3));
+  assert.throws(()=>normalizeTransferHistory(page,a));
+  assert.throws(()=>normalizeTransferHistory({...page,rows:[r,r]},id));
+  assert.throws(()=>normalizeTransferHistory({...page,rows:[{...r,to_id:a}]},id));
+  assert.throws(()=>normalizeTransferHistory({...page,rows:[{...r,from_name:null}]},id));
+  assert.throws(()=>normalizeTransferHistory({...page,rows:[{...r,reason:'register'}]},id));
+  assert.throws(()=>normalizeTransferHistory({...page,more:true},id));
 });

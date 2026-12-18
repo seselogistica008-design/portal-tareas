@@ -3419,7 +3419,7 @@
       const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -3601,6 +3601,36 @@
           return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
         }catch(_){return {status:'unknown'};}
       },
+      transferAsset:async function(request){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const validLocation=v=>v===null||typeof v==='string'&&uuid.test(v);
+        if(!request||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          !Number.isSafeInteger(request.expected)||request.expected<1||request.expected>=Number.MAX_SAFE_INTEGER||
+          !validLocation(request.from)||!validLocation(request.to)||request.from?.toLowerCase()===request.to?.toLowerCase()||
+          !['relocation','register','correction'].includes(request.reason)||
+          request.reason==='relocation'&&(request.from===null||request.to===null)||
+          request.reason==='register'&&(request.from!==null||request.to===null))throw new Error('Solicitud de ubicación inválida.');
+        const payload={p_request:request.requestId,p_asset:request.id,p_expected:request.expected,p_from:request.from,p_to:request.to,p_reason:request.reason};
+        try{
+          const result=await rpc('inventory_transfer_asset',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_expected+1?{status:'saved',resultId:payload.p_asset,revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      transferHistory:async function(id,beforeRevision=null){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id)||(beforeRevision!==null&&(!Number.isSafeInteger(beforeRevision)||beforeRevision<2)))
+          throw new Error('Consulta de ubicaciones inválida.');
+        const result=await rpc('inventory_transfer_history',{p_asset:id,p_before_revision:beforeRevision});
+        if(result.error)throw new Error('No se pudo consultar el historial de ubicaciones.');
+        return result.data;
+      },
       retireAsset:async function(request){
         guard(true);
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -3680,11 +3710,17 @@
           throw new Error('Identificador de solicitud inválido.');
         await who();guard(false);
         const result=await client.from('inventory_record_audit')
-          .select('request_id,entity,record_id,new_revision,occurred_at,import_source_key,import_source_row,retirement_reason,retirement_previous_state').eq('request_id',id).eq('actor_id',owner)
+          .select('request_id,entity,record_id,new_revision,occurred_at,import_source_key,import_source_row,retirement_reason,retirement_previous_state,transfer_reason,transfer_from_id,transfer_to_id').eq('request_id',id).eq('actor_id',owner)
           .in('entity',admin?['asset','person','location','product','stock']:['asset','person']).maybeSingle();
         await who();guard(false);
         if(result.error)throw new Error('No se pudo verificar la solicitud.');
-        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product','stock']:['asset','person']).includes(result.data.entity)||
+        const locationId=v=>v===null||typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const validTransfer=r=>r.transfer_reason===null&&r.transfer_from_id===null&&r.transfer_to_id===null||
+          r.entity==='asset'&&r.new_revision>=2&&r.import_source_key===null&&r.retirement_reason===null&&
+          locationId(r.transfer_from_id)&&locationId(r.transfer_to_id)&&r.transfer_from_id!==r.transfer_to_id&&
+          (r.transfer_reason==='relocation'&&r.transfer_from_id!==null&&r.transfer_to_id!==null||
+            r.transfer_reason==='register'&&r.transfer_from_id===null&&r.transfer_to_id!==null||r.transfer_reason==='correction');
+        if(result.data&&(!validTransfer(result.data)||result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product','stock']:['asset','person']).includes(result.data.entity)||
           !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1||
           !(result.data.import_source_key===null&&result.data.import_source_row===null||
             result.data.entity==='product'&&result.data.new_revision===1&&['IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE'].includes(result.data.import_source_key)&&Number.isSafeInteger(result.data.import_source_row)&&result.data.import_source_row>=3&&result.data.import_source_row<=10002)||

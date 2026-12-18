@@ -97,6 +97,42 @@
     return data;
   }
 
+  const transferReasons=Object.freeze({relocation:'Traslado entre ubicaciones',register:'Registro inicial de ubicación',correction:'Corrección de ubicación registrada'});
+  const validLocationId=v=>v===null||typeof v==='string'&&uuid.test(v);
+  function validTransferPair(from,to,reason){
+    return validLocationId(from)&&validLocationId(to)&&from?.toLowerCase()!==to?.toLowerCase()&&
+      (reason==='relocation'&&from!==null&&to!==null||reason==='register'&&from===null&&to!==null||reason==='correction');
+  }
+  function transferEligible(data){
+    const a=data?.asset;
+    return !!a&&typeof a.id==='string'&&uuid.test(a.id)&&Number.isSafeInteger(a.revision)&&a.revision>=1&&a.revision<Number.MAX_SAFE_INTEGER&&
+      ['unknown','operational','repair'].includes(a.operational_state)&&data.retirement===null&&validLocationId(a.location_id)&&
+      (a.location_id===null?a.location_name===null:typeof a.location_name==='string'&&!!a.location_name.trim())&&
+      Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length===0&&data.links_more===false;
+  }
+  function buildTransferRequest(data,locations,to,reason,verified,requestId){
+    const choices=locationOptions(locations,null);
+    if(!transferEligible(data)||!validTransferPair(data.asset.location_id,to,reason)||verified!==true||
+      typeof requestId!=='string'||!uuid.test(requestId)||(to!==null&&!choices.some(([id])=>id===to)))
+      throw new Error('Verifica equipo, origen, destino activo y motivo de cambio.');
+    return Object.freeze({requestId,id:data.asset.id,expected:data.asset.revision,from:data.asset.location_id,to,reason});
+  }
+  function normalizeTransferHistory(data,assetId,beforeRevision=null){
+    if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||data.more&&data.rows.length!==25)
+      throw new Error('Historial de ubicación inválido.');
+    const seen=new Set();let previous=beforeRevision??Infinity;
+    for(const r of data.rows){
+      if(!r||r.record_id!==assetId||typeof r.request_id!=='string'||!uuid.test(r.request_id)||seen.has(r.request_id)||
+        typeof r.actor_id!=='string'||!uuid.test(r.actor_id)||!Number.isSafeInteger(r.previous_revision)||r.previous_revision<1||
+        !Number.isSafeInteger(r.new_revision)||r.new_revision!==r.previous_revision+1||r.new_revision>=previous||
+        !validTransferPair(r.from_id,r.to_id,r.reason)||
+        !(r.from_id===null?r.from_name===null:typeof r.from_name==='string'&&!!r.from_name.trim())||
+        !(r.to_id===null?r.to_name===null:typeof r.to_name==='string'&&!!r.to_name.trim())||
+        typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at)))throw new Error('Cambio de ubicación no verificable.');
+      seen.add(r.request_id);previous=r.new_revision;
+    }
+    return data;
+  }
   const retirementReasons=Object.freeze({obsolete:'Obsolescencia',irreparable:'Daño irreparable',lease_end:'Fin de arrendamiento',other_approved:'Otra baja autorizada'});
   function retirementEligible(data,manage){
     const a=data?.asset;
@@ -423,7 +459,10 @@
       if(Array.from(value).length>max||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Valor inválido: '+label+'.');
       if(key==='category_code'&&(!/^[a-z][a-z0-9_]{1,39}$/.test(value)||original&&original[key]!==value))
         throw new Error('No se permite cambiar la categoría.');
-      if(key==='location_id'&&value&&!uuid.test(value))throw new Error('Ubicación inválida.');
+      if(key==='location_id'){
+        if(original)throw new Error('Cambia la ubicación mediante el flujo auditado.');
+        if(value&&!uuid.test(value))throw new Error('Ubicación inválida.');
+      }
       if(key==='operational_state'&&(!Object.hasOwn(states,value)||
         ((value==='retired'||original?.operational_state==='retired')&&original?.operational_state!==value)))
         throw new Error('Utiliza el flujo de baja controlada.');
@@ -447,7 +486,7 @@
     const cancel=el('button','Cancelar','btn btn-ghost');cancel.type='button';
     let pending=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,stale=false;
     for(const [key,label,max,required] of recordSpecs[entity]){
-      if(original&&(key==='category_code'||key==='operational_state'&&original.operational_state==='retired'))continue;
+      if(original&&(key==='category_code'||key==='location_id'||key==='operational_state'&&original.operational_state==='retired'))continue;
       const wrap=el('label',label),selected=['category_code','operational_state','location_id'].includes(key);
       const input=el(selected?'select':'input');
       input.required=required;
@@ -970,6 +1009,40 @@
     content.append(btn('Consultar historial',load));panel.append(content);
   }
 
+  function mountTransferHistory(panel,api,assetId,actions){
+    const doc=panel.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
+    const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
+    const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
+    let seq=0,cursors=[null];
+    const place=(id,name)=>id===null?'Sin ubicación registrada':name+' · '+id;
+    async function load(){
+      if(!actions.valid())return;
+      const token=++seq,cursor=cursors[cursors.length-1];
+      content.replaceChildren(el('p','Consultando cambios de ubicación…','inv-muted'));
+      try{
+        const page=normalizeTransferHistory(await api.transferHistory(assetId,cursor),assetId,cursor);
+        if(!actions.valid()||token!==seq)return;
+        const list=el('div',null,'inv-dashboard-content');
+        for(const r of page.rows){
+          const item=el('div',null,'inv-panel');
+          item.append(el('strong',transferReasons[r.reason]),el('p','Origen: '+place(r.from_id,r.from_name)),el('p','Destino: '+place(r.to_id,r.to_name)),
+            el('p',new Date(r.occurred_at).toLocaleString('es-MX')+' · Revisión '+r.previous_revision+' → '+r.new_revision,'inv-muted'),
+            el('p','Usuario: '+r.actor_id+' · Solicitud: '+r.request_id,'inv-muted'));
+          list.append(item);
+        }
+        if(!page.rows.length)list.append(el('p','No hay cambios documentados en esta página.','inv-muted'));
+        const nav=el('div',null,'inv-controls'),
+          prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void load();}}),
+          next=btn('Siguiente',()=>{if(page.more){cursors.push(page.rows[page.rows.length-1].new_revision);void load();}}),
+          reload=btn('Actualizar',()=>{cursors=[null];void load();});
+        prev.disabled=cursors.length===1;next.disabled=!page.more;
+        nav.append(prev,el('span','Página '+cursors.length),next,reload);
+        content.replaceChildren(list,nav);
+      }catch(_){if(actions.valid()&&token===seq)content.replaceChildren(el('p','No se pudo consultar el historial de ubicaciones.','inv-status'),btn('Reintentar',load));}
+    }
+    panel.append(el('p','Se muestran únicamente cambios documentados por este flujo. Los nombres corresponden al catálogo actual; los UUID conservan la identidad histórica.','inv-muted'));
+    content.append(btn('Consultar historial',load));panel.append(content);
+  }
   function mountCatalog(host,api,manage){
     const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:'',state:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
@@ -1037,7 +1110,7 @@
       if(!alive)return;
       const token=++seq;form.hidden=true;busy();
       try{
-        const [categories,locations]=await Promise.all([original?[]:api.dashboard().then(d=>normalizeDashboard(d).categories.filter(c=>c.active)),api.activeLocations()]);
+        const [categories,locations]=await Promise.all([original?[]:api.dashboard().then(d=>normalizeDashboard(d).categories.filter(c=>c.active)),original?[]:api.activeLocations()]);
         if(!alive||token!==seq)return;
         if(!original&&!categories.length)throw new Error('Sin categorías activas');
         mountRecordEditor(content,api,'asset',original,categories,{
@@ -1047,6 +1120,43 @@
     }
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
+    async function transferEditor(data){
+      if(!alive||!transferEligible(data))return;
+      const token=++seq,a=data.asset;form.hidden=true;busy();
+      try{
+        const locations=await api.activeLocations();
+        if(!alive||token!==seq)return;
+        locationOptions(locations,null); // Verify active, complete, unique UUIDs before displaying choices.
+        const choices=locations.filter(l=>l.id!==a.location_id).map(l=>[l.id,l.name+' · '+l.id]);
+        const origin=a.location_id===null?'Sin ubicación registrada':a.location_name+' · '+a.location_id;
+        mountStockRequest(content,'Registrar cambio de ubicación',
+          nameOf(a)+' · Serie '+(a.serial_number||'sin serie')+' · Folio '+(a.asset_tag||'sin folio')+' · UUID '+a.id+' · Revisión '+a.revision+'. Origen: '+origin+
+          '. Solo cambia la ubicación registrada; no mueve stock ni modifica custodia, vínculos o estado físico.',
+          (fields,el)=>{
+            const reasonLabel=el('label','Motivo'),reason=el('select');
+            for(const [value,label] of [['','Selecciona el motivo'],...Object.entries(transferReasons).filter(([value])=>value==='correction'||(a.location_id===null?value==='register':value==='relocation'))]){
+              const o=el('option',label);o.value=value;reason.append(o);
+            }
+            reason.required=true;reasonLabel.append(reason);
+            const destinationLabel=el('label','Destino registrado'),destination=el('select');
+            for(const [value,label] of [['','Selecciona el destino'],...(a.location_id!==null?[['unlocated','Sin ubicación registrada (solo corrección)']]:[]),...choices]){
+              const o=el('option',label);o.value=value;destination.append(o);
+            }
+            destination.required=true;destinationLabel.append(destination);
+            const confirmation=el('label',' Verifiqué el equipo, su ubicación, el destino y el motivo; no hay custodia ni vínculos vigentes.');
+            const check=el('input');check.type='checkbox';check.required=true;confirmation.prepend(check);
+            fields.append(reasonLabel,destinationLabel,confirmation);
+            return ()=>{
+              const to=destination.value==='unlocated'?null:destination.value;
+              const request=buildTransferRequest(data,locations,to,reason.value,check.checked,globalThis.crypto.randomUUID());
+              const target=to===null?'Sin ubicación registrada':locations.find(l=>l.id===to).name+' · '+to;
+              return {request,summary:transferReasons[request.reason]+' · Origen: '+origin+' · Destino: '+target+' · UUID '+a.id+' · Revisión '+request.expected+'. No se modifica la custodia.'};
+            };
+          },request=>api.transferAsset(request),{valid:()=>alive&&token===seq,cancel:()=>void detail(a.id),open:()=>void detail(a.id),
+            finishLabel:'Ver ficha del activo',staleId:a.id,successMessage:'Cambio de ubicación confirmado. Consulta el historial de la ficha.',
+            rejectMessage:'Cambio rechazado. Verifica destino activo, estado y custodia/vínculos; consulta de nuevo la ficha.'});
+      }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo verificar el catálogo de ubicaciones.','inv-status'),btn('Volver a la ficha',()=>void detail(a.id)),btn('Reintentar',()=>void transferEditor(data)));}
+    }
     function retirementEditor(data){
       if(!alive||!retirementEligible(data,manage))return;
       const token=++seq,a=data.asset;form.hidden=true;
@@ -1083,6 +1193,10 @@
           dl.append(el('dt',label),el('dd',value??'—'));
         }
         fields.append(dl);
+        const locationHistory=section('Ubicación e historial de cambios');
+        if(transferEligible(data))locationHistory.append(btn('Registrar cambio de ubicación',()=>void transferEditor(data)));
+        else locationHistory.append(el('p','No se permite cambiar la ubicación si el equipo está retirado, extraviado, bajo custodia, vinculado o su información no es verificable.','inv-muted'));
+        mountTransferHistory(locationHistory,api,a.id,{valid:()=>alive&&token===seq});
         if(a.operational_state==='retired'){
           const panel=section('Baja registrada');
           if(retirement){
@@ -1331,7 +1445,8 @@
             recordResult.textContent=!data?'No se encontró una solicitud confirmada propia. Esto no demuestra que una solicitud todavía en curso haya fallado.'
               :type==='movement'&&data.action==='stock'?'Movimiento confirmado · '+stockReasons[data.reason]+' · Variación '+data.delta+' · Movimiento '+data.result_id+' · Existencia '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :type==='movement'?'Movimiento confirmado · '+({assign:'Entrega',return:'Devolución',link:'Vinculación',unlink:'Desvinculación'}[data.action])+' · '+(['link','unlink'].includes(data.action)?'Vínculo ':'Asignación ')+data.result_id+' · Equipo '+data.subject_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'')
-               :data.retirement_reason?'Baja confirmada · '+retirementReasons[data.retirement_reason]+' · Activo '+data.record_id+' · Revisión '+data.new_revision+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
+               :data.transfer_reason?'Cambio de ubicación confirmado · '+transferReasons[data.transfer_reason]+' · Origen '+(data.transfer_from_id||'sin ubicación')+' · Destino '+(data.transfer_to_id||'sin ubicación')+' · Activo '+data.record_id+' · Revisión '+data.new_revision+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
+              :data.retirement_reason?'Baja confirmada · '+retirementReasons[data.retirement_reason]+' · Activo '+data.record_id+' · Revisión '+data.new_revision+' · '+new Date(data.occurred_at).toLocaleString('es-MX')
               :'Guardado confirmado · '+({asset:'Activo',person:'Empleado',location:'Ubicación',product:'Producto',stock:'Existencia'}[data.entity])+' · Revisión '+data.new_revision+' · Registro '+data.record_id+' · '+new Date(data.occurred_at).toLocaleString('es-MX')+(data.import_source_key?' · Origen '+data.import_source_key+' / fila '+data.import_source_row:'');
           }catch(_){if(alive&&seq===recordRequest)recordResult.textContent='No se pudo verificar la solicitud.';}
           finally{if(alive&&seq===recordRequest){recordSubmit.disabled=false;recordType.disabled=false;recordInput.disabled=false;}}
@@ -1356,5 +1471,5 @@
       return Object.freeze({destroy});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,normalizeTransferHistory,mount});
 });

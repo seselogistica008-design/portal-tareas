@@ -705,12 +705,20 @@ begin
   if detail#>>'{asset,location_id}'<>loc::text or detail#>>'{asset,location_name}'<>'Synthetic renamed' then raise exception 'location not projected'; end if;
   begin
     perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"location_id":"a0000000-0000-4000-8000-000000000001"}');
-    raise exception using errcode='XX000',message='inactive location accepted';
-  exception when raise_exception then null; end;
-  if public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"location_id":null}')<>2 then raise exception 'location clear failed'; end if;
+    raise exception using errcode='XX000',message='generic location edit accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_asset(gen_random_uuid(),a,1,loc,null,'correction');
+    raise exception using errcode='XX000',message='location correction of assigned asset accepted';
+  exception when invalid_parameter_value then null; end;
+  detail:=public.inventory_asset_detail(a);
+  if detail#>>'{asset,location_id}'<>loc::text or not exists(
+    select 1 from public.inventory_assignments where id=assignment and returned_at is null) then raise exception 'rejected change modified custody'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'return',a,assignment);
+  if public.inventory_transfer_asset(gen_random_uuid(),a,1,loc,null,'correction')<>2 then raise exception 'explicit location clear failed'; end if;
   detail:=public.inventory_asset_detail(a);
   if detail#>'{asset,location_id}' is distinct from 'null'::jsonb or not exists(
-    select 1 from public.inventory_assignments where id=assignment and returned_at is null) then raise exception 'location changed custody'; end if;
+    select 1 from public.inventory_assignments where id=assignment and returned_at is not null) then raise exception 'location correction lost history'; end if;
   perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
   if exists(select 1 from public.inventory_locations where id=loc) or exists(select 1 from public.inventory_products where id=prod) then raise exception 'catalog leaked to HR'; end if;
 end; $$;
@@ -1268,4 +1276,105 @@ begin
   exception when invalid_parameter_value then null; end;
 end
 $retirement_smoke$;
+rollback;
+
+-- Phase 4J: explicit, immutable location transfers and history pagination.
+begin;
+insert into public.inventory_locations(id,name,active) values
+ ('ef100000-0000-4000-8000-000000000001','Synthetic same location',true),
+ ('ef100000-0000-4000-8000-000000000002','Synthetic same location',true),
+ ('ef100000-0000-4000-8000-000000000003','Synthetic inactive',false);
+insert into public.inventory_assets(id,category_code,serial_number,operational_state,location_id) values
+ ('ef200000-0000-4000-8000-000000000001','scanner','SYNTHETIC-TRANSFER','operational','ef100000-0000-4000-8000-000000000003'),
+ ('ef200000-0000-4000-8000-000000000002','battery','SYNTHETIC-TRANSFER-BAT','operational',null),
+ ('ef200000-0000-4000-8000-000000000003','scanner','SYNTHETIC-TRANSFER-LOST','lost',null);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $transfer_smoke$
+declare a uuid:='ef100000-0000-4000-8000-000000000001'; b uuid:='ef100000-0000-4000-8000-000000000002';
+  inactive uuid:='ef100000-0000-4000-8000-000000000003'; item uuid:='ef200000-0000-4000-8000-000000000001';
+  battery uuid:='ef200000-0000-4000-8000-000000000002'; lost uuid:='ef200000-0000-4000-8000-000000000003';
+  req uuid:=gen_random_uuid(); peer_link uuid; p jsonb; prior uuid; target uuid; rev bigint; i integer;
+begin
+  -- Other descriptive corrections remain possible with an inactive origin.
+  if public.inventory_save_record(gen_random_uuid(),'asset',item,1,'{"brand":"Synthetic brand"}')<>2 then raise exception 'inactive origin blocked ordinary correction'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',item,2,jsonb_build_object('location_id',a));
+    raise exception using errcode='XX000',message='generic location bypass accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_asset(req,item,2,inactive,inactive,'correction');
+    raise exception using errcode='XX000',message='same location accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_asset(req,item,2,inactive,null,'relocation');
+    raise exception using errcode='XX000',message='relocation to no location accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_asset(req,item,2,a,b,'relocation');
+    raise exception using errcode='XX000',message='stale origin accepted';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.inventory_transfer_asset(req,lost,1,null,b,'register');
+    raise exception using errcode='XX000',message='lost asset transfer accepted';
+  exception when invalid_parameter_value then null; end;
+  peer_link:=public.inventory_operation(gen_random_uuid(),'link',item,battery);
+  begin
+    perform public.inventory_transfer_asset(req,item,2,inactive,b,'relocation');
+    raise exception using errcode='XX000',message='linked parent transfer accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_asset(req,battery,1,null,b,'register');
+    raise exception using errcode='XX000',message='linked child transfer accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',item,peer_link);
+  if public.inventory_transfer_asset(req,item,2,inactive,a,'relocation')<>3
+    or public.inventory_transfer_asset(req,item,2,inactive,a,'relocation')<>3 then raise exception 'transfer retry failed'; end if;
+  begin
+    perform public.inventory_transfer_asset(req,item,2,inactive,b,'relocation');
+    raise exception using errcode='XX000',message='changed destination replay accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_transfer_asset(gen_random_uuid(),item,3,a,inactive,'relocation');
+    raise exception using errcode='XX000',message='inactive destination accepted';
+  exception when invalid_parameter_value then null; end;
+  if not exists(select 1 from public.inventory_record_audit where request_id=req and record_id=item and transfer_from_id=inactive and transfer_to_id=a and transfer_reason='relocation' and actor_id=auth.uid()) then
+    raise exception 'transfer provenance missing'; end if;
+  if public.inventory_transfer_asset(gen_random_uuid(),item,3,a,null,'correction')<>4 then raise exception 'correction to null failed'; end if;
+  if public.inventory_transfer_asset(gen_random_uuid(),item,4,null,b,'register')<>5 then raise exception 'initial location registration failed'; end if;
+  prior:=b;rev:=5;
+  for i in 1..24 loop
+    target:=case when prior=a then b else a end;
+    rev:=public.inventory_transfer_asset(gen_random_uuid(),item,rev,prior,target,'relocation');prior:=target;
+  end loop;
+  p:=public.inventory_transfer_history(item,null);
+  if jsonb_array_length(p->'rows')<>25 or (p->>'more')::boolean is not true
+    or (p#>>'{rows,0,new_revision}')::bigint<>rev then raise exception 'history first page incorrect'; end if;
+  p:=public.inventory_transfer_history(item,(p#>>'{rows,24,new_revision}')::bigint);
+  if jsonb_array_length(p->'rows')<>2 or (p->>'more')::boolean is not false
+    or p#>>'{rows,1,request_id}'<>req::text or p#>>'{rows,1,from_name}'<>'Synthetic inactive' then raise exception 'history cursor incorrect'; end if;
+  if not exists(select 1 from public.inventory_assets where id=item and location_id=prior and revision=rev and operational_state='operational' and serial_number='SYNTHETIC-TRANSFER')
+    or not exists(select 1 from public.inventory_asset_links where id=peer_link and unlinked_at is not null)
+    or exists(select 1 from public.inventory_assignments where asset_id=item) then raise exception 'transfer altered nonlocation state'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+  begin
+    perform public.inventory_transfer_asset(gen_random_uuid(),item,rev,prior,null,'correction');
+    raise exception using errcode='XX000',message='HR transfer accepted';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.inventory_transfer_history(item,null);
+    raise exception using errcode='XX000',message='HR transfer history accepted';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+  begin
+    perform public.inventory_transfer_asset(req,item,2,inactive,a,'relocation');
+    raise exception using errcode='XX000',message='other actor transfer replay accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.inventory_retire_asset(gen_random_uuid(),item,rev,'obsolete');
+  begin
+    perform public.inventory_transfer_asset(gen_random_uuid(),item,rev+1,prior,null,'correction');
+    raise exception using errcode='XX000',message='retired asset transfer accepted';
+  exception when invalid_parameter_value then null; end;
+end
+$transfer_smoke$;
 rollback;

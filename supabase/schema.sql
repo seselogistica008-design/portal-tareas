@@ -6973,6 +6973,22 @@ alter table public.inventory_record_audit add constraint inventory_record_retire
       and entity='asset' and previous_revision>=1 and changed_fields=array['operational_state']::text[]
       and import_source_key is null and import_source_row is null and import_part_hash is null)
 );
+-- Phase 4J: typed provenance of existing-asset location changes.
+alter table public.inventory_record_audit add column if not exists transfer_reason text;
+alter table public.inventory_record_audit add column if not exists transfer_from_id uuid references public.inventory_locations(id) on delete restrict;
+alter table public.inventory_record_audit add column if not exists transfer_to_id uuid references public.inventory_locations(id) on delete restrict;
+alter table public.inventory_record_audit drop constraint if exists inventory_record_transfer_check;
+alter table public.inventory_record_audit add constraint inventory_record_transfer_check check (
+  (transfer_reason is null and transfer_from_id is null and transfer_to_id is null)
+  or (entity='asset' and previous_revision>=1 and changed_fields=array['location_id']::text[]
+    and import_source_key is null and import_source_row is null and import_part_hash is null
+    and retirement_reason is null and retirement_previous_state is null
+    and transfer_reason is not null and transfer_from_id is distinct from transfer_to_id
+    and ((transfer_reason='relocation' and transfer_from_id is not null and transfer_to_id is not null)
+      or (transfer_reason='register' and transfer_from_id is null and transfer_to_id is not null)
+      or transfer_reason='correction'))
+);
+create index if not exists inventory_record_transfer_history_idx on public.inventory_record_audit(record_id,new_revision desc) where transfer_reason is not null;
 create unique index if not exists inventory_record_retired_once_idx on public.inventory_record_audit(record_id) where retirement_reason is not null;
 create index if not exists inventory_record_import_part_idx on public.inventory_record_audit(import_part_hash) where import_part_hash is not null;
 create index if not exists inventory_record_audit_lookup_idx on public.inventory_record_audit(entity,record_id,occurred_at desc);
@@ -6982,7 +6998,7 @@ drop policy if exists inventory_record_audit_read on public.inventory_record_aud
 create policy inventory_record_audit_read on public.inventory_record_audit for select to authenticated
   using ((select public.is_super_admin()) or (select public.is_it()));
 -- Keep the request fingerprint out of the Data API read surface.
-grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at,import_source_key,import_source_row,retirement_reason,retirement_previous_state)
+grant select(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,occurred_at,import_source_key,import_source_row,retirement_reason,retirement_previous_state,transfer_reason,transfer_from_id,transfer_to_id)
   on public.inventory_record_audit to authenticated;
 
 create or replace function inventory_private.save_record(
@@ -7053,7 +7069,7 @@ begin
   select * into v_audit from public.inventory_record_audit where request_id=p_request;
   if found then
     if v_audit.actor_id=v_actor and v_audit.entity=p_entity and v_audit.record_id=p_id
-       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash and v_audit.import_source_key is null and v_audit.retirement_reason is null then
+       and v_audit.previous_revision=p_expected and v_audit.payload_hash=v_hash and v_audit.import_source_key is null and v_audit.retirement_reason is null and v_audit.transfer_reason is null then
       return v_audit.new_revision;
     end if;
     raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
@@ -7076,7 +7092,10 @@ begin
     end if;
   end if;
   if p_entity='asset' then
-    if v_next->>'location_id' is not null and not exists(
+    if v_old is not null and p_fields ? 'location_id' then
+      raise exception using errcode='22023',message='Cambia la ubicación mediante el flujo auditado';
+    end if;
+    if v_old is null and v_next->>'location_id' is not null and not exists(
       select 1 from public.inventory_locations where id=(v_next->>'location_id')::uuid and active
     ) then raise exception 'Ubicación no disponible'; end if;
     if v_next->>'operational_state'='retired' or v_old->>'operational_state'='retired' then
@@ -7171,6 +7190,102 @@ returns bigint language sql security invoker set search_path=''
 as $retire_wrapper$ select inventory_private.retire_asset(p_request,p_asset,p_expected,p_reason); $retire_wrapper$;
 revoke all on function public.inventory_retire_asset(uuid,uuid,bigint,text) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_retire_asset(uuid,uuid,bigint,text) to authenticated;
+
+-- Individual location change. Keep physical state and all custody unchanged.
+create or replace function inventory_private.transfer_asset(
+  p_request uuid,p_asset uuid,p_expected bigint,p_from uuid,p_to uuid,p_reason text
+) returns bigint language plpgsql security definer set search_path=''
+as $transfer_asset$
+declare
+  v_actor uuid:=auth.uid();
+  v_asset public.inventory_assets%rowtype;
+  v_prior public.inventory_record_audit%rowtype;
+  v_hash text;
+begin
+  if v_actor is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_request is null or p_asset is null or p_expected is null or p_expected<1 or p_expected>=9007199254740991
+    or p_reason is null or p_reason not in ('relocation','register','correction')
+    or p_from is not distinct from p_to
+    or (p_reason='relocation' and (p_from is null or p_to is null))
+    or (p_reason='register' and (p_from is not null or p_to is null)) then
+    raise exception using errcode='22023',message='Origen, destino o motivo inválido';
+  end if;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('transfer-asset:'||jsonb_build_array(p_from,p_to,p_reason)::text,'UTF8')),'hex');
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-asset-import-v1',0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_prior from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.entity='asset' and v_prior.record_id=p_asset
+      and v_prior.previous_revision=p_expected and v_prior.payload_hash=v_hash and v_prior.transfer_reason=p_reason
+      and v_prior.transfer_from_id is not distinct from p_from and v_prior.transfer_to_id is not distinct from p_to then
+      return v_prior.new_revision;
+    end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  select * into v_asset from public.inventory_assets where id=p_asset for update;
+  if not found or v_asset.revision<>p_expected or v_asset.location_id is distinct from p_from then
+    raise exception using errcode='40001',message='Revisión u origen cambió; vuelve a consultar';
+  end if;
+  if v_asset.operational_state not in ('unknown','operational','repair') then
+    raise exception using errcode='22023',message='Activo retirado o extraviado; requiere revisión separada';
+  end if;
+  if exists(select 1 from public.inventory_assignments where asset_id=p_asset and returned_at is null)
+    or exists(select 1 from public.inventory_asset_links where (parent_asset_id=p_asset or child_asset_id=p_asset) and unlinked_at is null) then
+    raise exception using errcode='22023',message='Devuelve y desvincula el activo antes de cambiar su ubicación';
+  end if;
+  if p_to is not null then
+    perform id from public.inventory_locations where id=p_to and active for share;
+    if not found then raise exception using errcode='22023',message='Destino inexistente o inactivo'; end if;
+  end if;
+  update public.inventory_assets set location_id=p_to,revision=revision+1 where id=p_asset;
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash,transfer_reason,transfer_from_id,transfer_to_id)
+    values(p_request,v_actor,'asset',p_asset,p_expected,p_expected+1,array['location_id'],v_hash,p_reason,p_from,p_to);
+  return p_expected+1;
+end
+$transfer_asset$;
+revoke all on function inventory_private.transfer_asset(uuid,uuid,bigint,uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.transfer_asset(uuid,uuid,bigint,uuid,uuid,text) to authenticated;
+create or replace function public.inventory_transfer_asset(p_request uuid,p_asset uuid,p_expected bigint,p_from uuid,p_to uuid,p_reason text)
+returns bigint language sql security invoker set search_path=''
+as $transfer_wrapper$ select inventory_private.transfer_asset(p_request,p_asset,p_expected,p_from,p_to,p_reason); $transfer_wrapper$;
+revoke all on function public.inventory_transfer_asset(uuid,uuid,bigint,uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_transfer_asset(uuid,uuid,bigint,uuid,uuid,text) to authenticated;
+
+-- Exact UUID history; current location labels are a convenience, not snapshots.
+create or replace function public.inventory_transfer_history(p_asset uuid,p_before_revision bigint default null)
+returns jsonb language plpgsql stable security invoker set search_path=''
+as $transfer_history$
+declare v_data jsonb;
+begin
+  if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_asset is null or (p_before_revision is not null and (p_before_revision<2 or p_before_revision>9007199254740991)) then
+    raise exception using errcode='22023',message='Consulta inválida';
+  end if;
+  if not exists(select 1 from public.inventory_assets where id=p_asset) then
+    raise exception using errcode='22023',message='Activo no disponible';
+  end if;
+  with candidates as (
+    select r.request_id,r.record_id,r.previous_revision,r.new_revision,r.occurred_at,r.actor_id,
+      r.transfer_reason as reason,r.transfer_from_id as from_id,r.transfer_to_id as to_id,
+      f.name as from_name,t.name as to_name
+    from public.inventory_record_audit r
+    left join public.inventory_locations f on f.id=r.transfer_from_id
+    left join public.inventory_locations t on t.id=r.transfer_to_id
+    where r.entity='asset' and r.record_id=p_asset and r.transfer_reason is not null
+      and (p_before_revision is null or r.new_revision<p_before_revision)
+    order by r.new_revision desc limit 26
+  ), page as (select * from candidates order by new_revision desc limit 25)
+  select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(p) order by p.new_revision desc) from page p),'[]'::jsonb),
+    'more',(select count(*)>25 from candidates)) into v_data;
+  return v_data;
+end
+$transfer_history$;
+revoke all on function public.inventory_transfer_history(uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_transfer_history(uuid,bigint) to authenticated;
 
 -- ============================================================
 -- Inventarios · fase 1D: identificadores y alta de existencias.
