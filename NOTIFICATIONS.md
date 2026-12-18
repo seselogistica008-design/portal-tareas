@@ -1,88 +1,32 @@
-# Notificaciones a Teams
+# Notificaciones internas de Portal360
 
-Esta es la ruta **simple**: el portal llama directamente a una Edge Function cuando asignan una tarea o alguien comenta. **No usa Database Webhooks** ni la sección de Integrations.
+La campana del portal es la única integración de avisos de tareas que se mantiene. No hay envíos a Teams, email ni push. El historial y contador son individuales; las notificaciones de Mi espacio conservan sus reglas privadas.
 
-```
-Portal  →  Edge Function notify-teams  →  Workflow de Teams
-```
+## Asignaciones
 
-## 1. Crear el workflow de Teams
+- Una asignación nueva registra un evento por cada responsable activo que se añadió; la identidad del ejecutor se obtiene de `auth.uid()` dentro del trigger PostgreSQL, nunca de un dato proporcionado por el navegador.
+- El usuario que hace la asignación no puede consultar ese evento, ni en el contador ni en el historial, incluso si es administrador general o uno de los responsables.
+- Los nuevos responsables distintos del actor reciben su aviso. Los otros administradores mantienen el alcance ya existente: general, las tareas que puede ver; de área, tareas de su área y asignaciones propias. No se amplía la visibilidad de tareas ni perfiles.
+- Si alguien se autoasigna, no ve su propio evento; los otros administradores autorizados sí pueden ver la asignación. Una edición sin nuevos responsables no genera eventos. Retirar un responsable revoca el evento anterior; reasignar crea uno nuevo.
+- Los eventos históricos carecen de actor verificable; conservan el comportamiento previo, sin inferir ni borrar registros. El cambio se aplica a nuevos eventos.
 
-1. En Teams abre **Workflows**.
-2. Busca la plantilla **“Post to a channel when a webhook request is received”** o **“Send webhook alerts to a channel”**.
-3. Elige el equipo y el canal.
-4. Guarda el workflow y copia la URL del webhook.
+## Retiro de Teams
 
-Esa URL es un secreto: no la pongas en el repositorio ni en `config.js`.
+El frontend ya no llama a `notify-teams`, ni en tareas ni en comentarios. Se retiró el campo de correo para Teams de edición de perfil y administración. La columna legada `teams_email` no se borra automáticamente (retención de datos requiere decisión). El código de `supabase/functions/notify-teams/index.ts` es un endpoint inerte HTTP 410, sin acceso a datos, secretos, ni servicios externos: sirve para cerrar llamadas de clientes PWA anteriores cuando se despliegue. No se recrea la RPC de lectura exclusiva de Teams.
 
-## 2. Desplegar la Edge Function
+**Estado: PR #105 integrado a main el 2026-12-18.** Endpoint inerte v53 y migración incremental aplicada; verificación de catálogo confirmó RLS, trigger, grants y revocación de la RPC histórica. Pendientes: validación visual, publicación efectiva de Pages, revisar workflow y secreto legado con el propietario; no se borraron datos históricos.
 
-En Supabase:
+Orden propuesto, tras aprobación explícita de despliegue:
+1. Revisar catálogo de base y versión actual de eventos y triggers; preparar migración incremental de actor nullable, política SELECT y trigger desde el bloque canónico de `supabase/schema.sql`. Si el centro interno aún no existe, adaptar e instalar su esquema completo en ambiente autorizado. El borrador existente de CI es solo referencia; nunca ejecutar el schema completo sobre base existente.
+2. Desplegar primero el endpoint inerte en la función existente `notify-teams` o retirar esa función desde la consola autorizada. Verificar que no envía aunque un cliente antiguo intente llamar. Desactivar el workflow de Teams que usaba exclusivamente Portal360 si existe, y retirar únicamente el secreto `TEAMS_WEBHOOK_URL` una vez verificado que ninguna otra integración lo usa. No retirar claves compartidas ni workflow de otros servicios. Revocar o eliminar exclusivamente la RPC histórica `public.get_task_notification_profiles(uuid,uuid)` tras comprobar dependencias. No borrar mensajes anteriores de Teams.
+3. Aplicar la migración revisada de notificaciones y verificar permisos con usuarios ficticios. No tocar eventos históricos ni restablecer lecturas.
+4. Publicar frontend con caché nueva (v145 o superior si se integran otros PR); verificar que clientes anteriores actualicen.
 
-1. Ve a **Edge Functions → Deploy a new function**.
-2. Llámala `notify-teams`.
-3. Pega el contenido de `supabase/functions/notify-teams/index.ts`.
-4. Desactiva **Verify JWT**. La función valida la sesión del usuario directamente contra Supabase Auth y necesita responder al preflight CORS del navegador.
-5. En **Edge Functions → Secrets**, guarda:
+## Verificación manual requerida
 
-| Secreto | Valor |
-|---|---|
-| `TEAMS_WEBHOOK_URL` | URL del workflow de Teams |
-| `PORTAL_URL` | URL base del portal, por ejemplo `https://<usuario>.github.io/<repositorio>`. Es obligatoria: se usa para CORS y para los enlaces de las tarjetas |
-| `SUPABASE_SERVICE_ROLE_KEY` | Clave service_role, solo como secreto de la Edge Function; nunca en el frontend ni en `config.js` |
+Sesión A asigna a B: A no presenta aviso propio ni incremento, B lo recibe y administrador C lo ve solo si tiene alcance. A se autoasigna: A no recibe aviso, C sí si le corresponde. B asigna a A: A recibe. Probar múltiples responsables, edición sin cambios, retiro/reasignación, roles/áreas distintas, contador, historial, lecturas independientes, Mi espacio y llamadas de cliente PWA anterior a Teams. Confirmar que no hay peticiones externas de aviso. La CI usa solo un fixture PostgreSQL temporal; no valida la configuración real.
 
-`SUPABASE_URL` y `SUPABASE_ANON_KEY` los inyecta Supabase automáticamente. La función usa la service_role únicamente para leer los correos mínimos de los responsables mediante `get_task_notification_profiles`; el navegador no recibe esa clave ni puede ejecutar esa RPC.
-
-Con la CLI sería:
-
-```powershell
-npx supabase login
-npx supabase link --project-ref njuezoxdsiwweqcaurzy
-npx supabase functions deploy notify-teams --no-verify-jwt
-```
-
-## 3. Publicar el portal
-
-El código del portal ya llama a la función cuando:
-
-- se crea una tarea con uno o varios responsables,
-- cambia la lista de responsables de una tarea,
-- se agrega un comentario.
-
-La tarjeta menciona con `@` a cada responsable usando el **correo para Teams** configurado en su perfil; si está vacío, usa el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams y pertenecer al canal.
-
-Solo hace falta desplegar de nuevo `notify-teams` y publicar los cambios del frontend (`index.html`, `assets/app.js`, `assets/cloud.js`, `assets/emoji-data.js`, `assets/icons.js`, `assets/styles.css` y `sw.js`). No hay que crear webhooks.
-
-> **Orden obligatorio:** primero la migración SQL (`assignee_ids`, triggers y RLS), después la Edge Function y al final el frontend/PWA. Si el frontend se publica antes, las tareas fallarán por la columna inexistente.
-
-## 4. Probar
-
-1. Asigna una tarea a una o varias personas.
-2. Revisa el canal de Teams.
-3. Agrega un comentario a una tarea.
-
-Si no llega nada:
-
-- Revisa **Edge Functions → Logs**.
-- Revisa el historial de ejecuciones del workflow de Teams.
-- Confirma que `TEAMS_WEBHOOK_URL` está guardada como secreto.
-- Confirma que la función se desplegó con **Verify JWT** desactivado.
-
-## Seguridad
-
-- La URL del webhook vive solo en los secretos de Supabase; no se envía al navegador.
-- La función exige una sesión válida de Supabase y comprueba que el usuario pueda ver la tarea.
-- Para comentarios, solo el autor del comentario puede generar el aviso.
-- Para asignaciones, puede avisar un administrador, cualquiera de los responsables o quien creó la tarea.
-- Si Teams falla, la operación en el portal no se bloquea.
-
-## Correo (opcional)
-
-Si más adelante quieres correo, se puede usar Resend o Brevo por API, sin montar un servidor SMTP. Habría que añadir esa integración a `notify-teams`; por ahora la ruta activa es Teams.
-
-## Centro interno (borrador de integración)
-Independiente de Teams: los eventos nuevos de asignación y mensajes de Mi espacio se muestran en el portal según RLS y permisos de área. Cada usuario conserva sus propias lecturas. No hay push ni backfill. Ver `docs/portal-notifications-design.md` y `docs/integration-release-plan.md`.
-
+Ver también [diseño del centro interno](docs/portal-notifications-design.md).
 
 ## Inventarios (borrador 6D)
 

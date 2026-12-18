@@ -125,31 +125,6 @@
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
-  function notifyTeams(event, payload) {
-    try {
-      client.auth.getSession().then(function (result) {
-        const token = result && result.data && result.data.session ? result.data.session.access_token : '';
-        if (!token) return;
-        const url = String(cfg.supabaseUrl || '').replace(/\/+$/, '') + '/functions/v1/notify-teams';
-        fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer ' + token,
-            apikey: cfg.supabaseKey
-          },
-          body: JSON.stringify(Object.assign({ event: event }, payload || {}))
-        }).catch(function () {
-          /* La notificación no debe bloquear la operación principal. */
-        });
-      }).catch(function () {
-        /* Sin sesión no se envía aviso. */
-      });
-    } catch (error) {
-      /* La notificación es best-effort. */
-    }
-  }
-
   function friendlyError(error) {
     const message = String((error && (error.message || error.error_description || error.msg)) || error || '').trim();
     const lower = message.toLowerCase();
@@ -224,7 +199,6 @@
       id: row.id,
       name: row.name,
       email: row.email || '',
-      teamsEmail: row.teams_email || '',
       avatarPath: row.avatar_path || '',
       avatarUrl: '',
       preferences: row.preferences && typeof row.preferences === 'object' && !Array.isArray(row.preferences) ? row.preferences : {},
@@ -364,7 +338,6 @@
       id: row.id,
       name: row.name || '',
       email: '',
-      teamsEmail: '',
       avatarPath: row.avatar_path || '',
       avatarUrl: '',
       preferences: {},
@@ -514,7 +487,6 @@
       id: state.id,
       name: state.name || '',
       email: session && session.user ? (session.user.email || '') : '',
-      teamsEmail: '',
       avatarPath: '',
       avatarUrl: '',
       preferences: {},
@@ -1046,7 +1018,6 @@
     task.comments = [];
     tasks.push(task);
     await fetchTaskHistory(task.id);
-    if (task.assigneeIds && task.assigneeIds.length) notifyTeams('task_assigned', { taskId: task.id });
     return task;
   }
 
@@ -1116,9 +1087,6 @@
     updated.comments = existing.comments || [];
     replaceTask(updated);
     await fetchTaskHistory(id);
-    if ((patch.assigneeIds !== undefined || patch.assigneeId !== undefined) && assigneesChanged && updated.assigneeIds && updated.assigneeIds.length) {
-      notifyTeams('task_assigned', { taskId: id });
-    }
     return updated;
   }
 
@@ -1152,7 +1120,6 @@
       task.comments.push(comment);
       task.comments.sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
     }
-    notifyTeams('comment_created', { commentId: comment.id, taskId: taskId });
     return comment;
   }
 
@@ -1167,17 +1134,6 @@
       payload.name = name.slice(0, 80);
     }
     if (patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(patch.color)) payload.color = patch.color;
-    if (patch.teamsEmail !== undefined) {
-      if (!profile || (profile.id !== id && !(profile.isSuperAdmin || (profile.role === 'admin' && target.department === profile.department)))) {
-        throw new Error('No puedes cambiar el correo de Teams de otra área.');
-      }
-      const teamsEmail = String(patch.teamsEmail || '').trim();
-      if (teamsEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(teamsEmail)) {
-        throw new Error('Escribe un correo válido para Teams.');
-      }
-      payload.teams_email = teamsEmail.slice(0, 254);
-    }
-
     if (patch.role !== undefined) {
       if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede cambiar roles.');
       payload.role = patch.role === 'admin' ? 'admin' : 'member';
@@ -1464,6 +1420,35 @@
 
   function getTaskUser(id) {
     return taskProfiles.find(function (p) { return p.id === id; }) || null;
+  }
+
+  // Contact-card data is refreshed on demand under existing profile RLS.
+  async function getProfilePreview(id) {
+    if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||id.length!==36)
+      throw new Error('Perfil no disponible.');
+    const actor=notificationActor();
+    function guard(){if(notificationActor()!==actor||!session||session.user.id!==actor)throw new Error('Sesión cambió.');}
+    guard();
+    const contact=await client.from('profiles').select('id,name,email,department,active,avatar_path,color').eq('id',id).maybeSingle();
+    guard();
+    if(contact.error)fail(contact.error);
+    let row=contact.data,full=!!row;
+    if(!row){
+      // For a visible cross-area task, use only the already-authorized minimal projection.
+      const minimal=await client.rpc('get_visible_task_profiles');
+      guard();
+      if(minimal.error)fail(minimal.error);
+      row=(minimal.data||[]).find(p=>p.id===id);
+    }
+    if(!row||row.id!==id||typeof row.name!=='string'||!row.name.trim()||(full&&row.active!==true))return null;
+    const cached=getUser(id)||getTaskUser(id);
+    return {
+      id:row.id,name:row.name,active:true,
+      email:full&&typeof row.email==='string'?row.email:'',
+      department:full&&['general','it','hr'].includes(row.department)?row.department:null,
+      avatarUrl:cached&&cached.avatarPath===row.avatar_path?cached.avatarUrl:'',
+      color:/^#[0-9a-fA-F]{6}$/.test(row.color||'')?row.color:'#0066f9'
+    };
   }
 
   function getUsers() {
@@ -3926,6 +3911,7 @@
     specialMessagePhotos: specialMessagePhotos,
     prepareSpecialMessagePhoto: prepareSpecialMessagePhoto,
     uploadSpecialMessagePhoto: uploadSpecialMessagePhoto,
+    getProfilePreview: getProfilePreview,
     portalNotificationCount: portalNotificationCount,
     portalNotificationPage: portalNotificationPage,
     portalNotificationRead: portalNotificationRead,

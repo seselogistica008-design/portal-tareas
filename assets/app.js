@@ -413,6 +413,7 @@
     if (Date.now() - lastSyncAttempt < 4000) return;
     lastSyncAttempt = Date.now();
     if (!DB.isAuthenticated() || !DB.isReady() || document.hidden) return;
+    if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     if (modalRoot.querySelector('.modal-backdrop')) return;
     const active = document.activeElement;
     if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1 && parseRoute().name !== 'inventory') {
@@ -807,6 +808,7 @@
   }
 
   function render() {
+    if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyTaskAssetsMount();
     if (emojiPickerEl) closeEmojiPicker();
     const previousUserId = state.user && state.user.id;
@@ -929,6 +931,7 @@
   }
 
   function renderAuth() {
+    if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     const mode = state.authMode || 'login';
     if (!state.user) applyColorPreferences({});
@@ -1030,6 +1033,7 @@
   }
 
   function renderPending() {
+    if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     const me = state.user || DB.getSessionUser();
     document.title = 'Cuenta pendiente · Portal360';
@@ -1063,6 +1067,7 @@
   }
 
   function renderBootError(message) {
+    if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     document.title = 'Sin conexión · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
@@ -1252,6 +1257,36 @@
     return '<span class="' + cls + (user.active === false ? ' is-muted' : '') + '" style="background-color:' + user.color + '" title="' + esc(user.name) + '">' + esc(initials(user.name)) + '</span>';
   }
 
+  function profileTrigger(user, size, label) {
+    if(!user||user.active!==true)return label?esc(label):avatar(user,size);
+    const content=label?esc(label):avatar(user,size);
+    return '<button type="button" class="profile-preview-trigger'+(label?' is-name':' is-avatar')+'" data-action="profile-preview" data-id="'+esc(user.id)+'" aria-haspopup="dialog" aria-label="Ver perfil de '+esc(user.name)+'">'+content+'</button>';
+  }
+
+  let profilePreviewTrigger=null;
+  async function openProfilePreview(id,trigger) {
+    const actor=DB.getSessionUser();
+    if(!actor||!actor.active)return;
+    profilePreviewTrigger=trigger;
+    const close='<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar perfil">'+icon('x',18)+'</button>';
+    const head='<div class="modal-head"><h2>Perfil</h2>'+close+'</div>';
+    openModal(head+'<div class="modal-body" role="status">Consultando perfil…</div>',{className:'profile-preview-modal'});
+    const generation=modalGeneration,hash=location.hash;
+    const current=()=>{const me=DB.getSessionUser();return me&&me.active&&me.id===actor.id&&location.hash===hash&&generation===modalGeneration&&!!modalRoot.querySelector('.profile-preview-modal');};
+    const focusClose=()=>{const modal=modalRoot.querySelector('.profile-preview-modal');if(modal){modal.setAttribute('aria-label','Vista previa del perfil');modal.querySelector('[data-action="close-modal"]')?.focus();}};
+    focusClose();
+    try {
+      const person=await DB.getProfilePreview(id);
+      if(!current())return;
+      const body=person?'<div class="profile-preview-identity">'+avatar(person,'xl')+'<div><h3>'+esc(person.name)+'</h3>'+
+        (person.department?'<p>'+esc(departmentLabel(person))+'</p>':'')+'</div></div>'+
+        '<dl class="profile-preview-contact"><dt>Correo electrónico</dt><dd>'+esc(person.email||'No disponible para tu cuenta')+'</dd></dl>'
+        :'<p class="muted">Perfil no disponible.</p>';
+      openModal(head+'<div class="modal-body">'+body+'</div>',{className:'profile-preview-modal'});
+      focusClose();
+    }catch(_){if(current()){openModal(head+'<div class="modal-body" role="alert">No se pudo consultar el perfil.</div>',{className:'profile-preview-modal'});focusClose();}}
+  }
+
   function statusBadge(statusId) {
     const s = STATUS_MAP[statusId] || STATUS_MAP.todo;
     return '<span class="badge status-' + s.id + '"><span class="dot" style="background:' + s.color + '"></span>' + s.name + '</span>';
@@ -1291,10 +1326,10 @@
     return assignees.map(function (user) { return user.name; }).join(', ');
   }
 
-  function taskAssigneeAvatars(task, size) {
+  function taskAssigneeAvatars(task, size, interactive) {
     const assignees = taskAssigneeUsers(task);
     if (!assignees.length) return avatar(null, size || 'xs');
-    return '<span class="avatar-stack">' + assignees.map(function (user) { return avatar(user, size || 'xs'); }).join('') + '</span>';
+    return '<span class="avatar-stack">' + assignees.map(function (user) { return interactive ? profileTrigger(user, size || 'xs') : avatar(user, size || 'xs'); }).join('') + '</span>';
   }
 
   function canChangeTaskAssignees(task, user) {
@@ -1950,7 +1985,7 @@
       (task.description ? '<p class="task-card-desc">' + esc(truncate(RichText.preview(task.description), 110)) + '</p>' : '') +
       '<p class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</p>' +
       '<div class="task-card-foot">' +
-        '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
+        '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs', true) + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
       '</div>' +
     '</article>';
@@ -2161,9 +2196,9 @@
   function historyRowHTML(entry) {
     const actor = userById(entry.userId);
     return '<div class="history-row">' +
-      avatar(actor, 'sm') +
+      profileTrigger(actor, 'sm') +
       '<div class="history-body">' +
-        '<p><strong>' + esc(actor ? actor.name : 'Alguien') + '</strong> ' + historyDescription(entry) + '</p>' +
+        '<p><strong>' + profileTrigger(actor,null,actor ? actor.name : 'Alguien') + '</strong> ' + historyDescription(entry) + '</p>' +
         '<span class="history-time">' + timeAgo(entry.createdAt) + '</span>' +
       '</div>' +
     '</div>';
@@ -2289,9 +2324,9 @@
       ? comments.map(function (comment) {
           const author = taskUserById(comment.userId);
           return '<div class="comment">' +
-            avatar(author, 'sm') +
+            profileTrigger(author, 'sm') +
             '<div class="comment-body">' +
-              '<div class="comment-head"><strong>' + esc(author ? author.name : 'Usuario eliminado') + '</strong><time datetime="' + esc(comment.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(comment.createdAt)) + '</time></div>' +
+              '<div class="comment-head"><strong>' + profileTrigger(author,null,author ? author.name : 'Usuario eliminado') + '</strong><time datetime="' + esc(comment.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(comment.createdAt)) + '</time></div>' +
               '<div class="rich-content">' + RichText.render(comment.body) + '</div>' +
             '</div>' +
           '</div>';
@@ -2317,7 +2352,7 @@
         '<div class="detail-head-main">' +
           '<div class="detail-badges">' + statusBadge(task.status) + priorityBadge(task.priority) + departmentChip + '</div>' +
           '<h1 class="detail-title">' + esc(task.title) + '</h1>' +
-          '<p class="detail-meta">Creada por ' + esc(creator ? creator.name : 'alguien del equipo') + ' · ' + esc(formatCreatedAt(task.createdAt)) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
+          '<p class="detail-meta">Creada por ' + profileTrigger(creator,null,creator ? creator.name : 'alguien del equipo') + ' · ' + esc(formatCreatedAt(task.createdAt)) + ' · Actualizada ' + timeAgo(task.updatedAt) + '</p>' +
         '</div>' +
         '<div class="view-actions">' +
           (canEditTaskFields(task, me) ? '<button type="button" class="btn btn-ghost" data-action="edit-task" data-id="' + task.id + '">' + icon('edit', 16) + ' Editar</button>' : '') +
@@ -2357,7 +2392,7 @@
           '<section class="card side-card">' +
             '<div class="card-head"><h2>Detalles</h2></div>' +
             '<div class="side-fields">' +
-              '<div class="side-field"><label>Responsables</label><div class="assignee-readonly">' + taskAssigneeAvatars(task, 'xs') + '<span>' + esc(taskAssigneeLabel(task)) + '</span></div></div>' +
+              '<div class="side-field"><label>Responsables</label><div class="assignee-readonly profile-preview-assignees">' + (taskAssigneeUsers(task).map(function(user){return '<span>'+profileTrigger(user,'xs')+profileTrigger(user,null,user.name)+'</span>';}).join('') || '<span>Sin responsable</span>') + '</div></div>' +
               '<div class="side-field"><label for="detail-status">Estado</label><div class="select-wrap"><select id="detail-status" data-task-field="status" data-task-id="' + task.id + '">' +
                 STATUSES.map(function (s) { return '<option value="' + s.id + '"' + (task.status === s.id ? ' selected' : '') + '>' + s.name + '</option>'; }).join('') +
               '</select>' + icon('chevronDown', 16, 'select-chevron') + '</div></div>' +
@@ -6006,8 +6041,8 @@
       const done = own.filter(function (t) { return t.status === 'done'; }).length;
       return '<article class="card team-card' + (user.active ? '' : ' is-inactive') + '">' +
         '<div class="team-card-head">' +
-          avatar(user, 'lg') +
-          '<div class="team-card-id"><h2>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</h2><p>' + esc(user.email) + '</p></div>' +
+          profileTrigger(user, 'lg') +
+          '<div class="team-card-id"><h2>' + profileTrigger(user,null,user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</h2><p>' + esc(user.email) + '</p></div>' +
           (user.active ? '' : '<span class="badge badge-muted">Inactivo</span>') +
         '</div>' +
         '<div class="team-stats">' +
@@ -6072,8 +6107,8 @@
     const rows = users.map(function (user) {
       const open = tasks.filter(function (t) { return taskHasAssignee(t, user.id) && t.status !== 'done'; }).length;
       return '<div class="admin-row">' +
-        '<div class="admin-user">' + avatar(user, 'sm') +
-          '<div><strong>' + esc(user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
+        '<div class="admin-user">' + profileTrigger(user,'sm') +
+          '<div><strong>' + profileTrigger(user,null,user.name) + (user.id === state.user.id ? '<span class="you-tag">tú</span>' : '') + '</strong><span>' + esc(user.email) + '</span></div>' +
         '</div>' +
         '<div class="chip-row"><span class="role-chip ' + user.role + '">' + (isSuperAdmin(user) ? icon('shield', 13) + ' General' : isAreaAdmin(user) ? (isHrUser(user) ? 'Admin RH' : 'Admin IT') : 'Miembro') + '</span>' + (user.department !== 'general' ? '<span class="role-chip dept">' + (isHrUser(user) ? 'RH' : 'IT') + '</span>' : '') + '</div>' +
         '<div><span class="state-chip ' + (user.active ? 'active' : 'inactive') + '"><span class="state-dot"></span>' + (user.active ? 'Activo' : 'Inactivo') + '</span></div>' +
@@ -6186,7 +6221,6 @@
         '<form data-form="profile">' +
           '<div class="field"><label for="profile-name">Nombre completo</label><input id="profile-name" name="name" type="text" value="' + esc(me.name) + '" maxlength="80" required></div>' +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(me.email) + '" disabled></div>' +
-          fieldHTML({ label: 'Correo para Teams (opcional)', name: 'teams_email', type: 'email', value: me.teamsEmail || '', autocomplete: 'email', maxlength: 254, help: 'Si lo dejas vacío, se usará el correo de tu cuenta. Debe coincidir con el correo con el que apareces en Teams.' }) +
           colorField +
           '<p class="form-error" data-error hidden></p>' +
           '<button type="submit" class="btn btn-primary">Guardar cambios</button>' +
@@ -6488,6 +6522,8 @@
   }
 
   function closeModal() {
+    const returnProfileFocus=modalRoot.querySelector('.profile-preview-modal')?profilePreviewTrigger:null;
+    profilePreviewTrigger=null;
     const specialPopup = modalRoot.querySelector('[data-special-popup]');
     if (specialPopup && specialCurrent(specialSession) && specialSession.role === 'recipient') {
       void DB.specialMessageAction({p_action:'dismiss',p_message_id:specialPopup.dataset.specialPopup}).catch(function () {});
@@ -6509,6 +6545,7 @@
     }
     pendingAvatarFile = null;
     clearPrivateSpacePhotoState();
+    if(returnProfileFocus?.isConnected)returnProfileFocus.focus();
   }
 
   function openTaskModal(opts) {
@@ -6617,7 +6654,6 @@
         '<div class="modal-body">' +
           fieldHTML({ label: 'Nombre completo', name: 'name', value: user.name, required: true, autocomplete: 'name', maxlength: 80 }) +
           '<div class="field"><label>Correo electrónico</label><input type="email" value="' + esc(user.email) + '" disabled></div>' +
-          fieldHTML({ label: 'Correo para Teams (opcional)', name: 'teams_email', type: 'email', value: user.teamsEmail || '', autocomplete: 'email', maxlength: 254, help: 'Si lo dejas vacío, se usará el correo de la cuenta. Debe coincidir con el correo con el que la persona aparece en Teams.' }) +
           roleField +
           departmentField +
           formErrorHTML() +
@@ -7031,6 +7067,10 @@
         } catch (err) { if (specialCurrent(context)) toast('No se pudo guardar la preferencia.','error'); }
         break;
       }
+      case 'profile-preview':
+        event.preventDefault();event.stopPropagation();
+        await openProfilePreview(target.dataset.id,target);
+        break;
       case 'portal-notification-toggle':
         await openNotificationPopover(false);
         break;
@@ -7984,7 +8024,6 @@
     const name = String(data.get('name') || '').trim();
     const roleValue = String(data.get('role') || 'member');
     const department = String(data.get('department') || 'general');
-    const teamsEmail = String(data.get('teams_email') || '').trim();
     const button = form.querySelector('button[type="submit"]');
 
     if (!name) {
@@ -7992,7 +8031,7 @@
       return;
     }
 
-    const patch = { name: name, teamsEmail: teamsEmail };
+    const patch = { name: name };
     if (isSuperAdmin(state.user)) {
       patch.role = roleValue === 'member' ? 'member' : 'admin';
       patch.isSuperAdmin = roleValue === 'admin_general';
@@ -8044,9 +8083,8 @@
     const data = new FormData(form);
     const name = String(data.get('name') || '').trim();
     const color = String(data.get('color') || '');
-    const teamsEmail = String(data.get('teams_email') || '').trim();
     try {
-      await DB.updateUser(state.user.id, { name: name, color: color, teamsEmail: teamsEmail });
+      await DB.updateUser(state.user.id, { name: name, color: color });
       state.user = DB.getUser(state.user.id) || state.user;
       toast('Perfil actualizado');
       render();
@@ -8505,6 +8543,8 @@
   // Eventos: teclado
 
   function onKeyDown(event) {
+    const profileCard=modalRoot.querySelector('.profile-preview-modal');
+    if(profileCard&&event.key==='Tab'){event.preventDefault();profileCard.querySelector('[data-action="close-modal"]')?.focus();return;}
     const noticePanel=document.getElementById('portal-notification-popover');
     if(event.key==='Escape'&&noticePanel&&!noticePanel.hidden){event.preventDefault();closeNotificationPopover(true);return;}
     if (imageGallery && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -8561,7 +8601,7 @@
     }
 
     const card = event.target.closest('.task-card');
-    if (card && (event.key === 'Enter' || event.key === ' ')) {
+    if (card && event.target===card && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       go('#/tarea/' + card.dataset.taskId);
       return;

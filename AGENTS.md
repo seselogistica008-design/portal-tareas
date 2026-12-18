@@ -13,7 +13,7 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 - `assets/vendor/**`: librerías de terceros y licencias; no editar.
 - `supabase/schema.sql`: esquema de referencia público. Las migraciones del módulo CV se versionan en `supabase/migrations/` y sus pruebas SQL en `tests/sql/`; el resto de migraciones operativas, hotfixes y respaldos SQL viven fuera del repo. También se versionan `supabase/functions/**`.
 - El primer superadmin se promueve manualmente; `handle_new_user` no autopromociona.
-- `supabase/functions/notify-teams`: Edge Function versionada (sin secretos en código).
+- `supabase/functions/notify-teams`: integración retirada en esta rama; endpoint inerte para clientes obsoletos. No reactivar ni usar secretos de Teams.
 - `supabase/functions/cv-chat`: compatibilidad de solo lectura del historial guardado, sin inferencia ni escrituras.
 - `supabase/functions/special-message-verify`: verificación autenticada de fotografías privadas antes de publicar.
 - `tests/sql/**`: pruebas SQL locales sobre un PostgreSQL temporal; no son migraciones operativas y no se ejecutan contra Supabase.
