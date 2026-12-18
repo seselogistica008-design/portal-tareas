@@ -3377,7 +3377,660 @@
     if (result.error) fail(result.error);
   }
 
+
+  // Inventories use the existing client, only through a narrow actor-bound API.
+  // No inventory data enters the portal's shared synchronization cache.
+  function inventoryAccess(owner) {
+    const fingerprint = function (p) {
+      return p && p.active === true && (p.role === 'admin' || p.role === 'member')
+        && (p.department === 'it' || (p.role === 'admin' && p.isSuperAdmin === true))
+        ? JSON.stringify([p.id,p.role,p.department,p.isSuperAdmin === true]) : null;
+    };
+    const expected=fingerprint(profile);
+    if(!expected||!profile||profile.id!==owner)throw new Error('Acceso a inventarios denegado.');
+    const admin=profile.role==='admin';
+    function guard(requireAdmin) {
+      if(fingerprint(profile)!==expected||!session||session.user.id!==owner||requireAdmin&&!admin)
+        throw new Error('Acceso a inventarios cambió.');
+    }
+    async function who() {
+      guard(false);
+      const result=await client.auth.getUser();
+      guard(false);
+      if(result.error||result.data?.user?.id!==owner)throw new Error('Sesión de inventarios no disponible.');
+      return result;
+    }
+    async function rpc(name,payload) {
+      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
+        name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
+        name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||name==='inventory_group_transfer_preview'||name==='inventory_transfer_group'||name==='inventory_record_stock_count'||
+        name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_stock_count_history','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      guard(requireAdmin);await who();guard(requireAdmin);
+      const result=await client.rpc(name,payload);
+      await who();guard(requireAdmin);
+      return result;
+    }
+    async function assetMovement(request,allowed){
+      guard(false);
+      const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if(!request||!allowed.includes(request.action)||
+        ![request.requestId,request.subjectId,request.relatedId].every(v=>typeof v==='string'&&uuid.test(v))||
+        request.action==='link'&&request.subjectId.toLowerCase()===request.relatedId.toLowerCase())
+        throw new Error('Solicitud de movimiento inválida.');
+      // Copy the exact intent before awaiting a session check.
+      const payload={p_request:request.requestId,p_action:request.action,p_subject:request.subjectId,p_related:request.relatedId,p_delta:null,p_reason:null};
+      try{
+        const result=await rpc('inventory_operation',payload);
+        if(result.error){
+          if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+          return {status:'unknown'};
+        }
+        return typeof result.data==='string'&&uuid.test(result.data)&&(!['return','unlink'].includes(payload.p_action)||result.data===payload.p_related)
+          ?{status:'saved',resultId:result.data}:{status:'unknown'};
+      }catch(_){return {status:'unknown'};}
+    }
+    return Object.freeze({
+      dashboard:async function(){
+        const result=await rpc('inventory_dashboard');
+        if(result.error)throw new Error('No se pudo consultar inventarios.');
+        return result.data;
+      },
+      assetPage:async function(filters){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const locationId=filters?.locationId??null,unlocated=filters?.unlocated??false;
+        if((locationId!==null&&(typeof locationId!=='string'||!uuid.test(locationId)))||typeof unlocated!=='boolean'||(locationId!==null&&unlocated))
+          throw new Error('Filtro de ubicación inválido.');
+        const result=await rpc('inventory_asset_page',{
+          p_query:filters.query,p_category:filters.category||null,p_state:filters.state||null,p_after:filters.after||null,
+          p_location:locationId,p_unlocated:unlocated
+        });
+        if(result.error)throw new Error('No se pudo consultar el catálogo.');
+        return result.data;
+      },
+      assetDetail:async function(id){
+        const result=await rpc('inventory_asset_detail',{p_asset:id});
+        if(result.error)throw new Error('No se pudo consultar el activo.');
+        return result.data;
+      },
+      personPage:async function(filters){
+        const result=await rpc('inventory_person_page',{
+          p_query:filters.query,p_active:filters.active,p_after:filters.after||null
+        });
+        if(result.error)throw new Error('No se pudo consultar empleados.');
+        return result.data;
+      },
+      personDetail:async function(id,custodyOffset,historyOffset){
+        const result=await rpc('inventory_person_detail',{
+          p_person:id,p_custody_offset:custodyOffset,p_history_offset:historyOffset
+        });
+        if(result.error)throw new Error('No se pudo consultar la ficha de empleado.');
+        return result.data;
+      },
+      maintenanceAlerts:async function(asOf,filter='all',offset=0){
+        guard(false);
+        if(typeof asOf!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(asOf)||!['all','review','overdue','open'].includes(filter)||
+          !Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)throw new Error('Consulta de seguimiento inválida.');
+        const result=await rpc('inventory_maintenance_alerts',{p_as_of:asOf,p_filter:filter,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar el seguimiento de mantenimiento.');
+        return result.data;
+      },
+      maintenanceHistory:async function(scope,offset=0){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!scope||![scope.assetId,scope.taskId,scope.linkId].every(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta de mantenimiento inválida.');
+        const result=await rpc('inventory_maintenance_history',{p_asset:scope.assetId,p_task:scope.taskId,p_link:scope.linkId,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar el mantenimiento.');
+        return result.data;
+      },
+      changeMaintenance:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||![request.requestId,request.assetId,request.taskId,request.linkId].every(id)||request.confirmed!==true||
+          !['start','close'].includes(request.action)||(request.action==='start'
+          ?(request.cycleId!==null||!['preventive','corrective','diagnostic'].includes(request.kind)||request.outcome!==null)
+          :(!id(request.cycleId)||request.kind!==null||!['work_completed','no_fault_found','not_resolved','cancelled'].includes(request.outcome))))
+          throw new Error('Mantenimiento inválido.');
+        const payload={p_request:request.requestId,p_asset:request.assetId,p_task:request.taskId,p_link:request.linkId,
+          p_action:request.action,p_cycle:request.cycleId,p_kind:request.kind,p_outcome:request.outcome,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_change_maintenance',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===(request.action==='start'?payload.p_request:payload.p_cycle)?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      taskAssetHistory:async function(taskId,offset=0){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof taskId!=='string'||!uuid.test(taskId)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_task_asset_history',{p_task:taskId,p_offset:offset});
+        if(result.error)throw new Error('No se pudieron consultar activos vinculados.');
+        return result.data;
+      },
+      assetTaskHistory:async function(assetId,offset=0){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof assetId!=='string'||!uuid.test(assetId)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_asset_task_history',{p_asset:assetId,p_offset:offset});
+        if(result.error)throw new Error('No se pudieron consultar tareas vinculadas.');
+        return result.data;
+      },
+      taskCandidates:async function(assetId,query='',after=null){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof assetId!=='string'||!uuid.test(assetId)||typeof query!=='string'||query.length>120||
+          (after!==null&&(typeof after!=='string'||!uuid.test(after))))throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_task_candidates',{p_asset:assetId,p_query:query,p_after:after});
+        if(result.error)throw new Error('No se pudieron consultar tareas de IT.');
+        return result.data;
+      },
+      changeTaskLink:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||![request.requestId,request.assetId,request.taskId].every(id)||!['link','unlink'].includes(request.action)||
+          (request.action==='link'?request.linkId!==null:!id(request.linkId)))throw new Error('Vinculación inválida.');
+        const payload={p_request:request.requestId,p_asset:request.assetId,p_task:request.taskId,p_action:request.action,p_link:request.linkId};
+        try{
+          const result=await rpc('inventory_change_task_link',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===(request.action==='link'?payload.p_request:payload.p_link)?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      responsivaReferencesAllowed:admin,
+      responsivaReference:async function(scope){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!scope||![scope.assignmentId,scope.movementId,scope.draftId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Preparación inválida.');
+        const result=await rpc('inventory_responsiva_reference',{p_assignment:scope.assignmentId,p_movement:scope.movementId,p_draft:scope.draftId});
+        if(result.error)throw new Error('No se pudo verificar la referencia.');
+        return result.data;
+      },
+      registerResponsivaReference:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||request.confirmed!==true||![request.requestId,request.assignmentId,request.movementId,request.draftId,
+          request.webId,request.libraryId,request.fileId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Referencia inválida.');
+        const payload={p_request:request.requestId,p_assignment:request.assignmentId,p_movement:request.movementId,
+          p_draft:request.draftId,p_web:request.webId,p_library:request.libraryId,p_file:request.fileId,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_register_responsiva_reference',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      changeResponsivaReference:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const id=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||request.confirmed!==true||![request.requestId,request.assignmentId,request.movementId,request.draftId,request.expectedId].every(id)||
+          !['correct','void','restore'].includes(request.action)||!['wrong_file','wrong_library','wrong_movement','review_failed','other_verified'].includes(request.reason)||
+          (request.action==='void'?![request.webId,request.libraryId,request.fileId].every(v=>v===null):![request.webId,request.libraryId,request.fileId].every(id)))
+          throw new Error('Cambio de referencia inválido.');
+        const payload={p_request:request.requestId,p_assignment:request.assignmentId,p_movement:request.movementId,p_draft:request.draftId,
+          p_expected:request.expectedId,p_action:request.action,p_reason:request.reason,p_web:request.webId,p_library:request.libraryId,p_file:request.fileId,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_change_responsiva_reference',payload);
+          if(result.error)return ['22023','23502','23503','23505','23514','42501'].includes(result.error.code)?{status:'rejected'}:{status:'unknown'};
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      responsivaEvents:async function(assignmentId){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof assignmentId!=='string'||!uuid.test(assignmentId))throw new Error('Asignación inválida.');
+        const result=await rpc('inventory_responsiva_events',{p_assignment:assignmentId});
+        if(result.error)throw new Error('No se pudo consultar la preparación de responsivas.');
+        return result.data;
+      },
+      responsivaContext:async function(scope){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!scope||![scope.assignmentId,scope.movementId,scope.draftId].every(id=>typeof id==='string'&&uuid.test(id)))
+          throw new Error('Preparación inválida.');
+        const result=await rpc('inventory_responsiva_context',{p_assignment:scope.assignmentId,p_movement:scope.movementId,p_draft:scope.draftId});
+        if(result.error)throw new Error('No se pudo verificar el contexto de la responsiva.');
+        return result.data;
+      },
+      createResponsivaDraft:async function(request){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||![request.requestId,request.assignmentId,request.movementId].every(id=>typeof id==='string'&&uuid.test(id)))
+          throw new Error('Solicitud inválida.');
+        const payload={p_request:request.requestId,p_assignment:request.assignmentId,p_movement:request.movementId};
+        try{
+          const result=await rpc('inventory_create_responsiva_draft',payload);
+          if(result.error){
+            if(['22023','23502','23503','23505','23514','42501'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      linkedCustodyHistory:async function(scope,offset){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const asset=scope?.assetId??null,person=scope?.personId??null;
+        if((asset===null)===(person===null)||![asset,person].every(id=>id===null||typeof id==='string'&&uuid.test(id))||
+          !Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_linked_custody_history',{p_asset:asset,p_person:person,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar la custodia indirecta.');
+        return result.data;
+      },
+      stockPage:async function(query,after,locationId=null){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof query!=='string'||query.length>180||(after!==null&&(typeof after!=='string'||!uuid.test(after)))||
+          (locationId!==null&&(typeof locationId!=='string'||!uuid.test(locationId))))
+          throw new Error('Filtro de existencias inválido.');
+        const result=await rpc('inventory_stock_page',{p_query:query,p_after:after,p_location:locationId});
+        if(result.error)throw new Error('No se pudo consultar existencias.');
+        return result.data;
+      },
+      stockDetail:async function(id,offset){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_stock_detail',{p_stock:id,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar la existencia.');
+        return result.data;
+      },
+      stockCountHistory:async function(id,offset){
+        guard(false);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)throw new Error('Consulta inválida.');
+        const result=await rpc('inventory_stock_count_history',{p_stock:id,p_offset:offset});
+        if(result.error)throw new Error('No se pudo consultar conteos.');
+        return result.data;
+      },
+      recordStockCount:async function(request){
+        guard(true);
+        const valid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const qty=v=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
+        if(!request||!valid(request.id)||!valid(request.requestId)||!qty(request.expected)||!qty(request.counted)||
+          !Number.isSafeInteger(request.revision)||request.revision<1||request.revision>=Number.MAX_SAFE_INTEGER||
+          !['observe','reconcile'].includes(request.action)||request.confirmed!==true||
+          request.action==='reconcile'&&request.expected===request.counted)throw new Error('Conteo inválido.');
+        const payload={p_request:request.requestId,p_stock:request.id,p_expected:request.expected,p_revision:request.revision,
+          p_counted:request.counted,p_action:request.action,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_record_stock_count',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupStockCount:async function(id){
+        guard(false);
+        const valid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const qty=v=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
+        if(!valid(id))throw new Error('Solicitud inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_stock_counts').select('request_id,stock_id,registered_quantity,counted_quantity,action,movement_id,occurred_at')
+          .eq('request_id',id).eq('actor_id',owner).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar el conteo.');
+        const r=result.data;
+        if(r&&(!valid(r.request_id)||r.request_id.toLowerCase()!==id.toLowerCase()||!valid(r.stock_id)||
+          !qty(r.registered_quantity)||!qty(r.counted_quantity)||!['observe','reconcile'].includes(r.action)||
+          (r.action==='observe'?r.movement_id!==null:!valid(r.movement_id)||r.registered_quantity===r.counted_quantity)||
+          typeof r.occurred_at!=='string'||!Number.isFinite(Date.parse(r.occurred_at))))throw new Error('Respuesta inválida.');
+        return r;
+      },
+      stockTransferCandidates:async function(id){
+        guard(true);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Origen inválido.');
+        const result=await rpc('inventory_stock_transfer_candidates',{p_from:id});
+        if(result.error)throw new Error('No se pudieron consultar destinos.');
+        return result.data;
+      },
+      transferStock:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const quantity=v=>Number.isSafeInteger(v)&&v>=0&&v<=2147483647;
+        if(!request||![request.requestId,request.fromId,request.toId].every(v=>typeof v==='string'&&uuid.test(v))||
+          request.fromId.toLowerCase()===request.toId.toLowerCase()||request.confirmed!==true||
+          !quantity(request.units)||request.units===0||!quantity(request.expectedFrom)||!quantity(request.expectedTo)||
+          request.units>request.expectedFrom||!quantity(request.expectedTo+request.units))throw new Error('Transferencia inválida.');
+        const payload={p_request:request.requestId,p_from:request.fromId,p_to:request.toId,p_units:request.units,
+          p_expected_from:request.expectedFrom,p_expected_to:request.expectedTo,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_transfer_stock',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupStockTransfer:async function(id){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id))throw new Error('Solicitud inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_stock_transfers').select('request_id,from_stock_id,to_stock_id,units,occurred_at')
+          .eq('request_id',id).eq('actor_id',owner).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar la transferencia.');
+        const row=result.data;
+        if(row&&(![row.request_id,row.from_stock_id,row.to_stock_id].every(v=>typeof v==='string'&&uuid.test(v))||
+          row.request_id.toLowerCase()!==id.toLowerCase()||row.from_stock_id===row.to_stock_id||
+          !Number.isSafeInteger(row.units)||row.units<=0||row.units>2147483647||
+          typeof row.occurred_at!=='string'||!Number.isFinite(Date.parse(row.occurred_at))))throw new Error('Respuesta inválida.');
+        return row;
+      },
+      activeProducts:async function(){
+        guard(true);await who();guard(true);
+        const result=await client.from('inventory_products').select('id,label,part_number,category_code,active',{count:'exact'})
+          .eq('active',true).order('label',{ascending:true}).order('id',{ascending:true}).limit(501);
+        await who();guard(true);
+        if(result.error||!Array.isArray(result.data)||result.data.length>500||result.count!==result.data.length)
+          throw new Error('No se pudo verificar el catálogo de productos.');
+        return result.data;
+      },
+      createStock:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||![request.requestId,request.id,request.productId,request.locationId].every(v=>typeof v==='string'&&uuid.test(v)))
+          throw new Error('Alta de existencia inválida.');
+        const payload={p_request:request.requestId,p_stock:request.id,p_product:request.productId,p_location:request.locationId};
+        try{
+          const result=await rpc('inventory_create_stock',payload);
+          if(result.error){
+            if(result.error.code==='23505')return {status:'duplicate'};
+            if(['22023','23502','23503','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_stock?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      stockOperation:async function(request){
+        guard(request?.reason==='adjustment');
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||![request.requestId,request.id].every(v=>typeof v==='string'&&uuid.test(v))||
+          !['receipt','issue','adjustment'].includes(request.reason)||!Number.isSafeInteger(request.delta)||request.delta===0||
+          Math.abs(request.delta)>2147483647||request.reason==='receipt'&&request.delta<0||request.reason==='issue'&&request.delta>0)
+          throw new Error('Movimiento de existencias inválido.');
+        const payload={p_request:request.requestId,p_action:'stock',p_subject:request.id,p_related:null,p_delta:request.delta,p_reason:request.reason};
+        try{
+          const result=await rpc('inventory_operation',payload);
+          if(result.error){
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return typeof result.data==='string'&&uuid.test(result.data)?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      locationFilterOptions:async function(){
+        guard(false);await who();guard(false);
+        const result=await client.from('inventory_locations').select('id,name,active',{count:'exact'})
+          .order('name',{ascending:true}).order('id',{ascending:true}).limit(501);
+        await who();guard(false);
+        if(result.error||!Array.isArray(result.data)||result.data.length>500||result.count!==result.data.length)
+          throw new Error('No se pudo verificar el listado de ubicaciones.');
+        return result.data;
+      },
+      activeLocations:async function(){
+        guard(false);await who();guard(false);
+        const result=await client.from('inventory_locations').select('id,name,active',{count:'exact'})
+          .eq('active',true).order('name',{ascending:true}).order('id',{ascending:true}).limit(501);
+        await who();guard(false);
+        if(result.error||!Array.isArray(result.data)||result.data.length>500||result.count!==result.data.length)throw new Error('No se pudo verificar el catálogo de ubicaciones.');
+        return result.data;
+      },
+      referencePage:async function(entity,query,after){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!['location','product'].includes(entity)||typeof query!=='string'||query.length>160||
+          (after!==null&&(typeof after!=='string'||!uuid.test(after))))throw new Error('Filtro de catálogo inválido.');
+        await who();guard(true);
+        const isLocation=entity==='location',name=isLocation?'name':'label';
+        let req=client.from(isLocation?'inventory_locations':'inventory_products')
+          .select(isLocation?'id,name,active,revision':'id,label,category_code,part_number,active,revision')
+          .order('id',{ascending:true}).limit(26);
+        if(after!==null)req=req.gt('id',after);
+        // Escape LIKE metacharacters; no raw PostgREST filter expressions.
+        if(query.trim())req=req.ilike(name,'%'+query.trim().replace(/[\\%_]/g,ch=>'\\'+ch)+'%');
+        const result=await req;await who();guard(true);
+        if(result.error||!Array.isArray(result.data)||result.data.length>26)throw new Error('No se pudo consultar el catálogo.');
+        return {rows:result.data.slice(0,25),more:result.data.length===26};
+      },
+      saveRecord:async function(request){
+        guard(['location','product'].includes(request?.entity));
+        const allowed=request?.entity==='asset'
+          ? ['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','operational_state']
+          : request?.entity==='person'?['display_name','employee_code','company']:
+            request?.entity==='location'?['name']:request?.entity==='product'?['category_code','label','part_number']:null;
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!allowed||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          !Number.isSafeInteger(request.expected)||request.expected<0||request.expected>=Number.MAX_SAFE_INTEGER||
+          !request.fields||typeof request.fields!=='object'||Array.isArray(request.fields)||!Object.keys(request.fields).length||
+          Object.entries(request.fields).some(([k,v])=>!allowed.includes(k)||(v!==null&&typeof v!=='string')))
+          throw new Error('Solicitud de inventario inválida.');
+        try{
+          const result=await rpc('inventory_save_record',{
+            p_request:request.requestId,p_entity:request.entity,p_id:request.id,p_expected:request.expected,p_fields:{...request.fields}
+          });
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      groupTransferPreview:async function(id){
+        guard(true);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Equipo inválido.');
+        const result=await rpc('inventory_group_transfer_preview',{p_parent:id});
+        if(result.error)throw new Error('Conjunto no disponible.');
+        return result.data;
+      },
+      transferGroup:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+        const valid=v=>typeof v==='string'&&uuid.test(v);
+        if(!request||![request.requestId,request.parentId,request.from,request.to].every(valid)||request.from===request.to||
+          request.confirmed!==true||!Array.isArray(request.members)||request.members.length<2||request.members.length>51||
+          !request.members.every(m=>m&&valid(m.asset_id)&&Number.isSafeInteger(m.revision)&&m.revision>0&&m.revision<Number.MAX_SAFE_INTEGER&&
+            (m.asset_id===request.parentId?m.link_id===null:valid(m.link_id))))throw new Error('Solicitud de conjunto inválida.');
+        const payload={p_request:request.requestId,p_parent:request.parentId,p_from:request.from,p_to:request.to,
+          p_members:request.members,p_confirmed:true};
+        try{
+          const result=await rpc('inventory_transfer_group',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','22P02','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_request?{status:'saved',resultId:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      lookupGroupTransfer:async function(id){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id))throw new Error('Solicitud inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_group_transfers').select('request_id,parent_asset_id,from_id,to_id,members,occurred_at')
+          .eq('request_id',id).eq('actor_id',owner).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar el traslado.');
+        const row=result.data;
+        if(row&&(![row.request_id,row.parent_asset_id,row.from_id,row.to_id].every(v=>typeof v==='string'&&uuid.test(v))||
+          row.request_id.toLowerCase()!==id.toLowerCase()||row.from_id===row.to_id||!Array.isArray(row.members)||row.members.length<2||row.members.length>51||
+          typeof row.occurred_at!=='string'||!Number.isFinite(Date.parse(row.occurred_at))))throw new Error('Respuesta inválida.');
+        return row;
+      },
+      transferAsset:async function(request){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const validLocation=v=>v===null||typeof v==='string'&&uuid.test(v);
+        if(!request||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          !Number.isSafeInteger(request.expected)||request.expected<1||request.expected>=Number.MAX_SAFE_INTEGER||
+          !validLocation(request.from)||!validLocation(request.to)||request.from?.toLowerCase()===request.to?.toLowerCase()||
+          !['relocation','register','correction'].includes(request.reason)||
+          request.reason==='relocation'&&(request.from===null||request.to===null)||
+          request.reason==='register'&&(request.from!==null||request.to===null))throw new Error('Solicitud de ubicación inválida.');
+        const payload={p_request:request.requestId,p_asset:request.id,p_expected:request.expected,p_from:request.from,p_to:request.to,p_reason:request.reason};
+        try{
+          const result=await rpc('inventory_transfer_asset',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_expected+1?{status:'saved',resultId:payload.p_asset,revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      transferHistory:async function(id,beforeRevision=null){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id)||(beforeRevision!==null&&(!Number.isSafeInteger(beforeRevision)||beforeRevision<2)))
+          throw new Error('Consulta de ubicaciones inválida.');
+        const result=await rpc('inventory_transfer_history',{p_asset:id,p_before_revision:beforeRevision});
+        if(result.error)throw new Error('No se pudo consultar el historial de ubicaciones.');
+        return result.data;
+      },
+      retireAsset:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          !Number.isSafeInteger(request.expected)||request.expected<1||request.expected>=Number.MAX_SAFE_INTEGER||
+          !['obsolete','irreparable','lease_end','other_approved'].includes(request.reason))
+          throw new Error('Solicitud de baja inválida.');
+        const payload={p_request:request.requestId,p_asset:request.id,p_expected:request.expected,p_reason:request.reason};
+        try{
+          const result=await rpc('inventory_retire_asset',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_expected+1?{status:'saved',resultId:payload.p_asset,revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      saveIdentifiers:async function(request){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const allowed=['imei1','imei2','iccid','phone_number','part_number'];
+        if(!request||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          !Number.isSafeInteger(request.expected)||request.expected<1||request.expected>=Number.MAX_SAFE_INTEGER||
+          !request.fields||typeof request.fields!=='object'||Array.isArray(request.fields)||!Object.keys(request.fields).length||
+          Object.entries(request.fields).some(([k,v])=>!allowed.includes(k)||(v!==null&&typeof v!=='string')))
+          throw new Error('Solicitud de identificadores inválida.');
+        const payload={p_request:request.requestId,p_asset:request.id,p_expected:request.expected,p_fields:{...request.fields}};
+        try{
+          const result=await rpc('inventory_save_identifiers',payload);
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(result.error.code==='23505')return {status:'duplicate'};
+            if(['22023','23502','23503','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===payload.p_expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      assignmentOperation:function(request){return assetMovement(request,['assign','return']);},
+      linkOperation:function(request){return assetMovement(request,['link','unlink']);},
+      linkHistory:async function(id,offset){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id)||!Number.isSafeInteger(offset)||offset<0||offset>100000||offset%25!==0)
+          throw new Error('Consulta de vínculos inválida.');
+        await who();guard(false);
+        const result=await client.from('inventory_asset_links')
+          .select('id,parent_asset_id,child_asset_id,linked_at,unlinked_at,parent:inventory_assets!parent_asset_id(id,category_code,brand,model,serial_number,asset_tag),child:inventory_assets!child_asset_id(id,category_code,brand,model,serial_number,asset_tag)')
+          .or('parent_asset_id.eq.'+id+',child_asset_id.eq.'+id)
+          .order('linked_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+25);
+        await who();guard(false);
+        if(result.error||!Array.isArray(result.data)||result.data.length>26)
+          throw new Error('No se pudo consultar el historial de vínculos.');
+        return {rows:result.data.slice(0,25),more:result.data.length>25};
+      },
+      lookupMovement:async function(id){
+        guard(false);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(typeof id!=='string'||!uuid.test(id))throw new Error('Identificador de solicitud inválido.');
+        await who();guard(false);
+        const result=await client.from('inventory_audit').select('request_id,action,subject_id,result_id,occurred_at,delta,reason,import_source_key,import_source_row')
+          .eq('request_id',id).eq('actor_id',owner).in('action',['assign','return','link','unlink','stock']).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar el movimiento.');
+        if(result.data&&(result.data.request_id.toLowerCase()!==id.toLowerCase()||!['assign','return','link','unlink','stock'].includes(result.data.action)||
+          (result.data.action==='stock'&&(!Number.isSafeInteger(result.data.delta)||result.data.delta===0||!['receipt','issue','adjustment'].includes(result.data.reason)))||
+          !(result.data.import_source_key===null&&result.data.import_source_row===null||
+            result.data.action==='link'&&['ESCANER.XLSX|BATERIAS','ESCANER.XLSX|SIM'].includes(result.data.import_source_key)&&Number.isSafeInteger(result.data.import_source_row)&&result.data.import_source_row>=3&&result.data.import_source_row<=10002)||
+          ![result.data.subject_id,result.data.result_id].every(v=>typeof v==='string'&&uuid.test(v))))
+          throw new Error('Respuesta de movimiento inválida.');
+        return result.data;
+      },
+      lookupRecord:async function(id){
+        guard(false);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+          throw new Error('Identificador de solicitud inválido.');
+        await who();guard(false);
+        const result=await client.from('inventory_record_audit')
+          .select('request_id,entity,record_id,new_revision,occurred_at,import_source_key,import_source_row,retirement_reason,retirement_previous_state,transfer_reason,transfer_from_id,transfer_to_id').eq('request_id',id).eq('actor_id',owner)
+          .in('entity',admin?['asset','person','location','product','stock']:['asset','person']).maybeSingle();
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo verificar la solicitud.');
+        const locationId=v=>v===null||typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const validTransfer=r=>r.transfer_reason===null&&r.transfer_from_id===null&&r.transfer_to_id===null||
+          r.entity==='asset'&&r.new_revision>=2&&r.import_source_key===null&&r.retirement_reason===null&&
+          locationId(r.transfer_from_id)&&locationId(r.transfer_to_id)&&r.transfer_from_id!==r.transfer_to_id&&
+          (r.transfer_reason==='relocation'&&r.transfer_from_id!==null&&r.transfer_to_id!==null||
+            r.transfer_reason==='register'&&r.transfer_from_id===null&&r.transfer_to_id!==null||r.transfer_reason==='correction');
+        if(result.data&&(!validTransfer(result.data)||result.data.request_id.toLowerCase()!==id.toLowerCase()||!(admin?['asset','person','location','product','stock']:['asset','person']).includes(result.data.entity)||
+          !Number.isSafeInteger(result.data.new_revision)||result.data.new_revision<1||
+          !(result.data.import_source_key===null&&result.data.import_source_row===null||
+            result.data.entity==='product'&&result.data.new_revision===1&&['IMPRESORA.XLSX|CABLE ALIMENTACION DC','IMPRESORA.XLSX|CABLE DE LINEA','IMPRESORA.XLSX|CABLE TRANSF DATOS','IMPRESORA.XLSX|ADAPTADOR BASE'].includes(result.data.import_source_key)&&Number.isSafeInteger(result.data.import_source_row)&&result.data.import_source_row>=3&&result.data.import_source_row<=10002)||
+          !(result.data.retirement_reason===null&&result.data.retirement_previous_state===null||
+            result.data.entity==='asset'&&result.data.new_revision>=2&&result.data.import_source_key===null&&
+            ['obsolete','irreparable','lease_end','other_approved'].includes(result.data.retirement_reason)&&
+            ['unknown','operational','repair'].includes(result.data.retirement_previous_state))))
+          throw new Error('Respuesta de solicitud inválida.');
+        return result.data;
+      },
+      importFlow:function(){
+        guard(true);
+        if(!window.InventoryImport)throw new Error('Importador no disponible.');
+        return window.InventoryImport.createFlow({auth:{getUser:who},rpc:rpc});
+      },
+      lookupBatch:async function(id){
+        guard(true);
+        if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Identificador de lote inválido.');
+        await who();guard(true);
+        const result=await client.from('inventory_imports').select('id,row_count,committed_at').eq('id',id).maybeSingle();
+        await who();guard(true);
+        if(result.error)throw new Error('No se pudo consultar el lote.');
+        return result.data;
+      },
+      onInvalidated:function(callback){
+        guard(false);
+        const registration=client.auth.onAuthStateChange(function(event,next){
+          if(event==='SIGNED_OUT'||(next&&next.user&&next.user.id!==owner)){
+            callback();
+          }
+        });
+        return function(){registration.data.subscription.unsubscribe();};
+      }
+    });
+  }
+
   window.DB = {
+    inventoryAccess: inventoryAccess,
     specialMessagePair: specialMessagePair,
     specialMessageAction: specialMessageAction,
     deleteSpecialMessage: deleteSpecialMessage,

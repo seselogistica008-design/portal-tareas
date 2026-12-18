@@ -1,0 +1,72 @@
+/* Isolated inventory import view; uses Portal360 theme tokens. */
+.inventory-import-view { display:grid; gap:16px; color:var(--text); min-width:0; }
+.inventory-import-view h2 { font-size:24px; }
+.inventory-import-view h3 { font-size:17px; }
+.inventory-import-view .inv-muted { color:var(--muted); font-size:13px; }
+.inventory-import-view .inv-panel { display:grid; gap:12px; padding:16px; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface); min-width:0; }
+.inventory-import-view .inv-panel > .btn { justify-self:start; }
+.inventory-import-view .inv-file-list { display:grid; gap:6px; overflow-wrap:anywhere; }
+.inventory-import-view .inv-controls { display:flex; flex-wrap:wrap; align-items:end; gap:10px; }
+.inventory-import-view label { display:grid; gap:6px; font-size:13px; min-width:0; }
+.inventory-import-view input:not([type=checkbox]), .inventory-import-view select { display:block; max-width:100%; min-width:0; border:1px solid var(--line-strong); padding:8px; border-radius:8px; background:var(--surface); color:var(--text); }
+.inventory-import-view input[type=checkbox] { accent-color:var(--primary); width:16px; height:16px; }
+.inventory-import-view .inv-status { padding:10px 12px; border-left:3px solid var(--primary); background:var(--surface-soft); overflow-wrap:anywhere; }
+.inventory-import-view .inv-status:empty { display:none; }
+.inventory-import-view .inv-status[data-tone=error] { border-left-color:#dc2626; }
+.inventory-import-view .inv-status[data-tone=success] { border-left-color:#16a34a; }
+.inventory-import-view .inv-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.inventory-import-view .inv-stats strong { font-size:28px; line-height:1.2; font-variant-numeric:tabular-nums; }
+.inventory-import-view .inv-table-wrap { overflow-x:auto; border:1px solid var(--line); border-radius:var(--radius); }
+.inventory-import-view .inv-table { border-collapse:collapse; width:100%; background:var(--surface); font-size:13px; }
+.inventory-import-view .inv-table th { background:var(--surface-soft); text-align:left; white-space:nowrap; }
+.inventory-import-view .inv-table th,.inventory-import-view .inv-table td { padding:12px; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
+.inventory-import-view .inv-table tbody tr:last-child td { border-bottom:0; }
+.inventory-import-view .inv-decision { margin:10px 0; min-width:0; padding:10px; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.inventory-import-view .inv-decision legend { font-weight:650; }
+.inventory-import-view .inv-decision select { margin-top:8px; }
+.inventory-import-view summary { cursor:pointer; font-weight:650; }
+@media(max-width:720px) { .inventory-import-view .inv-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .inventory-import-view .inv-controls { align-items:stretch; } .inventory-import-view .inv-table { min-width:640px; } }
+@media(max-width:400px) { .inventory-import-view .inv-panel { padding:12px; } .inventory-import-view .btn { white-space:normal; min-height:40px; height:auto; padding:9px 12px; } }
+
+.inventory-workspace .inv-dashboard-content { display:grid; gap:14px; }
+.inventory-workspace .inv-category-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+.inventory-workspace .inv-category-row:last-child { border-bottom:0; }
+.inventory-workspace > .btn { justify-self:start; }
+.inventory-workspace > .inventory-import-view, .inventory-workspace > div { min-width:0; }
+.inventory-workspace .inv-record-fields { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,2fr); gap:10px 16px; }
+.inventory-workspace .inv-record-fields dt { color:var(--muted); font-size:13px; }
+.inventory-workspace .inv-record-fields dd { margin:0; overflow-wrap:anywhere; }
+.inventory-workspace form[hidden] { display:none; }
+@media(max-width:480px) { .inventory-workspace .inv-record-fields { grid-template-columns:1fr; gap:4px; } .inventory-workspace .inv-record-fields dd { margin-bottom:10px; } }
+
+.inventory-workspace .inv-editor-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:14px; min-width:0; border:0; padding:0; margin:0; }
+.inventory-workspace .inv-editor-fields input:not([type=checkbox]), .inventory-workspace .inv-editor-fields select { width:100%; box-sizing:border-box; }
+.inventory-workspace .inv-editor-confirm { display:flex; align-items:flex-start; grid-column:1/-1; gap:8px; }
+.inventory-workspace .inv-editor-confirm input { flex:none; margin-top:2px; }
+.inventory-workspace .inv-panel > .inv-muted { overflow-wrap:anywhere; }
+
+.inventory-workspace .inv-movement-picker { display:grid; gap:12px; }
+.inventory-workspace .inv-movement-picker[hidden] { display:none; }
+.inventory-workspace .inv-movement-picker .inv-category-row > div { min-width:0; overflow-wrap:anywhere; }
+.inventory-workspace .inv-panel form > .inv-editor-confirm { display:flex; gap:8px; align-items:flex-start; }
+
+.inventory-workspace .inv-link-description, .inventory-workspace .inv-link-history-row > div { min-width:0; overflow-wrap:anywhere; }
+.inventory-workspace .inv-category-row > .inv-controls { flex:0 0 auto; justify-content:flex-end; }
+.inventory-workspace .inv-category-row > span { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:600px) { .inventory-workspace .inv-category-row:has(> .inv-controls), .inventory-workspace .inv-link-history-row { flex-wrap:wrap; align-items:flex-start; } .inventory-workspace .inv-category-row > .inv-controls { justify-content:flex-start; flex:1 1 100%; } }
+
+.inventory-workspace .inv-identifier-review[hidden], .inventory-workspace .inv-controls > .btn[hidden] { display:none; }
+.inventory-workspace .inv-identifier-review .inv-record-fields dd { overflow-wrap:anywhere; }
+
+.inventory-workspace .inv-stock-review[hidden] { display:none; }
+.inventory-workspace .inv-stock-review { overflow-wrap:anywhere; }
+
+/* Location filters keep the exact identity selector bounded on small screens. */
+.inventory-import-view .inv-location-filter { display:grid; gap:6px; flex:1 1 260px; min-width:0; max-width:440px; }
+.inventory-import-view .inv-location-filter .btn { justify-self:start; }
+.inventory-import-view .inv-location-filter .inv-muted:empty { display:none; }
+.inventory-import-view .inv-location-filter .inv-muted { overflow-wrap:anywhere; }
+
+.inventory-workspace .inv-editor-fields textarea { width:100%; box-sizing:border-box; resize:vertical; }
+.inventory-workspace .inv-editor-fields label > .inv-muted { overflow-wrap:anywhere; font-size:12px; }
+.inventory-workspace .inv-panel input[type=file] { max-width:100%; }

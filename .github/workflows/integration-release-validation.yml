@@ -24,6 +24,26 @@ jobs:
           node --check assets/emoji-data.js
           node --check assets/rich-text.js
           node --test tests/emoji-shortcuts.test.cjs
+          node --check assets/inventory-reconcile.js
+          node --test tests/inventory-reconcile.test.cjs
+          node --check assets/inventory-source-map.js
+          node --test tests/inventory-source-map.test.cjs
+          node --check assets/inventory-preview.js
+          node --test tests/inventory-preview.test.cjs
+          node --check assets/inventory-workbook.js
+          node --test tests/inventory-workbook.test.cjs
+          node --check assets/inventory-import.js
+          node --test tests/inventory-import.test.cjs
+          node --check assets/inventory-import-view.js
+          node --test tests/inventory-import-view.test.cjs
+          node --check assets/inventory-responsiva.js
+          node --test tests/inventory-responsiva.test.cjs
+          node --check assets/inventory-responsiva-docx.js
+          node --test tests/inventory-responsiva-docx.test.cjs
+          node --check assets/inventory-asset-qr.js
+          node --test tests/inventory-asset-qr.test.cjs
+          node --check assets/inventory-workspace.js
+          node --test tests/inventory-workspace.test.cjs
           node --check sw.js
       - name: Typecheck Edge Functions
         run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
@@ -56,3 +76,63 @@ jobs:
             echo "Validating $sql"
             docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d integration_test -v ON_ERROR_STOP=1 < "$sql"
           done
+
+  inventory-drafts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-local-only
+          POSTGRES_DB: inventory_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inventory_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate inventory reference in isolated PostgreSQL
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_fixture.sql
+          sed -n '/^-- Inventarios · fase 1A:/,$p' supabase/schema.sql > /tmp/inventory-reference.sql
+          test -s /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 --single-transaction -f - < /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql
+
+  inventory-drafts-pg17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-local-only
+          POSTGRES_DB: inventory_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inventory_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate inventory reference in isolated PostgreSQL 17
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_fixture.sql
+          sed -n '/^-- Inventarios · fase 1A:/,$p' supabase/schema.sql > /tmp/inventory-reference.sql
+          test -s /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 --single-transaction -f - < /tmp/inventory-reference.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql

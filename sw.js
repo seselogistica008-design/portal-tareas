@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v146';
+const CACHE_VERSION = 'portal-tareas-v150';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -26,6 +26,17 @@ const APP_SHELL = [
   './assets/emoji-data.js',
   './assets/qr-tool.js',
   './assets/splan.js',
+  './assets/inventory-reconcile.js',
+  './assets/inventory-source-map.js',
+  './assets/inventory-preview.js',
+  './assets/inventory-workbook.js',
+  './assets/inventory-import.js',
+  './assets/inventory-import-view.js',
+  './assets/inventory-import-view.css',
+  './assets/inventory-responsiva.js',
+  './assets/inventory-responsiva-docx.js',
+  './assets/inventory-asset-qr.js',
+  './assets/inventory-workspace.js',
   './assets/app.js',
   './assets/avatar-presets.json',
   './assets/vendor/jspdf.umd.min.js',

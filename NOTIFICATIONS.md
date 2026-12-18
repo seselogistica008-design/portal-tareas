@@ -14,7 +14,7 @@ La campana del portal es la única integración de avisos de tareas que se manti
 
 El frontend ya no llama a `notify-teams`, ni en tareas ni en comentarios. Se retiró el campo de correo para Teams de edición de perfil y administración. La columna legada `teams_email` no se borra automáticamente (retención de datos requiere decisión). El código de `supabase/functions/notify-teams/index.ts` es un endpoint inerte HTTP 410, sin acceso a datos, secretos, ni servicios externos: sirve para cerrar llamadas de clientes PWA anteriores cuando se despliegue. No se recrea la RPC de lectura exclusiva de Teams.
 
-**Estado de esta entrega: rama de revisión, no aplicada a producción.**
+**Estado: PR #105 integrado a main el 2026-12-18.** Endpoint inerte v53 y migración incremental aplicada; verificación de catálogo confirmó RLS, trigger, grants y revocación de la RPC histórica. Pendientes: validación visual, publicación efectiva de Pages, revisar workflow y secreto legado con el propietario; no se borraron datos históricos.
 
 Orden propuesto, tras aprobación explícita de despliegue:
 1. Revisar catálogo de base y versión actual de eventos y triggers; preparar migración incremental de actor nullable, política SELECT y trigger desde el bloque canónico de `supabase/schema.sql`. Si el centro interno aún no existe, adaptar e instalar su esquema completo en ambiente autorizado. El borrador existente de CI es solo referencia; nunca ejecutar el schema completo sobre base existente.
@@ -27,3 +27,7 @@ Orden propuesto, tras aprobación explícita de despliegue:
 Sesión A asigna a B: A no presenta aviso propio ni incremento, B lo recibe y administrador C lo ve solo si tiene alcance. A se autoasigna: A no recibe aviso, C sí si le corresponde. B asigna a A: A recibe. Probar múltiples responsables, edición sin cambios, retiro/reasignación, roles/áreas distintas, contador, historial, lecturas independientes, Mi espacio y llamadas de cliente PWA anterior a Teams. Confirmar que no hay peticiones externas de aviso. La CI usa solo un fixture PostgreSQL temporal; no valida la configuración real.
 
 Ver también [diseño del centro interno](docs/portal-notifications-design.md).
+
+## Inventarios (borrador 6D)
+
+El seguimiento de mantenimiento se consulta únicamente en la bandeja del resumen de Inventarios. La consulta aplica RLS de ambos módulos, clasifica trabajos abiertos y no persiste ni envía notificaciones. No se incorpora a Teams, email, push ni al centro global; cualquier entrega externa requerirá aprobación específica de audiencia, canal y contenido mínimo. No exponer identificadores de inventario, custodia, documentos ni permisos a usuarios que no tengan acceso. Ver docs/inventory-architecture.md, fase 6D.

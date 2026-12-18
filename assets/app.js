@@ -109,6 +109,71 @@
 
   let fieldSeq = 0;
   let lastRenderedHash = null;
+  let inventoryMount = null;
+  let taskAssetsMount = null;
+  const inventoryRouteUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function destroyTaskAssetsMount() {
+    if (taskAssetsMount) taskAssetsMount.view.destroy();
+    taskAssetsMount = null;
+  }
+  function destroyInventoryMount() {
+    destroyTaskAssetsMount();
+    if (inventoryMount) inventoryMount.view.destroy();
+    inventoryMount = null;
+  }
+  function canShowTaskAssets(task, user) {
+    return !!(task && task.department === 'it' && typeof task.id === 'string' && inventoryRouteUuid.test(task.id) &&
+      window.InventoryWorkspace && window.InventoryWorkspace.access(user).read);
+  }
+  function mountTaskAssets(route, user) {
+    const host = document.getElementById('task-asset-links-root');
+    const task = DB.getTask(route.id);
+    if (!host || !canShowTaskAssets(task, user)) { destroyTaskAssetsMount(); return; }
+    destroyTaskAssetsMount();
+    try {
+      const key = window.InventoryWorkspace.contextKey(user, 'assets');
+      const valid = function () {
+        const current = parseRoute();
+        return host.isConnected && current.name === 'task' && current.id === task.id &&
+          canShowTaskAssets(DB.getTask(task.id), DB.getSessionUser()) &&
+          window.InventoryWorkspace.contextKey(DB.getSessionUser(), 'assets') === key;
+      };
+      const view = window.InventoryWorkspace.mountTaskAssetPanel(host, DB.inventoryAccess(user.id), task.id, {
+        valid: valid,
+        openAsset: function (id) { if (valid() && inventoryRouteUuid.test(id)) go('#/inventarios/activos/' + id.toLowerCase()); }
+      });
+      taskAssetsMount = { host: host, view: view };
+    } catch (error) {
+      host.textContent = 'No se pudo verificar el acceso a los activos relacionados.';
+    }
+  }
+  function inventoryRouteKey(route, user) {
+    return route.name === 'inventory' && window.InventoryWorkspace
+      ? window.InventoryWorkspace.contextKey(user, route.section, route.assetId || null) : null;
+  }
+  function mountInventory(route, user) {
+    const host = document.getElementById('inventory-workspace-root');
+    const key = inventoryRouteKey(route, user);
+    if (!host || !key) { destroyInventoryMount(); return; }
+    if (inventoryMount && inventoryMount.key === key) {
+      // Preserve selection, pending request and DOM across ordinary shell refreshes.
+      host.replaceWith(inventoryMount.host);
+      inventoryMount.view.refresh?.();
+      return;
+    }
+    destroyInventoryMount();
+    try {
+      const view = window.InventoryWorkspace.mount(host, user, route.section, DB.inventoryAccess(user.id), {
+        assetId: route.assetId || null,
+        openCatalog: function () { go('#/inventarios/activos'); },
+        openAsset: function (id) { if (typeof id === 'string' && inventoryRouteUuid.test(id)) go('#/inventarios/activos/' + id.toLowerCase()); },
+        openTask: function (id) { if (typeof id === 'string' && inventoryRouteUuid.test(id)) go('#/tarea/' + id.toLowerCase()); }
+      });
+      inventoryMount = { key: key, host: host, view: view };
+    } catch (error) {
+      host.textContent = 'El módulo de inventarios no está disponible. Vuelve a consultar cuando tengas acceso.';
+    }
+  }
   let suppressOpenUntil = 0;
   let lastSyncAttempt = 0;
   let avatarPreviewUrl = null;
@@ -351,7 +416,10 @@
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     if (modalRoot.querySelector('.modal-backdrop')) return;
     const active = document.activeElement;
-    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1) return;
+    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(active.tagName) !== -1 && parseRoute().name !== 'inventory') {
+      if (taskAssetsMount && parseRoute().name === 'task') taskAssetsMount.view.refresh();
+      return;
+    }
 
     const result = await DB.refreshData();
     if (result.status === 'pending') {
@@ -378,7 +446,21 @@
         return;
       }
       const routeName = parseRoute().name;
-      if (result.changed && routeName !== 'qr' && routeName !== 'splan') render();
+      if ((result.changed && routeName !== 'qr' && routeName !== 'splan') || (routeName === 'inventory' && !inventoryMount)) render();
+      else if (routeName === 'inventory' && inventoryMount) inventoryMount.view.refresh?.();
+      else if (routeName === 'task') {
+        if (taskAssetsMount) taskAssetsMount.view.refresh();
+        else mountTaskAssets(parseRoute(), state.user);
+      }
+    } else if (parseRoute().name === 'task') {
+      destroyTaskAssetsMount();
+      const host = document.getElementById('task-asset-links-root');
+      if (host) host.textContent = 'No se pudo verificar la sesión. Actualiza el portal.';
+    } else if (parseRoute().name === 'inventory') {
+      // A failed refresh must not leave a potentially revoked profile's data on screen.
+      destroyInventoryMount();
+      const host = document.getElementById('inventory-workspace-root');
+      if (host) host.textContent = 'No se pudo verificar el acceso a inventarios. Actualiza el portal.';
     }
   }
 
@@ -386,6 +468,13 @@
     const raw = String(location.hash || '').replace(/^#\/?/, '');
     const parts = raw.split('/').filter(Boolean);
     if (!parts.length) return { name: 'dashboard' };
+    if (parts[0] === 'inventarios' && parts.length === 1) return { name: 'inventory', section: 'dashboard' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'empleados') return { name: 'inventory', section: 'people' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'activos') return { name: 'inventory', section: 'assets' };
+    if (parts[0] === 'inventarios' && parts.length === 3 && parts[1] === 'activos' && inventoryRouteUuid.test(parts[2])) return { name: 'inventory', section: 'assets', assetId: parts[2].toLowerCase() };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'existencias') return { name: 'inventory', section: 'stock' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'catalogos') return { name: 'inventory', section: 'catalogs' };
+    if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'importar') return { name: 'inventory', section: 'import' };
     if (parts[0] === 'tarea' && parts[1]) return { name: 'task', id: decodeURIComponent(parts[1]) };
     const routes = { tablero: 'board', tareas: 'tasks', equipo: 'team', admin: 'admin', perfil: 'profile', recursos: 'resources', biblioteca: 'library', qr: 'qr', splan: 'splan', espacio: 'privateSpace', cvs: 'cvs' };
     if (routes[parts[0]]) return { name: routes[parts[0]] };
@@ -722,9 +811,12 @@
 
   function render() {
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
+    destroyTaskAssetsMount();
     if (emojiPickerEl) closeEmojiPicker();
     const previousUserId = state.user && state.user.id;
     state.user = DB.getSessionUser();
+    const currentInventoryKey = inventoryRouteKey(parseRoute(), state.user);
+    if (inventoryMount && inventoryMount.key !== currentInventoryKey) destroyInventoryMount();
     if (!state.user || state.user.id !== previousUserId || !CvCore.canManageCv(state.user)) {
       state.cv.selectedDeleteIds = [];
       state.cv.deletingBatch = null;
@@ -750,6 +842,10 @@
     }
 
     const route = parseRoute();
+    if (route.name === 'inventory' && !inventoryRouteKey(route, state.user)) {
+      location.hash = '#/';
+      return;
+    }
     if (route.name === 'admin' && state.user.role !== 'admin') {
       location.hash = '#/';
       return;
@@ -838,6 +934,7 @@
 
   function renderAuth() {
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
+    destroyInventoryMount();
     const mode = state.authMode || 'login';
     if (!state.user) applyColorPreferences({});
     document.title = (mode === 'signup' ? 'Crear cuenta' : 'Iniciar sesión') + ' · Portal360';
@@ -939,6 +1036,7 @@
 
   function renderPending() {
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
+    destroyInventoryMount();
     const me = state.user || DB.getSessionUser();
     document.title = 'Cuenta pendiente · Portal360';
     const name = me ? esc(me.name) : '';
@@ -960,6 +1058,7 @@
   }
 
   function renderBoot() {
+    destroyInventoryMount();
     document.title = 'Conectando · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       productMark(24) +
@@ -971,6 +1070,7 @@
 
   function renderBootError(message) {
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
+    destroyInventoryMount();
     document.title = 'Sin conexión · Portal360';
     appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
       '<span class="boot-error-icon">' + icon('alert', 24) + '</span>' +
@@ -998,7 +1098,8 @@
       cvs: 'Resumir CVs',
       qr: 'QR a PDF',
       splan: 'Splan',
-      privateSpace: 'Mi espacio'
+      privateSpace: 'Mi espacio',
+      inventory: 'Inventarios'
     };
 
     const navItem = function (hash, label, iconName, key) {
@@ -1027,6 +1128,7 @@
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
           navItem('#/biblioteca', 'Biblioteca', 'folder', 'library') +
+          (window.InventoryWorkspace && window.InventoryWorkspace.access(me).read ? navItem('#/inventarios', 'Inventarios', 'database', 'inventory') : '') +
           (CvCore.canAccessCv(me) ? navItem('#/cvs', 'Resumir CVs', 'fileText', 'cvs') : '') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           ((isHrUser(me) || isSuperAdmin(me)) ? navItem('#/splan', 'Splan', 'mail', 'splan') : '') +
@@ -1069,6 +1171,7 @@
     else if (route.name === 'qr') content = viewQr();
     else if (route.name === 'splan') content = viewSplan();
     else if (route.name === 'privateSpace') content = viewPrivateSpace();
+    else if (route.name === 'inventory') content = '<div id="inventory-workspace-root"></div>';
 
     appEl.innerHTML =
       '<div class="app" id="app-shell">' +
@@ -1081,6 +1184,8 @@
       '</div>';
 
     document.title = (titles[route.name] || 'Tareas') + ' · Portal360';
+    if (route.name === 'inventory') mountInventory(route, me);
+    if (route.name === 'task') mountTaskAssets(route, me);
 
     if (route.name === 'qr' && window.QRTool) {
       window.QRTool.mount(document.getElementById('qr-tool-root'));
@@ -2262,6 +2367,7 @@
             '<div class="card-head"><h2>Descripción</h2></div>' +
             '<div class="detail-description rich-content">' + (task.description ? RichText.render(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
           '</section>' +
+          (canShowTaskAssets(task, me) ? '<section class="card detail-card"><div class="card-head"><h2>Activos relacionados</h2></div><div id="task-asset-links-root"></div></section>' : '') +
           '<section class="card detail-card attachment-card" data-attachment-drop="' + task.id + '">' +
             '<div class="card-head"><h2>Adjuntos</h2><span class="count-pill">' + files.length + '</span></div>' +
             '<div class="attachments">' + attachmentsHTML + '</div>' +
@@ -4243,6 +4349,7 @@
   }
 
   async function handleCvSessionExpired() {
+    destroyInventoryMount();
     closeModal();
     toast(CvCore.errorMessage('session_expired'), 'error');
     try {
@@ -7479,6 +7586,7 @@
       }
 
       case 'logout':
+        destroyInventoryMount();
         resetSpecialSession(null);
         resetNotifications(null);
         await DB.logout();
@@ -7771,7 +7879,13 @@
 
     toast('Hola, ' + state.user.name);
     applyUserPreferences(state.user);
-    if (!applyDefaultView()) go('#/');
+    // Preserve only the exact authenticated inventory deep link from a QR scan.
+    const assetId = window.InventoryAssetQr?.routeAssetId(location.hash);
+    if (assetId && inventoryRouteKey({ name: 'inventory', section: 'assets', assetId }, state.user)) {
+      go('#/inventarios/activos/' + assetId);
+    } else if (assetId) {
+      go('#/');
+    } else if (!applyDefaultView()) go('#/');
   }
 
   async function handleSignup(form) {
