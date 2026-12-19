@@ -1704,7 +1704,7 @@ function authLayout(cardHTML) {
           actions: actions
         });
 
-    return head +
+    return '<div class="dash-aurora">' + head +
     reflectionCard() +
     stats +
     '<div class="dashboard-charts">' +
@@ -1737,6 +1737,7 @@ function authLayout(cardHTML) {
             '</section>'
           : '') +
       '</div>' +
+    '</div>' +
     '</div>';
   }
 
