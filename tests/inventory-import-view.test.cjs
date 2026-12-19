@@ -84,3 +84,11 @@ test('only compatible ordinary asset sheets are selected by default',()=>{
   const {defaultSheetKeys}=require('../assets/inventory-import-view.js');
   assert.deepEqual(defaultSheetKeys([{key:'basic',supported:true,mode:'asset'},{key:'history',supported:true,mode:'history_review'},{key:'unknown',supported:false,mode:null}]),['basic']);
 });
+
+test('review messages prioritize the cause of absent serial and deduplicate repeated issues',()=>{
+  const {issueMessages,noticeMessages}=require('../assets/inventory-import-view.js');
+  const fields=[{field:'serial_number',code:'placeholder_review'},{field:'serial_number',code:'identity_missing'},{field:'serial_number',code:'identity_missing'}];
+  const messages=issueMessages(fields);assert.equal(messages.length,1);assert.match(messages[0],/serie física/);
+  assert.equal(issueMessages([{field:'serial_number',code:'identity_missing'}]).length,1);
+  assert.match(noticeMessages([{field:'device_name',code:'optional_placeholder_omitted'}])[0],/no se borra/);
+});

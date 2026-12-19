@@ -5,15 +5,28 @@
  */
 (function(root,factory){
   'use strict';
-  if(typeof module==='object'&&module.exports)module.exports=factory(require('./inventory-reconcile.js'));
-  else root.InventoryPreview=factory(root.InventoryReconcile);
-})(typeof globalThis!=='undefined'?globalThis:this,function(reconcile){
+  if(typeof module==='object'&&module.exports)module.exports=factory(require('./inventory-reconcile.js'),require('./inventory-source-map.js'));
+  else root.InventoryPreview=factory(root.InventoryReconcile,root.InventorySourceMap);
+})(typeof globalThis!=='undefined'?globalThis:this,function(reconcile,sourceMap){
   'use strict';
   const serialKey=value=>typeof value==='string'?value.trim().toUpperCase():'';
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const group=(map,key,val)=>{if(!key)return;const list=map.get(key)||[];list.push(val);map.set(key,list);};
+  const descriptionFields=new Set(['brand','model','model_number','device_name']);
+  function readNotices(row,fields){
+    const notices=row.notices??[];
+    if(!Array.isArray(notices)||notices.length>descriptionFields.size)throw new TypeError('Invalid optional notices');
+    const seen=new Set();
+    return notices.map(n=>{
+      if(!n||n.code!=='optional_placeholder_omitted'||!descriptionFields.has(n.field)||own(fields,n.field)||seen.has(n.field))throw new TypeError('Invalid optional notice');
+      seen.add(n.field);return {field:n.field,code:n.code};
+    });
+  }
+  function requireIdentity(issues,serial){
+    if(!serial&&!issues.some(i=>i.field==='serial_number'&&i.code==='identity_missing'))issues.push({field:'serial_number',code:'identity_missing'});
+  }
   function plan(sheets,assets,baselines={}){
-    if(!reconcile||!Array.isArray(sheets)||!Array.isArray(assets)||sheets.length>100||assets.length>50000)
+    if(!reconcile||!sourceMap||!Array.isArray(sheets)||!Array.isArray(assets)||sheets.length>100||assets.length>50000)
       throw new TypeError('Invalid or incomplete preview input');
     const sourceRows=[],specialRows=[],sheetReports=[],seenSheets=new Set();
     const specialModes={relationship_review:['asset_tag','brand','model','part_number','serial_number','parent_serial'],sim_review:['asset_tag','provider','sim_serial','phone_number','parent_serial'],history_review:['asset_tag','brand','model','model_number','serial_number','device_name','movement_type'],intake_review:['asset_tag','brand','model','model_number','serial_number','device_name'],stock_review:['asset_tag','label','brand','part_number']};
@@ -39,7 +52,7 @@
           const issueFields=new Set([...specialModes[mode],'quantity']);
           const issueCodes=new Set(['formula_review','non_text_review','invalid_text','placeholder_review','phone_format_review','quantity_not_provided','product_label_missing','sim_identity_review','parent_identity_missing','identity_missing']);
           const issues=r.issues.map(i=>{if(!i||!issueFields.has(i.field)||!issueCodes.has(i.code))throw new TypeError('Invalid special issue');return {field:i.field,code:i.code};});
-          specialRows.push({sourceKey:sheet.key,row:r.row,mode,category:r.category,fields,issues,status:'special_review'});
+          specialRows.push({sourceKey:sheet.key,row:r.row,mode,category:r.category,fields,issues,notices:readNotices(r,fields),status:'special_review'});
           if(specialRows.length+sourceRows.length>50000)throw new RangeError('Special preview exceeds limit');
         }
         continue;
@@ -56,8 +69,12 @@
         for(const field of reconcile.fields)if(own(r.fields,field))fields[field]=r.fields[field];
         // Validate normalized field values even on review-only rows.
         reconcile.compareAsset({}, {}, fields);
+        const issues=r.issues.map(x=>({field:x.field,code:x.code}));
+        for(const [field,value] of Object.entries(fields)){
+          if(sourceMap.isPlaceholder(value)&&!issues.some(i=>i.field===field&&i.code==='placeholder_review'))issues.push({field,code:'placeholder_review'});
+        }
         sourceRows.push({sourceKey:sheet.key,row:r.row,category:r.category,fields,
-          issues:r.issues.map(x=>({field:x.field,code:x.code})),status:r.status});
+          issues,notices:readNotices(r,fields),status:r.status});
         if(sourceRows.length+specialRows.length>50000)throw new RangeError('Batch exceeds limit');
       }
     }
@@ -78,7 +95,7 @@
       const tagMatches=byTag.get(tag)||[];
       if((sourceTags.get(tag)||[]).length>1)issues.push({field:'asset_tag',code:'duplicate_tag_in_batch'});
       if(tagMatches.some(a=>!matches.some(m=>m.id===a.id)))issues.push({field:'asset_tag',code:'tag_points_elsewhere'});
-      if(!key)issues.push({field:'serial_number',code:'identity_missing'});
+      requireIdentity(issues,key);
       if((bySource.get(key)||[]).length>1)issues.push({field:'serial_number',code:'duplicate_in_batch'});
       if(matches.length>1)issues.push({field:'serial_number',code:'ambiguous_existing'});
       if(matches.length===1&&matches[0].category_code!==row.category)
@@ -105,13 +122,13 @@
     const intakeRows=intakeSource.map(r=>{
       const serial=serialKey(r.fields.serial_number),tag=tagKey(r.category,r.fields.asset_tag);
       const issues=[...r.issues];
-      if(!serial)issues.push({field:'serial_number',code:'identity_missing'});
+      requireIdentity(issues,serial);
       if(r.row<2||r.row>10001)throw new TypeError('Invalid intake row');
       reconcile.compareAsset({}, {}, r.fields);
       for(const [field,value] of Object.entries(r.fields)){
         const max=field==='serial_number'?180:['asset_tag','brand'].includes(field)?120:160;
         if(value.length>max)issues.push({field,code:'invalid_text'});
-        if(/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/i.test(value))issues.push({field,code:'placeholder_review'});
+        if(sourceMap.isPlaceholder(value)&&!issues.some(i=>i.field===field&&i.code==='placeholder_review'))issues.push({field,code:'placeholder_review'});
       }
       if((byAsset.get(serial)||[]).length)issues.push({field:'serial_number',code:'intake_existing'});
       if((byTag.get(tag)||[]).length)issues.push({field:'asset_tag',code:'intake_existing'});

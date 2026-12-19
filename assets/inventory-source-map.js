@@ -35,6 +35,12 @@
   for(const sheet of ['CABLE ALIMENTACION DC','CABLE DE LINEA','CABLE TRANSF DATOS'])add('IMPRESORA.xlsx',sheet,'accessory',{asset_tag:m('B','FOLIO'),label:m('C','DESCRIPCION'),part_number:m('D','P/N')},2,'stock_review');
   add('IMPRESORA.xlsx','ADAPTADOR BASE','accessory',{asset_tag:m('B','FOLIO'),label:m('C','DESCRIPCION'),brand:m('D','MARCA'),part_number:m('E','P/N')},2,'stock_review');
   const maxLength={asset_tag:120,brand:120,model:160,serial_number:180,model_number:160,device_name:160,part_number:180,parent_serial:180,sim_serial:180,phone_number:16,provider:120,movement_type:80,label:160};
+  const optionalDescriptions=new Set(['brand','model','model_number','device_name']);
+  function isPlaceholder(value){
+    if(typeof value!=='string')return false;
+    const v=norm(value);
+    return /^(?:N[./ ]?A\.?|S[./ ]?N\.?|N[./ ]?D\.?|SIN (?:SERIE|NUMERO(?: DE SERIE)?|DATO(?:S)?|NOMBRE|ASIGNAR|INFORMACION)|NO (?:APLICA|DISPONIBLE|ASIGNADO|REGISTRADO|TIENE(?: SERIE)?)|POR ASIGNAR|PENDIENTE|DESCONOCIDO|[-–—]+)$/.test(v);
+  }
   const cell=(row,col)=>row&&own(row,col)?row[col]:null;
   function isHeader(mapping,row,includeContext=true){
     return [...Object.values(mapping.columns),...(includeContext?mapping.headerChecks:[])].every(([col,label])=>{
@@ -52,7 +58,7 @@
     rows.forEach((row,index)=>{
       if(!row||typeof row!=='object'||Array.isArray(row))throw new TypeError('Invalid row');
       if(isHeader(mapping,row,false))return;
-      const fields=Object.create(null),issues=[];
+      const fields=Object.create(null),issues=[],notices=[];
       let meaningful=false;
       for(const [key,[col]] of Object.entries(mapping.columns)){
         const c=cell(row,col);
@@ -72,8 +78,13 @@
         if(v.length>maxLength[key]||/[\u0000-\u001f\u007f]/.test(v)){
           issues.push({field:key,code:'invalid_text'});continue;
         }
-        if(/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/i.test(v)){
-          issues.push({field:key,code:'placeholder_review'});continue;
+        if(isPlaceholder(v)){
+          // Omit only recognized absence markers in optional descriptive
+          // fields for basic assets and new-only intake. Never clear a field.
+          if((mapping.mode==='asset'||mapping.mode==='intake_review')&&optionalDescriptions.has(key))
+            notices.push({field:key,code:'optional_placeholder_omitted'});
+          else issues.push({field:key,code:'placeholder_review'});
+          continue;
         }
         if(key==='phone_number'&&!/^[+]?[0-9]{7,15}$/.test(v)){issues.push({field:key,code:'phone_format_review'});continue;}
         fields[key]=v;
@@ -91,7 +102,7 @@
           if(mapping.mode==='relationship_review'&&!fields.parent_serial)issues.push({field:'parent_serial',code:'parent_identity_missing'});
         }
       }else if(!fields.serial_number)issues.push({field:'serial_number',code:'identity_missing'});
-      result.push({row:mapping.headerRow+1+index,category:mapping.category,fields,issues,status:special||issues.length?'review':'candidate'});
+      result.push({row:mapping.headerRow+1+index,category:mapping.category,fields,issues,notices,status:special||issues.length?'review':'candidate'});
     });
     // Special rows are isolated; historical repeats and multiple units of a
     // product are not deduplicated, and never become basic asset candidates.
@@ -106,5 +117,5 @@
     return {status:'preview_only',rows:result};
   }
   function describe(){return Object.entries(maps).map(([key,v])=>({key,category:v.category,mode:v.mode,headerRow:v.headerRow,columns:Object.values(v.columns).map(x=>x[0]),headerColumns:v.headerChecks.map(x=>x[0])}));}
-  return Object.freeze({classify,describe});
+  return Object.freeze({classify,describe,isPlaceholder});
 });

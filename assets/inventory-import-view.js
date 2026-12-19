@@ -14,10 +14,29 @@
   const SHEETS=Object.freeze({preview_only:'Analizada',header_mismatch:'Encabezados diferentes',unsupported_sheet:'Hoja no reconocida',relationship_review:'Baterías (vínculo controlado)',sim_review:'SIM (verificación individual)',history_review:'Histórico (solo revisión)',intake_review:'Ingreso (alta controlada)',stock_review:'Productos (alta de catálogo controlada)'});
   const SPECIAL_FIELDS=Object.freeze({...FIELDS,part_number:'Número de parte',parent_serial:'Serie del equipo asociado',sim_serial:'Serie SIM declarada (sin interpretar)',phone_number:'Teléfono declarado',provider:'Proveedor',movement_type:'Tipo de movimiento declarado',label:'Producto / descripción',quantity:'Cantidad'});
   const SPECIAL_NOTES=Object.freeze({relationship_review:'Solo baterías y escáneres ya registrados, sin custodia vigente ni historial previo de vínculo de la batería. Verifica físicamente ambos equipos.',sim_review:'La serie SIM no se presume ICCID. Escribe el ICCID físico confirmado para cotejarlo con un registro ya existente; si hay teléfono declarado, debe coincidir. No se leen PIN ni chip code.',history_review:'Cotejo informativo con la identidad actual. No acredita custodia ni reconstruye movimientos; conserva el Excel original.',intake_review:'Solo altas nuevas verificadas, sin asignación ni estado físico inferido.',stock_review:'Sin cantidades verificadas. Solo se permite una alta nueva de catálogo por descripción y P/N únicos; no crea existencias. Los folios no equivalen a unidades.'});
-  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador no válido',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Serie principal faltante',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_batch:'Serie repetida en el análisis',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo',link_identity_review:'No hay una coincidencia única de la categoría correcta',link_snapshot_unverified:'Estado de custodia no verificable',link_assigned:'Activo con custodia vigente',link_history:'Vínculo actual o histórico: no se restaura ni modifica',link_state:'Estado no apto para vincular',link_tag_review:'Folio no coincide o es ambiguo',link_description_review:'Descripción no coincide con el activo',sim_format_review:'Serie declarada no tiene formato de ICCID verificable',sim_parent_occupied:'El equipo ya tiene una SIM vinculada; revisar manualmente',product_part_review:'Número de parte verificable requerido',product_snapshot_unverified:'Catálogo no verificable',product_duplicate:'Descripción o P/N repetido en hojas analizadas; revisar manualmente',product_exists:'Descripción o P/N ya registrado, incluso inactivo; revisar ficha'});
+  const SPECIAL_ISSUES=Object.freeze({formula_review:'Fórmula omitida',non_text_review:'Valor no textual: comprobar en Excel',invalid_text:'Texto inválido u omitido',placeholder_review:'Marcador de ausencia; comprueba el dato en Excel',phone_format_review:'Formato telefónico por verificar',quantity_not_provided:'Cantidad no indicada',product_label_missing:'Descripción faltante',sim_identity_review:'Confirmar significado de la serie SIM',parent_identity_missing:'Serie asociada faltante',identity_missing:'Falta la serie principal. Verifica la etiqueta física y corrige el Excel; no se puede importar solo con el folio.',intake_existing:'Ya existe en Portal360: revisar sin editar',duplicate_in_sheet:'Serie repetida en esta hoja',duplicate_in_batch:'Serie repetida en el análisis',tag_points_elsewhere:'El folio pertenece a otro equipo de la categoría',ambiguous_existing:'La serie identifica varios activos registrados',category_mismatch:'Serie registrada en otra categoría',retired_asset:'Activo retirado: conserva su historial sin reimportar',duplicate_tag_in_batch:'Folio repetido en el análisis',historical_serial_conflict:'Serie registrada anteriormente en otro activo',link_identity_review:'No hay una coincidencia única de la categoría correcta',link_snapshot_unverified:'Estado de custodia no verificable',link_assigned:'Activo con custodia vigente',link_history:'Vínculo actual o histórico: no se restaura ni modifica',link_state:'Estado no apto para vincular',link_tag_review:'Folio no coincide o es ambiguo',link_description_review:'Descripción no coincide con el activo',sim_format_review:'Serie declarada no tiene formato de ICCID verificable',sim_parent_occupied:'El equipo ya tiene una SIM vinculada; revisar manualmente',product_part_review:'Número de parte verificable requerido',product_snapshot_unverified:'Catálogo no verificable',product_duplicate:'Descripción o P/N repetido en hojas analizadas; revisar manualmente',product_exists:'Descripción o P/N ya registrado, incluso inactivo; revisar ficha'});
   const resolvable=new Set(['brand','model','model_number','device_name']);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const decisions=row=>row.comparison?.decisions?.filter(d=>d.action==='conflict'||d.action==='review')||[];
+  function issueMessages(issues,fields=FIELDS){
+    const seen=new Set(),list=Array.isArray(issues)?issues:[];
+    const specific=new Set(['placeholder_review','non_text_review','formula_review','invalid_text']);
+    return list.filter(i=>{
+      if(!i)return false;
+      const key=JSON.stringify([i.field,i.code]);
+      if(seen.has(key))return false;
+      seen.add(key);
+      return !(i.code==='duplicate_in_sheet'&&list.some(x=>x.field===i.field&&x.code==='duplicate_in_batch'));
+    }).map(i=>{
+      const label=fields[i.field]||'Campo';
+      if(i.field==='serial_number'&&i.code==='identity_missing'&&list.some(x=>x.field===i.field&&specific.has(x.code)))return null;
+      const detail=i.field==='serial_number'&&specific.has(i.code)?(SPECIAL_ISSUES[i.code]||'Dato no válido')+'. Verifica la serie física y corrige el Excel; el folio no sustituye la serie.':SPECIAL_ISSUES[i.code]||'Revisión necesaria';
+      return label+': '+detail;
+    }).filter(Boolean);
+  }
+  function noticeMessages(notices,fields=FIELDS){
+    return (notices||[]).map(n=>(fields[n.field]||'Campo')+': sin dato informado en Excel; se omite y no se borra el valor registrado.');
+  }
   function canSelect(row,choices={}){
     if(!row||row.sourceKey==='PC.XLSM|INGRESO'||!choices||typeof choices!=='object'||Array.isArray(choices))return false;
     const ds=decisions(row);
@@ -222,6 +241,8 @@
       Object.entries(LABELS).forEach(([k,label])=>{
         const card=el('div',null,'inv-panel');append(card,el('strong',analysis.summary[k]||0),el('span',label,'inv-muted'));stats.append(card);
       });root.append(stats);
+      const missing=analysis.rows.filter(r=>!r.fields.serial_number).length,omitted=analysis.rows.filter(r=>r.notices?.length).length;
+      if(missing||omitted)root.append(el('p',[missing?missing+' registros sin serie válida (requieren corrección en Excel)':'',omitted?omitted+' registros con datos opcionales omitidos (no bloquean por sí solos)':''].filter(Boolean).join(' · '),'inv-muted'));
       const reports=el('details',null,'inv-panel');reports.append(el('summary','Hojas detectadas y pendientes'));
       const reportsList=el('ul',null,'inv-file-list');
       for(const sh of analysis.sheets)reportsList.append(el('li',sh.key+' — '+(SHEETS[sh.status]||'Revisión necesaria')+' · '+sh.count+' filas analizadas'));
@@ -256,7 +277,8 @@
           if(!Object.keys(r.fields).length)values.append(el('p','Sin valores verificables.','inv-muted'));
           const key=JSON.stringify([r.sourceKey,r.row]);
           const intake=intakeByKey.get(key),link=linkByKey.get(key),sim=simByKey.get(key),prod=productByKey.get(key),historic=historyByKey.get(key);
-          for(const i of (prod?.issues||historic?.issues||sim?.issues||link?.issues||intake?.issues||r.issues))notes.append(el('p',(SPECIAL_FIELDS[i.field]||'Campo')+': '+(SPECIAL_ISSUES[i.code]||'Revisión necesaria'),'inv-muted'));
+          for(const text of issueMessages(prod?.issues||historic?.issues||sim?.issues||link?.issues||intake?.issues||r.issues,SPECIAL_FIELDS))notes.append(el('p',text,'inv-muted'));
+          for(const text of noticeMessages(r.notices,SPECIAL_FIELDS))notes.append(el('p',text,'inv-muted'));
           if(prod)notes.append(el('p','Cantidad no indicada; esta fila no representa unidades.','inv-muted'));
           if(historic?.match)notes.append(el('p','Coincidencia de identidad actual: '+historic.match.serial+' · Folio '+(historic.match.assetTag||'sin folio')+' · UUID '+historic.match.id+' · revisión '+historic.match.revision+'. No confirma movimiento histórico.','inv-muted'));
           for(const hint of r.hints||[])notes.append(el('p',(SPECIAL_FIELDS[hint.field]||'Serie')+': '+hint.total+' coincidencia(s) exactas de serie en la instantánea, '+hint.compatible+' de categoría compatible. No confirma identidad.','inv-muted'));
@@ -333,8 +355,9 @@
         check.disabled=busy||!!prepared||!canSelect(r,choices.get(r.key)||{})||(!check.checked&&selected.size>=100);
         check.addEventListener('change',()=>{if(check.checked)selected.add(r.key);else selected.delete(r.key);render();});pick.append(check);
         const equip=el('td');append(equip,el('strong',[r.fields.brand,r.fields.model].filter(Boolean).join(' ')||r.category),el('div',r.fields.serial_number||'Sin serie','inv-muted'));
-        const details=el('td'),detail=el('details');detail.append(el('summary','Ver comparación'));
-        for(const issue of r.issues||[])detail.append(el('p',(FIELDS[issue.field]||'Campo')+': '+(issue.code==='retired_asset'?'Activo retirado: conserva su historial sin reimportar':(SPECIAL_ISSUES[issue.code]||issue.code)),'inv-muted'));
+        const details=el('td'),detail=el('details');detail.append(el('summary',r.notices?.length?'Ver detalle · dato opcional omitido':'Ver comparación'));
+        for(const text of issueMessages(r.issues))detail.append(el('p',text,'inv-muted'));
+        for(const text of noticeMessages(r.notices))detail.append(el('p',text,'inv-muted'));
         for(const d of r.comparison?.decisions||[]){
           if(d.reason==='source_missing')continue;
           const group=el('fieldset',null,'inv-decision');group.append(el('legend',FIELDS[d.field]||d.field));
@@ -421,5 +444,5 @@
     }
     render();return Object.freeze({destroy});
   }
-  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,canVerifySim,canPrepareProduct,filterRows,selectedPayload,defaultSheetKeys,mount});
+  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,canVerifySim,canPrepareProduct,filterRows,selectedPayload,defaultSheetKeys,issueMessages,noticeMessages,mount});
 });

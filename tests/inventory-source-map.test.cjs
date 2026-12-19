@@ -93,3 +93,21 @@ test('only confirmed General positive integer folios become exact text',()=>{
   assert.equal(run(num('42'),num('1234')).status,'review');
   assert.equal(run(text('00042')).fields.asset_tag,'00042');
 });
+
+test('optional descriptive absence markers are informational and never sent as values',()=>{
+  for(const marker of ['N/A','N.A.','S/N','SIN ASIGNAR','SIN DATO','No disponible','—','PENDIENTE']){
+    const r=scan([{H:text('SYNTH001'),G:text(marker),D:text(marker),E:text('MODEL-1')}]).rows[0];
+    assert.equal(r.status,'candidate');assert.equal(r.fields.device_name,undefined);assert.equal(r.fields.brand,undefined);
+    assert.deepEqual(r.issues,[]);assert.deepEqual(r.notices.map(n=>n.field),['brand','device_name']);
+  }
+  const valid=scan([{H:text('SYNTH001'),G:text('PC-N/A-01')}]).rows[0];assert.equal(valid.fields.device_name,'PC-N/A-01');
+});
+test('identity placeholders and nontext or formula descriptions continue to block',()=>{
+  for(const marker of ['S/N','SIN NÚMERO DE SERIE','NO TIENE SERIE','N.D.','---','—']){
+    const r=scan([{B:text('0001'),H:text(marker)}]).rows[0];
+    assert.equal(r.status,'review');assert.equal(r.fields.serial_number,undefined);assert.ok(r.issues.some(i=>i.code==='identity_missing'));
+  }
+  assert.equal(scan([{H:text('001'),B:text('N/A')}]).rows[0].status,'review');
+  assert.equal(scan([{H:text('001'),G:{type:'number',value:'123'}}]).rows[0].status,'review');
+  assert.equal(scan([{H:text('001'),G:{type:'text',value:'N/A',formula:true}}]).rows[0].status,'review');
+});
