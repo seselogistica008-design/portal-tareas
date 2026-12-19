@@ -1,7 +1,7 @@
 # AGENTS.md · Portal360
 
 ## Contexto
-Portal360: plataforma modular de gestión interna para un equipo pequeño, anteriormente Portal de Tareas. La interfaz es estática (GitHub Pages) y los datos viven en Supabase (Auth + Postgres + RLS + Storage). Hay dos administradores. ChatGPT y OpenCode están autorizados a desarrollar y mantener el repositorio; el propietario conserva el control y puede revocar esta delegación. La documentación de referencia está en `README.md`, `SECURITY.md` y `NOTIFICATIONS.md`.
+Portal360: plataforma modular de gestión interna para un equipo pequeño, anteriormente Portal de Tareas. La interfaz es estática (GitHub Pages) y los datos viven en Supabase (Auth + Postgres + RLS + Storage). Hay dos administradores. ChatGPT y OpenCode tienen autorización completa y equivalente del propietario para desarrollar y mantener el repositorio y administrar el proyecto Supabase de Portal360, incluida su base de datos de producción; el propietario conserva el control y puede revocar esta delegación. La documentación de referencia está en `README.md`, `SECURITY.md` y `NOTIFICATIONS.md`.
 
 ## Mapa rápido
 - `index.html`, `manifest.webmanifest`, `sw.js`, `offline.html`: entrada y PWA.
@@ -26,9 +26,9 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
    - La rama `main` es la rama de producción. ChatGPT y OpenCode no deben modificarla directamente; los cambios se preparan en ramas de trabajo y Pull Requests.
    - La protección de `main` está pendiente de verificar y configurar en GitHub; no se debe asumir que ya está protegida.
    - ChatGPT y OpenCode pueden modificar código, crear commits y hacer push en sus respectivas ramas `chatgpt/` y `opencode/`; las ramas anteriores de PR abiertos pueden mantenerse y actualizarse sin renombrarlas.
-   - ChatGPT y OpenCode pueden crear y revisar Pull Requests dirigidos a `main`. ChatGPT requiere autorización explícita del propietario para integrarlos. OpenCode cuenta con autorización permanente para fusionar PR dentro del alcance solicitado, tras revisar el diff, resolver conflictos y comprobar que las verificaciones requeridas de GitHub han pasado; no puede omitir protecciones ni fusionar cambios ajenos al alcance.
+   - ChatGPT y OpenCode pueden crear y revisar Pull Requests dirigidos a `main`. Ambos cuentan con autorización permanente para fusionar PR dentro del alcance solicitado, tras revisar el diff, resolver conflictos y comprobar que las verificaciones requeridas de GitHub han pasado; no puede omitir protecciones ni fusionar cambios ajenos al alcance.
    - No ejecutar `push --force`, `reset --hard`, `clean -fd` ni comandos de borrado de ramas sin autorización.
-   - La persona usuaria conserva la decisión final y puede suspender la autorización delegada. Los cambios de permisos, secretos, RLS, autenticación, migraciones o despliegues de Supabase requieren autorización explícita separada; la autorización de merge no autoriza esas operaciones.
+   - La persona usuaria conserva la decisión final y puede suspender la autorización delegada. Ambos asistentes tienen autorización permanente para ejecutar SQL de lectura y escritura, modificar datos y esquema, aplicar migraciones, gestionar RLS, autenticación, permisos de base de datos, Storage y desplegar Edge Functions en el proyecto Supabase de Portal360, dentro del alcance solicitado, sin pedir una autorización adicional por cada operación. Verificar el impacto y preservar la integridad de los datos; no divulgar secretos.
    - Antes de escribir, verificar la rama de destino y su base. No escribir directamente en `main`.
    - No modificar la configuración de protección de ramas ni los permisos de GitHub sin autorización.
 4. No correr pruebas del portal, navegador, E2E ni capturas salvo petición explícita. La usuaria prueba y reporta.
@@ -40,7 +40,7 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 
 ## Flujo eficiente (ahorro de tokens)
 1. Localizar archivos y símbolos con las herramientas disponibles; leer los rangos relevantes y evitar volcar archivos completos innecesariamente.
-2. ChatGPT y OpenCode pueden realizar análisis, desarrollo de UI, preparación de SQL/RLS/Edge Functions y revisión mediante las herramientas disponibles, respetando las autorizaciones de producción. Coordinar ramas y evitar sobrescribir trabajo del otro asistente.
+2. ChatGPT y OpenCode pueden realizar análisis, desarrollo de UI, ejecución y modificación de SQL/RLS/Edge Functions, administración de Supabase y revisión mediante las herramientas disponibles, dentro del alcance solicitado. Coordinar ramas y evitar sobrescribir trabajo del otro asistente.
 3. Consultar la documentación de referencia y las instrucciones de las herramientas disponibles según la funcionalidad.
 4. Resumir con rutas y líneas. Entregar cambios pequeños y verificables.
 5. Toda respuesta final: qué cambió, archivos tocados, SQL/pasos manuales y qué debe probar la usuaria. Sin pruebas propias.
