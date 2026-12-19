@@ -177,6 +177,7 @@
   }
   let suppressOpenUntil = 0;
   let lastSyncAttempt = 0;
+  let syncInProgress = false;
   let avatarPreviewUrl = null;
   let pendingAvatarFile = null;
   let libraryPdfPreviewUrl = null;
@@ -413,9 +414,9 @@
   }
 
   async function silentRefresh() {
+    if (syncInProgress || !DB.isAuthenticated() || !DB.isReady() || document.hidden) return;
     if (Date.now() - lastSyncAttempt < 4000) return;
     lastSyncAttempt = Date.now();
-    if (!DB.isAuthenticated() || !DB.isReady() || document.hidden) return;
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     if (modalRoot.querySelector('.modal-backdrop')) return;
     const active = document.activeElement;
@@ -424,6 +425,15 @@
       return;
     }
 
+    syncInProgress = true;
+    try {
+      await refreshPortalData();
+    } finally {
+      syncInProgress = false;
+    }
+  }
+
+  async function refreshPortalData() {
     const result = await DB.refreshData();
     if (result.status === 'pending') {
       state.user = DB.getSessionUser() || result.profile;

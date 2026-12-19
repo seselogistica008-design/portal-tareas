@@ -77,6 +77,18 @@ jobs:
             docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d integration_test -v ON_ERROR_STOP=1 < "$sql"
           done
 
+      - name: Verify optimized task visibility against previous logic
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          docker exec "$TEST_DB_CONTAINER" createdb -U postgres task_perf_test
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d task_perf_test -v ON_ERROR_STOP=1 < tests/sql/task_visibility_perf_fixture.sql
+          sed -n '/^create or replace function public.can_view_task(p_task_id uuid)/,/^\$\$;/p; /^create or replace function public.can_view_task_row_ids(/,/^\$\$;/p; /^create or replace function public.get_visible_task_profiles()/,/^\$\$;/p' supabase/schema.sql > /tmp/task-visibility-functions.sql
+          test -s /tmp/task-visibility-functions.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d task_perf_test -v ON_ERROR_STOP=1 < /tmp/task-visibility-functions.sql
+          docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d task_perf_test -v ON_ERROR_STOP=1 < tests/sql/task_visibility_perf_smoke.sql
+
   inventory-drafts:
     runs-on: ubuntu-latest
     timeout-minutes: 10
