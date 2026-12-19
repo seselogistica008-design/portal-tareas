@@ -158,21 +158,27 @@ test('asset editor sends only permitted changes, no synthetic custody or retirem
   assert.ok(Object.isFrozen(patch));
 });
 
-test('assignment actions distinguish operational availability, direct and inherited custody',()=>{
-  const {assignmentAction}=require('../assets/inventory-workspace.js');
+test('assignment actions allow shared custody and exact individual returns without granting inherited actions',()=>{
+  const {assignmentActions}=require('../assets/inventory-workspace.js');
   const id='a1000000-0000-4000-8000-000000000001',assignment='a2000000-0000-4000-8000-000000000001',person='a3000000-0000-4000-8000-000000000001';
   const asset={id,operational_state:'operational'},empty={asset,custody:[],links:[],links_more:false};
-  assert.deepEqual(assignmentAction(empty),{action:'assign'});
-  assert.equal(assignmentAction({...empty,asset:{...asset,operational_state:'repair'}}),null);
-  assert.deepEqual(assignmentAction({...empty,asset:{...asset,operational_state:'in_storage'}}),{action:'assign'});
-  assert.equal(assignmentAction({...empty,asset:{...asset,operational_state:'warranty'}}),null);
-  assert.equal(assignmentAction({...empty,links:[{direction:'parent'}]}),null);
-  assert.equal(assignmentAction({...empty,links_more:true}),null);
+  assert.deepEqual(assignmentActions(empty),[{action:'assign'}]);
+  assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'repair'}}),[]);
+  assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'in_storage'}}),[{action:'assign'}]);
+  assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'warranty'}}),[]);
+  assert.deepEqual(assignmentActions({...empty,links:[{direction:'parent'}]}),[]);
+  assert.deepEqual(assignmentActions({...empty,links_more:true}),[]);
   const direct={mode:'direct',assignment_id:assignment,person_id:person,display_name:'Synthetic',assigned_at:'2026-01-01T12:00:00Z'};
-  assert.deepEqual(assignmentAction({...empty,custody:[direct],asset:{...asset,operational_state:'repair'}}),
-    {action:'return',assignmentId:assignment,personName:'Synthetic',assignedAt:direct.assigned_at});
-  assert.equal(assignmentAction({...empty,custody:[{...direct,mode:'linked'}]}),null);
-  assert.equal(assignmentAction({...empty,custody:[direct,direct]}),null);
+  const second={...direct,assignment_id:'a2000000-0000-4000-8000-000000000002',person_id:'a3000000-0000-4000-8000-000000000002',display_name:'Synthetic 2'};
+  const expected=[{action:'return',assignmentId:assignment,personName:direct.display_name,assignedAt:direct.assigned_at},
+    {action:'return',assignmentId:second.assignment_id,personName:second.display_name,assignedAt:second.assigned_at}];
+  assert.deepEqual(assignmentActions({...empty,custody:[direct,second]}),[...expected,{action:'assign'}]);
+  assert.deepEqual(assignmentActions({...empty,custody:[direct,second],asset:{...asset,operational_state:'repair'}}),expected);
+  assert.deepEqual(assignmentActions({...empty,custody:[direct,second],links_more:true}),expected);
+  assert.deepEqual(assignmentActions({...empty,custody:[{...direct,mode:'linked'}]}),[]);
+  assert.deepEqual(assignmentActions({...empty,custody:[direct,direct]}),[]);
+  assert.deepEqual(assignmentActions({...empty,custody:[direct,{...second,person_id:person}]}),[]);
+  assert.deepEqual(assignmentActions({...empty,custody:[direct,{...second,assignment_id:assignment}]}),[]);
 });
 test('movement requests retain expected assignment UUID and do not allow other operations',()=>{
   const {buildAssignmentRequest}=require('../assets/inventory-workspace.js');
@@ -194,6 +200,10 @@ test('accessory pairs mirror server categories and reject unsafe candidate state
   }
   const p=fixture(parentId,'scanner'),c=fixture(childId,'battery');
   assert.equal(canLinkAccessory(p,c),true);
+  const first={mode:'direct',assignment_id:'a4000000-0000-4000-8000-000000000001',person_id:'a3000000-0000-4000-8000-000000000001',display_name:'Synthetic 1',assigned_at:'2026-01-01T12:00:00Z'};
+  const second={...first,assignment_id:'a4000000-0000-4000-8000-000000000002',person_id:'a3000000-0000-4000-8000-000000000002',display_name:'Synthetic 2'};
+  assert.equal(canLinkAccessory({...p,custody:[first,second]},c),true);
+  assert.equal(canLinkAccessory({...p,custody:[first,first]},c),false);
   assert.equal(canLinkAccessory(fixture(parentId,'phone'),c),false);
   assert.equal(canLinkAccessory(p,fixture(childId,'battery','repair')),false);
   assert.equal(canLinkAccessory(fixture(parentId,'scanner','lost'),c),false);

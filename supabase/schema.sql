@@ -6660,7 +6660,9 @@ create table if not exists public.inventory_assignments (
   check ((returned_at is null) = (returned_by is null)),
   check (returned_at is null or returned_at >= assigned_at)
 );
-create unique index if not exists inventory_assignment_current_idx on public.inventory_assignments(asset_id) where returned_at is null;
+-- A physical asset may have concurrent responsible people, but each person
+-- can have only one open assignment for that asset.
+create unique index if not exists inventory_assignment_current_person_idx on public.inventory_assignments(asset_id,person_id) where returned_at is null;
 create index if not exists inventory_assignment_person_idx on public.inventory_assignments(person_id,assigned_at desc);
 
 create table if not exists public.inventory_asset_links (

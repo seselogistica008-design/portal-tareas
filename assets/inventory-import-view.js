@@ -322,7 +322,7 @@
         }
         if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake||isLink||isSim||isProduct?4:3;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);panel.append(wrap);
-        const nav=el('div',null,'inv-controls');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);
+        const nav=el('div',null,'inv-controls inv-pagination');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);
         if(isIntake){const eligible=filteredSpecial.filter(r=>canSelectIntake(intakeByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' candidatos a alta · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));const actions=el('div',null,'inv-controls');append(actions,el('span',selectedIntake.size+' ingresos seleccionados · máximo 100 por lote (todas las páginas)'),button('Limpiar ingresos',()=>{selectedIntake.clear();render();},busy||!!prepared||!selectedIntake.size),button('Preparar lote de ingresos',prepareIntake,busy||!!prepared||!selectedIntake.size,true));panel.append(actions);}
         if(isLink){const eligible=filteredSpecial.filter(r=>canSelectRelationship(linkByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' propuestas de vínculo · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
         if(isSim){const eligible=filteredSpecial.filter(r=>canVerifySim(simByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' filas aptas para cotejo físico · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
@@ -385,7 +385,7 @@
       }
       if(!rows.length){const tr=el('tr'),td=el('td','No hay registros con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
       table.append(t);root.append(table);
-      const nav=el('div',null,'inv-controls');
+      const nav=el('div',null,'inv-controls inv-pagination');
       append(nav,button('Anterior',()=>{page--;render();},busy||page===0),el('span','Página '+(page+1)+' de '+pages),button('Siguiente',()=>{page++;render();},busy||page>=pages-1));root.append(nav);
       if(!prepared)root.append(button('Preparar lote de activos básicos',prepare,busy||!selected.size,true));
       else{

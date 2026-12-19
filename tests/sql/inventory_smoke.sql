@@ -2759,3 +2759,96 @@ end
 $physical_states$;
 
 rollback;
+
+
+-- Shared custody: each responsible person has an independent active assignment.
+begin;
+insert into public.inventory_people(id,display_name,active) values
+ ('e9100000-0000-4000-8000-000000000001','Synthetic shared A',true),
+ ('e9100000-0000-4000-8000-000000000002','Synthetic shared B',true),
+ ('e9100000-0000-4000-8000-000000000003','Synthetic inactive',false);
+insert into public.inventory_assets(id,category_code,operational_state,asset_tag) values
+ ('e9200000-0000-4000-8000-000000000001','scanner','operational','SYNTHETIC-SHARED-PARENT'),
+ ('e9200000-0000-4000-8000-000000000002','battery','operational','SYNTHETIC-SHARED-CHILD');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $shared_custody$
+declare
+  parent_id constant uuid:='e9200000-0000-4000-8000-000000000001';
+  child_id constant uuid:='e9200000-0000-4000-8000-000000000002';
+  person_a constant uuid:='e9100000-0000-4000-8000-000000000001';
+  person_b constant uuid:='e9100000-0000-4000-8000-000000000002';
+  inactive_person constant uuid:='e9100000-0000-4000-8000-000000000003';
+  assignment_a uuid; assignment_b uuid; request_b uuid:=gen_random_uuid();
+  data jsonb; baseline jsonb; summary jsonb; linked_doc jsonb;
+begin
+  perform public.inventory_operation(gen_random_uuid(),'link',parent_id,child_id);
+  baseline:=public.inventory_dashboard();
+  assignment_a:=public.inventory_operation(gen_random_uuid(),'assign',parent_id,person_a);
+  assignment_b:=public.inventory_operation(request_b,'assign',parent_id,person_b);
+  if assignment_a=assignment_b or public.inventory_operation(request_b,'assign',parent_id,person_b) is distinct from assignment_b
+    then raise exception 'shared assignment idempotence failed'; end if;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',parent_id,person_a);
+    raise exception using errcode='XX000',message='duplicate responsible person accepted';
+  exception when unique_violation then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',parent_id,inactive_person);
+    raise exception using errcode='XX000',message='inactive shared assignee accepted';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',child_id,person_b);
+    raise exception using errcode='XX000',message='linked child assigned directly';
+  exception when raise_exception then null; end;
+  data:=public.inventory_asset_detail(parent_id);
+  if jsonb_array_length(data->'custody')<>2 or
+     not exists(select 1 from jsonb_array_elements(data->'custody') c where c->>'assignment_id'=assignment_a::text and c->>'mode'='direct') or
+     not exists(select 1 from jsonb_array_elements(data->'custody') c where c->>'assignment_id'=assignment_b::text and c->>'mode'='direct')
+    then raise exception 'shared direct custody not visible'; end if;
+  data:=public.inventory_asset_detail(child_id);
+  if jsonb_array_length(data->'custody')<>2 or
+     not exists(select 1 from jsonb_array_elements(data->'custody') c where c->>'person_id'=person_a::text and c->>'mode'='linked') or
+     not exists(select 1 from jsonb_array_elements(data->'custody') c where c->>'person_id'=person_b::text and c->>'mode'='linked')
+    then raise exception 'shared inherited custody not visible'; end if;
+  if (public.inventory_person_detail(person_a)->>'custody_total')::int<>2 or
+     (public.inventory_person_detail(person_b)->>'custody_total')::int<>2
+    then raise exception 'shared asset missing from employee detail'; end if;
+  summary:=public.inventory_dashboard();
+  if (summary->>'in_custody')::bigint is distinct from (baseline->>'in_custody')::bigint+2 or
+     (summary->>'available')::bigint is distinct from (baseline->>'available')::bigint-1
+    then raise exception 'shared custody counted duplicate assets'; end if;
+  data:=public.inventory_asset_page('SYNTHETIC-SHARED',null,'in_custody');
+  if jsonb_array_length(data->'rows')<>2 then raise exception 'shared drilldown duplicated or omitted assets'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'return',parent_id,assignment_a);
+  data:=public.inventory_asset_detail(parent_id);
+  if jsonb_array_length(data->'custody')<>1 or data#>>'{custody,0,assignment_id}' is distinct from assignment_b::text
+    then raise exception 'individual return removed another responsible person'; end if;
+  data:=public.inventory_asset_detail(child_id);
+  if jsonb_array_length(data->'custody')<>1 or data#>>'{custody,0,person_id}' is distinct from person_b::text or
+     (public.inventory_person_detail(person_a)->>'custody_total')::int<>0 or
+     (public.inventory_person_detail(person_b)->>'custody_total')::int<>2
+    then raise exception 'individual return corrupted linked or person custody'; end if;
+  linked_doc:=public.inventory_linked_custody_history(child_id,null,0);
+  if not exists(select 1 from jsonb_array_elements(linked_doc->'rows') r where r->>'assignment_id'=assignment_a::text and r->>'ended_at' is not null)
+     or not exists(select 1 from jsonb_array_elements(linked_doc->'rows') r where r->>'assignment_id'=assignment_b::text and r->>'ended_at' is null)
+    then raise exception 'shared inherited history incorrect'; end if;
+  if jsonb_array_length(public.inventory_asset_page('SYNTHETIC-SHARED',null,'available')->'rows')<>0
+    then raise exception 'partially returned equipment shown available'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'return',parent_id,assignment_b);
+  summary:=public.inventory_dashboard();
+  if (summary->>'in_custody')::bigint is distinct from (baseline->>'in_custody')::bigint or
+     (summary->>'available')::bigint is distinct from (baseline->>'available')::bigint
+    then raise exception 'final return did not restore counts'; end if;
+  data:=public.inventory_asset_page('SYNTHETIC-SHARED',null,'available');
+  if jsonb_array_length(data->'rows')<>1 or data#>>'{rows,0,id}' is distinct from parent_id::text
+    then raise exception 'final return available drilldown incorrect'; end if;
+  data:=public.inventory_asset_detail(parent_id);
+  if jsonb_array_length(data->'custody')<>0 or jsonb_array_length(data->'history')<>2 or
+     exists(select 1 from jsonb_array_elements(data->'history') h where h->>'returned_at' is null)
+    then raise exception 'shared direct history not preserved'; end if;
+  assignment_a:=public.inventory_operation(gen_random_uuid(),'assign',parent_id,person_a);
+  if not exists(select 1 from public.inventory_assignments where id=assignment_a and returned_at is null)
+    then raise exception 'reassignment of previous responsible person failed'; end if;
+end
+$shared_custody$;
+rollback;
