@@ -8202,6 +8202,14 @@ begin
     select asset_id from public.inventory_assignments where returned_at is null
   ), current_links as (
     select parent_asset_id,child_asset_id from public.inventory_asset_links where unlinked_at is null
+  ), sim_numbers as (
+    select a.id as sim_id,i.value
+    from public.inventory_assets a join public.inventory_identifiers i on i.asset_id=a.id
+    where a.category_code='sim' and i.kind='phone_number'
+  ), phone_numbers as (
+    select sim_id as asset_id,value from sim_numbers
+    union
+    select l.parent_asset_id,n.value from current_links l join sim_numbers n on n.sim_id=l.child_asset_id
   ), custody as (
     select asset_id from current_assignments
     union
@@ -8245,7 +8253,8 @@ begin
           and not exists(select 1 from current_links l where l.child_asset_id=a.id)))
       and (v_query='' or exists(select 1 from unnest(array[a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name]) s(value)
         where strpos(lower(s.value),v_query)>0)
-        or exists(select 1 from public.inventory_identifiers i where i.asset_id=a.id and lower(i.value)=v_query))
+        or exists(select 1 from public.inventory_identifiers i where i.asset_id=a.id and lower(i.value)=v_query)
+        or exists(select 1 from phone_numbers n where n.asset_id=a.id and n.value=v_query))
   ), candidates as (
     select b.* from base b
     where (v_sort='id' and (p_after is null or b.id>p_after))
@@ -8259,7 +8268,9 @@ begin
   )
   select jsonb_build_object(
     'rows',coalesce((
-      select jsonb_agg((to_jsonb(p)-'sort_key') order by case when v_sort<>'id' then p.sort_key end collate "C",p.id)
+      select jsonb_agg(((to_jsonb(p)-'sort_key')||jsonb_build_object('phone_numbers',coalesce(
+        (select jsonb_agg(n.value order by n.value) from phone_numbers n where n.asset_id=p.id),'[]'::jsonb)))
+        order by case when v_sort<>'id' then p.sort_key end collate "C",p.id)
       from page p),'[]'::jsonb),
     'more',(select count(*)>25 from candidates),
     'next_cursor',case when v_sort<>'id' then (
@@ -8320,6 +8331,11 @@ begin
       from public.inventory_record_audit r where r.entity='asset' and r.record_id=p_asset and r.retirement_reason is not null),
     'identifiers',(select coalesce(jsonb_agg(jsonb_build_object('kind',kind,'value',value) order by kind),'[]'::jsonb)
       from public.inventory_identifiers where asset_id=p_asset),
+    'phone_numbers',(select coalesce(jsonb_agg(distinct i.value order by i.value),'[]'::jsonb)
+      from public.inventory_identifiers i join public.inventory_assets sim on sim.id=i.asset_id
+      where sim.category_code='sim' and i.kind='phone_number' and (sim.id=p_asset or exists(
+        select 1 from public.inventory_asset_links l where l.parent_asset_id=p_asset
+          and l.child_asset_id=sim.id and l.unlinked_at is null))),
     'custody',(select coalesce(jsonb_agg(to_jsonb(c) order by c.mode),'[]'::jsonb) from custody c),
     'links',(select coalesce(jsonb_agg(to_jsonb(l) order by l.linked_at desc,l.link_id desc),'[]'::jsonb)
       from (select * from links order by linked_at desc,link_id desc limit 50) l),

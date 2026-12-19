@@ -805,3 +805,10 @@ test('filtered asset hashes decode only exact estado and category routes',()=>{
     assert.equal(decodeAssetFilterFromHash(hash),null);
   }
 });
+
+
+test('linked phone numbers are displayed as exact textual values without duplicates',()=>{
+  const {visiblePhoneNumbers}=require('../assets/inventory-workspace.js');
+  assert.deepEqual(visiblePhoneNumbers(['0012345678','+520000000000','0012345678',1234567890,null,'123','<invalid>']),['0012345678','+520000000000']);
+  assert.deepEqual(visiblePhoneNumbers(undefined),[]);
+});
