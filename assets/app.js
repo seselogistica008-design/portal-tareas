@@ -943,12 +943,10 @@
         '<circle cx="300" cy="270" r="215" fill="url(#portalAtmosphere)"/><circle cx="300" cy="270" r="181" stroke="#448dff" stroke-opacity=".24" stroke-width="3"/><circle cx="300" cy="270" r="174" fill="url(#portalPlanet)" stroke="#83baff" stroke-opacity=".8"/>' +
         '<g clip-path="url(#portalPlanetClip)"><g class="auth-planet-grid" stroke="#b5dbff" stroke-opacity=".16">' +
           Array.from({length:12}, function (_, i) { return '<ellipse cx="' + (108 + i * 64) + '" cy="270" rx="65" ry="174"/>'; }).join('') +
-        '</g><g stroke="#b5dbff" stroke-opacity=".25"><ellipse cx="300" cy="270" rx="174" ry="32"/><ellipse cx="300" cy="220" rx="166" ry="26"/><ellipse cx="300" cy="320" rx="136" ry="26"/><ellipse cx="300" cy="175" rx="145" ry="17"/><ellipse cx="300" cy="365" rx="105" ry="17"/></g><rect class="auth-planet-sheen" x="255" y="110" width="90" height="320" fill="url(#portalPlanetSheen)"/></g>' +
+        '</g><g stroke="#b5dbff" stroke-opacity=".25"><ellipse cx="300" cy="270" rx="174" ry="32"/><ellipse cx="300" cy="220" rx="166" ry="26"/><ellipse cx="300" cy="320" rx="166" ry="26"/><ellipse cx="300" cy="175" rx="145" ry="17"/><ellipse cx="300" cy="365" rx="145" ry="17"/></g><rect class="auth-planet-sheen" x="255" y="110" width="90" height="320" fill="url(#portalPlanetSheen)"/></g>' +
         '<g class="auth-planet-orbit"><ellipse cx="300" cy="270" rx="236" ry="78" transform="rotate(-28 300 270)" stroke="#75adff" stroke-opacity=".65"/><circle cx="508" cy="159" r="4" fill="#bce8ff"/></g>' +
         '<g class="auth-planet-orbit is-second"><ellipse cx="300" cy="270" rx="222" ry="94" transform="rotate(33 300 270)" stroke="#448dff" stroke-opacity=".48"/><circle cx="486" cy="391" r="3" fill="#83caff"/></g></svg>' +
       '<div class="auth-core">' + productMark(32) + '</div>' +
-    '</div>';
-      }).join('') +
     '</div>';
   }
 
