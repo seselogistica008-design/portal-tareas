@@ -189,6 +189,7 @@
   function createFlow(client,options={}){
     if(!client||typeof client.rpc!=='function'||!client.auth||typeof client.auth.getUser!=='function')throw new TypeError('Authenticated client required');
     const read=options.readFiles||workbook.readFiles;
+    const discover=options.discoverFiles||workbook.discoverFiles;
     const newUuid=options.uuid||(()=>globalThis.crypto.randomUUID());
     let analysis=null,actor=null,pending=null,busy=false,generation=0;
     function reset(){generation++;analysis=null;actor=null;pending=null;}
@@ -202,7 +203,19 @@
     function sessionCheck(expected,actual){
       if(expected!==actual){reset();throw error('La sesión cambió; vuelve a analizar los archivos','SESSION_CHANGED');}
     }
-    async function analyze(files){
+    async function listSheets(files){
+      if(busy)throw error('Ya hay una operación en curso','BUSY');
+      if(pending)throw error('Hay un lote preparado','PENDING_BATCH');
+      reset();busy=true;const current=generation;
+      try{
+        const user=await who();
+        const result=await discover(files);
+        sessionCheck(user,await who());
+        if(current!==generation)throw invalid();
+        return result;
+      }finally{busy=false;}
+    }
+    async function analyze(files,keys){
       if(busy)throw error('Ya hay una operación en curso','BUSY');
       if(pending)throw error('Hay un lote preparado; confirma o descarta explícitamente antes de analizar','PENDING_BATCH');
       reset();busy=true;const current=generation;
@@ -211,7 +224,10 @@
         // Authorize snapshot before reading local corporate data.
         const snapshot=await client.rpc('inventory_import_snapshot');
         if(!snapshot||snapshot.error)throw error('No se pudo obtener una vista autorizada del inventario','SNAPSHOT_FAILED');
-        const sheets=await read(files);
+        const wanted=keys===undefined?null:new Set(keys);
+        if(wanted&&(!Array.isArray(keys)||!keys.length||keys.length>100||wanted.size!==keys.length||keys.some(k=>typeof k!=='string')))throw invalid();
+        const sheets=await read(files,keys);
+        if(wanted&&(sheets.length!==wanted.size||new Set(sheets.map(s=>s.key)).size!==wanted.size||sheets.some(s=>!wanted.has(s.key))))throw invalid();
         const result=buildPreview(sheets,snapshot.data);
         sessionCheck(user,await who());
         if(current!==generation)throw invalid();
@@ -307,7 +323,7 @@
         reset();return prod?{batchId:batch.batchId,count:1,kind:'product',resultId:result.data}:rel?{batchId:batch.batchId,count:1,kind:'relationship',resultId:result.data}:{batchId:batch.batchId,count:batch.rows.length};
       }finally{busy=false;}
     }
-    return Object.freeze({analyze,prepare,prepareIntake,prepareRelationship,prepareProduct,prepareSim,confirm,reset});
+    return Object.freeze({listSheets,analyze,prepare,prepareIntake,prepareRelationship,prepareProduct,prepareSim,confirm,reset});
   }
   return Object.freeze({buildPreview,createFlow});
 });

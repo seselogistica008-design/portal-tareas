@@ -70,3 +70,9 @@
 .inventory-workspace .inv-editor-fields textarea { width:100%; box-sizing:border-box; resize:vertical; }
 .inventory-workspace .inv-editor-fields label > .inv-muted { overflow-wrap:anywhere; font-size:12px; }
 .inventory-workspace .inv-panel input[type=file] { max-width:100%; }
+
+.inventory-import-view .inv-sheet-group { display:grid; gap:8px; min-width:0; margin:0; padding:12px; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.inventory-import-view .inv-sheet-group legend { padding:0 5px; font-weight:650; }
+.inventory-import-view .inv-sheet-option { display:flex; align-items:flex-start; gap:8px; }
+.inventory-import-view .inv-sheet-option input { flex:none; margin-top:2px; }
+.inventory-import-view .inv-sheet-option span { display:block; }

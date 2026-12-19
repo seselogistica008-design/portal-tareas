@@ -264,3 +264,15 @@ test('historic repeats may indicate current identity only; no write path',async(
   const ambiguous={...data,assets:[...data.assets,local({id:uid(55),category_code:'phone'})]};
   assert.ok(buildPreview([sheet],ambiguous).historyRows.every(r=>r.status==='review'));
 });
+
+test('sheet selection is passed to the reader and excludes other rows from the preview',async()=>{
+  const client={auth:{getUser:async()=>({data:{user:{id:actor}}})},rpc:async()=>({data:{assets:[],baselines:[]}})};
+  const other='ESCANER.XLSX|PROPIO';
+  const all=[...sheets(row(3,'0001')),{key:other,result:{status:'preview_only',rows:[row(3,'0001')]}}];
+  const flow=createFlow(client,{discoverFiles:async()=>all.map(s=>({key:s.key})),readFiles:async(files,keys)=>all.filter(s=>keys.includes(s.key))});
+  assert.equal((await flow.listSheets([])).length,2);
+  const preview=await flow.analyze([],[source]);
+  assert.equal(preview.rows.length,1);assert.equal(preview.rows[0].status,'new_candidate');
+  const unsafe=createFlow(client,{readFiles:async()=>all});
+  await assert.rejects(unsafe.analyze([],[source]),{code:'INVALID_PREVIEW'});
+});
