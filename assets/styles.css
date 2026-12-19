@@ -5437,3 +5437,26 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 .auth-planet-orbit { animation-duration: 36s; }
 .auth-planet-orbit.is-second { animation-duration: 48s; }
 @media (min-width:1024px) and (min-height:621px) { .auth-brand .auth-scene { max-width: min(100%, 76vh); } }
+
+/* Nexus phase 1 — scoped to the general dashboard. */
+.content:has(> .dash-nexus) { max-width: 1680px; }
+.dash-nexus { gap: 16px; }
+.dash-nexus > * { animation: none; }
+.dash-nexus .hr-hero, .dash-nexus .view-head { min-height: 156px; background: radial-gradient(ellipse at 86% 40%, rgba(var(--primary-rgb), .16), transparent 45%), var(--surface); }
+.dash-nexus .hr-hero::after { width: 180px; height: 180px; top: 50%; right: 28px; transform: translateY(-50%) rotate(-24deg); border: 1px solid rgba(var(--primary-rgb), .30); border-radius: 50%; background: repeating-radial-gradient(ellipse at center, transparent 0 24px, rgba(var(--primary-rgb), .12) 25px 26px), radial-gradient(circle, rgba(var(--primary-rgb), .18), transparent 72%); pointer-events: none; }
+.dash-nexus .hr-hero-brand { min-width: 180px; }
+.dash-nexus .hr-hero h1 { font-size: clamp(25px, 2.5vw, 36px); letter-spacing: -.045em; }
+.dash-nexus .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dash-nexus .stat-card { min-height: 120px; border-radius: 14px; }
+.dash-nexus .stat-value { font-size: clamp(30px, 3vw, 42px); font-variant-numeric: tabular-nums; }
+.dash-nexus .nexus-section-label { color: var(--text-2); font-size: 12px; font-weight: 650; letter-spacing: .035em; margin-top: 6px; }
+.dash-nexus .card, .dash-nexus .chart-card { border-radius: 14px; }
+.dash-nexus .card-head h2 { font-size: 15px; }
+.dash-nexus .dash-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.dash-nexus .dashboard-charts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .dash-nexus .dashboard-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1000px) { .dash-nexus .dash-grid { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .dash-nexus .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-nexus .hr-hero::after { opacity: .35; } }
+@media (max-width: 600px) { .dash-nexus .dashboard-charts { grid-template-columns: 1fr; } .dash-nexus .hr-hero-brand { min-width: 0; } }
+@media (max-width: 480px) { .dash-nexus .stats-grid { grid-template-columns: 1fr; } }
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .dash-nexus .stat-card:hover { transform: none; } }
