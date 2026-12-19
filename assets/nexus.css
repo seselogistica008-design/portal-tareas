@@ -561,7 +561,7 @@
 .nexus-profile .color-field { border: 1px solid var(--line); border-radius: 11px; background: var(--surface); padding: 8px 10px; }
 .nexus-profile .color-field input[type="color"] { width: 34px; height: 30px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: transparent; }
 .nexus-profile .appearance-preview { border: 1px solid var(--line); border-radius: 13px; background: linear-gradient(135deg, rgba(var(--primary-rgb), .07), transparent 55%), var(--surface); padding: 14px; }
-.nexus-profile .appearance-preview-head strong { color: var(--inks, var(--ink)); font-weight: 650; font-size: 12px; }
+.nexus-profile .appearance-preview-head strong { color: var(--ink); font-weight: 650; font-size: 12px; }
 .nexus-profile .appearance-preview .btn-primary { background: var(--preview-primary, var(--primary)); border-color: var(--preview-primary, var(--primary)); }
 .nexus-profile .appearance-preview .preview-chip { border-color: var(--preview-primary, var(--primary)); color: var(--preview-primary, var(--primary)); }
 .nexus-profile .appearance-preview .preview-link { color: var(--preview-accent, var(--primary)); }
@@ -596,6 +596,16 @@
 .nexus-privateSpace .private-reply-body { color: var(--text); font-size: 12.5px; line-height: 1.6; }
 .nexus-privateSpace .private-photo-add { border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); background: var(--surface); }
 .nexus-privateSpace .private-photo-add:hover { border-color: rgba(var(--primary-rgb), .4); color: var(--primary); background: rgba(var(--primary-rgb), .04); }
+
+/* Visor de documentos de Biblioteca dentro de modal Nexus */
+.nexus-modal .library-pdf-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.nexus-modal .library-pdf-preview-body { padding: 0; background: var(--surface-2); }
+.nexus-modal .library-pdf-frame { width: 100%; min-height: min(74vh, 760px); border: 0; border-radius: 0 0 18px 18px; background: var(--surface); display: block; }
+
+/* Ajustes finos de foco y selección en componentes Nexus */
+.nexus-workspace ::selection, .nexus-modal ::selection { background: rgba(var(--primary-rgb), .18); color: var(--ink); }
+.nexus-workspace a:focus-visible, .nexus-modal a:focus-visible, .sidebar a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.nexus-workspace .inline-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
 
 /* ---------- Movimiento y adaptación ---------- */
 @keyframes nx-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
