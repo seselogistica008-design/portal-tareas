@@ -14,8 +14,8 @@
   const norm=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const maps=Object.create(null);
-  function add(file,sheet,category,columns,headerRow=2,mode='asset',headerChecks=[]){
-    maps[norm(file)+'|'+norm(sheet)]={category,columns,headerRow,mode,headerChecks};
+  function add(file,sheet,category,columns,headerRow=2,mode='asset',headerChecks=[],tagPrefix=null){
+    maps[norm(file)+'|'+norm(sheet)]={category,columns,headerRow,mode,headerChecks,tagPrefix};
   }
   const m=(col,header)=>[col,header];
   const scanner={asset_tag:m('B','FOLIO'),brand:m('D','MARCA'),model:m('E','MODELO'),serial_number:m('H','NUMERO SERIE'),device_name:m('G','NOMBRE SOTI')};
@@ -23,7 +23,8 @@
   add('ESCANER.xlsx','BATERIAS','battery',{asset_tag:m('B','FOLIO'),brand:m('D','MARCA'),model:m('E','MODELO'),part_number:m('F','P/N'),serial_number:m('G','NUMERO SERIE'),parent_serial:m('L','NUMERO SERIE')},2,'relationship_review',[m('H','MARCA ESCANER'),m('I','MODELO ESCANER'),m('K','NOMBRE SOTI')]);
   add('ESCANER.xlsx','SIM','sim',{asset_tag:m('B','FOLIO'),provider:m('D','PROVEEDOR'),sim_serial:m('F','SERIE SIM'),phone_number:m('I','NO. TELEFONO'),parent_serial:m('N','NÚMERO SERIE')},2,'sim_review',[m('L','DISPOSITIVO'),m('M','MODELO')]);
   const phone={asset_tag:m('A','FOLIO'),brand:m('C','MARCA'),model:m('D','MODELO'),model_number:m('E','NO. MODELO'),serial_number:m('H','SERIE')};
-  for(const sheet of ['TELEFONÍA','APLICATIVOS'])add('TELEFONIA V2.xlsx',sheet,'phone',phone);
+  add('TELEFONIA V2.xlsx','TELEFONÍA','phone',phone);
+  add('TELEFONIA V2.xlsx','APLICATIVOS','phone',phone,2,'asset',[],'APLICATIVOS-');
   add('TABLET.xlsx','TABLET','tablet',{asset_tag:m('B','FOLIO'),brand:m('D','MARCA'),model:m('E','MODELO'),serial_number:m('F','NUMERO SERIE')});
   add('PC.xlsm','COMPUTO','computer',{asset_tag:m('A','FOLIO'),brand:m('C','MARCA'),model:m('D','MODELO'),model_number:m('E','NO. MODELO'),serial_number:m('F','SERIE'),device_name:m('N','NOMBRE EQUIPO')});
   add('PC.xlsm','HISTORICO','computer',{asset_tag:m('A','FOLIO'),brand:m('C','MARCA'),model:m('D','MODELO'),model_number:m('E','NO. MODELO'),serial_number:m('F','SERIE'),device_name:m('N','NOMBRE EQUIPO'),movement_type:m('U','TIPO MOV')},2,'history_review');
@@ -106,7 +107,7 @@
         if(textValue===null||typeof textValue!=='string'){
           issues.push({field:key,code:'non_text_review'});continue;
         }
-        const v=textValue.trim();
+        let v=textValue.trim();
         if(v.length>maxLength[key]||/[\u0000-\u001f\u007f]/.test(v)){
           issues.push({field:key,code:'invalid_text'});continue;
         }
@@ -117,6 +118,10 @@
             notices.push({field:key,code:'optional_placeholder_omitted'});
           else issues.push({field:key,code:'placeholder_review'});
           continue;
+        }
+        if(key==='asset_tag'&&mapping.tagPrefix){
+          v=mapping.tagPrefix+v;
+          if(v.length>maxLength[key]){issues.push({field:key,code:'invalid_text'});continue;}
         }
         if(key==='phone_number'&&!/^[+]?[0-9]{7,15}$/.test(v)){issues.push({field:key,code:'phone_format_review'});continue;}
         fields[key]=v;
