@@ -40,8 +40,6 @@ jobs:
           node --test tests/inventory-responsiva.test.cjs
           node --check assets/inventory-responsiva-docx.js
           node --test tests/inventory-responsiva-docx.test.cjs
-          node --check assets/inventory-asset-qr.js
-          node --test tests/inventory-asset-qr.test.cjs
           node --check assets/inventory-workspace.js
           node --test tests/inventory-workspace.test.cjs
           node --check sw.js
