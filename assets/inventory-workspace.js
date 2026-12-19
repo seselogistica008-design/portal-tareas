@@ -835,7 +835,7 @@
   function identifierKinds(category){
     if(typeof category!=='string'||!(/^[a-z][a-z0-9_]{1,39}$/).test(category))throw new Error('Categoría inválida.');
     if(category==='computer')return ['notes'];
-    return [...(['scanner','phone','tablet'].includes(category)?['imei1','imei2']:category==='sim'?['iccid','phone_number']:[]),'part_number'];
+    return [...(['scanner','phone','tablet'].includes(category)?['imei1','imei2']:category==='sim'?['iccid','phone_number']:[]),'part_number','notes'];
   }
   function validIdentifier(kind,value){
     if(!Object.hasOwn(identifierSpecs,kind)||typeof value!=='string'||value!==value.trim()||!value||
@@ -907,12 +907,12 @@
     function renderReview(){
       const list=el('dl',null,'inv-record-fields');
       for(const [kind,value] of Object.entries(review)){
-        const change=(original[kind]??'Sin registro')+' → '+(value??(notesOnly?'Eliminar observaciones':'Eliminar identificador'));
+        const change=(original[kind]??'Sin registro')+' → '+(value??(kind==='notes'?'Eliminar observaciones':'Eliminar identificador'));
         list.append(el('dt',identifierSpecs[kind].label),el('dd',change));
       }
       reviewPanel.replaceChildren(el('h3','Revisar los cambios'),list,el('p',notesOnly?
         'Confirma que estas observaciones corresponden al equipo. Los campos vacíos marcados para eliminar se borrarán del registro, no del equipo.':
-        'Confirma únicamente si estos identificadores coinciden con el equipo físico. Los campos vacíos marcados para eliminar se borrarán del registro, no del equipo.','inv-muted'));
+        'Confirma que los identificadores y observaciones corresponden al equipo. Los campos vacíos marcados para eliminar se borrarán del registro, no del equipo.','inv-muted'));
     }
     edit.addEventListener('click',()=>{if(!actions.valid()||pending||busy||finished||stale)return;review=null;reviewPanel.replaceChildren();report('');update();});
     cancel.addEventListener('click',()=>{
@@ -954,7 +954,7 @@
       update();
     });
     controls.append(submit,edit,cancel);
-    form.append(el('h3',notesOnly?'Editar observaciones':'Editar identificadores'),el('p',nameOf(a)+' · Revisión '+a.revision+(a.serial_number?' · Serie '+a.serial_number:'')+(a.asset_tag?' · Folio '+a.asset_tag:''),'inv-muted'));
+    form.append(el('h3',notesOnly?'Editar observaciones':'Editar identificadores y observaciones'),el('p',nameOf(a)+' · Revisión '+a.revision+(a.serial_number?' · Serie '+a.serial_number:'')+(a.asset_tag?' · Folio '+a.asset_tag:''),'inv-muted'));
     if(['scanner','phone','tablet'].includes(a.category_code))form.append(el('p','El ICCID y el número telefónico se registran en la ficha de la SIM vinculada, no en este equipo.','inv-muted'));
     form.append(el('p',notesOnly?
       'Agrega observaciones o notas del equipo. No registres contraseñas, PIN, PUK ni claves de licencia.':
@@ -2235,12 +2235,12 @@
           panel.append(el('p','Registro de solo lectura. El historial se conserva.','inv-muted'));
         }
         const notesOnly=a.category_code==='computer';
-        const ids=section(notesOnly?'Observaciones':'Identificadores',cards,'inv-asset-card'),idList=el('dl',null,'inv-record-fields');
+        const ids=section(notesOnly?'Observaciones':'Identificadores y observaciones',cards,'inv-asset-card'),idList=el('dl',null,'inv-record-fields');
         for(const item of data.identifiers)if(item&&Object.hasOwn(identifierSpecs,item.kind)&&typeof item.value==='string')idList.append(el('dt',identifierSpecs[item.kind].label),el('dd',item.value));
         ids.append(idList.children.length?idList:el('p',notesOnly?'Sin observaciones registradas.':'Sin identificadores visibles.','inv-muted'));
         try{
           normalizeIdentifierValues(a.category_code,data.identifiers);
-          if(a.operational_state!=='retired')ids.append(btn(notesOnly?'Editar observaciones':'Editar identificadores',()=>identifierEditor(data)));
+          if(a.operational_state!=='retired')ids.append(btn(notesOnly?'Editar observaciones':'Editar identificadores y observaciones',()=>identifierEditor(data)));
         }catch(_){ids.append(el('p',notesOnly?'Hay observaciones no verificables; revisa su origen antes de editarlas.':'Hay identificadores no verificables; revisa su origen antes de editarlos.','inv-status'));}
         if(['scanner','phone','tablet'].includes(a.category_code))ids.append(el('p','Consulta ICCID y número telefónico en la ficha de la SIM vinculada.','inv-muted'));
         const custody=section('Custodia actual',cards,'inv-asset-card');
