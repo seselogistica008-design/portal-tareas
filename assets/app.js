@@ -1644,7 +1644,7 @@
     stats +
     '<div class="dashboard-charts">' +
       chartCardHTML(isAdmin ? (scopeAll ? 'Estado global' : 'Mis tareas') : 'Mis tareas', 'Por estado', statusBarsHTML(scopeTasks)) +
-      chartCardHTML(isAdmin ? (scopeAll ? 'Prioridades globales' : 'Mis prioridades') : 'Mis prioridades', 'Por prioridad', priorityDonutHTML(scopeTasks)) +
+      chartCardHTML(isAdmin ? (scopeAll ? 'Prioridades globales' : 'Mis prioridades') : 'Mis prioridades', 'Tareas abiertas por prioridad', priorityDonutHTML(openTasks)) +
       (isAdmin
         ? chartCardHTML('Tareas por área', 'General, Sistemas y RH', areaChartHTML(scopeTasks))
         : chartCardHTML('Sin asignar', 'Tareas visibles sin responsable', statusBarsHTML(teamChartTasks))) +
@@ -1743,7 +1743,7 @@
       stats +
       '<div class="dashboard-charts">' +
         chartCardHTML(admin ? 'Tareas del área' : 'Mis tareas', 'Por estado', statusBarsHTML(mine)) +
-        chartCardHTML(admin ? 'Prioridades del área' : 'Mis prioridades', 'Por prioridad', priorityDonutHTML(mine)) +
+        chartCardHTML(admin ? 'Prioridades del área' : 'Mis prioridades', 'Tareas abiertas por prioridad', priorityDonutHTML(openTasks)) +
       '</div>' +
       '<p class="hr-scope-note">' + icon('lock', 13) + (admin
         ? ' Ves las tareas y recursos de ' + areaLabel + '; no tienes acceso a otras áreas.'
@@ -1828,7 +1828,7 @@
 
   function priorityDonutHTML(tasks) {
     const total = tasks.length;
-    if (!total) return '<p class="chart-empty">Sin tareas todavía.</p>';
+    if (!total) return '<p class="chart-empty">Sin tareas abiertas.</p>';
     const counts = {};
     tasks.forEach(function (task) { counts[task.priority] = (counts[task.priority] || 0) + 1; });
     const lastPriority = PRIORITIES.reduce(function (last, priority, index) {
