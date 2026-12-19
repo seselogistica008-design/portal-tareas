@@ -5299,3 +5299,28 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
   .auth-card .btn-primary, .auth-card .field input, .auth-card .pass-toggle, .auth-card .field::after { transition: none; }
   .auth-card .btn-primary::after { display: none; }
 }
+
+/* Personal notification actions and resting bell. */
+.portal-notification-zzz { display:none; position:absolute; top:-3px; right:-3px; align-items:flex-end; gap:1px; font-size:10px; font-weight:650; line-height:1; color:var(--primary); pointer-events:none; }
+.portal-notification-zzz i { font-style:normal; animation:portal-bell-dream 3.2s ease-in-out infinite; }
+.portal-notification-zzz i:nth-child(2) { position:relative; top:-4px; animation-delay:.35s; }
+.portal-notification-zzz i:nth-child(3) { position:relative; top:-8px; font-size:12px; animation-delay:.7s; }
+.portal-notification-button.is-sleeping .portal-notification-zzz { display:flex; }
+.portal-notification-button.is-sleeping > .icon { color:var(--muted); animation:portal-bell-breathe 3.2s ease-in-out infinite; }
+.portal-notification-button.is-waking > .icon { color:var(--primary); transform-origin:50% 12%; animation:portal-bell-wake .75s ease-in-out 2; }
+@keyframes portal-bell-dream { 0%,100% { opacity:.38; transform:translateY(0); } 50% { opacity:1; transform:translateY(-3px); } }
+@keyframes portal-bell-breathe { 0%,100% { transform:rotate(-8deg) scale(.94); } 50% { transform:rotate(-3deg) scale(1); } }
+@keyframes portal-bell-wake { 0%,100% { transform:rotate(0); } 20%,60% { transform:rotate(14deg); } 40%,80% { transform:rotate(-14deg); } }
+.portal-notification-item { display:flex; align-items:center; gap:4px; min-width:0; }
+.portal-notification-item .portal-notification-row { flex:1; min-width:0; }
+.portal-notification-item-actions { display:flex; flex:none; gap:2px; }
+.portal-notification-item-actions .icon-btn { width:32px; height:36px; }
+.portal-notification-delete:hover { color:#dc2626; background:var(--surface-soft); }
+.portal-notification-history-tools { display:flex; flex-wrap:wrap; gap:8px; }
+.portal-notification-rest { display:grid; justify-items:center; gap:7px; padding:32px 12px; }
+.portal-notification-rest > .icon { color:var(--primary); }
+.portal-notification-rest strong { color:var(--text); font-size:15px; }
+.portal-notification-rest span { font-size:12px; }
+@media (prefers-reduced-motion:reduce) {
+  .portal-notification-zzz i,.portal-notification-button.is-sleeping > .icon,.portal-notification-button.is-waking > .icon { animation:none; }
+}

@@ -6539,6 +6539,59 @@ $$;
 revoke all on function public.portal_notifications_read_all() from public,anon;
 grant execute on function public.portal_notifications_read_all() to authenticated;
 
+-- Personal dismissal preserves shared events and existing read receipts.
+alter table public.portal_notification_receipts
+  add column if not exists dismissed_at timestamptz;
+
+grant insert(dismissed_at), update(dismissed_at)
+  on public.portal_notification_receipts to authenticated;
+
+drop policy if exists portal_notification_receipts_update on public.portal_notification_receipts;
+create policy portal_notification_receipts_update on public.portal_notification_receipts
+  for update to authenticated
+  using (user_id=(select auth.uid())
+    and exists(select 1 from public.portal_notification_events e where e.id=event_id))
+  with check (user_id=(select auth.uid())
+    and exists(select 1 from public.portal_notification_events e where e.id=event_id));
+
+create or replace function public.portal_notification_page(
+  p_unread_only boolean, p_offset integer, p_limit integer
+)
+returns table(id uuid, kind text, task_id uuid, entry_id uuid, assignee_id uuid, created_at timestamptz)
+language sql stable security invoker set search_path=''
+as $$
+  select e.id,e.kind,e.task_id,e.entry_id,e.assignee_id,e.created_at
+  from public.portal_notification_events e
+  left join public.portal_notification_receipts r
+    on r.event_id=e.id and r.user_id=(select auth.uid())
+  where r.dismissed_at is null and (not p_unread_only or r.event_id is null)
+  order by e.created_at desc,e.id desc
+  offset greatest(0,coalesce(p_offset,0)) limit greatest(1,least(26,coalesce(p_limit,26)))
+$$;
+revoke all on function public.portal_notification_page(boolean,integer,integer) from public,anon;
+grant execute on function public.portal_notification_page(boolean,integer,integer) to authenticated;
+
+create or replace function public.portal_notification_dismiss(p_event_id uuid)
+returns void language sql security invoker set search_path=''
+as $$
+  insert into public.portal_notification_receipts(event_id,user_id,dismissed_at)
+  select e.id,(select auth.uid()),now()
+  from public.portal_notification_events e where e.id=p_event_id
+  on conflict(event_id,user_id) do update
+  set dismissed_at=coalesce(portal_notification_receipts.dismissed_at,excluded.dismissed_at)
+$$;
+revoke all on function public.portal_notification_dismiss(uuid) from public,anon;
+grant execute on function public.portal_notification_dismiss(uuid) to authenticated;
+
+create or replace function public.portal_notifications_dismiss_read()
+returns void language sql security invoker set search_path=''
+as $$
+  update public.portal_notification_receipts r set dismissed_at=now()
+  where r.user_id=(select auth.uid()) and r.dismissed_at is null
+$$;
+revoke all on function public.portal_notifications_dismiss_read() from public,anon;
+grant execute on function public.portal_notifications_dismiss_read() to authenticated;
+
 -- ============================================================
 -- Inventarios · fase 1A: referencia de la base de lectura
 -- No aplicar schema.sql completo a una base existente.
