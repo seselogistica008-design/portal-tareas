@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {deflateRawSync}=require('node:zlib');
-const {openZip,readFiles}=require('../assets/inventory-workbook.js');
+const {openZip,readFiles,folioStyleFormats}=require('../assets/inventory-workbook.js');
 function crc32(buf){
   let c=0xffffffff;
   for(const b of buf){c^=b;for(let i=0;i<8;i++)c=c&1?0xedb88320^(c>>>1):c>>>1;}
@@ -75,4 +75,31 @@ test('invalid sheet selections fail before opening files',async()=>{
   let calls=0;const file={name:'PC.xlsm',size:100,arrayBuffer:async()=>{calls++;return new ArrayBuffer(100);}};
   for(const keys of [[],['a','a'],[null],Array.from({length:101},(_,i)=>String(i))])await assert.rejects(readFiles([file],keys));
   assert.equal(calls,0);
+});
+
+test('folio number formats: General, builtin integer and pure zero padding only',()=>{
+  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const el=(localName,attrs={},children=[])=>({localName,namespaceURI:ns,children,getAttribute:k=>attrs[k]??null});
+  const base=el('cellStyleXfs',{},[el('xf',{numFmtId:'0'})]);
+  const xfs=el('cellXfs',{},[
+    el('xf',{numFmtId:'0',xfId:'0'}),
+    el('xf',{numFmtId:'1',xfId:'0'}),
+    el('xf',{numFmtId:'164',xfId:'0'}),
+    el('xf',{numFmtId:'165',xfId:'0'}),
+    el('xf',{numFmtId:'14',xfId:'0'}),
+    el('xf',{numFmtId:'164',xfId:'0',applyNumberFormat:'0'})
+  ]);
+  const formats=folioStyleFormats(el('styleSheet',{},[
+    base,xfs,el('numFmts',{},[
+      el('numFmt',{numFmtId:'164',formatCode:'000000'}),
+      el('numFmt',{numFmtId:'165',formatCode:'0.00'})
+    ])
+  ]));
+  assert.equal(formats.get('0').kind,'general');
+  assert.equal(formats.get('1').kind,'integer');
+  assert.deepEqual(formats.get('2'),{kind:'padded',padding:6});
+  assert.equal(formats.has('3'),false);
+  assert.equal(formats.has('4'),false);
+  assert.equal(formats.get('5').kind,'general');
+  assert.equal(folioStyleFormats(null).size,0);
 });

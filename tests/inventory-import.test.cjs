@@ -1,6 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {buildPreview,createFlow}=require('../assets/inventory-import.js');
+const sourceMap=require('../assets/inventory-source-map.js');
 const source='ESCANER.XLSX|RENTA';
 const actor='00000000-0000-4000-8000-000000000001';
 const asset='10000000-0000-4000-8000-000000000001';
@@ -284,5 +285,18 @@ test('omitted optional names are not added to the confirmation payload',async()=
   assert.equal(p.rows[0].status,'match_candidate');assert.equal(p.rows[0].notices.length,1);
   const batch=x.flow.prepare([p.rows[0].key]);
   assert.equal(Object.hasOwn(batch.rows[0].fields,'device_name'),false);
+  assert.equal(x.calls.length,1);
+});
+
+
+test('preview and prepared batch share folio normalization and model inference',async()=>{
+  const header={A:{type:'text',value:'FOLIO'},C:{type:'text',value:'MARCA'},D:{type:'text',value:'MODELO'},E:{type:'text',value:'NO. MODELO'},H:{type:'text',value:'SERIE'}};
+  const result=sourceMap.classify('TELEFONIA V2.xlsx','TELEFONÍA',header,[{A:{type:'number',value:'123',generalFormat:false,folioFormat:{kind:'padded',padding:6}},C:{type:'text',value:'SAMSUNG'},D:{type:'text',value:'SAMSUNG A565G (SM-A566E)'},H:{type:'text',value:'SER-FLOW'}}]);
+  assert.equal(result.rows[0].status,'candidate');assert.equal(result.rows[0].fields.asset_tag,'000123');assert.equal(result.rows[0].fields.model_number,'SM-A566E');
+  const x=fixture({assets:[],baselines:[]},[{key:'TELEFONIA V2.XLSX|TELEFONIA',result}]);
+  const p=await x.flow.analyze([]);
+  assert.equal(p.rows[0].status,'new_candidate');assert.equal(p.rows[0].fields.asset_tag,'000123');assert.equal(p.rows[0].fields.model_number,'SM-A566E');
+  const batch=x.flow.prepare([p.rows[0].key]);
+  assert.equal(batch.rows[0].fields.asset_tag,'000123');assert.equal(batch.rows[0].fields.model_number,'SM-A566E');
   assert.equal(x.calls.length,1);
 });
