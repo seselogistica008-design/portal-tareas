@@ -634,12 +634,12 @@ do $$ begin
 end; $$;
 rollback;
 
--- Exact identifier search and partial edits: no leaked identifier values in the list.
+-- Exact identifier search, linked SIM phone numbers, and partial edits: only phone numbers in lists.
 begin;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
 do $$
-declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); sim uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); page jsonb;
+declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); sim uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); page jsonb; link_id uuid;
 begin
   perform public.inventory_save_record(gen_random_uuid(),'asset',a,0,'{"category_code":"scanner","operational_state":"operational"}');
   perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"phone","operational_state":"repair"}');
@@ -659,14 +659,28 @@ begin
   page:=public.inventory_asset_page('00000000000000000001','sim',null,null);
   if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>sim::text then raise exception 'ICCID lookup failed'; end if;
   page:=public.inventory_asset_page('+520000000000',null,null,null);
-  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>sim::text then raise exception 'phone lookup failed'; end if;
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>sim::text or page#>'{rows,0,phone_numbers}' is distinct from '["+520000000000"]'::jsonb then raise exception 'phone lookup failed'; end if;
+  link_id:=public.inventory_operation(gen_random_uuid(),'link',b,sim);
+  page:=public.inventory_asset_page('+520000000000',null,null,null);
+  if jsonb_array_length(page->'rows')<>2 then raise exception 'linked phone search failed'; end if;
+  page:=public.inventory_asset_page('+520000000000','phone','repair',null);
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}'<>b::text
+     or page#>'{rows,0,phone_numbers}' is distinct from '["+520000000000"]'::jsonb
+     or public.inventory_asset_detail(b)->'phone_numbers' is distinct from '["+520000000000"]'::jsonb
+     or exists(select 1 from jsonb_array_elements(public.inventory_asset_detail(b)->'identifiers') i where i->>'kind'='phone_number')
+     then raise exception 'linked phone detail or filters incorrect'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'unlink',b,link_id);
+  if jsonb_array_length(public.inventory_asset_page('+520000000000','phone',null,null)->'rows')<>0
+     or public.inventory_asset_detail(b)->'phone_numbers' is distinct from '[]'::jsonb
+     then raise exception 'historical SIM still visible'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'link',b,sim);
   if public.inventory_save_identifiers(req,sim,2,'{"phone_number":null}')<>3 or public.inventory_save_identifiers(req,sim,2,'{"phone_number":null}')<>3 then
     raise exception 'identifier clear or retry failed'; end if;
   if exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='phone_number')
     or not exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='iccid' and value='00000000000000000001') then
     raise exception 'partial clear lost other value'; end if;
   page:=public.inventory_asset_page('+520000000000',null,null,null);
-  if jsonb_array_length(page->'rows')<>0 then raise exception 'removed identifier searchable'; end if;
+  if jsonb_array_length(page->'rows')<>0 or public.inventory_asset_detail(b)->'phone_numbers' is distinct from '[]'::jsonb then raise exception 'removed identifier searchable'; end if;
   begin
     perform public.inventory_save_identifiers(gen_random_uuid(),sim,2,'{"part_number":"Stale"}');
     raise exception using errcode='XX000',message='stale identifier edit accepted';

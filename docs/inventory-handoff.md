@@ -200,3 +200,7 @@ Se corrigieron las advertencias repetitivas de `Folio: Valor no textual` y `Núm
 ## Observaciones para todos los activos (v180)
 
 Se amplía el identificador `notes` a todas las categorías sin eliminar los identificadores específicos ni modificar permisos. Cambios en inventory-workspace.js, schema.sql, pruebas JS/SQL y sw.js. Migración incremental de save_identifiers requerida antes de publicar; CI y aceptación manual pendientes. Sin datos corporativos en Git.
+
+## Número telefónico de la SIM en equipos (v181)
+
+El catálogo y la ficha del equipo presentan los números telefónicos de SIM vigentes como datos derivados, sin duplicarlos en el activo principal. La búsqueda exacta por número incluye la SIM y el equipo principal, respeta filtros/paginación, excluye vínculos históricos y no proyecta IMEI, ICCID ni notas adicionales en listados. El número se edita únicamente en la ficha de la SIM. Se modifican `inventory_asset_page` y `inventory_asset_detail` (mismas firmas, RLS y permisos), `assets/inventory-workspace.js`, pruebas JS/SQL y `sw.js`. Despliegue: aplicar las dos funciones de forma incremental antes de publicar; CI y aceptación manual pendientes. Reversión: restaurar las funciones anteriores y el frontend. Sin datos corporativos en Git.
