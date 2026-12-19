@@ -300,3 +300,19 @@ test('preview and prepared batch share folio normalization and model inference',
   assert.equal(batch.rows[0].fields.asset_tag,'000123');assert.equal(batch.rows[0].fields.model_number,'SM-A566E');
   assert.equal(x.calls.length,1);
 });
+
+test('APLICATIVOS prefixed folio avoids phone folio collision in preview and prepared batch',async()=>{
+  const header={A:{type:'text',value:'FOLIO'},C:{type:'text',value:'MARCA'},D:{type:'text',value:'MODELO'},E:{type:'text',value:'NO. MODELO'},H:{type:'text',value:'SERIE'}};
+  const result=sourceMap.classify('TELEFONIA V2.xlsx','APLICATIVOS',header,[
+    {A:{type:'text',value:'1'},C:{type:'text',value:'OPPO'},D:{type:'text',value:'OPPO A38'},H:{type:'text',value:'APP-SERIAL-1'}},
+    {A:{type:'text',value:'2'},C:{type:'text',value:'MOTOROLA'},D:{type:'text',value:'MOTO G04'},H:{type:'text',value:'APP-SERIAL-2'}}
+  ]);
+  const existing=local({id:uid(70),category_code:'phone',asset_tag:'1',serial_number:'TEL-SERIAL-1',brand:'SAMSUNG',model:'A355G (SM-A356E)',model_number:'SM-A356E'});
+  const x=fixture({assets:[existing],baselines:[]},[{key:'TELEFONIA V2.XLSX|APLICATIVOS',result}]);
+  const p=await x.flow.analyze([]);
+  assert.deepEqual(p.rows.map(r=>r.status),['new_candidate','new_candidate']);
+  assert.deepEqual(p.rows.map(r=>r.fields.asset_tag),['APLICATIVOS-1','APLICATIVOS-2']);
+  const batch=x.flow.prepare(p.rows.map(r=>r.key));
+  assert.deepEqual(batch.rows.map(r=>r.fields.asset_tag),['APLICATIVOS-1','APLICATIVOS-2']);
+  assert.equal(x.calls.length,1);
+});
