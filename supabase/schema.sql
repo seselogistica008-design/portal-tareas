@@ -8145,10 +8145,10 @@ begin
           case
             when btrim(coalesce(a.asset_tag,''))='' then '3'
             when btrim(a.asset_tag) ~ '^[0-9]+$' then
-              '0:'||lpad(length(coalesce(nullif(ltrim(btrim(a.asset_tag),'0'),''),'0')),10,'0')||':'||coalesce(nullif(ltrim(btrim(a.asset_tag),'0'),''),'0')
+              '0:'||lpad(length(coalesce(nullif(ltrim(btrim(a.asset_tag),'0'),''),'0'))::text,10,'0')||':'||coalesce(nullif(ltrim(btrim(a.asset_tag),'0'),''),'0')
             when btrim(a.asset_tag) ~ '^.*[^0-9]-[0-9]+$' then
               '1:'||lower(regexp_replace(btrim(a.asset_tag),'-[0-9]+$',''))||':'||
-              lpad(length(substring(btrim(a.asset_tag) from '([0-9]+)$')),10,'0')||':'||substring(btrim(a.asset_tag) from '([0-9]+)$')
+              lpad(length(substring(btrim(a.asset_tag) from '([0-9]+)$'))::text,10,'0')||':'||substring(btrim(a.asset_tag) from '([0-9]+)$')
             else '2:'||lower(btrim(a.asset_tag))
           end
         when 'serie' then
