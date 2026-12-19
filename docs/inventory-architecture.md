@@ -41,7 +41,7 @@ Tres plantillas internas suministradas (escáner, celular, computadora); preserv
 
 ## Fase 6 — integración Portal360
 
-Tareas de mantenimiento y notificaciones dentro del mismo perímetro de permisos, QR sin datos personales ni acceso anónimo. No filtrar inventarios vía notificaciones, historial global, exportaciones ni copias de seguridad no autorizadas.
+Tareas de mantenimiento y notificaciones dentro del mismo perímetro de permisos. La etiqueta QR de activos de Inventarios se retiró en v174; el módulo QR a PDF de RH es independiente. No filtrar inventarios vía notificaciones, historial global, exportaciones ni copias de seguridad no autorizadas.
 
 ## Fase 7 — SharePoint de solo lectura
 
@@ -541,3 +541,10 @@ La regla anterior de un único responsable vigente por activo se sustituye por u
 - `inventory-source-map.js` convierte el folio numérico válido a texto sin usar coma flotante. Si `model_number` está vacío (o era un marcador opcional de ausencia) y el nombre/modelo del equipo contiene un código inequívoco entre paréntesis, lo completa; el valor explícito de Excel siempre tiene prioridad y nunca se infiere desde patrones ambiguos, fórmulas o celdas no textuales.
 - La clasificación compartida alimenta tanto `buildPreview` como `prepare`; los campos ausentes se omiten sin sobrescribir valores locales. No se modifican DDL, RLS, RPC, Storage, permisos ni registros existentes.
 - Pruebas sintéticas en `tests/inventory-workbook.test.cjs`, `tests/inventory-source-map.test.cjs` y `tests/inventory-import.test.cjs`; caché PWA v173. Validación manual con libros sintéticos pendiente.
+
+## Folios por hoja, retiro de QR de activos y filtro del resumen (v174)
+
+- `inventory-source-map.js` admite un prefijo de folio por hoja; `TELEFONIA V2.xlsx|APLICATIVOS` usa `APLICATIVOS-`. El prefijo se añade tras la conversión del folio y antes de validar longitud; los marcadores de ausencia no se prefijan. Vista previa, preparación y confirmación conservan la misma identidad de origen; los folios existentes de TELEFONÍA no cambian.
+- La etiqueta QR de activos y su cadena completa (módulo, prueba, estilos, script/precarga PWA y enlace de inicio de sesión) se retiraron en v174. El módulo QR a PDF de RH no forma parte de Inventarios y permanece.
+- `inventory-workspace.js` expone `decodeAssetFilterFromHash`; `mountCatalog` lo usa como respaldo cuando no hay `assetFilter` en las opciones, y `normalizeAssetPage` mantiene la validación de estado/categoría sobre la respuesta. Caché PWA v174.
+- La importación confirmada de APLICATIVOS quedó registrada en `inventory_imports`, `inventory_import_rows` e `inventory_import_baselines` con 16 altas; no hubo cambios de esquema, RLS, permisos, funciones ni en los 142 activos previos.
