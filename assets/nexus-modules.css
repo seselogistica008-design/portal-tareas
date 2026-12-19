@@ -1,0 +1,294 @@
+/* Portal360 · Nexus Modules — Inventarios, Splan y CV.
+   Cargado después de styles.css, nexus.css e inventory-import-view.css.
+   Solo estiliza estos módulos; no altera lógica, datos ni permisos. */
+
+/* Shell compartido de módulos */
+.nexus-app .content.nexus-module { max-width: 1680px; padding: clamp(20px, 2.2vw, 32px) clamp(16px, 2.4vw, 34px) 72px; }
+.nexus-module .view-head {
+  position: relative; overflow: hidden; align-items: center; padding: clamp(18px, 2.2vw, 26px);
+  margin-bottom: 16px; border: 1px solid var(--line); border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 92% 24%, rgba(var(--primary-rgb), .16), transparent 46%),
+    linear-gradient(135deg, var(--surface), var(--surface-2));
+  box-shadow: var(--nx-shadow-md, 0 28px 60px -42px rgba(15, 23, 42, .5));
+}
+.nexus-module .view-head::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(rgba(var(--primary-rgb), .07) 1px, transparent 1px), linear-gradient(90deg, rgba(var(--primary-rgb), .07) 1px, transparent 1px);
+  background-size: 34px 34px;
+  -webkit-mask-image: radial-gradient(72% 110% at 100% 0%, #000, transparent 72%);
+  mask-image: radial-gradient(72% 110% at 100% 0%, #000, transparent 72%);
+  opacity: .55;
+}
+.nexus-module .view-head > * { position: relative; z-index: 1; }
+.nexus-module .view-head h1 { color: var(--ink); font-size: clamp(23px, 2.3vw, 31px); font-weight: 650; letter-spacing: -.04em; line-height: 1.1; }
+.nexus-module .view-head .eyebrow { color: var(--primary); font-size: 10.5px; letter-spacing: .08em; }
+.nexus-module .view-head .sub { max-width: 68ch; color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.nexus-module .view-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nexus-module .btn { border-radius: 11px; font-weight: 650; transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .18s ease, transform .12s var(--nx-ease, ease); }
+.nexus-module .btn-primary { background: linear-gradient(135deg, var(--primary), var(--primary-dark)); border-color: transparent; box-shadow: 0 12px 26px -18px rgba(var(--primary-rgb), .9), inset 0 1px 0 rgba(255, 255, 255, .2); }
+.nexus-module .btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, var(--primary-dark), var(--primary-strong)); box-shadow: 0 16px 30px -16px rgba(var(--primary-rgb), .95); }
+.nexus-module .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--text-2); }
+.nexus-module .btn-ghost:hover:not(:disabled) { background: var(--surface-2); border-color: rgba(var(--primary-rgb), .32); color: var(--ink); }
+.nexus-module .btn:active:not(:disabled) { transform: translateY(1px); }
+.nexus-module .btn:focus-visible, .nexus-module input:focus-visible, .nexus-module select:focus-visible, .nexus-module textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.nexus-module .card { border-radius: 16px; border-color: var(--line); background: var(--surface); box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35)); }
+.nexus-module .empty { border: 1px dashed var(--line); border-radius: 16px; background: var(--surface); padding: 32px 20px; }
+.nexus-module .empty-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: rgba(var(--primary-rgb), .10); color: var(--primary); border: 1px solid rgba(var(--primary-rgb), .18); }
+
+/* =========================================================
+   INVENTARIOS
+   ========================================================= */
+.nexus-module.nexus-inventory .inventory-workspace { display: grid; gap: 16px; }
+.nexus-module.nexus-inventory .inv-tabs {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 5px;
+  width: max-content; max-width: 100%; border: 1px solid var(--line); border-radius: 13px;
+  background: var(--surface); box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+}
+.nexus-module.nexus-inventory .inv-tab {
+  min-height: 36px; padding: 7px 14px; border-radius: 9px; color: var(--muted);
+  font-size: 12.5px; font-weight: 650; transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.nexus-module.nexus-inventory .inv-tab:hover { background: var(--surface-2); color: var(--ink); }
+.nexus-module.nexus-inventory .inv-tab[aria-current="page"] {
+  background: linear-gradient(135deg, rgba(var(--primary-rgb), .16), rgba(var(--primary-rgb), .06));
+  color: var(--primary); box-shadow: inset 0 0 0 1px rgba(var(--primary-rgb), .28), 0 8px 18px -16px rgba(var(--primary-rgb), .7);
+}
+.nexus-module.nexus-inventory .inv-panel {
+  padding: 18px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface); box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+}
+.nexus-module.nexus-inventory .inv-panel > .btn { border-radius: 10px; }
+.nexus-module.nexus-inventory .inv-summary-header {
+  padding: 18px 20px; border: 1px solid var(--line); border-radius: 18px;
+  background: radial-gradient(ellipse at 90% 20%, rgba(var(--primary-rgb), .16), transparent 48%), linear-gradient(135deg, var(--surface), var(--surface-2));
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+}
+.nexus-module.nexus-inventory .inv-summary-heading h2 { color: var(--ink); font-size: clamp(21px, 2.1vw, 28px); font-weight: 650; letter-spacing: -.035em; }
+.nexus-module.nexus-inventory .inv-summary-heading .inv-muted { color: var(--muted); font-size: 12px; }
+.nexus-module.nexus-inventory .inv-metric-card,
+.nexus-module.nexus-inventory .inv-summary-category {
+  position: relative; overflow: hidden; border: 1px solid rgba(var(--tile-rgb, 100, 116, 139), .24); border-radius: 15px;
+  background: linear-gradient(150deg, rgba(var(--tile-rgb, 100, 116, 139), .12), transparent 55%), var(--surface);
+  box-shadow: 0 12px 26px -24px rgba(var(--tile-rgb, 100, 116, 139), .55);
+  transition: transform .18s var(--nx-ease, ease), border-color .18s ease, box-shadow .18s ease;
+}
+.nexus-module.nexus-inventory .inv-metric-card::before,
+.nexus-module.nexus-inventory .inv-summary-category::before {
+  content: ""; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 0 3px 3px 0;
+  background: rgba(var(--tile-rgb, 100, 116, 139), .8);
+}
+.nexus-module.nexus-inventory .inv-metric-icon,
+.nexus-module.nexus-inventory .inv-tool-icon {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
+  background: rgba(var(--tile-rgb, var(--primary-rgb)), .14); color: rgb(var(--tile-rgb, var(--primary-rgb)));
+}
+.nexus-module.nexus-inventory .inv-metric-value { color: var(--ink); font-weight: 650; letter-spacing: -.03em; }
+.nexus-module.nexus-inventory .inv-metric-label,
+.nexus-module.nexus-inventory .inv-summary-note { color: var(--muted); }
+.nexus-module.nexus-inventory .inv-summary-tool {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 14px 16px;
+  transition: border-color .16s ease, transform .16s var(--nx-ease, ease);
+}
+.nexus-module.nexus-inventory .inv-summary-tool:hover { border-color: rgba(var(--primary-rgb), .35); transform: translateY(-2px); }
+.nexus-module.nexus-inventory .inv-stats strong { color: var(--ink); font-weight: 650; letter-spacing: -.03em; }
+.nexus-module.nexus-inventory .inv-table-wrap { border: 1px solid var(--line); border-radius: 13px; background: var(--surface); overflow-x: auto; }
+.nexus-module.nexus-inventory .inv-table { background: var(--surface); font-size: 12.5px; }
+.nexus-module.nexus-inventory .inv-table th { background: var(--surface-2); color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
+.nexus-module.nexus-inventory .inv-table th,
+.nexus-module.nexus-inventory .inv-table td { padding: 12px 14px; border-bottom-color: var(--line-soft); }
+.nexus-module.nexus-inventory .inv-table tbody tr:hover td { background: rgba(var(--primary-rgb), .04); }
+.nexus-module.nexus-inventory .inv-status {
+  padding: 10px 14px; border-left: 3px solid var(--primary); border-radius: 0 10px 10px 0;
+  background: var(--surface-2); color: var(--text-2); font-size: 12px;
+}
+.nexus-module.nexus-inventory .inv-status[data-tone="error"] { border-left-color: #dc2626; background: rgba(220, 38, 38, .06); }
+.nexus-module.nexus-inventory .inv-status[data-tone="success"] { border-left-color: #16a34a; background: rgba(22, 163, 74, .06); }
+.nexus-module.nexus-inventory .inv-asset-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 16px; }
+.nexus-module.nexus-inventory .inv-asset-card:hover { border-color: rgba(var(--primary-rgb), .32); }
+.nexus-module.nexus-inventory .inv-asset-identity h2 { color: var(--ink); font-weight: 650; letter-spacing: -.03em; }
+.nexus-module.nexus-inventory .inv-asset-fact dt,
+.nexus-module.nexus-inventory .inv-record-fields dt { color: var(--muted); font-size: 11px; }
+.nexus-module.nexus-inventory .inv-asset-fact dd,
+.nexus-module.nexus-inventory .inv-record-fields dd { color: var(--text); }
+.nexus-module.nexus-inventory .inv-record-editor { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35)); }
+.nexus-module.nexus-inventory .inv-record-editor h3 { color: var(--ink); font-weight: 650; letter-spacing: -.02em; }
+.nexus-module.nexus-inventory .inv-record-actions { border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.nexus-module.nexus-inventory .inv-asset-qr { border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); padding: 14px; }
+.nexus-module.nexus-inventory input:not([type=checkbox]), .nexus-module.nexus-inventory select, .nexus-module.nexus-inventory textarea {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 9px 11px;
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+.nexus-module.nexus-inventory input:not([type=checkbox]):focus, .nexus-module.nexus-inventory select:focus, .nexus-module.nexus-inventory textarea:focus {
+  outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(var(--primary-rgb), .15);
+}
+.nexus-module.nexus-inventory label { color: var(--text-2); font-size: 12px; font-weight: 600; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .nexus-module.nexus-inventory .inv-metric-card:hover,
+  .nexus-module.nexus-inventory .inv-summary-category:hover { transform: translateY(-2px); border-color: rgba(var(--tile-rgb, 100, 116, 139), .48); box-shadow: 0 18px 32px -24px rgba(var(--tile-rgb, 100, 116, 139), .65); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nexus-module.nexus-inventory .inv-metric-card, .nexus-module.nexus-inventory .inv-summary-category, .nexus-module.nexus-inventory .inv-summary-tool { transition: none; }
+}
+
+/* =========================================================
+   SPLAN
+   ========================================================= */
+.nexus-module.nexus-splan .splan-tool { display: grid; gap: 16px; }
+.nexus-module.nexus-splan .splan-drop {
+  position: relative; overflow: hidden; display: grid; justify-items: center; gap: 10px; padding: 30px 20px;
+  border: 1px dashed rgba(var(--primary-rgb), .45); border-radius: 18px;
+  background: radial-gradient(ellipse at 50% 0%, rgba(var(--primary-rgb), .12), transparent 60%), var(--surface);
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35)); text-align: center;
+  transition: border-color .18s ease, background-color .18s ease, transform .18s var(--nx-ease, ease);
+}
+.nexus-module.nexus-splan .splan-drop:hover, .nexus-module.nexus-splan .splan-drop.is-dragover {
+  border-color: var(--primary); background: radial-gradient(ellipse at 50% 0%, rgba(var(--primary-rgb), .18), transparent 62%), var(--surface);
+}
+.nexus-module.nexus-splan .splan-drop-icon {
+  display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px;
+  background: rgba(var(--primary-rgb), .12); color: var(--primary); border: 1px solid rgba(var(--primary-rgb), .2);
+}
+.nexus-module.nexus-splan .splan-drop-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.nexus-module.nexus-splan .splan-form {
+  display: grid; gap: 14px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface); box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+}
+.nexus-module.nexus-splan .splan-form-grid { gap: 12px; }
+.nexus-module.nexus-splan .splan-form-actions { padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.nexus-module.nexus-splan .splan-form label { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.nexus-module.nexus-splan .splan-form input, .nexus-module.nexus-splan .splan-form select, .nexus-module.nexus-splan .splan-form textarea {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 9px 11px;
+}
+.nexus-module.nexus-splan .splan-form input:focus, .nexus-module.nexus-splan .splan-form select:focus, .nexus-module.nexus-splan .splan-form textarea:focus {
+  outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(var(--primary-rgb), .15);
+}
+.nexus-module.nexus-splan .splan-status {
+  padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--primary); border-radius: 0 11px 11px 0;
+  background: var(--surface-2); color: var(--text-2); font-size: 12px;
+}
+.nexus-module.nexus-splan .splan-status-error { border-left-color: #dc2626; background: rgba(220, 38, 38, .06); }
+.nexus-module.nexus-splan .splan-status-ok, .nexus-module.nexus-splan .splan-status-success { border-left-color: #16a34a; background: rgba(22, 163, 74, .06); }
+.nexus-module.nexus-splan .splan-summary {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 18px;
+  border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(135deg, rgba(var(--primary-rgb), .07), transparent 55%), var(--surface);
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+}
+.nexus-module.nexus-splan .splan-summary-text { color: var(--text-2); font-size: 12.5px; }
+.nexus-module.nexus-splan .splan-summary-text strong { color: var(--ink); font-size: 20px; font-weight: 650; letter-spacing: -.03em; }
+.nexus-module.nexus-splan .splan-summary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nexus-module.nexus-splan .splan-card {
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35)); transition: border-color .16s ease, box-shadow .16s ease;
+}
+.nexus-module.nexus-splan .splan-card:hover { border-color: rgba(var(--primary-rgb), .32); box-shadow: 0 18px 36px -28px rgba(var(--primary-rgb), .55); }
+.nexus-module.nexus-splan .splan-card-head { padding: 14px 18px 10px; border-bottom: 1px solid var(--line-soft); }
+.nexus-module.nexus-splan .splan-card-head h3, .nexus-module.nexus-splan .splan-card-head h2 { color: var(--ink); font-weight: 650; letter-spacing: -.02em; }
+.nexus-module.nexus-splan .splan-card-body { padding: 14px 18px 16px; }
+.nexus-module.nexus-splan .splan-badge { border-radius: 999px; font-size: 10px; font-weight: 650; padding: 3px 8px; }
+.nexus-module.nexus-splan .splan-card-warning { color: #92400e; background: rgba(245, 158, 11, .10); border-top: 1px solid rgba(245, 158, 11, .22); padding: 8px 18px; font-size: 11.5px; }
+[data-theme="dark"] .nexus-module.nexus-splan .splan-card-warning { color: #fbbf24; }
+.nexus-module.nexus-splan .splan-list { gap: 8px; }
+.nexus-module.nexus-splan .splan-note { color: var(--muted); font-size: 11.5px; }
+.nexus-module.nexus-splan .splan-file { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); padding: 10px 12px; }
+.nexus-module.nexus-splan .splan-check { accent-color: var(--primary); }
+.nexus-module.nexus-splan .splan-link { color: var(--primary); font-weight: 600; }
+.nexus-module.nexus-splan .splan-empty { color: var(--muted); text-align: center; padding: 26px 16px; border: 1px dashed var(--line); border-radius: 14px; background: var(--surface); }
+.nexus-module.nexus-splan .btn { border-radius: 10px; }
+
+/* =========================================================
+   CV / Resumir CVs
+   ========================================================= */
+.nexus-module.nexus-cvs .cv-tabs {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 5px; margin-bottom: 14px;
+  border: 1px solid var(--line); border-radius: 13px; background: var(--surface); width: max-content; max-width: 100%;
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+}
+.nexus-module.nexus-cvs .cv-tab { border-radius: 9px; color: var(--muted); font-weight: 650; font-size: 12.5px; min-height: 36px; padding: 7px 13px; transition: background-color .15s ease, color .15s ease; }
+.nexus-module.nexus-cvs .cv-tab:hover { background: var(--surface-2); color: var(--ink); }
+.nexus-module.nexus-cvs .cv-tab.active { background: linear-gradient(135deg, rgba(var(--primary-rgb), .16), rgba(var(--primary-rgb), .06)); color: var(--primary); box-shadow: inset 0 0 0 1px rgba(var(--primary-rgb), .28); }
+.nexus-module.nexus-cvs .cv-panel { display: grid; gap: 14px; }
+.nexus-module.nexus-cvs .cv-notice { border-radius: 12px; border: 1px solid var(--line); border-left: 3px solid var(--primary); background: var(--surface-2); padding: 11px 14px; font-size: 12px; }
+.nexus-module.nexus-cvs .cv-notice.is-error { border-left-color: #dc2626; background: rgba(220, 38, 38, .06); }
+.nexus-module.nexus-cvs .cv-notice.is-success { border-left-color: #16a34a; background: rgba(22, 163, 74, .06); }
+.nexus-module.nexus-cvs .cv-upload, .nexus-module.nexus-cvs .cv-queue, .nexus-module.nexus-cvs .cv-results, .nexus-module.nexus-cvs .cv-history { display: grid; gap: 14px; }
+.nexus-module.nexus-cvs .cv-dropzone {
+  position: relative; overflow: hidden; display: grid; justify-items: center; gap: 9px; padding: 30px 20px;
+  border: 1px dashed rgba(var(--primary-rgb), .45); border-radius: 18px; text-align: center;
+  background: radial-gradient(ellipse at 50% 0%, rgba(var(--primary-rgb), .12), transparent 60%), var(--surface);
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35)); transition: border-color .18s ease, background-color .18s ease;
+}
+.nexus-module.nexus-cvs .cv-dropzone:hover, .nexus-module.nexus-cvs .cv-dropzone.is-drag { border-color: var(--primary); background: radial-gradient(ellipse at 50% 0%, rgba(var(--primary-rgb), .18), transparent 62%), var(--surface); }
+.nexus-module.nexus-cvs .cv-dropzone-icon { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 16px; background: rgba(var(--primary-rgb), .12); color: var(--primary); border: 1px solid rgba(var(--primary-rgb), .2); }
+.nexus-module.nexus-cvs .cv-dropzone-default, .nexus-module.nexus-cvs .cv-dropzone-drag { color: var(--ink); font-weight: 650; }
+.nexus-module.nexus-cvs .cv-help, .nexus-module.nexus-cvs .cv-empty-hint { color: var(--muted); font-size: 11.5px; }
+.nexus-module.nexus-cvs .cv-queue-head { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.nexus-module.nexus-cvs .cv-file-row { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 12px; }
+.nexus-module.nexus-cvs .cv-file-row:hover { border-color: rgba(var(--primary-rgb), .3); }
+.nexus-module.nexus-cvs .cv-file-symbol { display: grid; place-items: center; border-radius: 10px; background: rgba(var(--primary-rgb), .10); color: var(--primary); }
+.nexus-module.nexus-cvs .cv-status { border-radius: 999px; font-size: 10px; font-weight: 650; padding: 3px 8px; }
+.nexus-module.nexus-cvs .cv-result, .nexus-module.nexus-cvs .cv-history-row {
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
+  box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35));
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.nexus-module.nexus-cvs .cv-result:hover { border-color: rgba(var(--primary-rgb), .3); box-shadow: 0 18px 36px -28px rgba(var(--primary-rgb), .55); }
+.nexus-module.nexus-cvs .cv-result-head { padding: 16px 18px 13px; background: linear-gradient(180deg, var(--surface-2), var(--surface)); border-bottom: 1px solid var(--line-soft); border-radius: 16px 16px 0 0; }
+.nexus-module.nexus-cvs .cv-result-title { color: var(--ink); font-weight: 650; letter-spacing: -.025em; }
+.nexus-module.nexus-cvs .cv-result-meta { color: var(--muted); font-size: 11px; }
+.nexus-module.nexus-cvs .cv-result-role { color: var(--primary); font-size: 11.5px; font-weight: 600; }
+.nexus-module.nexus-cvs .cv-result-body { padding: 16px 18px 18px; }
+.nexus-module.nexus-cvs .cv-section { border: 1px solid var(--line-soft); border-radius: 13px; background: var(--surface); padding: 14px 15px; }
+.nexus-module.nexus-cvs .cv-section h3, .nexus-module.nexus-cvs .cv-section h4 { color: var(--ink); font-weight: 650; letter-spacing: -.01em; }
+.nexus-module.nexus-cvs .cv-summary { color: var(--text); font-size: 12.5px; line-height: 1.65; }
+.nexus-module.nexus-cvs .cv-exp, .nexus-module.nexus-cvs .cv-edu { border-left: 2px solid rgba(var(--primary-rgb), .28); padding-left: 12px; margin-bottom: 10px; }
+.nexus-module.nexus-cvs .cv-exp-head, .nexus-module.nexus-cvs .cv-exp-role { color: var(--ink); font-weight: 600; }
+.nexus-module.nexus-cvs .cv-kv dt { color: var(--muted); font-size: 10.5px; }
+.nexus-module.nexus-cvs .cv-kv dd { color: var(--text); font-size: 12px; }
+.nexus-module.nexus-cvs .cv-skill-group { border: 1px solid var(--line-soft); border-radius: 11px; background: var(--surface-2); padding: 10px 12px; }
+.nexus-module.nexus-cvs .cv-analysis { border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); padding: 14px; }
+.nexus-module.nexus-cvs .cv-analysis-head { gap: 8px; }
+.nexus-module.nexus-cvs .cv-analysis-status { border-radius: 999px; font-size: 10px; font-weight: 650; padding: 3px 8px; }
+.nexus-module.nexus-cvs .cv-analysis-block { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface); padding: 12px 13px; }
+.nexus-module.nexus-cvs .cv-analysis-fact { border: 1px solid var(--line-soft); border-radius: 11px; background: var(--surface-2); padding: 10px 12px; }
+.nexus-module.nexus-cvs .cv-analysis-fact-title { color: var(--ink); font-weight: 600; }
+.nexus-module.nexus-cvs .cv-analysis-badges .cv-analysis-tag { border-radius: 999px; font-size: 9.5px; font-weight: 650; }
+.nexus-module.nexus-cvs .cv-analysis-evidence { border-left: 2px solid rgba(var(--primary-rgb), .28); padding-left: 10px; color: var(--muted); }
+.nexus-module.nexus-cvs .cv-analysis-quote { color: var(--text-2); font-style: italic; }
+.nexus-module.nexus-cvs .cv-analysis-summary-section, .nexus-module.nexus-cvs .cv-professional-summary { border: 1px solid var(--line); border-radius: 13px; background: linear-gradient(135deg, rgba(var(--primary-rgb), .055), transparent 55%), var(--surface); padding: 14px; }
+.nexus-module.nexus-cvs .cv-summary-paragraph { color: var(--text); font-size: 12.5px; line-height: 1.65; }
+.nexus-module.nexus-cvs .cv-result-foot { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.nexus-module.nexus-cvs .cv-history-row { padding: 14px 16px; }
+.nexus-module.nexus-cvs .cv-history-title { color: var(--ink); font-weight: 650; }
+.nexus-module.nexus-cvs .cv-history-tag { border-radius: 999px; font-size: 10px; font-weight: 650; }
+.nexus-module.nexus-cvs .cv-history-main, .nexus-module.nexus-cvs .cv-history-side { color: var(--muted); font-size: 11.5px; }
+.nexus-module.nexus-cvs .cv-loading { border: 1px solid var(--line); border-radius: 16px; background: radial-gradient(ellipse at 50% 0%, rgba(var(--primary-rgb), .10), transparent 60%), var(--surface); padding: 34px 20px; text-align: center; }
+.nexus-module.nexus-cvs .cv-loading p { color: var(--muted); font-size: 12px; }
+.nexus-module.nexus-cvs .btn { border-radius: 10px; }
+.nexus-module.nexus-cvs .icon-btn { border-radius: 9px; border: 1px solid transparent; color: var(--muted); }
+.nexus-module.nexus-cvs .icon-btn:hover { background: var(--surface-2); border-color: var(--line); color: var(--primary); }
+
+/* Modales CV dentro del sistema Nexus */
+.nexus-modal .cv-profile-modal, .nexus-modal .cv-replace-modal { border-radius: 16px; }
+.nexus-modal .cv-edit-intro { color: var(--muted); font-size: 12px; }
+.nexus-modal .cv-edit-section { border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); padding: 14px; }
+.nexus-modal .cv-edit-item { border: 1px solid var(--line-soft); border-radius: 11px; background: var(--surface); padding: 10px 12px; }
+.nexus-modal .cv-edit-item-head, .nexus-modal .cv-audit-head { color: var(--ink); font-weight: 600; }
+.nexus-modal .cv-audit-row { border-bottom: 1px solid var(--line-soft); padding: 8px 0; }
+.nexus-modal .cv-audit-meta, .nexus-modal .cv-audit-change { color: var(--muted); font-size: 11px; }
+
+/* Adaptación responsive de módulos */
+@media (max-width: 700px) {
+  .nexus-app .content.nexus-module { padding: 16px 14px 56px; }
+  .nexus-module .view-head { align-items: flex-start; flex-direction: column; gap: 12px; padding: 18px 16px; }
+  .nexus-module .view-head h1 { font-size: 24px; }
+  .nexus-module.nexus-splan .splan-summary { align-items: flex-start; flex-direction: column; }
+  .nexus-module.nexus-inventory .inv-summary-header { align-items: flex-start; flex-direction: column; }
+  .nexus-module.nexus-cvs .cv-result-head { align-items: flex-start; flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nexus-module * { animation: none !important; transition: none !important; }
+  .nexus-module.nexus-inventory .inv-metric-card:hover,
+  .nexus-module.nexus-inventory .inv-summary-category:hover,
+  .nexus-module.nexus-inventory .inv-summary-tool:hover { transform: none; }
+}
