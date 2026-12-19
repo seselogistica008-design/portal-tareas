@@ -3137,6 +3137,24 @@ select {
 .splan-summary-text strong { color: var(--ink); font-size: 13px; }
 .splan-summary-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
+.splan-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.splan-filters[hidden] { display: none; }
+.splan-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-2); font: inherit; font-size: 11.5px; font-weight: 650; line-height: 1.2; cursor: pointer; transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
+.splan-filter:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.splan-filter[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+.splan-filter-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.splan-filter[aria-pressed="true"] .splan-filter-count { background: rgba(255, 255, 255, .22); color: #fff; }
+.splan-filter:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.splan-filter:disabled { opacity: .55; cursor: default; }
+
+.splan-bulk-host { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.splan-bulk-host[hidden] { display: none; }
+.splan-bulk-host label { display: grid; gap: 6px; flex: 1 1 260px; min-width: 0; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.splan-bulk-host input { width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.splan-bulk-host input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+.splan-bulk-host-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .splan-filter { transition: none; } }
+
 .splan-list { display: flex; flex-direction: column; gap: 14px; }
 
 .splan-card {

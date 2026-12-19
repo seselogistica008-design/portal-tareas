@@ -24,6 +24,8 @@ jobs:
           node --check assets/emoji-data.js
           node --check assets/rich-text.js
           node --test tests/emoji-shortcuts.test.cjs
+          node --check assets/splan.js
+          node --test tests/splan.test.cjs
           node --check assets/inventory-reconcile.js
           node --test tests/inventory-reconcile.test.cjs
           node --check assets/inventory-source-map.js
