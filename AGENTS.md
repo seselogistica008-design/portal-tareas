@@ -46,3 +46,8 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 5. Toda respuesta final: qué cambió, archivos tocados, SQL/pasos manuales y qué debe probar la usuaria. Sin pruebas propias.
 6. Si hay duda de permisos o secretos, preguntar antes de tocar nada.
 7. Inventarios: al iniciar o retomar trabajo, leer `docs/inventory-handoff.md` y `docs/inventory-architecture.md` en la rama del PR de inventarios. Actualizar ambos al cerrar cada entrega, con alcance, archivos, commits, pruebas verificadas o pendientes, decisiones, bloqueos y siguiente paso. No guardar datos corporativos reales ni contenido de conversaciones en la bitácora.
+
+## Reconocimiento de contribuciones
+- Leer `CONTRIBUTORS.md` y conservar los créditos de Luis Carlos, ChatGPT y OpenCode.
+- En futuros commits y PR, reconocer a los asistentes que hayan participado realmente. Usar `Co-authored-by` únicamente con identidad y correo verificables; si no existen, usar `AI-assisted-by: ChatGPT (OpenAI)` o `AI-assisted-by: OpenCode` en el mensaje del commit y mencionar la asistencia en el PR. Si ambos participaron, reconocer a ambos.
+- No inventar identidades ni modificar el historial existente. Si la herramienta no permite trailers, incluir la atribución en el cuerpo del PR.
