@@ -2014,7 +2014,7 @@ function authLayout(cardHTML) {
     }
     const tasks = getBoardTasks();
     const hasFilters = !!(state.board.q.trim() || state.board.assignee !== 'all' || state.board.priority !== 'all');
-    return '<div class="board">' + STATUSES.map(function (status) {
+    return '<div class="nexus-board-summary"><span><strong>' + tasks.length + '</strong> de ' + all.length + ' tareas visibles</span><span>' + (hasFilters ? 'Filtros activos' : 'Todos los estados') + '</span></div>' + '<div class="board">' + STATUSES.map(function (status) {
       const column = sortForView(tasks.filter(function (t) { return t.status === status.id; }));
       return '<section class="board-col" data-status="' + status.id + '">' +
         '<header class="board-col-head">' +
@@ -2032,10 +2032,9 @@ function authLayout(cardHTML) {
 
   function taskCardHTML(task) {
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
-      '<div class="task-card-top">' + priorityBadge(task.priority) + '</div>' +
+      '<div class="task-card-top">' + priorityBadge(task.priority) + '<span class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</span></div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(RichText.preview(task.description), 110)) + '</p>' : '') +
-      '<p class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</p>' +
       '<div class="task-card-foot">' +
         '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs', true) + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
