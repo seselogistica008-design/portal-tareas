@@ -1,7 +1,7 @@
 # AGENTS.md · Portal360
 
 ## Contexto
-Portal360: plataforma modular de gestión interna para un equipo pequeño, anteriormente Portal de Tareas. La interfaz es estática (GitHub Pages) y los datos viven en Supabase (Auth + Postgres + RLS + Storage). Hay dos administradores. ChatGPT es el único asistente encargado del desarrollo y mantenimiento del repositorio; el propietario conserva las decisiones finales de producción. La documentación de referencia está en `README.md`, `SECURITY.md` y `NOTIFICATIONS.md`.
+Portal360: plataforma modular de gestión interna para un equipo pequeño, anteriormente Portal de Tareas. La interfaz es estática (GitHub Pages) y los datos viven en Supabase (Auth + Postgres + RLS + Storage). Hay dos administradores. ChatGPT y OpenCode están autorizados a desarrollar y mantener el repositorio; el propietario conserva el control y puede revocar esta delegación. La documentación de referencia está en `README.md`, `SECURITY.md` y `NOTIFICATIONS.md`.
 
 ## Mapa rápido
 - `index.html`, `manifest.webmanifest`, `sw.js`, `offline.html`: entrada y PWA.
@@ -21,14 +21,14 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 
 ## Reglas no negociables
 1. Entorno de trabajo: **no instalar ni actualizar programas**. Nada de `winget`, `choco`, `npm install`, `npx`, `pip install`, `Install-*` ni similar.
-2. No ejecutar PowerShell que modifique el equipo: registro, servicios, políticas, firewall, tareas programadas, variables de entorno o permisos. Shell solo para lectura; el resto se pregunta. Esta prohibición no impide usar Git para las operaciones autorizadas en la regla 3: consultar el estado, crear y cambiar a ramas de trabajo autorizadas (`chatgpt/` para nuevas ramas y ramas existentes de PR abiertos), crear commits, hacer `push` exclusivamente en esas ramas y abrir Pull Requests dirigidos a `main`.
+2. No ejecutar PowerShell que modifique el equipo: registro, servicios, políticas, firewall, tareas programadas, variables de entorno o permisos. Shell solo para lectura; el resto se pregunta. Esta prohibición no impide usar Git para las operaciones autorizadas en la regla 3: consultar el estado, crear y cambiar a ramas de trabajo autorizadas (`chatgpt/` y `opencode/` para nuevas ramas y ramas existentes de PR abiertos), crear commits, hacer `push` exclusivamente en esas ramas y abrir Pull Requests dirigidos a `main`.
 3. Git y flujo de trabajo
-   - La rama `main` es la rama de producción. ChatGPT no debe modificarla directamente; los cambios se preparan en ramas de trabajo y Pull Requests.
+   - La rama `main` es la rama de producción. ChatGPT y OpenCode no deben modificarla directamente; los cambios se preparan en ramas de trabajo y Pull Requests.
    - La protección de `main` está pendiente de verificar y configurar en GitHub; no se debe asumir que ya está protegida.
-   - ChatGPT puede crear commits y actualizar ramas `chatgpt/`; las ramas anteriores de PR abiertos pueden mantenerse y actualizarse sin renombrarlas.
-   - ChatGPT puede crear y revisar Pull Requests dirigidos a `main`; solo puede integrarlos con autorización explícita del propietario.
+   - ChatGPT y OpenCode pueden modificar código, crear commits y hacer push en sus respectivas ramas `chatgpt/` y `opencode/`; las ramas anteriores de PR abiertos pueden mantenerse y actualizarse sin renombrarlas.
+   - ChatGPT y OpenCode pueden crear y revisar Pull Requests dirigidos a `main`. ChatGPT requiere autorización explícita del propietario para integrarlos. OpenCode cuenta con autorización permanente para fusionar PR dentro del alcance solicitado, tras revisar el diff, resolver conflictos y comprobar que las verificaciones requeridas de GitHub han pasado; no puede omitir protecciones ni fusionar cambios ajenos al alcance.
    - No ejecutar `push --force`, `reset --hard`, `clean -fd` ni comandos de borrado de ramas sin autorización.
-   - La persona usuaria conserva la decisión final sobre la aprobación y fusión de Pull Requests.
+   - La persona usuaria conserva la decisión final y puede suspender la autorización delegada. Los cambios de permisos, secretos, RLS, autenticación, migraciones o despliegues de Supabase requieren autorización explícita separada; la autorización de merge no autoriza esas operaciones.
    - Antes de escribir, verificar la rama de destino y su base. No escribir directamente en `main`.
    - No modificar la configuración de protección de ramas ni los permisos de GitHub sin autorización.
 4. No correr pruebas del portal, navegador, E2E ni capturas salvo petición explícita. La usuaria prueba y reporta.
@@ -40,7 +40,7 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 
 ## Flujo eficiente (ahorro de tokens)
 1. Localizar archivos y símbolos con las herramientas disponibles; leer los rangos relevantes y evitar volcar archivos completos innecesariamente.
-2. ChatGPT realiza directamente el análisis, desarrollo de UI, SQL/RLS/Edge Functions y revisión, mediante las herramientas disponibles.
+2. ChatGPT y OpenCode pueden realizar análisis, desarrollo de UI, preparación de SQL/RLS/Edge Functions y revisión mediante las herramientas disponibles, respetando las autorizaciones de producción. Coordinar ramas y evitar sobrescribir trabajo del otro asistente.
 3. Consultar la documentación de referencia y las instrucciones de las herramientas disponibles según la funcionalidad.
 4. Resumir con rutas y líneas. Entregar cambios pequeños y verificables.
 5. Toda respuesta final: qué cambió, archivos tocados, SQL/pasos manuales y qué debe probar la usuaria. Sin pruebas propias.
