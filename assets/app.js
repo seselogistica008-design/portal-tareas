@@ -908,15 +908,43 @@
     return '<span class="brand-mark">' + icon('portal360', size || 18) + '</span>';
   }
 
+  function authBoardHTML() {
+    const lanes = [
+      { title: 'Pendientes', chips: [
+        { title: 'Revisar inventario', tag: 'Inventario' },
+        { title: 'Actualizar responsables', tag: 'Equipo' }
+      ] },
+      { title: 'En curso', active: true, chips: [
+        { title: 'Publicar documento', tag: 'Biblioteca' },
+        { title: 'Analizar CV', tag: 'RR. HH.' }
+      ] },
+      { title: 'Listas', chips: [
+        { title: 'Revisar permisos', tag: 'Accesos' }
+      ] }
+    ];
+    return '<div class="auth-board">' + lanes.map(function (lane) {
+      return '<div class="auth-board-lane' + (lane.active ? ' is-active' : '') + '">' +
+        '<p class="auth-board-title"><span class="auth-board-dot"></span>' + lane.title + '</p>' +
+        lane.chips.map(function (chip) {
+          return '<div class="auth-board-chip' + (lane.active ? ' is-active' : '') + '">' +
+            '<span class="auth-board-chip-title">' + chip.title + '</span>' +
+            '<span class="auth-board-chip-tag">' + chip.tag + '</span>' +
+          '</div>';
+        }).join('') +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
   function authLayout(cardHTML) {
     return '<div class="auth">' +
       '<main class="auth-panel">' +
         '<div class="auth-card">' +
-          '<div class="auth-form-brand">' + productMark(23) + '<span class="brand-product">Portal360</span></div>' +
+          '<div class="auth-form-brand">' + productMark(20) + '<span class="brand-product">Portal360</span></div>' +
           cardHTML +
+          '<p class="auth-foot">Portal360 · Acceso del equipo</p>' +
         '</div>' +
       '</main>' +
-      '<aside class="auth-brand" aria-hidden="true"></aside>' +
+      '<aside class="auth-brand" aria-hidden="true">' + authBoardHTML() + '</aside>' +
     '</div>';
   }
 
@@ -942,8 +970,7 @@
 
   function authNoticeHTML(notice) {
     return '<div class="auth-head">' +
-        '<p class="eyebrow">' + esc(notice.eyebrow || 'Un paso más') + '</p>' +
-        '<h2>' + esc(notice.title) + '</h2>' +
+        '<h1>' + esc(notice.title) + '</h1>' +
       '</div>' +
       '<div class="auth-message">' + icon(notice.icon || 'mail', 24) + '<p>' + notice.text + '</p></div>' +
       '<button type="button" class="btn btn-primary btn-block" data-action="auth-back">Volver a iniciar sesión</button>';
@@ -952,26 +979,22 @@
   function loginFormHTML() {
     return (
       '<div class="auth-head">' +
-        '<h2>Iniciar sesión</h2>' +
-        '<p>Ingresa tus datos para acceder a Portal360.</p>' +
+        '<h1>Inicia sesión</h1>' +
+        '<p>Entra con tu correo del equipo para volver a tu tablero.</p>' +
       '</div>' +
       '<form data-form="login" novalidate>' +
         '<div class="field">' +
           '<label for="login-email">Correo electrónico</label>' +
-          '<div class="input-wrap has-icon">' +
-            '<span class="input-icon">' + icon('mail', 17) + '</span>' +
-            '<input id="login-email" name="email" type="email" autocomplete="email" required>' +
-          '</div>' +
+          '<input id="login-email" name="email" type="email" autocomplete="email" required>' +
         '</div>' +
         '<div class="field">' +
           '<label for="login-password">Contraseña</label>' +
-          '<div class="input-wrap has-icon has-toggle">' +
-            '<span class="input-icon">' + icon('lock', 17) + '</span>' +
+          '<div class="input-wrap has-toggle">' +
             '<input id="login-password" name="password" type="password" autocomplete="current-password" required>' +
             '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
           '</div>' +
         '</div>' +
-        '<p class="form-error" data-error hidden></p>' +
+        '<p class="form-error" data-error role="alert" hidden></p>' +
         '<button type="submit" class="btn btn-primary btn-block btn-lg">Iniciar sesión</button>' +
       '</form>' +
       '<p class="auth-switch">¿No tienes cuenta? <button type="button" class="link-button" data-action="show-signup">Crear una cuenta</button></p>' +
@@ -982,24 +1005,17 @@
   function signupFormHTML() {
     return (
       '<div class="auth-head">' +
-        '<p class="eyebrow">Únete al equipo</p>' +
-        '<h2>Crea tu cuenta</h2>' +
+        '<h1>Crea tu cuenta</h1>' +
         '<p>Usa tu correo de trabajo. Después el administrador activará tu acceso.</p>' +
       '</div>' +
       '<form data-form="signup" novalidate>' +
         '<div class="field">' +
           '<label for="signup-name">Nombre completo</label>' +
-          '<div class="input-wrap has-icon">' +
-            '<span class="input-icon">' + icon('user', 17) + '</span>' +
-            '<input id="signup-name" name="name" type="text" autocomplete="name" required maxlength="80">' +
-          '</div>' +
+          '<input id="signup-name" name="name" type="text" autocomplete="name" required maxlength="80">' +
         '</div>' +
         '<div class="field">' +
           '<label for="signup-email">Correo electrónico</label>' +
-          '<div class="input-wrap has-icon">' +
-            '<span class="input-icon">' + icon('mail', 17) + '</span>' +
-            '<input id="signup-email" name="email" type="email" autocomplete="email" required>' +
-          '</div>' +
+          '<input id="signup-email" name="email" type="email" autocomplete="email" required>' +
         '</div>' +
         '<div class="field">' +
           '<label for="signup-password">Contraseña</label>' +
@@ -1015,7 +1031,7 @@
             '<button type="button" class="pass-toggle" data-action="toggle-pass" aria-label="Mostrar contraseña">' + icon('eye', 18) + '</button>' +
           '</div>' +
         '</div>' +
-        '<p class="form-error" data-error hidden></p>' +
+        '<p class="form-error" data-error role="alert" hidden></p>' +
         '<button type="submit" class="btn btn-primary btn-block btn-lg">Crear cuenta</button>' +
       '</form>' +
       '<p class="auth-switch">¿Ya tienes cuenta? <button type="button" class="link-button" data-action="show-login">Inicia sesión</button></p>' +
@@ -1033,8 +1049,7 @@
 
     appEl.innerHTML = authLayout(
       '<div class="auth-head">' +
-        '<p class="eyebrow">Acceso pendiente</p>' +
-        '<h2>Tu cuenta está pendiente</h2>' +
+        '<h1>Tu cuenta está pendiente</h1>' +
         '<p>' + (name ? 'Hola, ' + name + '. ' : '') + 'Tu cuenta aún no está activa.</p>' +
       '</div>' +
       '<div class="auth-message auth-message-info">' + icon('clock', 24) +
@@ -6456,7 +6471,7 @@
   }
 
   function formErrorHTML() {
-    return '<p class="form-error" data-error hidden></p>';
+    return '<p class="form-error" data-error role="alert" hidden></p>';
   }
 
   function showFormError(form, message) {
