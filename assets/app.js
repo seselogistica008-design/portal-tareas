@@ -192,6 +192,8 @@
   let modalGeneration = 0;
 
   const appEl = document.getElementById('app');
+  // Reuse the initial, non-interactive skeleton during session bootstrap/retry.
+  const bootPlaceholder = appEl.querySelector('[data-boot-placeholder]');
   const modalRoot = document.getElementById('modal-root');
   const toastRoot = document.getElementById('toast-root');
 
@@ -903,21 +905,17 @@
 
   function authBrandHTML() {
     return '<aside class="auth-brand">' +
-      '<div class="brand-lockup">' +
-        productMark(24) +
-        '<span class="brand-divider"></span>' +
-        '<span class="brand-product">Portal360</span>' +
-      '</div>' +
+      '<div class="brand-lockup">' + productMark(26) + '<span class="brand-product">Portal360</span></div>' +
       '<div class="auth-pitch">' +
-        '<h1>Todo tu entorno de trabajo,<br><strong>en un solo lugar.</strong></h1>' +
-        '<p>Gestiona actividades, recursos y documentos desde una plataforma conectada que crece con tu equipo.</p>' +
-        '<ul class="auth-points">' +
-          '<li><span class="auth-point-icon">' + icon('board', 18) + '</span>Organización y seguimiento de tareas</li>' +
-          '<li><span class="auth-point-icon">' + icon('users', 18) + '</span>Colaboración entre departamentos</li>' +
-          '<li><span class="auth-point-icon">' + icon('folder', 18) + '</span>Documentos y recursos compartidos</li>' +
+        '<h1>Tu trabajo,<br><strong>conectado.</strong></h1>' +
+        '<p>Organiza tareas, inventarios y recursos de tu equipo desde un mismo espacio.</p>' +
+        '<ul class="auth-module-grid">' +
+          '<li class="auth-module auth-module-tasks"><span class="auth-point-icon">' + icon('board', 22) + '</span><span>Tareas</span><span class="auth-module-lines" aria-hidden="true"><i></i><i></i><i></i></span></li>' +
+          '<li class="auth-module auth-module-inventory"><span class="auth-point-icon">' + icon('database', 22) + '</span><span>Inventarios</span></li>' +
+          '<li class="auth-module auth-module-library"><span class="auth-point-icon">' + icon('folder', 22) + '</span><span>Recursos</span></li>' +
         '</ul>' +
       '</div>' +
-      '<p class="auth-note">' + icon('shield', 15) + ' Tu espacio de trabajo se sincroniza de forma segura en la nube.</p>' +
+      '<p class="auth-note">' + icon('shield', 15) + ' Acceso reservado a tu equipo.</p>' +
     '</aside>';
   }
 
@@ -927,7 +925,6 @@
       '<main class="auth-panel">' +
         '<div class="auth-mobile-brand">' + productMark(16) + '<span class="brand-product">Portal360</span></div>' +
         '<div class="auth-card">' + cardHTML + '</div>' +
-        '<p class="auth-copy">Portal360</p>' +
       '</main>' +
     '</div>';
   }
@@ -947,7 +944,9 @@
     appEl.innerHTML = authLayout(card);
 
     const firstInput = appEl.querySelector('input:not([type="hidden"])');
-    if (firstInput) setTimeout(function () { firstInput.focus(); }, 60);
+    if (firstInput && window.matchMedia('(pointer: fine)').matches) setTimeout(function () {
+      if (firstInput.isConnected && document.activeElement === document.body) firstInput.focus({ preventScroll: true });
+    }, 60);
   }
 
   function authNoticeHTML(notice) {
@@ -962,9 +961,8 @@
   function loginFormHTML() {
     return (
       '<div class="auth-head">' +
-        '<p class="eyebrow">Bienvenido</p>' +
-        '<h2>Hola de nuevo</h2>' +
-        '<p>Entra con tu correo para ver las tareas del equipo.</p>' +
+        '<h2>Hola de nuevo.</h2>' +
+        '<p>Inicia sesión en tu espacio de trabajo.</p>' +
       '</div>' +
       '<form data-form="login" novalidate>' +
         '<div class="field">' +
@@ -1060,12 +1058,8 @@
   function renderBoot() {
     destroyInventoryMount();
     document.title = 'Conectando · Portal360';
-    appEl.innerHTML = '<div class="boot-screen"><div class="boot-card">' +
-      productMark(24) +
-      '<span class="boot-spinner" aria-hidden="true"></span>' +
-      '<h1>Conectando con el equipo</h1>' +
-      '<p>Estamos cargando tus tareas...</p>' +
-    '</div></div>';
+    if (bootPlaceholder) appEl.replaceChildren(bootPlaceholder.cloneNode(true));
+    else appEl.innerHTML = '<div class="boot-screen"><div class="boot-card"><p role="status">Preparando Portal360…</p></div></div>';
   }
 
   function renderBootError(message) {

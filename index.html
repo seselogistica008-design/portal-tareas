@@ -21,11 +21,52 @@
 </head>
 <body>
   <div id="app">
-    <div class="boot-screen" id="boot-fallback">
-      <div class="boot-card">
-        <span class="boot-spinner" aria-hidden="true"></span>
-        <h1>Cargando el portal</h1>
-        <p id="boot-fallback-text">Estamos preparando tu espacio de trabajo...</p>
+    <div id="boot-fallback">
+      <div class="portal-boot-skeleton" data-boot-placeholder>
+        <p class="portal-boot-status" role="status">Preparando Portal360…</p>
+        <div class="portal-sk-shell" aria-hidden="true">
+          <aside class="portal-sk-sidebar">
+            <div class="portal-sk-brand"><span class="portal-sk-block portal-sk-mark"></span><span class="portal-sk-block portal-sk-heading"></span></div>
+            <span class="portal-sk-block portal-sk-navbutton"></span>
+            <div class="portal-sk-nav">
+          <div class="portal-sk-navrow"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-line"></span></div>
+          <div class="portal-sk-navrow"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-line"></span></div>
+          <div class="portal-sk-navrow"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-line"></span></div>
+          <div class="portal-sk-navrow"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-line"></span></div>
+          <div class="portal-sk-navrow"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-line"></span></div>
+          <div class="portal-sk-navrow"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-line"></span></div>
+            </div>
+            <div class="portal-sk-profile"><span class="portal-sk-block portal-sk-avatar"></span><span class="portal-sk-block portal-sk-line"></span></div>
+          </aside>
+          <div class="portal-sk-main">
+            <div class="portal-sk-mobile"><span class="portal-sk-block portal-sk-mark"></span><span class="portal-sk-block portal-sk-heading"></span><span class="portal-sk-block portal-sk-icon"></span></div>
+            <div class="portal-sk-content">
+              <div class="portal-sk-hero">
+                <span class="portal-sk-block portal-sk-title"></span>
+                <span class="portal-sk-block portal-sk-subtitle"></span>
+                <div class="portal-sk-actions"><span class="portal-sk-block"></span><span class="portal-sk-block"></span></div>
+              </div>
+              <div class="portal-sk-stats">
+                <div class="portal-sk-stat"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-value"></span><span class="portal-sk-block portal-sk-line"></span></div>
+            <div class="portal-sk-stat"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-value"></span><span class="portal-sk-block portal-sk-line"></span></div>
+            <div class="portal-sk-stat"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-value"></span><span class="portal-sk-block portal-sk-line"></span></div>
+            <div class="portal-sk-stat"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-value"></span><span class="portal-sk-block portal-sk-line"></span></div>
+              </div>
+              <div class="portal-sk-panels">
+                <div class="portal-sk-panel"><span class="portal-sk-block portal-sk-heading"></span><div class="portal-sk-chart"><span class="portal-sk-block"></span><span class="portal-sk-block"></span><span class="portal-sk-block"></span></div></div>
+            <div class="portal-sk-panel"><span class="portal-sk-block portal-sk-heading"></span><div class="portal-sk-chart"><span class="portal-sk-block"></span><span class="portal-sk-block"></span><span class="portal-sk-block"></span></div></div>
+            <div class="portal-sk-panel"><span class="portal-sk-block portal-sk-heading"></span><div class="portal-sk-chart"><span class="portal-sk-block"></span><span class="portal-sk-block"></span><span class="portal-sk-block"></span></div></div>
+              </div>
+              <div class="portal-sk-list"><span class="portal-sk-block portal-sk-heading"></span><span class="portal-sk-block portal-sk-line"></span><span class="portal-sk-block portal-sk-line"></span><span class="portal-sk-block portal-sk-line"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="boot-screen" id="boot-fallback-error" hidden>
+        <div class="boot-card">
+          <h1>No se pudo cargar el portal</h1>
+          <p id="boot-fallback-text" role="alert"></p>
+        </div>
       </div>
     </div>
   </div>
@@ -60,6 +101,10 @@
     setTimeout(function () {
       var text = document.getElementById('boot-fallback-text');
       if (!text) return;
+      var skeleton = document.querySelector('#boot-fallback [data-boot-placeholder]');
+      var error = document.getElementById('boot-fallback-error');
+      if (skeleton) skeleton.hidden = true;
+      if (error) error.hidden = false;
       text.textContent = 'No se pudieron cargar los archivos del portal. Revisa tu conexión o el bloqueo de GitHub Pages.';
       var button = document.createElement('button');
       button.type = 'button';
