@@ -13,7 +13,7 @@
   const own=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
   const fields=Object.freeze(['asset_tag','serial_number','brand','model','model_number','device_name','operational_state']);
   const identityFields=new Set(['asset_tag','serial_number']);
-  const states=new Set(['unknown','operational','repair','retired','lost']);
+  const states=new Set(['unknown','operational','repair','in_storage','warranty','retired','lost']);
   function read(record,field){
     if(!record||typeof record!=='object'||Array.isArray(record)) throw new TypeError('Expected a field record');
     if(!own(record,field)) return {present:false};

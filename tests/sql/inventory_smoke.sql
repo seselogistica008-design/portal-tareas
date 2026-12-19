@@ -2698,4 +2698,48 @@ begin
 end
 $count_anon$;
 
+
+-- Estado físico: resguardo asignable, garantía fuera de disponibilidad.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $physical_states$
+declare stored uuid:=gen_random_uuid(); warranty_id uuid:=gen_random_uuid(); person uuid:=gen_random_uuid();
+  req uuid:=gen_random_uuid(); movement uuid; prior_summary jsonb; summary jsonb; page jsonb;
+begin
+  prior_summary:=public.inventory_dashboard();
+  perform public.inventory_save_record(gen_random_uuid(),'person',person,0,'{"display_name":"Synthetic physical states"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',stored,0,'{"category_code":"scanner","serial_number":"SYNTHETIC-STATES-STORAGE","operational_state":"in_storage"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',warranty_id,0,'{"category_code":"scanner","serial_number":"SYNTHETIC-STATES-WARRANTY","operational_state":"warranty"}');
+  summary:=public.inventory_dashboard();
+  if (summary->>'available')::bigint is distinct from (prior_summary->>'available')::bigint+1
+    or (summary->>'in_storage')::bigint is distinct from (prior_summary->>'in_storage')::bigint+1
+    or (summary->>'warranty')::bigint is distinct from (prior_summary->>'warranty')::bigint+1 then
+    raise exception 'physical state counters incorrect';
+  end if;
+  page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','in_storage');
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from stored::text then raise exception 'storage filter failed'; end if;
+  page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','warranty');
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from warranty_id::text then raise exception 'warranty filter failed'; end if;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',warranty_id,person);
+    raise exception using errcode='XX000',message='warranty assignment accepted';
+  exception when raise_exception then null; end;
+  movement:=public.inventory_operation(req,'assign',stored,person);
+  if public.inventory_operation(req,'assign',stored,person) is distinct from movement then raise exception 'storage assignment retry failed'; end if;
+  summary:=public.inventory_dashboard();
+  if (summary->>'available')::bigint is distinct from (prior_summary->>'available')::bigint
+    or (summary->>'in_custody')::bigint is distinct from (prior_summary->>'in_custody')::bigint+1 then raise exception 'custody incorrectly counted'; end if;
+  perform public.inventory_save_record(gen_random_uuid(),'asset',stored,1,'{"operational_state":"warranty"}');
+  if not exists(select 1 from public.inventory_assignments where id=movement and returned_at is null)
+    then raise exception 'state edit removed existing custody'; end if;
+  perform public.inventory_operation(gen_random_uuid(),'return',stored,movement);
+  perform public.inventory_save_record(gen_random_uuid(),'asset',warranty_id,1,'{"operational_state":"operational"}');
+  movement:=public.inventory_operation(gen_random_uuid(),'assign',warranty_id,person);
+  perform public.inventory_operation(gen_random_uuid(),'return',warranty_id,movement);
+  perform public.inventory_retire_asset(gen_random_uuid(),stored,2,'irreparable');
+  if public.inventory_asset_detail(stored)#>>'{retirement,previous_state}' is distinct from 'warranty'
+    then raise exception 'retirement lost previous state'; end if;
+end
+$physical_states$;
+
 rollback;
