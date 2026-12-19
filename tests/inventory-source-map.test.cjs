@@ -144,3 +144,21 @@ test('model_number prefers explicit value and infers only unambiguous parenthesi
   const pc=m.classify('PC.xlsm','COMPUTO',pcHeaders,[{A:text('0001'),F:text('PC-SER'),N:text('EQUIPO (OPT-1234)')}]).rows[0];
   assert.equal(pc.fields.model_number,'OPT-1234');
 });
+
+test('APLICATIVOS folios receive a stable sheet prefix and keep other phone folios unchanged',()=>{
+  const h=headers({A:'FOLIO',C:'MARCA',D:'MODELO',E:'NO. MODELO',H:'SERIE'});
+  const base={C:text('OPPO'),D:text('OPPO A38')};
+  const result=m.classify('TELEFONIA V2.xlsx','APLICATIVOS',h,[
+    {A:{type:'number',value:'1',folioFormat:{kind:'general'}},...base,H:text('APP-SYNTH-1')},
+    {A:text('16'),...base,H:text('APP-SYNTH-2')}
+  ]);
+  assert.equal(result.status,'preview_only');
+  assert.deepEqual(result.rows.map(r=>r.fields.asset_tag),['APLICATIVOS-1','APLICATIVOS-16']);
+  assert.ok(result.rows.every(r=>r.status==='candidate'&&r.issues.length===0));
+  const phone=m.classify('TELEFONIA V2.xlsx','TELEFONÍA',h,[{A:text('1'),...base,H:text('TEL-SYNTH-1')}]);
+  assert.equal(phone.rows[0].fields.asset_tag,'1');
+  const placeholder=m.classify('TELEFONIA V2.xlsx','APLICATIVOS',h,[{A:text('N/A'),...base,H:text('APP-SYNTH-3')}]).rows[0];
+  assert.equal(placeholder.status,'review');assert.equal(placeholder.fields.asset_tag,undefined);
+  const tooLong=m.classify('TELEFONIA V2.xlsx','APLICATIVOS',h,[{A:text('9'.repeat(120)),...base,H:text('APP-SYNTH-4')}]).rows[0];
+  assert.equal(tooLong.status,'review');assert.ok(tooLong.issues.some(i=>i.field==='asset_tag'&&i.code==='invalid_text'));
+});
