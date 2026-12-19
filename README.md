@@ -2,6 +2,18 @@
 
 Plataforma modular de gestión interna (anteriormente Portal de Tareas). Centraliza tareas, colaboración, Recursos Humanos, documentos, recursos y herramientas. Incluye tema claro/oscuro y se puede instalar como aplicación (PWA). Inventarios es una línea de evolución futura, no un módulo activo. El cambio de identidad conserva la URL, el ID de la PWA, las cuentas, los datos y los permisos.
 
+## Equipo de desarrollo y agradecimientos
+
+Portal360 es un proyecto dirigido por Luis Carlos, desarrollado con la colaboración de asistentes de inteligencia artificial.
+
+| Participante | Contribución |
+| --- | --- |
+| Luis Carlos | Fundador, propietario, dirección del producto, decisiones y validación. |
+| [ChatGPT (OpenAI)](https://chatgpt.com/) | Asistencia en arquitectura, desarrollo, diseño, seguridad y mantenimiento. |
+| [OpenCode](https://opencode.ai/) | Asistencia en implementación, revisión, optimización y mantenimiento. |
+
+Gracias a quienes contribuyen a construir y mejorar Portal360. Consulta [CONTRIBUTORS.md](CONTRIBUTORS.md) para conocer el reconocimiento y las reglas de atribución.
+
 ## Tecnología
 
 - Interfaz estática en HTML, CSS y JavaScript, sin proceso de compilación.
