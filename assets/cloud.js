@@ -572,23 +572,29 @@
       fail(result.error);
     });
 
-    try {
-      const privateProfiles = await client.rpc('get_private_space_profiles');
-      if (!privateProfiles.error) {
-        privateSpaceProfiles = (privateProfiles.data || []).map(mapPrivateSpaceProfile);
-      }
-    } catch (error) {
-      /* Si la RPC aún no está desplegada, Mi espacio usa el fallback. */
-    }
-
-    try {
-      const visibleTaskProfiles = await client.rpc('get_visible_task_profiles');
-      if (!visibleTaskProfiles.error) {
-        taskProfiles = (visibleTaskProfiles.data || []).map(mapTaskProfile);
-      }
-    } catch (error) {
-      /* Si la RPC aún no está desplegada, se usan los perfiles visibles por RLS. */
-    }
+    // Las dos RPC consultan conjuntos independientes y mantienen sus fallbacks.
+    await Promise.all([
+      (async function () {
+        try {
+          const privateProfiles = await client.rpc('get_private_space_profiles');
+          if (!privateProfiles.error) {
+            privateSpaceProfiles = (privateProfiles.data || []).map(mapPrivateSpaceProfile);
+          }
+        } catch (error) {
+          /* Si la RPC aún no está desplegada, Mi espacio usa el fallback. */
+        }
+      })(),
+      (async function () {
+        try {
+          const visibleTaskProfiles = await client.rpc('get_visible_task_profiles');
+          if (!visibleTaskProfiles.error) {
+            taskProfiles = (visibleTaskProfiles.data || []).map(mapTaskProfile);
+          }
+        } catch (error) {
+          /* Si la RPC aún no está desplegada, se usan los perfiles visibles por RLS. */
+        }
+      })()
+    ]);
 
     const avatarCache = {};
     profiles.forEach(function (p) {
@@ -647,9 +653,8 @@
     });
     sortPrivateSpaceEntries();
     rebuildComments();
-    await hydrateAttachmentUrls();
-    await hydrateAvatarUrls();
-    await hydratePrivateSpaceImageUrls();
+    // Cada hidratación trabaja con un bucket y colecciones independientes.
+    await Promise.all([hydrateAttachmentUrls(), hydrateAvatarUrls(), hydratePrivateSpaceImageUrls()]);
 
     if (profile) {
       const fresh = profiles.find(function (p) { return p.id === profile.id; });

@@ -224,18 +224,18 @@ as $$
   select exists (
     select 1
     from public.tasks t
+    join public.profiles me on me.id = auth.uid() and me.active = true
     where t.id = p_task_id
-      and public.is_active()
       and (
-        public.is_super_admin()
+        (me.role = 'admin' and me.is_super_admin = true)
         or auth.uid() = any(t.assignee_ids)
         or t.created_by = auth.uid()
-        or (public.is_area_admin() and t.department = public.current_department())
+        or (me.role = 'admin' and me.is_super_admin = false and me.department = t.department)
         or (
-          not public.is_area_admin()
-          and public.current_department() <> 'hr'
-          and t.department = public.current_department()
+          me.role <> 'admin'
+          and me.department = t.department
           and coalesce(cardinality(t.assignee_ids), 0) = 0
+          and me.department <> 'hr'
         )
       )
   );
@@ -1999,8 +1999,7 @@ as $$
   from public.tasks t
   join public.profiles p on p.id = any(t.assignee_ids)
   where p.active = true
-    and public.is_active()
-    and public.can_view_task(t.id)
+    and public.can_view_task_row_ids(t.department, t.assignee_ids, t.created_by)
   order by p.name;
 $$;
 
