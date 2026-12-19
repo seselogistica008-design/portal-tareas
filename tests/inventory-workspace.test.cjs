@@ -756,3 +756,12 @@ test('asset edits without location leave the recorded location untouched',()=>{
   const created=buildRecordFields('asset',null,{category_code:'scanner',serial_number:'SYNTH002',operational_state:'unknown'});
   assert.equal(Object.hasOwn(created,'location_id'),false);
 });
+
+test('filtered asset hashes decode only exact estado and category routes',()=>{
+  const {decodeAssetFilterFromHash,decodeAssetFilter}=require('../assets/inventory-workspace.js');
+  assert.deepEqual(decodeAssetFilterFromHash('#/inventarios/activos/estado/available'),decodeAssetFilter('estado','available'));
+  assert.deepEqual(decodeAssetFilterFromHash('#/inventarios/activos/categoria/phone'),decodeAssetFilter('categoria','phone'));
+  for(const hash of ['#/inventarios/activos','#/inventarios/activos/estado','#/inventarios/activos/estado/desconocido','#/inventarios/activos/estado/unknown/extra','#/otra/activos/estado/unknown','',null]){
+    assert.equal(decodeAssetFilterFromHash(hash),null);
+  }
+});

@@ -122,8 +122,6 @@
 .inventory-workspace .inv-asset-card { align-content:start; align-items:start; padding:16px; gap:9px; }
 .inventory-workspace .inv-asset-card .inv-muted { line-height:1.5; }
 .inventory-workspace .inv-asset-card > .btn,.inventory-workspace .inv-asset-histories .inv-dashboard-content > .btn { min-height:34px; height:auto; padding:7px 12px; }
-.inventory-workspace .inv-asset-qr > p:empty,.inventory-workspace .inv-asset-qr > div:empty { display:none; }
-.inventory-workspace .inv-asset-qr canvas { display:block; margin-bottom:9px; max-width:100%; }
 .inventory-workspace .inv-asset-histories { gap:0; padding:14px 16px; }
 .inventory-workspace .inv-asset-histories > h3 { margin:0 0 9px; }
 .inventory-workspace .inv-asset-disclosure { border-top:1px solid var(--line); min-width:0; }
