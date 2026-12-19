@@ -5,13 +5,15 @@ Documento de mantenimiento del rediseño visual integral ejecutado por OpenCode 
 ## Alcance
 
 - **Incluido:** Dashboard, navegación lateral, tablero Kanban, listado y detalle de tareas (incluidos adjuntos, historial, comentarios, editor enriquecido, emojis y reacciones), Recursos, Biblioteca, Equipo, Administración, Perfil/Personalización, Mi espacio, Notificaciones y componentes compartidos de las vistas incluidas.
-- **Excluido y preservado:** Inventarios, Splan y CV no reciben la capa visual Nexus en su contenido interno. Tampoco se añadió buscador global, Ctrl+K, command palette ni módulo de ubicaciones.
+- **Módulos de gestión incluidos en la segunda iteración:** Inventarios, Splan y CV reciben una capa visual propia en `assets/nexus-modules.css` (cargada después de `inventory-import-view.css`), sin alterar su lógica, permisos ni contratos de datos.
+- **Sin añadidos fuera de alcance:** no se añadió buscador global, Ctrl+K, command palette ni módulo de ubicaciones.
 - **Sin cambios de datos:** no se modificaron Supabase, SQL, RLS, Storage, Edge Functions, autenticación, permisos ni contratos de datos.
 
 ## Arquitectura visual
 
 - Nueva hoja **assets/nexus.css**, cargada después de styles.css y antes de inventory-import-view.css, precacheada en sw.js.
-- Ámbitos seguros: .nexus-app, .nexus-workspace, .nexus-modal y selectores de navegación/notificaciones compartidas. Los módulos excluidos no reciben la clase nexus-app/nexus-workspace.
+- Nueva hoja **assets/nexus-modules.css**, cargada después de inventory-import-view.css para Inventarios, Splan y CV, también precacheada en sw.js.
+- Ámbitos: .nexus-app (shell y navegación en todas las vistas autenticadas), .nexus-workspace (módulos de productividad), .nexus-module.nexus-inventory / .nexus-splan / .nexus-cvs (módulos de gestión), .nexus-modal y notificaciones compartidas.
 - Los modales de vistas incluidas reciben .nexus-modal desde openModal; los de Inventarios, Splan y CV conservan su modal base.
 - Los colores de acento salen de --primary, --primary-rgb, --accent y --accent-rgb. Los semánticos de estado (éxito, aviso, error, prioridades) se mantienen independientes.
 - Aspekta, la iconografía de assets/icons.js y la identidad geométrica modular se conservan. No se añadieron fuentes, binarios ni dependencias.
@@ -26,6 +28,9 @@ Documento de mantenimiento del rediseño visual integral ejecutado por OpenCode 
 - **Recursos, Biblioteca, Equipo, Administración y Perfil:** tarjetas/paneles refinados con hover contenido, iconografía y metadatos más legibles, separación clara de acciones destructivas y personalización visual intacta por usuario.
 - **Mi espacio:** se conserva su carácter cálido y especial, animaciones propias y toda la lógica de contenido privado.
 - **Notificaciones:** popover y centro con jerarquía y transición de apertura; campana, no leídas y descartes individuales intactos.
+- **Inventarios:** pestañas, paneles, tarjetas de métricas con tono semántico, tablas, formularios, estados y fichas de activo refinados con la capa Nexus; sin tocar datos ni flujos de inventario.
+- **Splan:** zona de carga, formulario, resumen, tarjetas de correo, badges y avisos con estilo propio; la hoja imprimible del pase conserva su diseño blanco independiente.
+- **CV / Resumir CVs:** pestañas, zona de carga, cola, resultados, secciones de ficha, análisis, evidencias, historial y modales refinados; sin cambios en procesamiento ni permisos.
 - **Login:** no se reemplazó el concepto orbital de ChatGPT; se mantuvo su identidad y personalización.
 
 ## Animaciones y accesibilidad
@@ -37,7 +42,7 @@ Documento de mantenimiento del rediseño visual integral ejecutado por OpenCode 
 ## Caché PWA
 
 - sw.js precachea ./assets/nexus.css.
-- CACHE_VERSION: portal-tareas-v171.
+- CACHE_VERSION: portal-tareas-v172.
 
 - Refuerzo de cascada: selectores Nexus con prefijo `.nexus-app` para que el rediseño prevalezca sobre reglas heredadas de temas antiguos en modo claro y oscuro.
 

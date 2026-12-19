@@ -3,6 +3,7 @@
    Solo estiliza estos módulos; no altera lógica, datos ni permisos. */
 
 /* Shell compartido de módulos */
+.nexus-app .content.nexus-module { max-width: 1680px; padding: clamp(20px, 2.2vw, 32px) clamp(16px, 2.4vw, 34px) 72px; }
 .nexus-module .view-head {
   position: relative; overflow: hidden; align-items: center; padding: clamp(18px, 2.2vw, 26px);
   margin-bottom: 16px; border: 1px solid var(--line); border-radius: 18px;
@@ -278,6 +279,7 @@
 
 /* Adaptación responsive de módulos */
 @media (max-width: 700px) {
+  .nexus-app .content.nexus-module { padding: 16px 14px 56px; }
   .nexus-module .view-head { align-items: flex-start; flex-direction: column; gap: 12px; padding: 18px 16px; }
   .nexus-module .view-head h1 { font-size: 24px; }
   .nexus-module.nexus-splan .splan-summary { align-items: flex-start; flex-direction: column; }
