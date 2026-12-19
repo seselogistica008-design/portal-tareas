@@ -1,4 +1,3 @@
-successfully downloaded text file (SHA: fb3dd6ad1cb5fb23193fa6373c95103d7bbca694)
 /* Service worker de Portal360.
    Cachea la interfaz para que el portal abra sin conexión. Los datos de
    Supabase no se cachean: son peticiones a otro origen y pueden contener

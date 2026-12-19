@@ -1,4 +1,3 @@
-successfully downloaded text file (SHA: 6fe1e952af71df5f22debc761794d0b68cb24161)
 /* Portal360: interfaz, vistas y eventos. Sin frameworks ni dependencias. */
 (function () {
   'use strict';
