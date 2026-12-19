@@ -7541,7 +7541,6 @@ begin
   for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) order by key loop
     if (v_key in ('imei1','imei2') and v_asset.category_code not in ('scanner','phone','tablet'))
        or (v_key in ('iccid','phone_number') and v_asset.category_code<>'sim')
-       or (v_key='notes' and v_asset.category_code<>'computer')
        or (v_key='part_number' and v_asset.category_code='computer') then
       raise exception using errcode='22023',message='Identificador no corresponde a la categoría';
     end if;
