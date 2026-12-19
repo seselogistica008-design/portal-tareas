@@ -16,7 +16,7 @@
     return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route,assetId]);
   }
   function normalizeDashboard(value){
-    const keys=['total','in_custody','available','repair','unknown','retired','lost','stock_units'];
+    const keys=['total','in_custody','available','repair','in_storage','warranty','unknown','retired','lost','stock_units'];
     if(!value||typeof value!=='object'||!Array.isArray(value.categories))throw new Error('Resumen inválido');
     const out={};for(const k of keys){
       if(!Number.isSafeInteger(value[k])||value[k]<0)throw new Error('Resumen inválido');
@@ -29,11 +29,12 @@
       seen.add(c.code);return {code:c.code,label:c.label,active:c.active,total:c.total};
     });
     if(out.categories.reduce((a,c)=>a+c.total,0)!==out.total||
-      out.available+out.in_custody>out.total||out.repair+out.unknown+out.retired+out.lost>out.total)
+      out.available+out.in_custody>out.total||out.repair+out.in_storage+out.warranty+out.unknown+out.retired+out.lost>out.total||
+       out.available+out.repair+out.warranty+out.unknown+out.retired+out.lost>out.total)
       throw new Error('Resumen inconsistente');
     return out;
   }
-  const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',repair:'En reparación',retired:'Retirado',lost:'Extraviado'});
+  const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',in_storage:'Resguardo',repair:'En reparación',warranty:'En garantía',retired:'Retirado',lost:'Extraviado'});
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const nameOf=a=>[a.brand,a.model].filter(Boolean).join(' ')||a.category_label||a.category_code||'Activo';
   // Location filters refer to the asset's own registered location, not
@@ -107,7 +108,7 @@
   function transferEligible(data){
     const a=data?.asset;
     return !!a&&typeof a.id==='string'&&uuid.test(a.id)&&Number.isSafeInteger(a.revision)&&a.revision>=1&&a.revision<Number.MAX_SAFE_INTEGER&&
-      ['unknown','operational','repair'].includes(a.operational_state)&&data.retirement===null&&validLocationId(a.location_id)&&
+      ['unknown','operational','repair','in_storage','warranty'].includes(a.operational_state)&&data.retirement===null&&validLocationId(a.location_id)&&
       (a.location_id===null?a.location_name===null:typeof a.location_name==='string'&&!!a.location_name.trim())&&
       Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length===0&&data.links_more===false;
   }
@@ -121,7 +122,7 @@
   function groupTransferEligible(data,manage){
     const a=data?.asset;
     return manage===true&&!!a&&typeof a.id==='string'&&uuid.test(a.id)&&typeof a.location_id==='string'&&uuid.test(a.location_id)&&
-      ['unknown','operational','repair'].includes(a.operational_state)&&data.retirement===null&&
+      ['unknown','operational','repair','in_storage','warranty'].includes(a.operational_state)&&data.retirement===null&&
       Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length>=1&&data.links.length<=50&&
       data.links_more===false&&data.links.every(l=>l?.direction==='child');
   }
@@ -173,7 +174,7 @@
   function retirementEligible(data,manage){
     const a=data?.asset;
     return manage===true&&!!a&&typeof a.id==='string'&&uuid.test(a.id)&&Number.isSafeInteger(a.revision)&&a.revision>=1&&a.revision<Number.MAX_SAFE_INTEGER&&
-      ['unknown','operational','repair'].includes(a.operational_state)&&data.retirement===null&&
+      ['unknown','operational','repair','in_storage','warranty'].includes(a.operational_state)&&data.retirement===null&&
       Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length===0&&data.links_more===false;
   }
   function buildRetirementRequest(data,manage,reason,verified,requestId){
@@ -184,7 +185,7 @@
   function normalizeRetirement(value,asset){
     if(value===null)return null; // Legacy retired records have no invented provenance.
     if(!value||asset.operational_state!=='retired'||typeof value.request_id!=='string'||!uuid.test(value.request_id)||
-      !Object.hasOwn(retirementReasons,value.reason)||!['unknown','operational','repair'].includes(value.previous_state)||
+      !Object.hasOwn(retirementReasons,value.reason)||!['unknown','operational','repair','in_storage','warranty'].includes(value.previous_state)||
       !Number.isSafeInteger(value.previous_revision)||value.previous_revision<1||value.new_revision!==value.previous_revision+1||
       value.new_revision!==asset.revision||typeof value.occurred_at!=='string'||!Number.isFinite(Date.parse(value.occurred_at)))
       throw new Error('Baja no verificable.');
@@ -865,7 +866,7 @@
         return {action:'return',assignmentId:s.assignment_id,personName:s.display_name,assignedAt:s.assigned_at};
       return null;
     }
-    return data.custody.length===0&&data.links_more===false&&a.operational_state==='operational'?{action:'assign'}:null;
+    return data.custody.length===0&&data.links_more===false&&['operational','in_storage'].includes(a.operational_state)?{action:'assign'}:null;
   }
   function buildAssignmentRequest(action,subjectId,relatedId,requestId){
     if(!['assign','return'].includes(action)||![subjectId,relatedId,requestId].every(v=>typeof v==='string'&&uuid.test(v)))
@@ -2462,14 +2463,14 @@
             const data=normalizeDashboard(await api.dashboard());
             if(!alive||seq!==request)return;
             const stats=el('div',null,'inv-stats');
-            for(const [label,k] of [['Activos individuales','total'],['En custodia','in_custody'],['Disponibles','available'],['En reparación','repair'],['Estado por verificar','unknown'],['Retirados','retired'],['Extraviados','lost'],['Unidades de stock','stock_units']]){
+            for(const [label,k] of [['Activos individuales','total'],['En custodia','in_custody'],['Disponibles','available'],['Resguardo','in_storage'],['En reparación','repair'],['En garantía','warranty'],['Estado por verificar','unknown'],['Retirados','retired'],['Extraviados','lost'],['Unidades de stock','stock_units']]){
               const card=el('div',null,'inv-panel');card.append(el('strong',data[k].toLocaleString('es-MX')),el('span',label,'inv-muted'));stats.append(card);
             }
             const categories=el('div',null,'inv-panel');categories.append(el('h3','Activos por categoría'));
             const list=el('ul',null,'inv-file-list');
             for(const c of data.categories){const li=el('li',null,'inv-category-row');li.append(el('span',c.label+(c.active?'':' · Inactiva')),el('strong',c.total.toLocaleString('es-MX')));list.append(li);}
             categories.append(list);
-            content.replaceChildren(stats,el('p','La custodia puede coincidir con un estado físico. El stock por cantidad se contabiliza aparte.','inv-muted'),categories);
+            content.replaceChildren(stats,el('p','Disponibles incluye equipos operativos o en resguardo sin custodia ni vínculo como accesorio. La custodia puede coincidir con un estado físico. El stock por cantidad se contabiliza aparte.','inv-muted'),categories);
           }catch(_){if(alive&&seq===request)content.replaceChildren(el('p','Resumen no disponible. Comprueba conexión, permisos y que la base de inventarios esté habilitada.','inv-status'));}
           finally{if(alive&&seq===request)refresh.disabled=false;}
         }

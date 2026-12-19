@@ -21,7 +21,7 @@ test('route key changes with identity, role, area and route; denied routes retur
   assert.equal(contextKey({...p,active:false},'dashboard'),null);
   assert.equal(contextKey(p,'unknown'),null);
 });
-const summary={total:4,in_custody:2,available:1,repair:1,unknown:0,retired:0,lost:0,stock_units:30,categories:[{code:'scanner',label:'Escáneres',active:true,total:4}]};
+const summary={total:4,in_custody:2,available:1,repair:1,in_storage:0,warranty:0,unknown:0,retired:0,lost:0,stock_units:30,categories:[{code:'scanner',label:'Escáneres',active:true,total:4}]};
 test('stock and custody are independent of asset totals',()=>{
   assert.deepEqual(normalizeDashboard(summary),summary);
   assert.notStrictEqual(normalizeDashboard(summary).categories,summary.categories);
@@ -32,6 +32,9 @@ test('invalid or incomplete summary fails closed, not fake zeros',()=>{
   assert.throws(()=>normalizeDashboard({...summary,available:3}));
   assert.throws(()=>normalizeDashboard({...summary,stock_units:-1}));
   assert.throws(()=>normalizeDashboard({...summary,repair:'1'}));
+  assert.throws(()=>normalizeDashboard({...summary,warranty:undefined}));
+  assert.throws(()=>normalizeDashboard({...summary,warranty:4}));
+  assert.deepEqual(normalizeDashboard({...summary,in_storage:1,warranty:1}),{...summary,in_storage:1,warranty:1});
   assert.throws(()=>normalizeDashboard({...summary,categories:[...summary.categories,{...summary.categories[0],total:0}]}));
 });
 
@@ -47,6 +50,9 @@ test('asset page validates bounded rows and unique identities',()=>{
   assert.deepEqual(normalizeAssetPage(p),p);
   assert.throws(()=>normalizeAssetPage({...p,rows:[a,a]}));
   assert.throws(()=>normalizeAssetPage({...p,more:true}));
+  for(const state of ['in_storage','warranty']){
+    const next={...p,rows:[{...a,operational_state:state}]};assert.deepEqual(normalizeAssetPage(next),next);
+  }
   assert.throws(()=>normalizeAssetPage({...p,rows:[{...a,operational_state:'assigned'}]}));
   assert.throws(()=>normalizeAssetPage(null));
 });
@@ -100,6 +106,7 @@ test('asset editor sends only permitted changes, no synthetic custody or retirem
   const old={category_code:'scanner',operational_state:'operational',serial_number:'0000123',brand:'Synthetic',location_id:'unchanged'};
   assert.deepEqual(buildRecordFields('asset',old,{serial_number:'0000123',brand:'New brand'}),{brand:'New brand'});
   assert.throws(()=>buildRecordFields('asset',old,{category_code:'phone'}));
+  for(const state of ['in_storage','warranty'])assert.deepEqual(buildRecordFields('asset',old,{operational_state:state}),{operational_state:state});
   assert.throws(()=>buildRecordFields('asset',old,{operational_state:'assigned'}));
   assert.throws(()=>buildRecordFields('asset',old,{operational_state:'retired'}));
   assert.throws(()=>buildRecordFields('asset',{...old,operational_state:'retired'},{operational_state:'operational'}));
@@ -116,6 +123,8 @@ test('assignment actions distinguish operational availability, direct and inheri
   const asset={id,operational_state:'operational'},empty={asset,custody:[],links:[],links_more:false};
   assert.deepEqual(assignmentAction(empty),{action:'assign'});
   assert.equal(assignmentAction({...empty,asset:{...asset,operational_state:'repair'}}),null);
+  assert.deepEqual(assignmentAction({...empty,asset:{...asset,operational_state:'in_storage'}}),{action:'assign'});
+  assert.equal(assignmentAction({...empty,asset:{...asset,operational_state:'warranty'}}),null);
   assert.equal(assignmentAction({...empty,links:[{direction:'parent'}]}),null);
   assert.equal(assignmentAction({...empty,links_more:true}),null);
   const direct={mode:'direct',assignment_id:assignment,person_id:person,display_name:'Synthetic',assigned_at:'2026-01-01T12:00:00Z'};

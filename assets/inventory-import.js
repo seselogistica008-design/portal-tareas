@@ -63,7 +63,7 @@
     const validSeries=v=>typeof v==='string'&&!!v&&v.length<=180&&!/[\u0000-\u001f\u007f]/.test(v)&&!/^(?:N\/?A|S\/?N|SIN SERIE|SIN NUMERO|NO APLICA|NO DISPONIBLE|-)$/i.test(v);
     const validFlags=a=>a&&typeof a.assigned==='boolean'&&typeof a.linked_before==='boolean'&&
       (a.current_parent_id===null||typeof a.current_parent_id==='string'&&uuidPattern.test(a.current_parent_id))&&
-      (!a.current_parent_id||a.linked_before)&&['unknown','operational','repair','retired','lost'].includes(a.operational_state);
+      (!a.current_parent_id||a.linked_before)&&['unknown','operational','repair','in_storage','warranty','retired','lost'].includes(a.operational_state);
     return source.map(r=>{
       if(r.row<3||r.row>10002)throw invalid();
       const issues=[...r.issues],warn=(field,code)=>issues.push({field,code});
@@ -118,7 +118,7 @@
       if(parent){
         if([...(oldSerials.get(k)||[])].some(id=>id!==parent.id))warn('parent_serial','historical_serial_conflict');
         if(parent.assigned!==false||parent.linked_before!==false||parent.current_parent_id!==null||
-            !['unknown','operational','repair'].includes(parent.operational_state))warn('parent_serial','link_snapshot_unverified');
+            !['unknown','operational','repair','in_storage','warranty'].includes(parent.operational_state))warn('parent_serial','link_snapshot_unverified');
         if(occupied.has(parent.id))warn('parent_serial','sim_parent_occupied');
       }
       return {key:rowKey(r),sourceKey:r.sourceKey,row:r.row,category:r.category,issues,status:issues.length?'review':'verify_sim',
