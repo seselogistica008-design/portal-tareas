@@ -942,11 +942,12 @@
 
   function bindAuthScene() {
     const scene = appEl.querySelector('.auth-scene');
-    if (!scene || !window.matchMedia('(pointer: fine)').matches) return;
+    if (!scene || !scene.offsetParent || !window.matchMedia('(pointer: fine)').matches) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let frame = 0;
     scene.addEventListener('pointermove', function (event) {
       if (frame) return;
+      scene.classList.add('is-tilting');
       frame = requestAnimationFrame(function () {
         frame = 0;
         const rect = scene.getBoundingClientRect();
@@ -958,6 +959,7 @@
     });
     scene.addEventListener('pointerleave', function () {
       if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      scene.classList.remove('is-tilting');
       scene.style.setProperty('--tilt-x', '0deg');
       scene.style.setProperty('--tilt-y', '0deg');
     });
