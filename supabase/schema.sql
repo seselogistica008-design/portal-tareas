@@ -6693,8 +6693,8 @@ on conflict (code) do nothing;
 create table if not exists public.inventory_identifiers (
   id uuid primary key default gen_random_uuid(),
   asset_id uuid not null references public.inventory_assets(id) on delete restrict,
-  kind text not null check (kind in ('imei1','imei2','iccid','phone_number','part_number')),
-  value text not null check (char_length(btrim(value)) between 1 and 180),
+  kind text not null check (kind in ('imei1','imei2','iccid','phone_number','part_number','notes')),
+  value text not null check (char_length(btrim(value)) >= 1 and char_length(btrim(value)) <= case when kind='notes' then 500 else 180 end),
   unique(asset_id,kind),
   check (kind not in ('imei1','imei2') or value ~ '^[0-9]{15}$'),
   check (kind <> 'iccid' or value ~ '^[0-9]{18,22}$')
@@ -7509,13 +7509,13 @@ begin
     raise exception using errcode='22023',message='Solicitud inválida';
   end if;
   for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) loop
-    if v_key not in ('imei1','imei2','iccid','phone_number','part_number')
+    if v_key not in ('imei1','imei2','iccid','phone_number','part_number','notes')
       or jsonb_typeof(v_val) not in ('string','null') then
       raise exception using errcode='22023',message='Identificador inválido';
     end if;
     if v_val='null'::jsonb then continue; end if;
     v_after:=v_val#>>'{}';
-    if char_length(v_after) not between 1 and 180 or btrim(v_after)<>v_after
+    if char_length(v_after) not between 1 and (case when v_key='notes' then 500 else 180 end) or btrim(v_after)<>v_after
       or v_after ~ '[[:cntrl:]]'
       or (v_key in ('imei1','imei2') and v_after !~ '^[0-9]{15}$')
       or (v_key='iccid' and v_after !~ '^[0-9]{18,22}$')
@@ -7540,7 +7540,9 @@ begin
   end if;
   for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) order by key loop
     if (v_key in ('imei1','imei2') and v_asset.category_code not in ('scanner','phone','tablet'))
-       or (v_key in ('iccid','phone_number') and v_asset.category_code<>'sim') then
+       or (v_key in ('iccid','phone_number') and v_asset.category_code<>'sim')
+       or (v_key='notes' and v_asset.category_code<>'computer')
+       or (v_key='part_number' and v_asset.category_code='computer') then
       raise exception using errcode='22023',message='Identificador no corresponde a la categoría';
     end if;
     select value into v_before from public.inventory_identifiers where asset_id=p_asset and kind=v_key;
