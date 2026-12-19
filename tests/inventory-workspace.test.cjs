@@ -687,3 +687,12 @@ test('physical count distinguishes observation and explicit adjustment',()=>{
   for(const bad of [{...observation,movement_id:id(6)},{...adjusted,movement_id:null},{...adjusted,counted_quantity:10},{...observation,stock_id:id(2)}])
     assert.throws(()=>normalizeStockCounts({rows:[bad],more:false},s.id));
 });
+
+test('asset edits without location leave the recorded location untouched',()=>{
+  const {buildRecordFields}=require('../assets/inventory-workspace.js');
+  const locationId='00000000-0000-4000-8000-000000000042';
+  const original={category_code:'scanner',serial_number:'SYNTH001',brand:'Before',operational_state:'unknown',location_id:locationId};
+  assert.deepEqual(buildRecordFields('asset',original,{brand:'After'}),{brand:'After'});
+  const created=buildRecordFields('asset',null,{category_code:'scanner',serial_number:'SYNTH002',operational_state:'unknown'});
+  assert.equal(Object.hasOwn(created,'location_id'),false);
+});

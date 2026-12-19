@@ -80,7 +80,7 @@
       finally{if(isAlive()){loading=false;refresh.disabled=false;}}
     }
     refresh.addEventListener('click',load);wrap.append(label,refresh,status);void load();
-    return {wrap,select};
+    return {wrap,select,refresh:load};
   }
   function normalizeAssetPage(data,filter={locationId:null,unlocated:false}){
     if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||!Array.isArray(data.categories)
@@ -348,7 +348,7 @@
     host.replaceChildren(form);update();
   }
   function mountStock(host,api,manage){
-    const doc=host.ownerDocument;let alive=true,seq=0,query='',locationId=null,cursors=[null],page=null;
+    const doc=host.ownerDocument;let alive=true,seq=0,query='',locationId=null,cursors=[null],page=null,referenceView=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
@@ -358,10 +358,18 @@
     const location=createLocationFilter(doc,api,false,()=>alive);
     const search=el('button','Buscar','btn btn-primary');search.type='submit';controls.append(label,location.wrap,search,
       btn('Limpiar filtros',()=>{input.value='';location.select.value='';query='';locationId=null;cursors=[null];void load();}));
-    if(manage)controls.append(btn('Registrar existencia',()=>void create()));
+    if(manage)controls.append(btn('Registrar existencia',()=>void create()),btn('Ubicaciones de stock',()=>openStockLocations()));
     form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();query=input.value.trim();locationId=decodeLocationFilter(location.select.value,false).locationId;cursors=[null];void load();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
     root.append(el('h2','Existencias'),el('p','Inventario por producto y ubicación, separado de los activos con custodia individual.','inv-muted'),form,content);
+    function openStockLocations(){
+      if(!alive||!manage||referenceView)return;
+      seq++;form.hidden=true;content.replaceChildren();
+      referenceView=mountReferenceCatalogs(content,api,'location',()=>{
+        if(!alive)return;
+        referenceView?.destroy();referenceView=null;void location.refresh();void load();
+      });
+    }
     function table(headings,rows){
       const wrap=el('div',null,'inv-table-wrap'),t=el('table',null,'inv-table'),head=el('thead'),hr=el('tr'),body=el('tbody');
       for(const h of headings){const th=el('th',h);th.scope='col';hr.append(th);}head.append(hr);t.append(head);
@@ -504,7 +512,7 @@
           },request=>api.createStock(request),{valid:()=>alive&&token===seq,cancel:load,open:id=>void detail(id,0)});
       }catch(error){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el alta. Verifica que existan productos y ubicaciones activos y completos.','inv-status'),btn('Volver',load));}
     }
-    void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
+    void load();return Object.freeze({destroy(){alive=false;seq++;referenceView?.destroy();referenceView=null;page=null;cursors=[];root.remove();}});
   }
 
   // Catalog rows are UUID identities, even if descriptive labels repeat.
@@ -540,21 +548,20 @@
     }
     return options;
   }
-  function mountReferenceCatalogs(host,api){
-    const doc=host.ownerDocument;let alive=true,seq=0,entity='location',cursors=[null],page=null,search='';
+  function mountReferenceCatalogs(host,api,entity='product',onBack=null){
+    if(!['product','location'].includes(entity))throw new TypeError('Catálogo inválido');
+    const doc=host.ownerDocument;let alive=true,seq=0,cursors=[null],page=null,search='';
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
     const form=el('form',null,'inv-panel'),controls=el('div',null,'inv-controls');
-    const label=el('label','Tipo de catálogo'),type=el('select');
-    for(const [v,t] of [['location','Ubicaciones'],['product','Productos para stock']]){const o=el('option',t);o.value=v;type.append(o);}label.append(type);
-    const qlabel=el('label','Buscar por nombre'),query=el('input');query.type='search';query.maxLength=160;query.autocomplete='off';qlabel.append(query);
+     const qlabel=el('label','Buscar por nombre'),query=el('input');query.type='search';query.maxLength=160;query.autocomplete='off';qlabel.append(query);
     const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
-    const create=btn('Registrar ubicación',()=>void editor(null));controls.append(label,qlabel,submit,create);form.append(controls);
+    const create=btn(entity==='location'?'Registrar ubicación de stock':'Registrar producto',()=>void editor(null));controls.append(qlabel,submit,create);if(onBack)controls.append(btn('Volver a existencias',onBack));form.append(controls);
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
-    root.append(el('h2','Administrar catálogos'),el('p','Ubicaciones operativas y productos para existencias. Las categorías de equipo son fijas por ahora; no se eliminan registros ni se ajustan cantidades desde aquí.','inv-muted'),form,content);
-    function reset(){entity=type.value;search=query.value.trim();cursors=[null];create.textContent=entity==='location'?'Registrar ubicación':'Registrar producto';void load();}
-    type.addEventListener('change',()=>{query.value='';reset();});form.addEventListener('submit',e=>{e.preventDefault();reset();});
+    root.append(el('h2',entity==='location'?'Ubicaciones de existencias':'Productos para stock'),el('p',entity==='location'?'Solo para separar los saldos de productos por cantidad; no se asignan ubicaciones a los equipos individuales.':'Registra productos para existencias; las categorías de equipos son fijas. Desde aquí no se ajustan cantidades.','inv-muted'),form,content);
+    function reset(){search=query.value.trim();cursors=[null];void load();}
+    form.addEventListener('submit',e=>{e.preventDefault();reset();});
     async function load(){
       if(!alive)return;const token=++seq,kind=entity;form.hidden=false;create.disabled=true;content.replaceChildren(el('p','Consultando…','inv-panel'));
       try{
@@ -628,7 +635,7 @@
     if(!Object.keys(out).length)throw new Error('No hay cambios para guardar.');
     return Object.freeze(out);
   }
-  function mountRecordEditor(host,api,entity,original,categories,actions,locations=[]){
+  function mountRecordEditor(host,api,entity,original,categories,actions){
     const doc=host.ownerDocument,el=(tag,text,cls)=>{
       const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;
     };
@@ -642,13 +649,14 @@
     const cancel=el('button','Cancelar','btn btn-ghost');cancel.type='button';
     let pending=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,stale=false;
     for(const [key,label,max,required] of recordSpecs[entity]){
-      if(original&&(key==='category_code'||key==='location_id'||key==='operational_state'&&original.operational_state==='retired'))continue;
-      const wrap=el('label',label),selected=['category_code','operational_state','location_id'].includes(key);
+      if(isAsset&&key==='location_id')continue; // Asset locations retired from UI; never clear existing values.
+      if(original&&(key==='category_code'||key==='operational_state'&&original.operational_state==='retired'))continue;
+      const wrap=el('label',label),selected=['category_code','operational_state'].includes(key);
       const input=el(selected?'select':'input');
       input.required=required;
       if(selected){
         const choices=key==='category_code'?[['','Selecciona una categoría'],...categories.map(c=>[c.code,c.label])]
-          :key==='location_id'?locationOptions(locations,original):Object.entries(states).filter(([code])=>code!=='retired');
+          :Object.entries(states).filter(([code])=>code!=='retired');
         for(const [value,name] of choices){const option=el('option',name);option.value=value;input.append(option);}
         input.value=original?.[key]||(key==='operational_state'?'unknown':'');
       }else{
@@ -684,7 +692,6 @@
       if(!pending){
         try{
           const values=Object.fromEntries([...inputs].map(([key,input])=>[key,input.value]));
-          if(isAsset&&values.location_id&&!locations.some(l=>l.id===values.location_id))throw new Error('Selecciona una ubicación activa o Sin ubicación registrada.');
           const fields=buildRecordFields(entity,original,values);
           pending=Object.freeze({requestId:globalThis.crypto.randomUUID(),entity,id:recordId,expected,fields});
         }catch(error){report(error.message||'No se pudo preparar el registro.','error');return;}
@@ -711,7 +718,6 @@
     });
     controls.append(save,cancel);
     form.append(el('h3',(original?'Editar ':'Registrar ')+noun));
-    if(isAsset)form.append(el('p','La ubicación registrada es descriptiva: cambiarla no entrega, devuelve ni transfiere la custodia del equipo.','inv-muted'));
     if(entity==='product')form.append(el('p','Un producto identifica existencias por cantidad; no crea activos individuales ni modifica cantidades.','inv-muted'));
     if(original&&isAsset)form.append(el('p',original.category_label+' · Revisión '+expected+(original.operational_state==='retired'?' · Retirado':''),'inv-muted'));
     form.append(fieldset,controls,status,reference);
@@ -1910,15 +1916,14 @@
     const field=(label,node)=>{const wrap=el('label',label);wrap.append(node);controls.append(wrap);return node;};
     const query=field('Buscar equipo',el('input'));query.type='search';query.maxLength=180;query.placeholder='Serie, folio, IMEI, ICCID o modelo';query.autocomplete='off';
     const category=field('Categoría',el('select')),state=field('Estado físico',el('select'));
-    const location=createLocationFilter(doc,api,true,()=>alive);controls.append(location.wrap);
     function options(node,items,value){node.replaceChildren();for(const [key,label] of items){const o=el('option',label);o.value=key;node.append(o);}node.value=value;}
     options(category,[['','Todas']],'');options(state,[['','Todos'],...Object.entries(states)],'');
     const submit=el('button','Buscar','btn btn-primary');submit.type='submit';
-    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';location.select.value='';search();}),btn('Registrar activo',()=>void editor(null)));
+    controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';search();}),btn('Registrar activo',()=>void editor(null)));
     form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
     root.append(el('h2','Catálogo de activos'),el('p','Busca por datos del equipo o por identificador completo (IMEI, ICCID, teléfono o número de parte). Las existencias por cantidad se gestionan por separado.','inv-muted'),form,content);
-    function search(){filters={query:query.value.trim(),category:category.value,state:state.value,...decodeLocationFilter(location.select.value,true)};cursors=[null];void load();}
+    function search(){filters={query:query.value.trim(),category:category.value,state:state.value,locationId:null,unlocated:false};cursors=[null];void load();}
     const busy=()=>{content.replaceChildren(el('p','Consultando…','inv-panel'));};
     async function load(){
       if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=false;busy();
@@ -1931,18 +1936,15 @@
     }
     function renderList(){
       const wrap=el('div',null,'inv-table-wrap'),table=el('table',null,'inv-table'),thead=el('thead'),hr=el('tr');
-      for(const label of ['Equipo','Categoría','Serie / folio','Estado físico','Ubicación registrada','Ficha']){const h=el('th',label);h.scope='col';hr.append(h);}thead.append(hr);table.append(thead);
+      for(const label of ['Equipo','Categoría','Serie / folio','Estado físico','Ficha']){const h=el('th',label);h.scope='col';hr.append(h);}thead.append(hr);table.append(thead);
       const body=el('tbody');
       for(const a of page.rows){
         const tr=el('tr'),identity=el('td'),action=el('td');
         identity.append(el('div',a.serial_number||'Sin serie'),el('div',a.asset_tag||'Sin folio','inv-muted'));
         action.append(btn('Ver ficha',()=>void detail(a.id)));
-        const place=el('td');
-        place.append(el('div',a.location_name||'Sin ubicación registrada'));
-        if(a.location_id)place.append(el('div',a.location_id.slice(0,8)+(a.location_active?'':' · Inactiva'),'inv-muted'));
-        tr.append(el('td',nameOf(a)),el('td',a.category_label),identity,el('td',states[a.operational_state]),place,action);body.append(tr);
+        tr.append(el('td',nameOf(a)),el('td',a.category_label),identity,el('td',states[a.operational_state]),action);body.append(tr);
       }
-      if(!page.rows.length){const tr=el('tr'),td=el('td','No hay activos con estos filtros.');td.colSpan=6;tr.append(td);body.append(tr);}
+      if(!page.rows.length){const tr=el('tr'),td=el('td','No hay activos con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
       table.append(body);wrap.append(table);
       const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
       prev.disabled=cursors.length===1;next.disabled=!page.more;
@@ -1968,12 +1970,12 @@
       if(!alive)return;
       if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;busy();
       try{
-        const [categories,locations]=await Promise.all([original?[]:api.dashboard().then(d=>normalizeDashboard(d).categories.filter(c=>c.active)),original?[]:api.activeLocations()]);
+        const categories=original?[]:normalizeDashboard(await api.dashboard()).categories.filter(c=>c.active);
         if(!alive||token!==seq)return;
         if(!original&&!categories.length)throw new Error('Sin categorías activas');
         mountRecordEditor(content,api,'asset',original,categories,{
           valid:()=>alive&&token===seq,cancel:()=>original?void detail(original.id):void load(),open:id=>void detail(id)
-        },locations);
+        });
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el formulario.','inv-status'),btn('Volver',()=>original?void detail(original.id):void load()));}
     }
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
@@ -2117,16 +2119,11 @@
         content.replaceChildren(btn('Volver al catálogo',backCatalog),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
         if(a.operational_state!=='retired')content.append(btn('Editar activo',()=>void editor(a)));
         const fields=section('Datos del equipo'),dl=el('dl',null,'inv-record-fields');
-        for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Ubicación',a.location_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
+        for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
           dl.append(el('dt',label),el('dd',value??'—'));
         }
         fields.append(dl);
         mountAssetQr(section('Etiqueta QR de acceso privado'),id,token);
-        const locationHistory=section('Ubicación e historial de cambios');
-        if(transferEligible(data))locationHistory.append(btn('Registrar cambio de ubicación',()=>void transferEditor(data)));
-        else if(groupTransferEligible(data,manage))locationHistory.append(btn('Trasladar equipo y accesorios',()=>void groupTransferEditor(data)));
-        else locationHistory.append(el('p','No se permite cambiar la ubicación si el equipo está retirado, extraviado, bajo custodia, vinculado o su información no es verificable. El traslado coordinado se realiza desde el equipo principal por un administrador.','inv-muted'));
-        mountTransferHistory(locationHistory,api,a.id,{valid:()=>alive&&token===seq});
         if(a.operational_state==='retired'){
           const panel=section('Baja registrada');
           if(retirement){
