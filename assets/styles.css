@@ -5350,3 +5350,47 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 @media (min-width: 1024px) and (max-height: 760px) { .auth-pitch h2 { font-size: clamp(22px, 2.2vw, 28px); } .auth-pitch-note { display: none; } }
 @media (min-width: 1024px) and (max-height: 620px) { .auth-brand .auth-scene { display: none; } .auth-brand { grid-template-rows: 1fr; align-content: center; } }
 @media (prefers-reduced-motion: reduce) { .auth-particle, .auth-pitch, .auth-link, .auth-tile-glass::after, .auth-core::before { animation: none !important; } .auth-particle { display: none; } }
+
+/* Aurora dashboard · ámbito exclusivo del Resumen principal. */
+.dash-aurora { display: grid; gap: clamp(14px, 1.6vw, 22px); }
+.dash-aurora > * { animation: aurora-rise .5s var(--ease, cubic-bezier(.23, 1, .32, 1)) both; }
+.dash-aurora > :nth-child(2) { animation-delay: 40ms; }
+.dash-aurora > :nth-child(3) { animation-delay: 80ms; }
+.dash-aurora > :nth-child(4) { animation-delay: 120ms; }
+.dash-aurora > :nth-child(5) { animation-delay: 160ms; }
+.dash-aurora .view-head,
+.dash-aurora .hr-hero { position: relative; overflow: hidden; border-radius: 20px; border: 1px solid var(--line); background: radial-gradient(520px 240px at 100% 0%, rgba(var(--primary-rgb), .12), transparent 62%), var(--surface); box-shadow: 0 24px 55px -45px rgba(var(--primary-rgb), .5); }
+.dash-aurora .view-head { padding: clamp(20px, 2.6vw, 30px); }
+.dash-aurora .view-head::before { content: ""; position: absolute; top: 0; left: 24px; width: 38%; height: 1px; background: linear-gradient(90deg, transparent, var(--primary), transparent); opacity: .7; }
+.dash-aurora .eyebrow { color: var(--muted); font-size: 10.5px; letter-spacing: .06em; }
+.dash-aurora .view-head h1 { color: var(--ink); font-size: clamp(24px, 2.6vw, 32px); font-weight: 650; letter-spacing: -.04em; line-height: 1.1; }
+.dash-aurora .view-head .sub { max-width: 62ch; color: var(--muted); }
+.dash-aurora .stats-grid { gap: 14px; }
+.dash-aurora .stat-card { position: relative; overflow: hidden; border-radius: 18px; background: linear-gradient(165deg, rgba(var(--primary-rgb), .07), transparent 55%), var(--surface); box-shadow: 0 18px 40px -38px rgba(var(--primary-rgb), .6); transition: transform .18s var(--ease, ease), border-color .18s ease, box-shadow .18s ease; }
+.dash-aurora .stat-card::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: linear-gradient(90deg, transparent, rgba(var(--primary-rgb), .5), transparent); opacity: .5; }
+.dash-aurora .stat-card:hover { transform: translateY(-3px); border-color: rgba(var(--primary-rgb), .3); box-shadow: 0 24px 44px -30px rgba(var(--primary-rgb), .55); }
+.dash-aurora .stat-icon { border-radius: 12px; }
+.dash-aurora .stat-value { font-size: clamp(26px, 2.4vw, 32px); }
+.dash-aurora .dashboard-charts { margin-top: 0; }
+.dash-aurora .chart-card { border-radius: 18px; background: var(--surface); }
+.dash-aurora .chart-card:first-child { background: linear-gradient(170deg, rgba(var(--primary-rgb), .06), transparent 60%), var(--surface); }
+.dash-aurora .chart-bar-track { background: rgba(var(--primary-rgb), .08); }
+.dash-aurora .dash-grid { margin-top: 0; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 16px; }
+.dash-aurora .card { border-radius: 18px; }
+.dash-aurora .card-head h2 { font-size: 13px; letter-spacing: -.01em; }
+.dash-aurora .mini-task:hover,
+.dash-aurora .team-mini:hover { background: rgba(var(--primary-rgb), .06); }
+.dash-aurora .mini-task-title,
+.dash-aurora .activity-body p strong { color: var(--ink); }
+.dash-aurora .team-mini-name { color: var(--text-2); }
+.dash-aurora .bar { background: rgba(var(--primary-rgb), .10); }
+.dash-aurora .check-round:hover { border-color: var(--primary); background: rgba(var(--primary-rgb), .10); color: var(--primary); }
+@keyframes aurora-rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+@media (min-width: 1100px) {
+  .dash-aurora .stats-grid { grid-template-columns: 1.35fr 1fr 1fr 1fr; }
+  .dash-aurora .dashboard-charts { grid-template-columns: 1.3fr 1fr 1fr; }
+}
+@media (max-width: 1000px) { .dash-aurora .dash-grid { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .dash-aurora .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .dash-aurora .stats-grid { grid-template-columns: 1fr; } .dash-aurora .view-head { border-radius: 16px; } }
+@media (prefers-reduced-motion: reduce) { .dash-aurora > * { animation: none !important; } .dash-aurora .stat-card { transition: none; } }
