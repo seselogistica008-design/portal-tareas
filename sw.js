@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v173';
+const CACHE_VERSION = 'portal-tareas-v174';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -38,7 +38,6 @@ const APP_SHELL = [
   './assets/nexus-modules.css',
   './assets/inventory-responsiva.js',
   './assets/inventory-responsiva-docx.js',
-  './assets/inventory-asset-qr.js',
   './assets/inventory-workspace.js',
   './assets/app.js',
   './assets/avatar-presets.json',
