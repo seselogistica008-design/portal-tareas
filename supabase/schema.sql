@@ -8073,22 +8073,55 @@ create index if not exists inventory_assets_location_page_idx on public.inventor
 create index if not exists inventory_stock_location_page_idx on public.inventory_stock(location_id,id);
 
 -- Fase 3C/4H: bounded, read-only asset directory, including registered location.
--- Replace the old signature without leaving conflicting PostgREST overloads.
+-- Replace old signatures without leaving conflicting PostgREST overloads.
+-- p_sort='id' keeps the legacy UUID order for cached clients; new clients use
+-- semantic orderings with an opaque keyset cursor returned as next_cursor.
 drop function if exists public.inventory_asset_page(text,text,text,uuid);
+drop function if exists public.inventory_asset_page(text,text,text,uuid,uuid,boolean);
 create or replace function public.inventory_asset_page(
   p_query text default '',p_category text default null,p_state text default null,p_after uuid default null,
-  p_location uuid default null,p_unlocated boolean default false
+  p_location uuid default null,p_unlocated boolean default false,
+  p_sort text default 'id',p_cursor text default null
 ) returns jsonb language plpgsql stable security invoker set search_path=''
 as $inventory_asset_page$
-declare v_data jsonb; v_query text:=lower(btrim(coalesce(p_query,'')));
+declare
+  v_data jsonb;
+  v_query text:=lower(btrim(coalesce(p_query,'')));
+  v_sort text:=coalesce(p_sort,'id');
+  v_cursor jsonb;
+  v_cursor_key text;
+  v_cursor_id uuid;
 begin
   if auth.uid() is null or not (public.is_it() or public.is_super_admin()) then
     raise exception using errcode='42501',message='Acceso a inventarios denegado';
   end if;
   if char_length(v_query)>180 or (p_category is not null and char_length(p_category)>40)
     or (p_state is not null and p_state not in ('unknown','operational','repair','in_storage','warranty','retired','lost','available','in_custody'))
-    or p_unlocated is null or (p_unlocated and p_location is not null) then
+    or p_unlocated is null or (p_unlocated and p_location is not null)
+    or v_sort not in ('id','equipo','folio','serie','estado')
+    or (p_cursor is not null and char_length(p_cursor)>4096) then
     raise exception using errcode='22023',message='Filtros inválidos';
+  end if;
+  if (v_sort='id' and p_cursor is not null) or (v_sort<>'id' and p_after is not null) then
+    raise exception using errcode='22023',message='Filtros inválidos';
+  end if;
+  if p_cursor is not null then
+    if p_cursor !~* '^[0-9a-f]+$' or length(p_cursor)%2<>0 then
+      raise exception using errcode='22023',message='Filtros inválidos';
+    end if;
+    begin
+      v_cursor:=convert_from(decode(p_cursor,'hex'),'UTF8')::jsonb;
+    exception when others then
+      raise exception using errcode='22023',message='Filtros inválidos';
+    end;
+    if jsonb_typeof(v_cursor)<>'array' or jsonb_array_length(v_cursor)<>3
+      or jsonb_typeof(v_cursor->0)<>'string' or jsonb_typeof(v_cursor->1)<>'string' or jsonb_typeof(v_cursor->2)<>'string'
+      or (v_cursor->>0) is distinct from v_sort
+      or (v_cursor->>2) !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception using errcode='22023',message='Filtros inválidos';
+    end if;
+    v_cursor_key:=v_cursor->>1;
+    v_cursor_id:=(v_cursor->>2)::uuid;
   end if;
   -- Identical custody semantics to inventory_dashboard: direct assignment or
   -- a currently linked child of an assigned primary device. Filter before paging.
@@ -8100,15 +8133,36 @@ begin
     select asset_id from current_assignments
     union
     select l.child_asset_id from current_links l join current_assignments a on a.asset_id=l.parent_asset_id
-  ), candidates as (
+  ), base as (
     select a.id,a.category_code,c.label as category_label,a.asset_tag,a.serial_number,a.brand,a.model,
       a.model_number,a.device_name,a.operational_state,a.location_id,l.name as location_name,l.active as location_active,
       exists(select 1 from custody c where c.asset_id=a.id) as in_custody,
-      exists(select 1 from current_links l where l.child_asset_id=a.id) as linked_child
+      exists(select 1 from current_links l where l.child_asset_id=a.id) as linked_child,
+      case v_sort
+        when 'equipo' then
+          lower(c.label)||E'\x1f'||lower(coalesce(a.brand,''))||E'\x1f'||lower(coalesce(a.model,''))||E'\x1f'||lower(coalesce(a.serial_number,''))
+        when 'folio' then
+          case
+            when btrim(coalesce(a.asset_tag,''))='' then '3'
+            when btrim(a.asset_tag) ~ '^[0-9]+$' then
+              '0:'||lpad(length(coalesce(nullif(ltrim(btrim(a.asset_tag),'0'),''),'0')),10,'0')||':'||coalesce(nullif(ltrim(btrim(a.asset_tag),'0'),''),'0')
+            when btrim(a.asset_tag) ~ '^.*[^0-9]-[0-9]+$' then
+              '1:'||lower(regexp_replace(btrim(a.asset_tag),'-[0-9]+$',''))||':'||
+              lpad(length(substring(btrim(a.asset_tag) from '([0-9]+)$')),10,'0')||':'||substring(btrim(a.asset_tag) from '([0-9]+)$')
+            else '2:'||lower(btrim(a.asset_tag))
+          end
+        when 'serie' then
+          case when nullif(btrim(coalesce(a.serial_number,'')),'') is null then '1' else '0:'||lower(btrim(a.serial_number)) end
+        when 'estado' then
+          (case a.operational_state
+            when 'unknown' then '0' when 'operational' then '1' when 'in_storage' then '2'
+            when 'repair' then '3' when 'warranty' then '4' when 'retired' then '5' when 'lost' then '6' else '9'
+          end)||':'||lower(c.label)||E'\x1f'||lower(coalesce(a.brand,''))||E'\x1f'||lower(coalesce(a.model,''))||E'\x1f'||lower(coalesce(a.serial_number,''))
+        else null
+      end as sort_key
     from public.inventory_assets a join public.inventory_categories c on c.code=a.category_code
     left join public.inventory_locations l on l.id=a.location_id
-    where (p_after is null or a.id>p_after)
-      and (p_location is null or a.location_id=p_location)
+    where (p_location is null or a.location_id=p_location)
       and (not p_unlocated or a.location_id is null)
       and (p_category is null or a.category_code=p_category)
       and (p_state is null or a.operational_state=p_state
@@ -8119,19 +8173,37 @@ begin
       and (v_query='' or exists(select 1 from unnest(array[a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name]) s(value)
         where strpos(lower(s.value),v_query)>0)
         or exists(select 1 from public.inventory_identifiers i where i.asset_id=a.id and lower(i.value)=v_query))
-    order by a.id limit 26
-  ), page as (select * from candidates order by id limit 25)
+  ), candidates as (
+    select b.* from base b
+    where (v_sort='id' and (p_after is null or b.id>p_after))
+       or (v_sort<>'id' and (v_cursor_key is null
+          or b.sort_key collate "C" > v_cursor_key collate "C"
+          or (b.sort_key=v_cursor_key and b.id>v_cursor_id)))
+  ), page as (
+    select c.* from candidates c
+    order by case when v_sort<>'id' then c.sort_key end collate "C",c.id
+    limit 25
+  )
   select jsonb_build_object(
-    'rows',coalesce((select jsonb_agg(to_jsonb(p) order by p.id) from page p),'[]'::jsonb),
+    'rows',coalesce((
+      select jsonb_agg((to_jsonb(p)-'sort_key') order by case when v_sort<>'id' then p.sort_key end collate "C",p.id)
+      from page p),'[]'::jsonb),
     'more',(select count(*)>25 from candidates),
+    'next_cursor',case when v_sort<>'id' then (
+      select case when (select count(*)>25 from candidates) then
+        encode(convert_to(jsonb_build_array(v_sort,last_row.sort_key,last_row.id::text)::text,'UTF8'),'hex')
+      end
+      from (select p.sort_key,p.id from page p
+        order by case when v_sort<>'id' then p.sort_key end collate "C",p.id offset 24 limit 1) last_row
+    ) else null end,
     'categories',(select coalesce(jsonb_agg(jsonb_build_object('code',code,'label',label) order by label,code),'[]'::jsonb)
       from public.inventory_categories)
   ) into v_data;
   return v_data;
 end
 $inventory_asset_page$;
-revoke all on function public.inventory_asset_page(text,text,text,uuid,uuid,boolean) from public,anon,authenticated,service_role;
-grant execute on function public.inventory_asset_page(text,text,text,uuid,uuid,boolean) to authenticated;
+revoke all on function public.inventory_asset_page(text,text,text,uuid,uuid,boolean,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_asset_page(text,text,text,uuid,uuid,boolean,text,text) to authenticated;
 
 create or replace function public.inventory_asset_detail(p_asset uuid)
 returns jsonb language plpgsql stable security invoker set search_path=''
