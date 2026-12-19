@@ -82,3 +82,14 @@ test('retired matching identity is review only; no replacement or baseline propo
   assert.equal(r.status,'review');assert.equal(r.match,null);assert.equal(r.comparison,null);
   assert.ok(r.issues.some(i=>i.code==='retired_asset'));
 });
+
+test('omitted name preserves local and source baseline while missing serial is not eligible',()=>{
+  const source={...row('001'),notices:[{field:'device_name',code:'optional_placeholder_omitted'}]};
+  const p=plan([sheet('file',source)],[asset('a','001',{device_name:'LOCAL'})],{a:{file:{serial_number:'001',device_name:'OLD'}}});
+  assert.equal(p.rows[0].status,'match_candidate');
+  assert.equal(p.rows[0].comparison.decisions.find(d=>d.field==='device_name').reason,'source_missing');
+  assert.equal(p.rows[0].notices.length,1);
+  const bad=plan([sheet('file',{...row('001'),fields:{asset_tag:'F1'},issues:[{field:'serial_number',code:'identity_missing'}],status:'review'})],[]);
+  assert.equal(bad.rows[0].status,'review');assert.equal(bad.rows[0].issues.filter(i=>i.code==='identity_missing').length,1);
+  const marker=plan([sheet('file',row('SIN NÚMERO DE SERIE'))],[]);assert.equal(marker.rows[0].status,'review');
+});

@@ -276,3 +276,13 @@ test('sheet selection is passed to the reader and excludes other rows from the p
   const unsafe=createFlow(client,{readFiles:async()=>all});
   await assert.rejects(unsafe.analyze([],[source]),{code:'INVALID_PREVIEW'});
 });
+
+test('omitted optional names are not added to the confirmation payload',async()=>{
+  const r={...row(3,'0001'),notices:[{field:'device_name',code:'optional_placeholder_omitted'}]};
+  const x=fixture({assets:[local({device_name:'LOCAL'})],baselines:[baseline({device_name:'OLD'})]},sheets(r));
+  const p=await x.flow.analyze([]);
+  assert.equal(p.rows[0].status,'match_candidate');assert.equal(p.rows[0].notices.length,1);
+  const batch=x.flow.prepare([p.rows[0].key]);
+  assert.equal(Object.hasOwn(batch.rows[0].fields,'device_name'),false);
+  assert.equal(x.calls.length,1);
+});
