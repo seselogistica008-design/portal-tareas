@@ -37,7 +37,9 @@ Documento de mantenimiento del rediseño visual integral ejecutado por OpenCode 
 ## Caché PWA
 
 - sw.js precachea ./assets/nexus.css.
-- CACHE_VERSION: portal-tareas-v170.
+- CACHE_VERSION: portal-tareas-v171.
+
+- Refuerzo de cascada: selectores Nexus con prefijo `.nexus-app` para que el rediseño prevalezca sobre reglas heredadas de temas antiguos en modo claro y oscuro.
 
 ## Verificación
 
