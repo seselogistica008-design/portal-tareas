@@ -98,6 +98,19 @@ test('asset page validates bounded rows and unique identities',()=>{
   assert.throws(()=>normalizeAssetPage(null));
 });
 
+test('asset page requires a valid opaque cursor only when more rows remain',()=>{
+  const {normalizeAssetPage}=require('../assets/inventory-workspace.js');
+  const rows=Array.from({length:25},(_,i)=>({id:'94000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),category_label:'Escáneres',operational_state:'operational',location_id:null,location_name:null,location_active:null}));
+  const base={rows,more:true,next_cursor:'0a1b2c',categories:[]};
+  assert.equal(normalizeAssetPage(base),base);
+  for(const bad of [null,undefined,'','xyz',12,'0'.repeat(4097),'ABCDEF']){
+    assert.throws(()=>normalizeAssetPage({...base,next_cursor:bad}));
+  }
+  assert.equal(normalizeAssetPage({...base,more:false,next_cursor:null}).more,false);
+  assert.equal(normalizeAssetPage({...base,more:false,next_cursor:undefined}).more,false);
+  assert.throws(()=>normalizeAssetPage({...base,more:false,next_cursor:'0a1b'}));
+});
+
 test('employee route is restricted to active IT and general administrators',()=>{
   assert.ok(contextKey(user('member','it'),'people'));
   assert.ok(contextKey(user('admin','general',true),'people'));

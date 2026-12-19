@@ -2852,3 +2852,69 @@ begin
 end
 $shared_custody$;
 rollback;
+
+-- Catalog ordering selector: legacy default, semantic sorts, opaque cursor and validation.
+begin;
+reset role;
+insert into public.inventory_assets(id,category_code,asset_tag,serial_number,brand,model,operational_state) values
+ ('f0000000-0000-4000-8000-000000000001','phone','10','SORTFIX-10','ZETA','Model Z','unknown'),
+ ('f0000000-0000-4000-8000-000000000002','phone','2','SORTFIX-02','ALPHA','Model A','operational'),
+ ('f0000000-0000-4000-8000-000000000003','phone','APLICATIVOS-2','SORTFIX-APP2','ALPHA','Model B','operational'),
+ ('f0000000-0000-4000-8000-000000000004','computer','APLICATIVOS-10','SORTFIX-APP10','ALPHA','Model C','repair'),
+ ('f0000000-0000-4000-8000-000000000005','phone',null,'SORTFIX-NULL','BETA','Model D','unknown'),
+ ('f0000000-0000-4000-8000-000000000006','computer','INV-3','SORTFIX-INV','BETA','Model E','lost');
+insert into public.inventory_assets(id,category_code,asset_tag,serial_number,brand,model,operational_state)
+select ('f1000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'scanner','GEN-'||lpad(i::text,2,'0'),
+  'SORTGEN-'||lpad(i::text,2,'0'),'SORTGEN','MODEL','operational'
+from generate_series(1,26) as s(i);
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $asset_sorting$
+declare
+  p jsonb;
+  first_cursor text;
+  expected_equipo constant jsonb:='["f0000000-0000-4000-8000-000000000004","f0000000-0000-4000-8000-000000000006","f0000000-0000-4000-8000-000000000002","f0000000-0000-4000-8000-000000000003","f0000000-0000-4000-8000-000000000005","f0000000-0000-4000-8000-000000000001"]'::jsonb;
+  expected_folio constant jsonb:='["f0000000-0000-4000-8000-000000000002","f0000000-0000-4000-8000-000000000001","f0000000-0000-4000-8000-000000000003","f0000000-0000-4000-8000-000000000004","f0000000-0000-4000-8000-000000000006","f0000000-0000-4000-8000-000000000005"]'::jsonb;
+  expected_serie constant jsonb:='["f0000000-0000-4000-8000-000000000002","f0000000-0000-4000-8000-000000000001","f0000000-0000-4000-8000-000000000004","f0000000-0000-4000-8000-000000000003","f0000000-0000-4000-8000-000000000006","f0000000-0000-4000-8000-000000000005"]'::jsonb;
+  expected_estado constant jsonb:='["f0000000-0000-4000-8000-000000000005","f0000000-0000-4000-8000-000000000001","f0000000-0000-4000-8000-000000000002","f0000000-0000-4000-8000-000000000003","f0000000-0000-4000-8000-000000000004","f0000000-0000-4000-8000-000000000006"]'::jsonb;
+begin
+  p:=public.inventory_asset_page('SORTFIX',null,null,null);
+  if p#>'{rows,0}'->>'id' is distinct from 'f0000000-0000-4000-8000-000000000001'
+    or p#>'{rows,5}'->>'id' is distinct from 'f0000000-0000-4000-8000-000000000006'
+    or p->>'next_cursor' is not null
+    then raise exception 'legacy asset order changed'; end if;
+  p:=public.inventory_asset_page('SORTFIX',null,null,null,null,false,'equipo',null);
+  if jsonb_path_query_array(p,'$.rows[*].id') is distinct from expected_equipo or p->>'next_cursor' is not null
+    then raise exception 'equipo sort incorrect'; end if;
+  p:=public.inventory_asset_page('SORTFIX',null,null,null,null,false,'folio',null);
+  if jsonb_path_query_array(p,'$.rows[*].id') is distinct from expected_folio then raise exception 'folio sort incorrect'; end if;
+  p:=public.inventory_asset_page('SORTFIX',null,null,null,null,false,'serie',null);
+  if jsonb_path_query_array(p,'$.rows[*].id') is distinct from expected_serie then raise exception 'serie sort incorrect'; end if;
+  p:=public.inventory_asset_page('SORTFIX',null,null,null,null,false,'estado',null);
+  if jsonb_path_query_array(p,'$.rows[*].id') is distinct from expected_estado then raise exception 'estado sort incorrect'; end if;
+  if exists(select 1 from jsonb_array_elements(p->'rows') r where r ? 'sort_key') then raise exception 'internal sort key leaked'; end if;
+  p:=public.inventory_asset_page('SORTGEN',null,null,null,null,false,'serie',null);
+  if jsonb_array_length(p->'rows')<>25 or (p->>'more')::boolean is not true
+    or p->>'next_cursor' is null or p->>'next_cursor' !~ '^[0-9a-f]+$'
+    or p#>>'{rows,0,id}'<>'f1000000-0000-4000-8000-000000000001'
+    then raise exception 'sorted first page incorrect'; end if;
+  first_cursor:=p->>'next_cursor';
+  p:=public.inventory_asset_page('SORTGEN',null,null,null,null,false,'serie',first_cursor);
+  if jsonb_array_length(p->'rows')<>1 or (p->>'more')::boolean is not false or p->>'next_cursor' is not null
+    or p#>>'{rows,0,id}'<>'f1000000-0000-4000-8000-000000000026'
+    then raise exception 'sorted cursor page incorrect'; end if;
+  begin
+    perform public.inventory_asset_page('',null,null,null,null,false,'inventado',null);
+    raise exception using errcode='XX000',message='invalid sort accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_asset_page('',null,null,null,null,false,'serie','zz');
+    raise exception using errcode='XX000',message='invalid cursor accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_asset_page('',null,null,gen_random_uuid(),null,false,'serie',null);
+    raise exception using errcode='XX000',message='mixed legacy cursor accepted';
+  exception when invalid_parameter_value then null; end;
+end
+$asset_sorting$;
+rollback;

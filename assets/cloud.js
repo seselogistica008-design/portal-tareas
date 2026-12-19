@@ -3456,9 +3456,13 @@
         const locationId=filters?.locationId??null,unlocated=filters?.unlocated??false;
         if((locationId!==null&&(typeof locationId!=='string'||!uuid.test(locationId)))||typeof unlocated!=='boolean'||(locationId!==null&&unlocated))
           throw new Error('Filtro de ubicación inválido.');
+        const sortKey=filters?.sort??'equipo',cursor=filters?.cursor??null;
+        if(!['equipo','folio','serie','estado'].includes(sortKey)||
+          (cursor!==null&&(typeof cursor!=='string'||!/^[0-9a-f]{1,4096}$/.test(cursor))))
+          throw new Error('Orden o cursor inválido.');
         const result=await rpc('inventory_asset_page',{
-          p_query:filters.query,p_category:filters.category||null,p_state:filters.state||null,p_after:filters.after||null,
-          p_location:locationId,p_unlocated:unlocated
+          p_query:filters.query,p_category:filters.category||null,p_state:filters.state||null,p_after:null,
+          p_location:locationId,p_unlocated:unlocated,p_sort:sortKey,p_cursor:cursor
         });
         if(result.error)throw new Error('No se pudo consultar el catálogo.');
         return result.data;
