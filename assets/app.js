@@ -928,11 +928,11 @@
 
   function authSceneHTML() {
     const tiles = [
-      { label: 'Inventario', x: 25, y: 25, z: 70, rx: 6, ry: -12, float: '6.5s', delay: '0ms' },
-      { label: 'Biblioteca', x: 76, y: 22, z: 30, rx: -4, ry: 14, float: '7.5s', delay: '80ms' },
-      { label: 'CV', x: 78, y: 57, z: 100, rx: 8, ry: -16, float: '8s', delay: '160ms' },
-      { label: 'Equipo', x: 27, y: 71, z: 20, rx: -6, ry: 10, float: '6s', delay: '240ms' },
-      { label: 'Permisos', x: 67, y: 84, z: 60, rx: 4, ry: -8, float: '9s', delay: '320ms' }
+      { label: 'Organiza tu día', x: 25, y: 25, z: 70, rx: 6, ry: -12, float: '6.5s', delay: '0ms' },
+      { label: 'Conecta a tu equipo', x: 76, y: 22, z: 30, rx: -4, ry: 14, float: '7.5s', delay: '80ms' },
+      { label: 'Simplifica procesos', x: 78, y: 57, z: 100, rx: 8, ry: -16, float: '8s', delay: '160ms' },
+      { label: 'Centraliza información', x: 27, y: 71, z: 20, rx: -6, ry: 10, float: '6s', delay: '240ms' },
+      { label: 'Decide con contexto', x: 67, y: 84, z: 60, rx: 4, ry: -8, float: '9s', delay: '320ms' }
     ];
     const links = [
       'M300 380 Q215 300 150 190',
@@ -941,7 +941,15 @@
       'M300 380 Q220 470 162 540',
       'M300 380 Q348 520 402 638'
     ];
+    const particles = [
+      [12, 22, 16, 0], [84, 14, 20, -3], [70, 76, 14, -6], [24, 64, 18, -2],
+      [48, 8, 22, -8], [90, 48, 15, -5], [8, 42, 19, -7], [36, 90, 17, -1],
+      [60, 30, 21, -9], [16, 86, 13, -4], [78, 92, 23, -10], [44, 52, 18, -6]
+    ];
     return '<div class="auth-scene">' +
+      particles.map(function (p) {
+        return '<span class="auth-particle" style="--px:' + p[0] + '%;--py:' + p[1] + '%;--dur:' + p[2] + 's;--delay:' + p[3] + 's"></span>';
+      }).join('') +
       '<span class="auth-scene-glow auth-scene-glow-a"></span>' +
       '<span class="auth-scene-glow auth-scene-glow-b"></span>' +
       '<svg class="auth-links" viewBox="0 0 600 760" fill="none" aria-hidden="true">' +
@@ -983,7 +991,15 @@
     });
   }
 
-  function authLayout(cardHTML) {
+  function authPitchHTML() {
+  return '<div class="auth-pitch">' +
+    '<h2>Todo tu trabajo. <strong>Un solo lugar.</strong></h2>' +
+    '<p>Conecta personas, simplifica procesos y transforma la manera de trabajar.</p>' +
+    '<span class="auth-pitch-note">Hecho para equipos que quieren claridad.</span>' +
+    '</div>';
+}
+
+function authLayout(cardHTML) {
     return '<div class="auth">' +
       '<main class="auth-panel">' +
         '<div class="auth-card">' +
@@ -992,7 +1008,7 @@
           '<p class="auth-foot">Portal360 · Acceso del equipo</p>' +
         '</div>' +
       '</main>' +
-      '<aside class="auth-brand" aria-hidden="true">' + authSceneHTML() + '</aside>' +
+      '<aside class="auth-brand" aria-hidden="true">' + authSceneHTML() + authPitchHTML() + '</aside>' +
     '</div>';
   }
 
