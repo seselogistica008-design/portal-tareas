@@ -52,6 +52,12 @@
     if(kind==='categoria'&&categoryCode.test(value))return Object.freeze({kind,value});
     return null;
   }
+  function decodeAssetFilterFromHash(hash){
+    const raw=String(hash||'').replace(/^#\/?/,'');
+    const parts=raw.split('/').filter(Boolean);
+    if(parts.length!==4||parts[0]!=='inventarios'||parts[1]!=='activos')return null;
+    return decodeAssetFilter(parts[2],parts[3]);
+  }
   function assetFilterHref(kind,value){
     const filter=decodeAssetFilter(kind,value);
     return filter?'#/inventarios/activos/'+filter.kind+'/'+filter.value:null;
@@ -1963,8 +1969,9 @@
     content.append(btn('Consultar tareas vinculadas',()=>void history()));panel.append(content);
   }
   function mountCatalog(host,api,manage,options={}){
-    const initial=options.assetFilter?decodeAssetFilter(options.assetFilter.kind,options.assetFilter.value):null;
-    const doc=host.ownerDocument;let alive=true,seq=0,filters={query:'',category:initial?.kind==='categoria'?initial.value:'',state:initial?.kind==='estado'?initial.value:'',locationId:null,unlocated:false},cursors=[null],page=null,clearAssetQr=null;
+    const doc=host.ownerDocument;
+    const initial=options.assetFilter?decodeAssetFilter(options.assetFilter.kind,options.assetFilter.value):decodeAssetFilterFromHash(doc.defaultView?.location?.hash);
+    let alive=true,seq=0,filters={query:'',category:initial?.kind==='categoria'?initial.value:'',state:initial?.kind==='estado'?initial.value:'',locationId:null,unlocated:false},cursors=[null],page=null;
     const root=doc.createElement('section');root.className='inventory-import-view';host.append(root);
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
@@ -1984,7 +1991,7 @@
     function search(){filters={query:query.value.trim(),category:category.value,state:state.value,locationId:null,unlocated:false};cursors=[null];void load();}
     const busy=()=>{content.replaceChildren(el('p','Consultando…','inv-panel'));};
     async function load(){
-      if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=false;catalogHeading.hidden=false;busy();
+      if(!alive)return;const token=++seq;form.hidden=false;catalogHeading.hidden=false;busy();
       try{
         const data=normalizeAssetPage(await api.assetPage({...filters,after:cursors[cursors.length-1]}),filters);
         if(!alive||token!==seq)return;page=data;
@@ -2012,23 +2019,23 @@
       content.replaceChildren(wrap,nav);
     }
     function movement(data,choice){
-      if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;
+      if(!alive)return;const token=++seq;form.hidden=true;
       try{mountAssignmentEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)},choice);}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el movimiento.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
     function identifierEditor(data){
-      if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;
+      if(!alive)return;const token=++seq;form.hidden=true;
       try{mountIdentifierEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el editor de identificadores.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
     function linkEditor(data,linkId){
-      if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;
+      if(!alive)return;const token=++seq;form.hidden=true;
       try{mountLinkEditor(content,api,data,linkId,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el vínculo.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
     async function editor(original){
       if(!alive)return;
-      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;catalogHeading.hidden=true;busy();
+      const token=++seq;form.hidden=true;catalogHeading.hidden=true;busy();
       try{
         const categories=original?[]:normalizeDashboard(await api.dashboard()).categories.filter(c=>c.active);
         if(!alive||token!==seq)return;
@@ -2042,7 +2049,7 @@
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
     async function groupTransferEditor(data){
       if(!alive||!groupTransferEligible(data,manage))return;
-      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq,a=data.asset;form.hidden=true;busy();
+      const token=++seq,a=data.asset;form.hidden=true;busy();
       try{
         const [raw,locations]=await Promise.all([api.groupTransferPreview(a.id),api.activeLocations()]);
         if(!alive||token!==seq)return;
@@ -2075,7 +2082,7 @@
     }
     async function transferEditor(data){
       if(!alive||!transferEligible(data))return;
-      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq,a=data.asset;form.hidden=true;busy();
+      const token=++seq,a=data.asset;form.hidden=true;busy();
       try{
         const locations=await api.activeLocations();
         if(!alive||token!==seq)return;
@@ -2112,7 +2119,7 @@
     }
     function retirementEditor(data){
       if(!alive||!retirementEligible(data,manage))return;
-      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq,a=data.asset;form.hidden=true;
+      const token=++seq,a=data.asset;form.hidden=true;
       mountStockRequest(content,'Registrar baja definitiva',
         nameOf(a)+' · Serie '+(a.serial_number||'sin serie')+' · Folio '+(a.asset_tag||'sin folio')+' · UUID '+a.id+
         ' · Revisión '+a.revision+'. El activo quedará de solo lectura, sin eliminar datos, vínculos anteriores ni asignaciones. No certifica disposición física.',
@@ -2131,45 +2138,9 @@
           finishLabel:'Ver ficha del activo',staleId:a.id,successMessage:'Baja confirmada. El activo y su historial permanecen disponibles para consulta.',
           rejectMessage:'Baja rechazada. Verifica permisos, estado actual, custodia y vínculos; consulta de nuevo la ficha.'});
     }
-    function mountAssetQr(panel,id,token){
-      const qr=globalThis.InventoryAssetQr;
-      const valid=()=>alive&&token===seq&&panel.isConnected;
-      const preview=el('div'),status=el('p',null,'inv-muted');status.setAttribute('role','status');
-      const generate=btn('Mostrar QR',()=>void prepare(false));
-      let generation=0;
-      function clear(){
-        generation++;preview.replaceChildren();status.textContent='';generate.disabled=false;
-      }
-      clearAssetQr=clear;
-      async function prepare(download){
-        if(!valid())return;
-        const current=++generation;generate.disabled=true;preview.replaceChildren();status.textContent='Verificando acceso…';
-        const stillValid=()=>valid()&&generation===current;
-        try{
-          const fresh=await api.assetDetail(id);
-          if(!stillValid())return;
-          const href=doc.defaultView.location.href;
-          qr.verifiedAssetUrl(fresh,id,href);
-          const canvas=el('canvas');canvas.setAttribute('role','img');canvas.setAttribute('aria-label','QR de acceso a la ficha con sesión autorizada');
-          canvas.style.width='260px';canvas.style.maxWidth='100%';canvas.style.height='auto';
-          qr.draw(canvas,qr.encodeAsset(href,id));
-          if(!stillValid())return;
-          if(download){
-            const link=el('a');link.href=canvas.toDataURL('image/png');link.download='portal360-activo-qr.png';
-            preview.append(link);link.click();link.remove();
-            status.textContent='Imagen preparada para descarga. Verifica el equipo antes de colocar la etiqueta.';
-          }else{
-            preview.append(canvas,btn('Descargar PNG',()=>void prepare(true)));
-            status.textContent='Escanea con la cámara y abre Portal360 con una cuenta autorizada.';
-          }
-        }catch(_){if(stillValid()){preview.replaceChildren();status.textContent='No se pudo verificar el acceso o generar el QR. Vuelve a consultar la ficha.';}}
-        finally{if(stillValid())generate.disabled=false;}
-      }
-      panel.append(el('p','La etiqueta contiene solo la dirección del portal y un UUID opaco; no incluye datos del equipo ni de personas. No concede acceso.','inv-muted'),generate,status,preview);
-    }
     function backCatalog(){if(options.assetId&&typeof options.openCatalog==='function')options.openCatalog();else void load();}
     async function detail(id){
-      if(!alive||!uuid.test(id))return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;catalogHeading.hidden=true;busy();
+      if(!alive||!uuid.test(id))return;const token=++seq;form.hidden=true;catalogHeading.hidden=true;busy();
       try{
         const data=await api.assetDetail(id);
         if(!alive||token!==seq)return;
@@ -2232,7 +2203,6 @@
         if(!data.links.length)links.append(el('p','Sin vínculos vigentes.','inv-muted'));
         if(data.links_more)links.append(el('p','Se muestran los 50 vínculos más recientes. Consulta el historial para encontrar otros.','inv-muted'));
         if(linkCategories(data).length)links.append(btn('Vincular accesorio',()=>linkEditor(data,null)));
-        mountAssetQr(section('Etiqueta QR de acceso privado',cards,'inv-asset-card inv-asset-qr'),id,token);
         // Place the custody card first without changing its validation or handlers.
         cards.prepend(custody);
         const histories=section('Historial y mantenimiento',content,'inv-asset-histories');
@@ -2263,7 +2233,7 @@
         }
       }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',backCatalog),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
     }
-    if(options.assetId)void detail(options.assetId);else void load();return Object.freeze({destroy(){alive=false;seq++;if(clearAssetQr)clearAssetQr();page=null;cursors=[];root.remove();},refresh(){if(clearAssetQr)clearAssetQr();}});
+    if(options.assetId)void detail(options.assetId);else void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();},refresh(){}});
   }
   function normalizePeoplePage(data){
     if(!data||!Array.isArray(data.rows)||data.rows.length>25||typeof data.more!=='boolean'||
@@ -2624,5 +2594,5 @@
       return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();if(alive&&child?.refresh)child.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,decodeAssetFilterFromHash,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });
