@@ -404,7 +404,7 @@ insert into public.inventory_assets(id,category_code,operational_state) values
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
 do $$
-declare d jsonb; i integer;
+declare d jsonb; p jsonb; i integer;
 begin
   perform public.inventory_operation(gen_random_uuid(),'assign','84000000-0000-4000-8000-000000000001','81000000-0000-4000-8000-000000000001');
   perform public.inventory_operation(gen_random_uuid(),'link','84000000-0000-4000-8000-000000000001','84000000-0000-4000-8000-000000000002');
@@ -418,6 +418,14 @@ begin
         or (select sum((value->>'total')::int) from jsonb_array_elements(d->'categories'))<>6 then
         raise exception 'dashboard counts incorrect';
       end if;
+      p:=public.inventory_asset_page('',null,'available');
+      if jsonb_array_length(p->'rows') is distinct from (d->>'available')::int or p#>>'{rows,0,id}' is distinct from '84000000-0000-4000-8000-000000000003' or p#>>'{rows,0,in_custody}' is distinct from 'false' or p#>>'{rows,0,linked_child}' is distinct from 'false' then raise exception 'available drilldown differs from dashboard'; end if;
+      p:=public.inventory_asset_page('',null,'in_custody');
+      if jsonb_array_length(p->'rows') is distinct from (d->>'in_custody')::int or p#>>'{rows,0,id}' is distinct from '84000000-0000-4000-8000-000000000001' or p#>>'{rows,1,id}' is distinct from '84000000-0000-4000-8000-000000000002' then raise exception 'custody drilldown differs from dashboard'; end if;
+      p:=public.inventory_asset_page('','battery','in_custody');
+      if jsonb_array_length(p->'rows')<>1 or p#>>'{rows,0,linked_child}' is distinct from 'true' then raise exception 'linked custody/category intersection failed'; end if;
+      p:=public.inventory_asset_page('','battery','available');
+      if jsonb_array_length(p->'rows')<>0 then raise exception 'linked unassigned accessory counted as available'; end if;
     else
       begin
         perform public.inventory_dashboard();raise exception 'unauthorized dashboard accepted';
@@ -453,6 +461,8 @@ begin
   perform public.inventory_operation(gen_random_uuid(),'assign',a,person);
   perform public.inventory_operation(gen_random_uuid(),'link',a,b);
   perform public.inventory_save_identifiers(gen_random_uuid(),a,1,'{"imei1":"000000000000001"}');
+  p:=public.inventory_asset_page('synthetic','scanner','available',null);
+  if jsonb_array_length(p->'rows')<>25 or (p->>'more')::boolean or exists(select 1 from jsonb_array_elements(p->'rows') x where x->>'id'=a::text) then raise exception 'availability must filter before cursor limit'; end if;
   p:=public.inventory_asset_page('synthetic','scanner','operational',null);
   if jsonb_array_length(p->'rows')<>25 or not (p->>'more')::boolean then raise exception 'first page incorrect'; end if;
   p:=public.inventory_asset_page('synthetic','scanner','operational',(p#>>'{rows,24,id}')::uuid);
@@ -2716,6 +2726,8 @@ begin
     or (summary->>'warranty')::bigint is distinct from (prior_summary->>'warranty')::bigint+1 then
     raise exception 'physical state counters incorrect';
   end if;
+  page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','available');
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from stored::text then raise exception 'storage availability drilldown failed'; end if;
   page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','in_storage');
   if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from stored::text then raise exception 'storage filter failed'; end if;
   page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','warranty');
@@ -2729,6 +2741,10 @@ begin
   summary:=public.inventory_dashboard();
   if (summary->>'available')::bigint is distinct from (prior_summary->>'available')::bigint
     or (summary->>'in_custody')::bigint is distinct from (prior_summary->>'in_custody')::bigint+1 then raise exception 'custody incorrectly counted'; end if;
+  page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','in_custody');
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from stored::text then raise exception 'storage custody drilldown failed'; end if;
+  page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','available');
+  if jsonb_array_length(page->'rows')<>0 then raise exception 'assigned storage still available'; end if;
   perform public.inventory_save_record(gen_random_uuid(),'asset',stored,1,'{"operational_state":"warranty"}');
   if not exists(select 1 from public.inventory_assignments where id=movement and returned_at is null)
     then raise exception 'state edit removed existing custody'; end if;
