@@ -649,14 +649,3 @@
   .nexus-app .nexus-workspace .btn, .nexus-app .nexus-workspace .stat-card, .nexus-app .nexus-resources .resource-card, .nexus-app .nexus-team .team-card, .nexus-app .nexus-board .task-card, .nexus-app .nexus-library .library-folder-card { transition: none !important; }
   .nexus-app .nexus-board .task-card:not(.dragging):hover, .nexus-app .nexus-resources .resource-card:hover, .nexus-app .nexus-team .team-card:hover, .nexus-app .dash-nexus .stat-card:hover { transform: none; }
 }
-
-/* Refuerzo de cascada Nexus: garantiza prioridad sobre reglas heredadas de temas */
-.nexus-app .sidebar { background: radial-gradient(460px 300px at 18% -8%, rgba(var(--primary-rgb), .34), transparent 64%), linear-gradient(180deg, #151a24 0%, #0d1119 58%, #090c12 100%) !important; }
-.nexus-app .sidebar .new-task-btn { background: linear-gradient(135deg, var(--primary), var(--primary-dark)) !important; color: var(--on-primary) !important; border-color: transparent !important; box-shadow: 0 12px 28px -16px rgba(var(--primary-rgb), .95), inset 0 1px 0 rgba(255,255,255,.22) !important; }
-.nexus-app .sidebar .nav-item.active { background: linear-gradient(90deg, rgba(var(--primary-rgb), .36), rgba(var(--primary-rgb), .12)) !important; border-color: rgba(var(--primary-rgb), .55) !important; color: #fff !important; box-shadow: inset 3px 0 0 var(--primary), 0 12px 24px -20px rgba(var(--primary-rgb), .95) !important; }
-.nexus-app .dash-nexus .stats-grid { grid-template-columns: 1.25fr repeat(3, minmax(0, 1fr)) !important; }
-.nexus-app .dash-nexus .stat-card { background: linear-gradient(155deg, rgba(var(--primary-rgb), .07), transparent 54%), var(--surface) !important; border-color: var(--line) !important; }
-.nexus-app .dash-nexus .stat-card:first-child { background: linear-gradient(145deg, rgba(var(--primary-rgb), .15), transparent 62%), var(--surface) !important; border-color: rgba(var(--primary-rgb), .32) !important; }
-.nexus-app .dash-nexus .hr-hero, .nexus-app .dash-nexus .view-head { background: radial-gradient(ellipse at 88% 36%, rgba(var(--primary-rgb), .20), transparent 48%), linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%) !important; }
-@media (max-width: 1280px) { .nexus-app .dash-nexus .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
-@media (max-width: 640px) { .nexus-app .dash-nexus .stats-grid { grid-template-columns: 1fr !important; } }

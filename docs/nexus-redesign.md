@@ -39,7 +39,7 @@ Documento de mantenimiento del rediseño visual integral ejecutado por OpenCode 
 - sw.js precachea ./assets/nexus.css.
 - CACHE_VERSION: portal-tareas-v171.
 
-- Refuerzo de cascada: selectores Nexus con prefijo `.nexus-app` y prioridad explícita en sidebar, botón principal, dashboard y modo oscuro para evitar que reglas heredadas de temas antiguos oculten el rediseño.
+- Refuerzo de cascada: selectores Nexus con prefijo `.nexus-app` para que el rediseño prevalezca sobre reglas heredadas de temas antiguos en modo claro y oscuro.
 
 ## Verificación
 
