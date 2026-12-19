@@ -104,7 +104,7 @@
 .inventory-workspace .inv-asset-header { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
 .inventory-workspace .inv-asset-identity { display:grid; gap:4px; min-width:0; }
 .inventory-workspace .inv-asset-identity h2 { font-size:clamp(21px,2.1vw,29px); overflow-wrap:anywhere; line-height:1.15; letter-spacing:-.025em; }
-.inventory-workspace .inv-asset-identity > .btn { justify-self:start; margin-bottom:3px; background:transparent; border-color:transparent; padding-inline:0; height:30px; min-height:30px; }
+.inventory-workspace .inv-asset-identity > .btn { justify-self:start; margin-bottom:3px; background:transparent; border-color:transparent; padding:7px 12px; height:auto; min-height:34px; max-width:100%; white-space:normal; line-height:1.25; }
 .inventory-workspace .inv-detail-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 .inventory-workspace .inv-asset-state { display:inline-flex; align-items:center; gap:7px; background:var(--surface-soft); border:1px solid var(--line); border-radius:99px; padding:6px 10px; color:var(--text); font-size:12px; font-weight:650; }
 .inventory-workspace .inv-asset-state::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--muted); }
@@ -223,3 +223,14 @@
   .inventory-workspace .inv-summary-categories { padding:13px; }
 }
 @media(prefers-reduced-motion:reduce) { .inventory-workspace a.inv-metric-card,.inventory-workspace a.inv-summary-category,.inventory-workspace .inv-summary-tool summary::after { transition:none; } .inventory-workspace a.inv-metric-card:hover,.inventory-workspace a.inv-summary-category:hover { transform:none; } }
+
+/* Inventory controls: keep labels and native checks aligned, including wrapped text. */
+.inventory-import-view label:has(> input[type=checkbox]) {
+  display:flex; align-items:flex-start; gap:8px; line-height:1.5;
+}
+.inventory-import-view label > input[type=checkbox] {
+  flex:0 0 16px; width:16px; height:16px; min-width:16px;
+  padding:0; margin:2px 0 0; box-sizing:border-box;
+}
+.inventory-import-view label:has(> input[type=checkbox]) > span { min-width:0; overflow-wrap:anywhere; }
+.inventory-workspace .inv-asset-identity > .btn { background:var(--surface); border-color:var(--line); }

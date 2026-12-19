@@ -573,6 +573,10 @@ Para registrar custodias desde fuentes autorizadas, cotejar categoría y serie e
 - `inventory_identifiers` incorpora el tipo `notes` con límite de 500 caracteres (los demás tipos permanecen en 180). `inventory_private.save_identifiers` acepta `notes` solo para `computer`, rechaza `part_number` en `computer` y conserva las reglas de IMEI/ICCID/teléfono y de las demás categorías. La migración incremental se aplicó y verificó antes del frontend; se convirtieron preventivamente posibles `part_number` de computadoras a `notes` (sin filas afectadas).
 - Pruebas JS (`tests/inventory-workspace.test.cjs`) y SQL (`tests/sql/inventory_smoke.sql`) cubren la captura, normalización, límite de 500, rechazo de `part_number` en computadoras y de `notes` fuera de ellas, y lectura en `inventory_asset_detail`. Caché PWA v178. Reversión: restaurar las restricciones y la función `save_identifiers` previas, y retirar el editor de notas del frontend.
 
+## Ajuste visual v179
+
+Botón de regreso con relleno, altura adaptable y texto que puede envolver; etiquetas con casillas directas alineadas mediante flex y tamaño fijo del control. Cambios limitados a `assets/inventory-import-view.css` y caché `sw.js`. Sin cambios de esquema ni comportamiento; validación visual manual pendiente.
+
 ## Observaciones para todos los activos (v180)
 
 Se amplía el identificador `notes` a todas las categorías sin eliminar los identificadores específicos ni modificar permisos. Cambios en inventory-workspace.js, schema.sql, pruebas JS/SQL y sw.js. Migración incremental de save_identifiers requerida antes de publicar; CI y aceptación manual pendientes. Sin datos corporativos en Git.
