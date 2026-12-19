@@ -2961,3 +2961,39 @@ begin
 end
 $catalog_delete$;
 rollback;
+
+-- Computers use free-form notes instead of part numbers; other categories keep identifiers.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $computer_notes$
+declare c uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); detail jsonb;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'asset',c,0,'{"category_code":"computer","operational_state":"operational"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',p,0,'{"category_code":"phone","operational_state":"operational"}');
+  if public.inventory_save_identifiers(gen_random_uuid(),c,1,'{"notes":"Equipo dañado en bisagra"}')<>2
+    then raise exception 'computer notes save failed'; end if;
+  if not exists(select 1 from public.inventory_identifiers where asset_id=c and kind='notes' and value='Equipo dañado en bisagra')
+    then raise exception 'computer notes missing'; end if;
+  detail:=public.inventory_asset_detail(c);
+  if detail#>>'{identifiers,0,kind}'<>'notes' or detail#>>'{identifiers,0,value}'<>'Equipo dañado en bisagra'
+    then raise exception 'computer notes detail failed'; end if;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),c,2,'{"part_number":"Synthetic"}');
+    raise exception using errcode='XX000',message='computer part number accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),p,1,'{"notes":"Synthetic"}');
+    raise exception using errcode='XX000',message='phone notes accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_save_identifiers(gen_random_uuid(),c,2,('{"notes":"'||repeat('x',500)||'"}')::jsonb)<>3
+    then raise exception 'computer long notes failed'; end if;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),c,3,('{"notes":"'||repeat('x',501)||'"}')::jsonb);
+    raise exception using errcode='XX000',message='oversized computer notes accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_save_identifiers(gen_random_uuid(),p,1,'{"imei1":"000000000000001"}')<>2
+    then raise exception 'phone IMEI save failed'; end if;
+end
+$computer_notes$;
+rollback;
