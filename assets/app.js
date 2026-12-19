@@ -1228,7 +1228,7 @@ function authLayout(cardHTML) {
         '<div class="scrim" data-action="close-nav"></div>' +
         '<div class="main-wrap">' +
           mobileBar +
-          '<main class="content" id="content">' + content + '</main>' +
+          '<main class="content' + (['board','tasks','task','resources','library','team','admin','profile','privateSpace','qr'].indexOf(route.name) !== -1 ? ' nexus-workspace nexus-' + route.name : '') + '" id="content">' + content + '</main>' +
         '</div>' +
       '</div>';
 
