@@ -59,3 +59,14 @@ test('batch validates all metadata before reading file bytes',async()=>{
   await assert.rejects(readFiles([file,{...file,name:'PC.xlsm',size:21*1024*1024}]));
   await assert.rejects(readFiles([]));assert.equal(calls,0);
 });
+
+test('numeric folio style must explicitly and unambiguously use General',()=>{
+  const {generalStyleIndices}=require('../assets/inventory-workbook.js');
+  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const el=(localName,attrs={},children=[])=>({localName,namespaceURI:ns,children,getAttribute:k=>attrs[k]??null});
+  const base=el('cellStyleXfs',{},[el('xf',{numFmtId:'0'}),el('xf',{numFmtId:'164'})]);
+  const fmt=el('cellXfs',{},[el('xf',{numFmtId:'0',xfId:'0'}),el('xf',{numFmtId:'164',xfId:'0'}),el('xf',{numFmtId:'0',xfId:'1'}),el('xf',{numFmtId:'0'}),el('xf',{numFmtId:'0',xfId:'99'})]);
+  assert.deepEqual([...generalStyleIndices(el('styleSheet',{},[base,fmt]))],['0']);
+  assert.deepEqual([...generalStyleIndices(null)],[]);
+  assert.deepEqual([...generalStyleIndices(el('styleSheet',{},[base,fmt,el('numFmts',{},[el('numFmt',{numFmtId:'0'})])]))],[]);
+});

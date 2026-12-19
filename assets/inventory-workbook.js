@@ -1,6 +1,7 @@
 /* Local, bounded OOXML reader for inventory preview. No network or writes.
  * Supports ordinary ZIP32, stored/deflate entries, transitional Excel XML.
- * Never loads macros, external links, styles, drawings or unselected sheets.
+ * Never loads macros, external links, drawings or unselected sheets.
+ * Reads only bounded style metadata to establish General numeric folios.
  */
 (function(root,factory){
   'use strict';
@@ -93,9 +94,27 @@
     const path=target.startsWith('/')?target.slice(1):'xl/'+target;
     if(kind==='worksheet'&&!/^xl\/worksheets\/[A-Za-z0-9_.-]+\.xml$/.test(path))fail();
     if(kind==='sharedStrings'&&path!=='xl/sharedStrings.xml')fail();
+    if(kind==='styles'&&path!=='xl/styles.xml')fail();
     return path;
   }
-  function readCell(c,strings){
+  // Explicit General format, including its parent style. Unknown, custom,
+  // inherited non-General or malformed style indices cannot authorize coercion.
+  function generalStyleIndices(styles){
+    const general=new Set();
+    if(!styles)return general;
+    const formats=one(styles,MAIN,'cellXfs'),bases=one(styles,MAIN,'cellStyleXfs'),custom=one(styles,MAIN,'numFmts');
+    if(!formats||!bases)return general;
+    if(custom&&children(custom,MAIN,'numFmt').some(x=>x.getAttribute('numFmtId')==='0'))return general;
+    const xf=children(formats,MAIN,'xf'),base=children(bases,MAIN,'xf');
+    if(xf.length>10000||base.length>10000)fail();
+    xf.forEach((x,i)=>{
+      const parent=x.getAttribute('xfId');
+      if(x.getAttribute('numFmtId')==='0'&&/^(?:0|[1-9][0-9]*)$/.test(parent||'')&&
+          base[Number(parent)]?.getAttribute('numFmtId')==='0')general.add(String(i));
+    });
+    return general;
+  }
+  function readCell(c,strings,generalStyles){
     if(one(c,MAIN,'f'))return {type:'formula',formula:true};
     const type=c.getAttribute('t')||'n',v=one(c,MAIN,'v'),raw=v?v.textContent:'';
     if(type==='s'){
@@ -105,7 +124,7 @@
     if(type==='inlineStr'){const is=one(c,MAIN,'is');return {type:'text',value:is?richText(is):''};}
     if(type==='str')return {type:'text',value:raw};
     if(!v||raw==='')return {type:'blank'};
-    if(type==='n')return {type:'number',value:raw};
+    if(type==='n')return {type:'number',value:raw,generalFormat:generalStyles.has(c.getAttribute('s'))};
     return {type:'other'};
   }
   async function readWorkbook(fileName,buffer){
@@ -113,19 +132,21 @@
     const zip=openZip(buffer);
     const book=xml(await zip.read('xl/workbook.xml'),MAIN,'workbook');
     const rels=xml(await zip.read('xl/_rels/workbook.xml.rels'),PKG,'Relationships');
-    const refs=new Map();let shared=null;
+    const refs=new Map();let shared=null,stylePath=null;
     for(const r of children(rels,PKG,'Relationship')){
       const id=r.getAttribute('Id'),type=r.getAttribute('Type');
-      if(type!==REL+'/worksheet'&&type!==REL+'/sharedStrings')continue;
+      if(type!==REL+'/worksheet'&&type!==REL+'/sharedStrings'&&type!==REL+'/styles')continue;
       if(r.getAttribute('TargetMode')==='External'||!id||refs.has(id))fail();
       const kind=type.slice(REL.length+1),path=part(r.getAttribute('Target'),kind);
       refs.set(id,{kind,path});if(kind==='sharedStrings'){if(shared)fail();shared=path;}
+      if(kind==='styles'){if(stylePath)fail();stylePath=path;}
     }
     const strings=[];
     if(shared){
       const sst=xml(await zip.read(shared),MAIN,'sst');
       for(const si of children(sst,MAIN,'si')){if(strings.length>=100000)fail();strings.push(richText(si));}
     }
+    const generalStyles=generalStyleIndices(stylePath?xml(await zip.read(stylePath),MAIN,'styleSheet'):null);
     const list=one(book,MAIN,'sheets');if(!list)fail();
     const sheets=children(list,MAIN,'sheet');if(sheets.length>100)fail();
     const known=new Map(mapping.describe().map(x=>[x.key,x]));
@@ -139,6 +160,9 @@
       const ref=refs.get(sh.getAttributeNS(REL,'id'));if(!ref||ref.kind!=='worksheet')fail();
       const ws=xml(await zip.read(ref.path),MAIN,'worksheet'),sheetData=one(ws,MAIN,'sheetData');
       if(!sheetData)fail();
+      // Conditional or extension formatting may override the visible folio.
+      // If present, keep numeric identifiers in review rather than guessing.
+      const sheetGeneral=children(ws,MAIN,'conditionalFormatting').length||children(ws,MAIN,'extLst').length?new Set():generalStyles;
       const rows=[],seenRows=new Set();let header={},max=spec.headerRow;
       for(const row of children(sheetData,MAIN,'row')){
         const raw=row.getAttribute('r'),num=Number(raw);
@@ -150,7 +174,7 @@
           if(!match||Number(match[2])!==num||seenCells.has(match[1]))fail();
           seenCells.add(match[1]);
           // Decode only mapped columns; never return secret columns or raw rows.
-          if(spec.columns.includes(match[1])||(num===spec.headerRow&&spec.headerColumns.includes(match[1])))out[match[1]]=readCell(c,strings);
+          if(spec.columns.includes(match[1])||(num===spec.headerRow&&spec.headerColumns.includes(match[1])))out[match[1]]=readCell(c,strings,sheetGeneral);
         }
         if(num===spec.headerRow)header=out;
         else{rows[num-spec.headerRow-1]=out;max=Math.max(max,num);}
@@ -181,5 +205,5 @@
     }
     return results;
   }
-  return Object.freeze({openZip,readWorkbook,readFiles});
+  return Object.freeze({openZip,readWorkbook,readFiles,generalStyleIndices});
 });
