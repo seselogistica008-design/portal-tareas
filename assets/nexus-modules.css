@@ -114,7 +114,6 @@
 .nexus-module.nexus-inventory .inv-record-editor { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--nx-shadow-sm, 0 12px 30px -24px rgba(15, 23, 42, .35)); }
 .nexus-module.nexus-inventory .inv-record-editor h3 { color: var(--ink); font-weight: 650; letter-spacing: -.02em; }
 .nexus-module.nexus-inventory .inv-record-actions { border-top: 1px solid var(--line-soft); padding-top: 14px; }
-.nexus-module.nexus-inventory .inv-asset-qr { border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); padding: 14px; }
 .nexus-module.nexus-inventory input:not([type=checkbox]), .nexus-module.nexus-inventory select, .nexus-module.nexus-inventory textarea {
   border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 9px 11px;
   transition: border-color .14s ease, box-shadow .14s ease;
