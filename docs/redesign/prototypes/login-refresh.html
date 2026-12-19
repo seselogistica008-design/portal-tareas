@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portal360 · Refinamiento del login</title>
+<style>
+@font-face { font-family:"Aspekta"; font-weight:200; font-display:swap; src:url("../../../assets/fonts/Aspekta-200.woff2") format("woff2"); }
+@font-face { font-family:"Aspekta"; font-weight:500; font-display:swap; src:url("../../../assets/fonts/Aspekta-500.woff2") format("woff2"); }
+@font-face { font-family:"Aspekta"; font-weight:650; font-display:swap; src:url("../../../assets/fonts/Aspekta-650.woff2") format("woff2"); }
+:root{
+  --font:"Aspekta","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --bg:#f4f6fa; --surface:#fff; --ink:#171717; --text:#222832; --text-2:#47515f; --muted:#667085;
+  --line:#e5e9f0; --line-soft:#f0f3f8; --primary:#0066f9; --primary-rgb:0,102,249;
+  --primary-strong:#0050c8; --primary-soft:#eaf2ff; --primary-line:#d6e7ff; --on-primary:#fff;
+  --scene-glass:rgba(255,255,255,.72); --scene-edge:rgba(23,23,23,.10); --scene-ink:#171717;
+  --ease:cubic-bezier(.23,1,.32,1);
+}
+[data-theme="dark"]{
+  --bg:#0b0e13; --surface:#11151c; --ink:#f3f6fb; --text:#e8edf5; --text-2:#b9c3d1; --muted:#8d99a8;
+  --line:#232a35; --line-soft:#1b212a; --primary-soft:rgba(0,102,249,.16); --primary-line:rgba(0,102,249,.34);
+  --scene-glass:rgba(255,255,255,.055); --scene-edge:rgba(255,255,255,.14); --scene-ink:#f3f6fb;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--font);font-size:14px;font-weight:500;line-height:1.5;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+h1,p{margin:0}
+.icon{display:block;flex:none}
+.auth{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);height:100vh;height:100dvh;overflow:hidden;background:var(--bg)}
+.auth-panel{position:relative;display:flex;align-items:center;justify-content:center;min-height:0;padding:clamp(20px,4vw,56px);background:var(--bg)}
+.auth-panel::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--line-soft) 1px,transparent 1px),linear-gradient(90deg,var(--line-soft) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(75% 60% at 100% 100%,#000,transparent 72%);mask-image:radial-gradient(75% 60% at 100% 100%,#000,transparent 72%);pointer-events:none}
+.auth-panel::after{content:"";position:absolute;right:-10%;bottom:-25%;width:65%;aspect-ratio:1;border-radius:50%;background:radial-gradient(closest-side,rgba(var(--primary-rgb),.10),transparent 72%);pointer-events:none}
+.auth-card{position:relative;z-index:1;width:100%;max-width:404px;padding:clamp(24px,3vw,36px);border:1px solid var(--scene-edge);border-radius:20px;background:var(--scene-glass);backdrop-filter:blur(18px) saturate(1.15);-webkit-backdrop-filter:blur(18px) saturate(1.15);box-shadow:0 30px 70px -40px rgba(9,17,31,.55),inset 0 1px 0 rgba(255,255,255,.35)}
+.auth-form-brand{display:flex;align-items:center;gap:10px;margin-bottom:clamp(22px,4vh,34px)}
+.brand-mark{display:inline-grid;place-items:center;width:34px;height:34px;border:1px solid var(--primary-line);border-radius:10px;background:var(--primary-soft);color:var(--primary)}
+.brand-product{font-size:16px;font-weight:650;letter-spacing:-.03em;color:var(--ink)}
+.auth-head{margin-bottom:22px}
+.auth-head h1{margin-bottom:7px;font-size:clamp(25px,2.3vw,30px);font-weight:650;letter-spacing:-.04em;color:var(--ink);line-height:1.12}
+.auth-head p{max-width:38ch;color:var(--muted);font-size:13.5px}
+.field{position:relative;margin-bottom:15px}
+.field label{display:block;margin-bottom:6px;font-size:12px;color:var(--text-2)}
+.field input{width:100%;height:46px;padding:0 13px;border:1px solid #d7dde7;border-radius:12px;background:rgba(255,255,255,.55);font-size:14px;transition:border-color .14s,box-shadow .14s,background .14s}
+[data-theme="dark"] .field input{border-color:var(--line);background:rgba(255,255,255,.04)}
+.field input:focus{outline:none;border-color:var(--primary);background:var(--surface);box-shadow:0 0 0 3px rgba(var(--primary-rgb),.16),0 12px 26px -20px rgba(var(--primary-rgb),.55)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:100%;height:47px;border:1px solid transparent;border-radius:12px;background:linear-gradient(135deg,var(--primary),var(--primary-strong));color:var(--on-primary);font-size:14px;font-weight:650;cursor:pointer;transition:transform .12s var(--ease),box-shadow .2s}
+.btn:hover{box-shadow:0 16px 32px -18px rgba(var(--primary-rgb),.8)}
+.btn:active{transform:scale(.985)}
+.btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.auth-switch{margin-top:15px;font-size:12.5px;color:var(--muted)}
+.auth-help{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.55;color:var(--muted)}
+.auth-foot{margin-top:20px;font-size:10.5px;color:var(--muted)}
+
+.auth-brand{position:relative;order:2;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:clamp(10px,2vh,22px);min-height:0;padding:clamp(20px,3vw,44px) clamp(22px,3.4vw,50px);overflow:hidden;border-left:1px solid var(--line);background:radial-gradient(120% 80% at 70% 18%,rgba(var(--primary-rgb),.10),transparent 60%),var(--surface)}
+[data-theme="dark"] .auth-brand{background:radial-gradient(120% 80% at 70% 18%,rgba(var(--primary-rgb),.22),transparent 60%),#0d1016}
+.auth-brand::before{content:"";position:absolute;left:-4px;top:50%;width:7px;height:7px;background:var(--primary);transform:translateY(-50%)}
+.brand-top{position:relative;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand-lockup{display:flex;align-items:center;gap:11px}
+.brand-lockup .brand-mark{background:rgba(var(--primary-rgb),.12);border-color:rgba(var(--primary-rgb),.24)}
+.brand-lockup .brand-product{color:var(--ink)}
+.brand-kicker{font-size:10.5px;letter-spacing:.05em;color:var(--muted);text-transform:uppercase}
+.theme-toggle{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--scene-edge);border-radius:9px;background:var(--scene-glass);color:var(--muted);cursor:pointer}
+.theme-toggle:hover{color:var(--ink)}
+
+.scene{position:relative;z-index:1;min-height:0;width:100%;height:100%;max-height:min(56vh,520px);margin:auto;aspect-ratio:600/760;max-width:560px;perspective:1200px;transform:rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transform-style:preserve-3d;transition:transform .24s var(--ease)}
+.scene.is-tilting{transition:none}
+.scene svg.links{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.link{fill:none;stroke:rgba(var(--primary-rgb),.28);stroke-width:1;stroke-dasharray:2 7;animation:dash 18s linear infinite}
+.link:nth-child(2n){stroke:rgba(var(--primary-rgb),.16);animation-duration:24s}
+.link:nth-child(3n){animation-duration:14s}
+.glow{position:absolute;border-radius:50%;filter:blur(46px);pointer-events:none}
+.glow-a{left:22%;top:26%;width:52%;aspect-ratio:1;background:rgba(var(--primary-rgb),.28)}
+.glow-b{right:0;bottom:8%;width:34%;aspect-ratio:1;background:rgba(var(--primary-rgb),.15)}
+[data-theme="dark"] .glow-a{background:rgba(var(--primary-rgb),.4)}
+.core{position:absolute;left:50%;top:50%;z-index:2;display:grid;place-items:center;width:clamp(62px,7vw,80px);aspect-ratio:1;border-radius:23px;background:linear-gradient(145deg,rgba(0,102,249,.95),rgba(0,64,168,.88));box-shadow:0 26px 52px -24px rgba(var(--primary-rgb),.8),inset 0 1px 0 rgba(255,255,255,.4);transform:translate(-50%,-50%) translateZ(140px) rotateX(8deg) rotateY(-10deg);animation:coreFloat 8s ease-in-out infinite}
+.core::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:conic-gradient(from var(--beam,0deg),transparent 0 62%,rgba(255,255,255,.9) 74%,transparent 86% 100%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:beam 7s linear infinite}
+.core .icon{color:#fff;width:34px;height:34px}
+.tile{position:absolute;left:var(--x);top:var(--y);z-index:2;transform:translate(-50%,-50%) translateZ(var(--z)) rotateX(var(--rx)) rotateY(var(--ry));transform-style:preserve-3d;opacity:0;animation:fade .5s var(--ease) forwards;animation-delay:var(--delay)}
+.tile-float{animation:tileFloat var(--float) ease-in-out infinite;animation-delay:var(--delay)}
+.tile-glass{display:flex;align-items:center;gap:8px;min-width:0;padding:9px 12px;border:1px solid var(--scene-edge);border-radius:12px;background:var(--scene-glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 18px 36px -22px rgba(9,17,31,.55),inset 0 1px 0 rgba(255,255,255,.3);color:var(--scene-ink);font-size:11.5px;white-space:nowrap}
+.tile-dot{width:7px;height:7px;flex:none;border-radius:2px;background:var(--primary);box-shadow:0 0 0 4px rgba(var(--primary-rgb),.12)}
+.particles{position:absolute;inset:0;z-index:0;pointer-events:none}
+.particle{position:absolute;left:var(--px);top:var(--py);width:2px;height:2px;border-radius:50%;background:rgba(var(--primary-rgb),.5);animation:drift var(--dur) ease-in-out infinite alternate;animation-delay:var(--delay)}
+
+.pitch{position:relative;z-index:3;max-width:52ch}
+.pitch h2{margin:0 0 10px;font-size:clamp(26px,3vw,38px);font-weight:200;line-height:1.06;letter-spacing:-.03em;color:var(--ink);text-wrap:balance}
+.pitch h2 strong{font-weight:650}
+.pitch p{max-width:46ch;color:var(--muted);font-size:14px;line-height:1.6}
+.pitch-note{margin-top:14px;display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--muted)}
+
+@keyframes fade{to{opacity:1}}
+@keyframes tileFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+@keyframes coreFloat{0%,100%{transform:translate(-50%,-50%) translateZ(140px) rotateX(8deg) rotateY(-10deg)}50%{transform:translate(-50%,-54%) translateZ(150px) rotateX(10deg) rotateY(-6deg)}}
+@keyframes dash{to{stroke-dashoffset:-120}}
+@keyframes beam{to{--beam:360deg}}
+@keyframes drift{from{transform:translate3d(0,0,0);opacity:.35}to{transform:translate3d(10px,-14px,0);opacity:.8}}
+@property --beam{syntax:"<angle>";inherits:false;initial-value:0deg}
+
+@media (max-width:1023px){
+  .auth{grid-template-columns:1fr}
+  .auth-brand{display:none}
+  .auth-panel{min-height:100dvh;padding:24px 20px 32px}
+  .auth-card{max-width:420px}
+}
+@media (max-height:760px) and (min-width:1024px){
+  .scene{max-height:46vh}
+  .pitch h2{font-size:clamp(24px,2.4vw,30px)}
+  .pitch p{font-size:13px}
+  .tile-glass{padding:8px 10px;font-size:11px}
+}
+@media (max-height:640px) and (min-width:1024px){
+  .scene{display:none}
+  .auth-brand{grid-template-rows:auto 1fr;align-content:space-between}
+}
+@media (prefers-reduced-motion:reduce){
+  .scene,.tile,.tile-float,.core,.core::before,.link,.particle{animation:none!important;transition:none!important}
+  .tile{opacity:1}
+  .scene{transform:none}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mark" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6" fill="currentColor"/><rect x="14" y="3" width="7" height="7" rx="1.6" fill="currentColor" opacity=".55"/><rect x="3" y="14" width="7" height="7" rx="1.6" fill="currentColor" opacity=".55"/><rect x="14" y="14" width="7" height="7" rx="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.2 8.2 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="auth">
+  <main class="auth-panel">
+    <div class="auth-card">
+      <div class="auth-form-brand">
+        <span class="brand-mark"><svg class="icon" style="width:19px;height:19px"><use href="#i-mark"/></svg></span>
+        <span class="brand-product">Portal360</span>
+      </div>
+      <div class="auth-head">
+        <h1>Inicia sesión</h1>
+        <p>Tu equipo y tus tareas siguen donde los dejaste.</p>
+      </div>
+      <form novalidate onsubmit="return false">
+        <div class="field"><label for="email">Correo electrónico</label><input id="email" type="email" autocomplete="email" placeholder="tu.correo@empresa.com"></div>
+        <div class="field"><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" placeholder="••••••••"></div>
+        <button class="btn" type="submit">Iniciar sesión</button>
+      </form>
+      <p class="auth-switch">¿No tienes cuenta? Crear una cuenta</p>
+      <p class="auth-help">¿Olvidaste tu contraseña? Pídele al administrador que te ayude a restablecerla.</p>
+      <p class="auth-foot">Portal360 · Acceso del equipo</p>
+    </div>
+  </main>
+
+  <aside class="auth-brand" aria-hidden="true">
+    <div class="brand-top">
+      <div class="brand-lockup">
+        <span class="brand-mark"><svg class="icon" style="width:18px;height:18px"><use href="#i-mark"/></svg></span>
+        <span><span class="brand-product">Portal360</span><span class="brand-kicker" style="display:block">Espacio de trabajo</span></span>
+      </div>
+      <button class="theme-toggle" type="button" id="theme-toggle" aria-label="Cambiar tema"><svg class="icon" style="width:16px;height:16px"><use href="#i-moon"/></svg></button>
+    </div>
+
+    <div class="scene" id="scene">
+      <span class="glow glow-a"></span><span class="glow glow-b"></span>
+      <div class="particles">
+        <span class="particle" style="--px:12%;--py:22%;--dur:16s;--delay:0s"></span>
+        <span class="particle" style="--px:84%;--py:14%;--dur:20s;--delay:-3s"></span>
+        <span class="particle" style="--px:70%;--py:76%;--dur:14s;--delay:-6s"></span>
+        <span class="particle" style="--px:24%;--py:64%;--dur:18s;--delay:-2s"></span>
+        <span class="particle" style="--px:48%;--py:8%;--dur:22s;--delay:-8s"></span>
+        <span class="particle" style="--px:90%;--py:48%;--dur:15s;--delay:-5s"></span>
+        <span class="particle" style="--px:8%;--py:42%;--dur:19s;--delay:-7s"></span>
+        <span class="particle" style="--px:36%;--py:90%;--dur:17s;--delay:-1s"></span>
+        <span class="particle" style="--px:60%;--py:30%;--dur:21s;--delay:-9s"></span>
+        <span class="particle" style="--px:16%;--py:86%;--dur:13s;--delay:-4s"></span>
+        <span class="particle" style="--px:78%;--py:92%;--dur:23s;--delay:-10s"></span>
+        <span class="particle" style="--px:44%;--py:52%;--dur:18s;--delay:-6s"></span>
+      </div>
+      <svg class="links" viewBox="0 0 600 760" fill="none">
+        <path class="link" d="M300 380 Q215 300 150 190"/>
+        <path class="link" d="M300 380 Q390 270 456 167"/>
+        <path class="link" d="M300 380 Q404 400 468 433"/>
+        <path class="link" d="M300 380 Q220 470 162 540"/>
+        <path class="link" d="M300 380 Q348 520 402 638"/>
+      </svg>
+      <div class="core"><svg class="icon"><use href="#i-mark"/></svg></div>
+      <div class="tile" style="--x:25%;--y:25%;--z:70px;--rx:6deg;--ry:-12deg;--float:6.5s;--delay:0ms"><div class="tile-float"><div class="tile-glass"><span class="tile-dot"></span>Organiza tu día</div></div></div>
+      <div class="tile" style="--x:76%;--y:22%;--z:30px;--rx:-4deg;--ry:14deg;--float:7.5s;--delay:80ms"><div class="tile-float"><div class="tile-glass"><span class="tile-dot"></span>Conecta a tu equipo</div></div></div>
+      <div class="tile" style="--x:78%;--y:57%;--z:100px;--rx:8deg;--ry:-16deg;--float:8s;--delay:160ms"><div class="tile-float"><div class="tile-glass"><span class="tile-dot"></span>Simplifica procesos</div></div></div>
+      <div class="tile" style="--x:27%;--y:71%;--z:20px;--rx:-6deg;--ry:10deg;--float:6s;--delay:240ms"><div class="tile-float"><div class="tile-glass"><span class="tile-dot"></span>Centraliza información</div></div></div>
+      <div class="tile" style="--x:67%;--y:84%;--z:60px;--rx:4deg;--ry:-8deg;--float:9s;--delay:320ms"><div class="tile-float"><div class="tile-glass"><span class="tile-dot"></span>Decide con contexto</div></div></div>
+    </div>
+
+    <div class="pitch">
+      <h2>Todo tu trabajo. <strong>Un solo lugar.</strong></h2>
+      <p>Conecta personas, simplifica procesos y transforma la manera de trabajar.</p>
+      <p class="pitch-note">Hecho para equipos que quieren claridad.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var root = document.documentElement;
+  var toggle = document.getElementById('theme-toggle');
+  if (toggle) toggle.addEventListener('click', function () {
+    var dark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', dark ? 'light' : 'dark');
+    toggle.innerHTML = '<svg class="icon" style="width:16px;height:16px"><use href="#i-' + (dark ? 'moon' : 'sun') + '"/></svg>';
+  });
+  var scene = document.getElementById('scene');
+  if (scene && window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    var frame = 0;
+    scene.addEventListener('pointermove', function (event) {
+      if (frame) return;
+      scene.classList.add('is-tilting');
+      frame = requestAnimationFrame(function () {
+        frame = 0;
+        var r = scene.getBoundingClientRect();
+        var px = (event.clientX - r.left) / r.width - .5;
+        var py = (event.clientY - r.top) / r.height - .5;
+        scene.style.setProperty('--tilt-x', (py * -3).toFixed(2) + 'deg');
+        scene.style.setProperty('--tilt-y', (px * 3).toFixed(2) + 'deg');
+      });
+    });
+    scene.addEventListener('pointerleave', function () {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      scene.classList.remove('is-tilting');
+      scene.style.setProperty('--tilt-x', '0deg');
+      scene.style.setProperty('--tilt-y', '0deg');
+    });
+  }
+})();
+</script>
+</body>
+</html>
