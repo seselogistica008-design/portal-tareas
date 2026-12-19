@@ -5394,3 +5394,38 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 @media (max-width: 860px) { .dash-aurora .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .dash-aurora .stats-grid { grid-template-columns: 1fr; } .dash-aurora .view-head { border-radius: 16px; } }
 @media (prefers-reduced-motion: reduce) { .dash-aurora > * { animation: none !important; } .dash-aurora .stat-card { transition: none; } }
+
+
+/* Aurora: the hero now uses a theme surface, not a dark banner. */
+.dash-aurora .hr-hero h1, .dash-aurora .hr-hero-brand { color: var(--ink); }
+.dash-aurora .hr-hero-sub, .dash-aurora .admin-hero-meta,
+.dash-aurora .hr-hero-eyebrow, .dash-aurora .hr-hero-sub strong { color: var(--text-2); }
+.dash-aurora .hr-hero-brand .brand-mark { color: var(--ink); background: var(--surface); border-color: var(--line); }
+.dash-aurora .admin-hero-actions .segmented { background: var(--surface-2); border-color: var(--line); }
+.dash-aurora .admin-hero-actions .segment, .dash-aurora .btn-admin-hero { color: var(--ink); }
+.dash-aurora .btn-admin-hero { background: var(--surface); border-color: var(--line); }
+.dash-aurora .admin-hero-actions .segment:hover, .dash-aurora .btn-admin-hero:hover { color: var(--ink); background: var(--surface-2); border-color: var(--line); }
+.dash-aurora .admin-hero-actions .segment.active { color: var(--ink); background: var(--surface); }
+.dash-aurora .stat-card small { color: var(--text-2); }
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .dash-aurora .stat-card:hover { transform: none; }
+}
+
+/* Portal360 orbital identity. Decorative only; the form remains unchanged. */
+.auth-brand .auth-scene { aspect-ratio: 600 / 540; width: min(100%, 660px); height: auto; align-self: center; }
+.auth-planet-art { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.auth-planet-grid { animation: portal-planet-drift 24s linear infinite; }
+.auth-planet-orbit { transform-origin: 300px 270px; animation: portal-orbit-spin 24s linear infinite; }
+.auth-planet-orbit.is-second { animation-duration: 34s; animation-direction: reverse; }
+.auth-planet-sheen { animation: portal-planet-sheen 9s ease-in-out infinite; }
+.auth-scene .auth-core { width: clamp(54px, 6vw, 78px); z-index: 2; }
+.auth-scene .auth-tile { z-index: 3; }
+.auth-brand .auth-pitch { text-align: center; }
+.auth-brand .auth-pitch p { margin-inline: auto; }
+@keyframes portal-planet-drift { to { transform: translateX(64px); } }
+@keyframes portal-orbit-spin { to { transform: rotate(360deg); } }
+@keyframes portal-planet-sheen { 0%, 25% { opacity: 0; transform: translateX(-170px); } 45% { opacity: .65; } 70%, 100% { opacity: 0; transform: translateX(170px); } }
+@media (prefers-reduced-motion: reduce) {
+  .auth-planet-grid, .auth-planet-orbit, .auth-planet-sheen { animation: none; }
+  .auth-planet-sheen { opacity: 0; }
+}

@@ -928,18 +928,11 @@
 
   function authSceneHTML() {
     const tiles = [
-      { label: 'Organiza tu día', x: 25, y: 25, z: 70, rx: 6, ry: -12, float: '6.5s', delay: '0ms' },
-      { label: 'Conecta a tu equipo', x: 76, y: 22, z: 30, rx: -4, ry: 14, float: '7.5s', delay: '80ms' },
-      { label: 'Simplifica procesos', x: 78, y: 57, z: 100, rx: 8, ry: -16, float: '8s', delay: '160ms' },
-      { label: 'Centraliza información', x: 27, y: 71, z: 20, rx: -6, ry: 10, float: '6s', delay: '240ms' },
-      { label: 'Decide con contexto', x: 67, y: 84, z: 60, rx: 4, ry: -8, float: '9s', delay: '320ms' }
-    ];
-    const links = [
-      'M300 380 Q215 300 150 190',
-      'M300 380 Q390 270 456 167',
-      'M300 380 Q404 400 468 433',
-      'M300 380 Q220 470 162 540',
-      'M300 380 Q348 520 402 638'
+      { label: 'Organiza tu día', x: 23, y: 18, z: 70, rx: 6, ry: -12, float: '6.5s', delay: '0ms' },
+      { label: 'Conecta a tu equipo', x: 76, y: 16, z: 30, rx: -4, ry: 14, float: '7.5s', delay: '80ms' },
+      { label: 'Simplifica procesos', x: 82, y: 57, z: 100, rx: 8, ry: -16, float: '8s', delay: '160ms' },
+      { label: 'Centraliza información', x: 22, y: 77, z: 20, rx: -6, ry: 10, float: '6s', delay: '240ms' },
+      { label: 'Decide con contexto', x: 70, y: 87, z: 60, rx: 4, ry: -8, float: '9s', delay: '320ms' }
     ];
     const particles = [
       [12, 22, 16, 0], [84, 14, 20, -3], [70, 76, 14, -6], [24, 64, 18, -2],
@@ -952,9 +945,14 @@
       }).join('') +
       '<span class="auth-scene-glow auth-scene-glow-a"></span>' +
       '<span class="auth-scene-glow auth-scene-glow-b"></span>' +
-      '<svg class="auth-links" viewBox="0 0 600 760" fill="none" aria-hidden="true">' +
-        links.map(function (d) { return '<path class="auth-link" d="' + d + '"></path>'; }).join('') +
-      '</svg>' +
+      '<svg class="auth-planet-art" viewBox="0 0 600 540" fill="none" aria-hidden="true">' +
+        '<defs><radialGradient id="portalPlanet" cx="30%" cy="22%" r="85%"><stop stop-color="#a0d8ff"/><stop offset=".24" stop-color="#287df9"/><stop offset=".65" stop-color="#123d94"/><stop offset="1" stop-color="#081b42"/></radialGradient><clipPath id="portalPlanetClip"><circle cx="300" cy="270" r="145"/></clipPath><linearGradient id="portalPlanetSheen"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>' +
+        '<circle cx="300" cy="270" r="153" stroke="#448dff" stroke-opacity=".24" stroke-width="9"/><circle cx="300" cy="270" r="145" fill="url(#portalPlanet)" stroke="#83baff" stroke-opacity=".8"/>' +
+        '<g clip-path="url(#portalPlanetClip)"><g class="auth-planet-grid" stroke="#b5dbff" stroke-opacity=".25">' +
+          Array.from({length:12}, function (_, i) { return '<ellipse cx="' + (108 + i * 64) + '" cy="270" rx="65" ry="145"/>'; }).join('') +
+        '</g><g stroke="#b5dbff" stroke-opacity=".25"><ellipse cx="300" cy="270" rx="145" ry="32"/><ellipse cx="300" cy="220" rx="136" ry="26"/><ellipse cx="300" cy="320" rx="136" ry="26"/><ellipse cx="300" cy="175" rx="105" ry="17"/><ellipse cx="300" cy="365" rx="105" ry="17"/></g><rect class="auth-planet-sheen" x="255" y="110" width="90" height="320" fill="url(#portalPlanetSheen)"/></g>' +
+        '<g class="auth-planet-orbit"><ellipse cx="300" cy="270" rx="236" ry="78" transform="rotate(-28 300 270)" stroke="#75adff" stroke-opacity=".65"/><circle cx="508" cy="159" r="4" fill="#bce8ff"/></g>' +
+        '<g class="auth-planet-orbit is-second"><ellipse cx="300" cy="270" rx="222" ry="94" transform="rotate(33 300 270)" stroke="#448dff" stroke-opacity=".48"/><circle cx="486" cy="391" r="3" fill="#83caff"/></g></svg>' +
       '<div class="auth-core">' + productMark(32) + '</div>' +
       tiles.map(function (tile) {
         return '<div class="auth-tile" style="--x:' + tile.x + '%;--y:' + tile.y + '%;--z:' + tile.z + 'px;--rx:' + tile.rx + 'deg;--ry:' + tile.ry + 'deg;--float:' + tile.float + ';--delay:' + tile.delay + '">' +
