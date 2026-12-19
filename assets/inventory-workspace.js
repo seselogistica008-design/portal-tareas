@@ -595,6 +595,13 @@
     }
     return options;
   }
+  function buildCatalogDeleteRequest(entity,row,requestId){
+    if(!['location','product'].includes(entity))throw new Error('Catálogo inválido.');
+    if(!row||typeof row.id!=='string'||!uuid.test(row.id)||!Number.isSafeInteger(row.revision)||row.revision<1||row.revision>=Number.MAX_SAFE_INTEGER)
+      throw new Error('Registro de catálogo inválido.');
+    if(typeof requestId!=='string'||!uuid.test(requestId))throw new Error('Solicitud inválida.');
+    return Object.freeze({requestId,entity,id:row.id,expected:row.revision});
+  }
   function mountReferenceCatalogs(host,api,entity='product',onBack=null){
     if(!['product','location'].includes(entity))throw new TypeError('Catálogo inválido');
     const doc=host.ownerDocument;let alive=true,seq=0,cursors=[null],page=null,search='';
@@ -623,7 +630,8 @@
           name.append(el('div',kind==='location'?row.name:row.label),el('div',(kind==='product'&&row.part_number?row.part_number+' · ':'')+row.id.slice(0,8),'inv-muted'));
           tr.append(name);if(kind==='product')tr.append(el('td',row.category_label||row.category_code));
           tr.append(el('td',row.active?'Activo':'Inactivo'),action);
-          action.append(btn('Editar',()=>void editor(row)));body.append(tr);
+          const edit=btn('Editar',()=>void editor(row)),remove=btn('Eliminar',()=>void confirmDelete(row));remove.classList.add('btn-danger-text');
+          action.append(edit,remove);body.append(tr);
         }
         if(!page.rows.length){const tr=el('tr'),td=el('td','Sin registros con estos filtros.');td.colSpan=columns.length;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);
@@ -640,6 +648,49 @@
         if(kind==='product'&&!original&&!categories.length)throw new Error('Sin categorías activas');
         mountRecordEditor(content,api,kind,original,categories,{valid:()=>alive&&token===seq,cancel:()=>void load(),open:()=>void load()});
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el formulario.','inv-status'),btn('Volver',load));}
+    }
+    function confirmDelete(row){
+      if(!alive)return;const token=++seq,kind=entity,name=kind==='location'?row.name:row.label;
+      form.hidden=true;
+      const panel=el('div',null,'inv-panel inv-record-editor'),status=el('p',null,'inv-status');status.setAttribute('role','status');
+      const actions=el('div',null,'inv-controls inv-record-actions');
+      const confirm=el('button','Eliminar definitivamente','btn btn-danger');confirm.type='button';
+      const cancel=el('button','Cancelar','btn btn-ghost');cancel.type='button';
+      let pending=null,busy=false,finished=false;
+      function report(text,tone=''){status.textContent=text;status.dataset.tone=tone;}
+      function update(){
+        confirm.disabled=busy||finished;cancel.disabled=busy;
+        confirm.textContent=busy?'Eliminando…':pending?'Reintentar eliminación':'Eliminar definitivamente';
+        cancel.textContent=finished?'Volver al catálogo':'Cancelar';
+      }
+      cancel.addEventListener('click',()=>{if(!busy)void load();});
+      confirm.addEventListener('click',async()=>{
+        if(!alive||busy||finished||token!==seq)return;
+        if(!pending){
+          try{pending=buildCatalogDeleteRequest(kind,row,globalThis.crypto.randomUUID());}
+          catch(error){report(error.message||'Solicitud inválida.','error');return;}
+        }
+        busy=true;update();report('Eliminando registro…');
+        let result;
+        try{result=await api.deleteCatalogRecord(pending);}catch(_){result={status:'unknown'};}
+        if(!alive||token!==seq)return;
+        busy=false;
+        if(result?.status==='saved'&&result.revision===pending.expected+1){
+          finished=true;pending=null;report('Registro eliminado. El historial de auditoría se conserva.','success');
+        }else if(result?.status==='stale'){
+          pending=null;report('El registro cambió o ya fue eliminado; vuelve a consultar el catálogo.','error');
+        }else if(result?.status==='rejected'){
+          pending=null;report('No se pudo eliminar. El registro puede tener existencias, movimientos, activos u otro historial relacionado.','error');
+        }else{
+          report('No se pudo confirmar la eliminación. Reintenta exactamente la misma solicitud antes de salir.','error');
+        }
+        update();
+      });
+      actions.append(confirm,cancel);update();
+      panel.append(el('h3','Eliminar '+(kind==='location'?'ubicación':'producto')),
+        el('p','Se eliminará permanentemente '+name+'. Solo es posible si no tiene existencias, movimientos, activos ni otro historial relacionado.','inv-muted'),
+        el('p','Registro '+row.id+' · Revisión '+row.revision,'inv-muted'),actions,status);
+      content.replaceChildren(panel);
     }
     void load();return Object.freeze({destroy(){alive=false;seq++;page=null;cursors=[];root.remove();}});
   }
@@ -2599,5 +2650,5 @@
       return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();if(alive&&child?.refresh)child.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,decodeAssetFilterFromHash,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,decodeAssetFilterFromHash,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,buildCatalogDeleteRequest,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });
