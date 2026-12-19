@@ -903,29 +903,15 @@
     return '<span class="brand-mark">' + icon('portal360', size || 18) + '</span>';
   }
 
-  function authBrandHTML() {
-    return '<aside class="auth-brand">' +
-      '<div class="brand-lockup">' + productMark(26) + '<span class="brand-product">Portal360</span></div>' +
-      '<div class="auth-pitch">' +
-        '<h1>Tu trabajo,<br><strong>conectado.</strong></h1>' +
-        '<p>Organiza tareas, inventarios y recursos de tu equipo desde un mismo espacio.</p>' +
-        '<ul class="auth-module-grid">' +
-          '<li class="auth-module auth-module-tasks"><span class="auth-point-icon">' + icon('board', 22) + '</span><span>Tareas</span><span class="auth-module-lines" aria-hidden="true"><i></i><i></i><i></i></span></li>' +
-          '<li class="auth-module auth-module-inventory"><span class="auth-point-icon">' + icon('database', 22) + '</span><span>Inventarios</span></li>' +
-          '<li class="auth-module auth-module-library"><span class="auth-point-icon">' + icon('folder', 22) + '</span><span>Recursos</span></li>' +
-        '</ul>' +
-      '</div>' +
-      '<p class="auth-note">' + icon('shield', 15) + ' Acceso reservado a tu equipo.</p>' +
-    '</aside>';
-  }
-
   function authLayout(cardHTML) {
     return '<div class="auth">' +
-      authBrandHTML() +
       '<main class="auth-panel">' +
-        '<div class="auth-mobile-brand">' + productMark(16) + '<span class="brand-product">Portal360</span></div>' +
-        '<div class="auth-card">' + cardHTML + '</div>' +
+        '<div class="auth-card">' +
+          '<div class="auth-form-brand">' + productMark(23) + '<span class="brand-product">Portal360</span></div>' +
+          cardHTML +
+        '</div>' +
       '</main>' +
+      '<aside class="auth-brand" aria-hidden="true"></aside>' +
     '</div>';
   }
 
@@ -961,8 +947,8 @@
   function loginFormHTML() {
     return (
       '<div class="auth-head">' +
-        '<h2>Hola de nuevo.</h2>' +
-        '<p>Inicia sesión en tu espacio de trabajo.</p>' +
+        '<h2>Iniciar sesión</h2>' +
+        '<p>Ingresa tus datos para acceder a Portal360.</p>' +
       '</div>' +
       '<form data-form="login" novalidate>' +
         '<div class="field">' +
