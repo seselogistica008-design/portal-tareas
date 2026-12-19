@@ -70,3 +70,9 @@ test('numeric folio style must explicitly and unambiguously use General',()=>{
   assert.deepEqual([...generalStyleIndices(null)],[]);
   assert.deepEqual([...generalStyleIndices(el('styleSheet',{},[base,fmt,el('numFmts',{},[el('numFmt',{numFmtId:'0'})])]))],[]);
 });
+
+test('invalid sheet selections fail before opening files',async()=>{
+  let calls=0;const file={name:'PC.xlsm',size:100,arrayBuffer:async()=>{calls++;return new ArrayBuffer(100);}};
+  for(const keys of [[],['a','a'],[null],Array.from({length:101},(_,i)=>String(i))])await assert.rejects(readFiles([file],keys));
+  assert.equal(calls,0);
+});

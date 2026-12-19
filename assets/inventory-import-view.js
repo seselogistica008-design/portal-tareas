@@ -45,11 +45,13 @@
     }
     return {keys:[...keys],resolutions:resolved};
   }
+  function defaultSheetKeys(options){return options.filter(s=>s.supported&&s.mode==='asset').map(s=>s.key);}
   function mount(host,flow){
-    if(!host||!host.ownerDocument||!flow||['analyze','prepare','prepareIntake','prepareRelationship','prepareSim','prepareProduct','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
+    if(!host||!host.ownerDocument||!flow||['listSheets','analyze','prepare','prepareIntake','prepareRelationship','prepareSim','prepareProduct','confirm','reset'].some(k=>typeof flow[k]!=='function'))throw new TypeError('Host and authorized flow required');
     const doc=host.ownerDocument;
     let alive=true,busy=false,files=[],analysis=null,prepared=null,attempted=false,completed=null,physicalVerified=false;
     let status='all',query='',page=0,specialSheet='',specialPage=0,selected=new Set(),selectedIntake=new Set(),choices=new Map(),message='',tone='info';
+    let sheetOptions=[],includedSheets=new Set();
     const pageSize=25;
     const root=doc.createElement('section');root.className='inventory-import-view';host.replaceChildren(root);
     const el=(tag,text,cls)=>{
@@ -62,12 +64,28 @@
     };
     const notify=(text,kind='info')=>{message=text;tone=kind;};
     function clearPreview(){analysis=null;selected.clear();selectedIntake.clear();choices.clear();page=0;status='all';query='';specialSheet='';specialPage=0;}
-    function destroy(){if(!alive)return;alive=false;flow.reset();files=[];clearPreview();prepared=null;completed=null;message='';root.remove();}
+    function destroy(){if(!alive)return;alive=false;flow.reset();files=[];sheetOptions=[];includedSheets.clear();clearPreview();prepared=null;completed=null;message='';root.remove();}
+    async function scanSheets(){
+      if(!files.length)return;
+      busy=true;notify('Detectando hojas de Excel…');render();
+      try{
+        const result=await flow.listSheets(files);
+        if(!alive)return;
+        sheetOptions=result;includedSheets=new Set(defaultSheetKeys(result));
+        notify(result.some(s=>s.supported)?'Marca las hojas que quieres analizar.':'No se encontraron hojas compatibles.');
+      }catch(_){if(alive)notify('No se pudieron detectar las hojas. Vuelve a seleccionar archivos compatibles.','error');}
+      finally{if(alive){busy=false;render();}}
+    }
+    function changeSheets(keys){
+      if(busy||prepared)return;
+      flow.reset();clearPreview();completed=null;includedSheets=new Set(keys);
+      notify('Selección actualizada. Analiza las hojas para continuar.');render();
+    }
     async function analyze(){
-      if(busy||prepared||!files.length)return;
+      if(busy||prepared||!files.length||!includedSheets.size)return;
       busy=true;clearPreview();completed=null;notify('Analizando archivos…');render();
       try{
-        const result=await flow.analyze(files);
+        const result=await flow.analyze(files,[...includedSheets]);
         if(!alive)return;
         analysis=result;notify('Revisa los resultados. Activos básicos, ingresos, productos y vínculos de batería/SIM se confirman por separado.');
       }catch(_){if(alive)notify('No se pudo analizar. Comprueba permisos, archivos y conexión.','error');}
@@ -119,7 +137,7 @@
         notify('ICCID cotejado. Revisa el equipo y confirma la asociación física.');
       }catch(e){
         if(!alive)return;
-        if(e?.code==='SESSION_CHANGED'){flow.reset();clearPreview();files=[];notify('La sesión cambió; se descartó la vista.','error');}
+        if(e?.code==='SESSION_CHANGED'){flow.reset();clearPreview();files=[];sheetOptions=[];includedSheets.clear();notify('La sesión cambió; se descartó la vista.','error');}
         else notify('No se verificó la SIM, el teléfono o el folio. Revisa la ficha física y registrada; no se guardó ningún cambio.','error');
       }finally{if(alive){busy=false;render();if(prepared)root.querySelector('[data-inv-confirm]')?.scrollIntoView?.({block:'start'});}}
     }
@@ -135,7 +153,7 @@
       }catch(e){
         if(!alive)return;
         if(e?.code==='SESSION_CHANGED'){
-          flow.reset();clearPreview();files=[];prepared=null;attempted=false;
+          flow.reset();clearPreview();files=[];sheetOptions=[];includedSheets.clear();prepared=null;attempted=false;
           notify('La sesión cambió. Los datos de esta vista se descartaron.','error');
         }else{
           notify(batch.product?'Resultado no verificado. Consulta «Guardado de datos, identificadores o alta de existencia» en el resumen con la misma solicitud antes de descartarla. Puedes reintentar exactamente la misma solicitud.':batch.relationship?'Resultado no verificado. Conserva la solicitud y consulta «Movimiento de inventario» en el resumen antes de descartarla. Puedes reintentar la misma solicitud.':'Resultado no verificado. Conserva el identificador del lote y consulta el historial antes de descartarlo. Puedes reintentar exactamente el mismo lote.','error');
@@ -150,7 +168,7 @@
       if(busy||!prepared||!attempted)return;
       // Deliberately separate from cancel before sending. Never infer failure.
       const batchId=prepared.batchId,rel=!!prepared.relationship,prod=!!prepared.product;
-      flow.reset();prepared=null;attempted=false;clearPreview();files=[];
+      flow.reset();prepared=null;attempted=false;clearPreview();files=[];sheetOptions=[];includedSheets.clear();
       notify('Vista descartada. Verifica '+(prod?'la solicitud de alta de catálogo ':rel?'la solicitud de movimiento ':'el lote ')+batchId+' antes de volver a importar.','error');render();
     }
     function render(){
@@ -166,14 +184,34 @@
       label.append(input);picker.append(label);
       input.addEventListener('change',()=>{
         if(busy||prepared)return;
-        flow.reset();clearPreview();completed=null;
+        flow.reset();clearPreview();completed=null;sheetOptions=[];includedSheets.clear();
         const picked=Array.from(input.files||[]);
-        if(picked.length>6){files=[];notify('Selecciona como máximo seis archivos.','error');}
-        else{files=picked;notify(files.length?'Archivos seleccionados. Analiza para continuar.':'Selecciona tus archivos.');}
-        render();
+        if(picked.length>6){files=[];notify('Selecciona como máximo seis archivos.','error');render();}
+        else{files=picked;if(files.length)scanSheets();else{notify('Selecciona tus archivos.');render();}}
       });
       const list=el('ul',null,'inv-file-list');files.forEach(f=>list.append(el('li',f.name)));
-      append(picker,list,button('Analizar archivos',analyze,busy||!!prepared||!files.length,true));root.append(picker);
+      picker.append(list);
+      if(sheetOptions.length){
+        const compatible=sheetOptions.filter(s=>s.supported);
+        const disabled=busy||!!prepared;
+        append(picker,el('h3','Hojas a incluir'),el('p',includedSheets.size+' de '+compatible.length+' hojas compatibles seleccionadas. Las hojas desmarcadas no se analizan. Las especiales son opcionales.','inv-muted'));
+        const actions=el('div',null,'inv-controls');
+        append(actions,button('Solo activos básicos',()=>changeSheets(defaultSheetKeys(sheetOptions)),disabled),button('Todas las compatibles',()=>changeSheets(compatible.map(s=>s.key)),disabled),button('Quitar todas',()=>changeSheets([]),disabled||!includedSheets.size));
+        picker.append(actions);
+        for(const file of files){
+          const group=el('fieldset',null,'inv-sheet-group');group.append(el('legend',file.name));
+          for(const sh of sheetOptions.filter(s=>s.fileName===file.name)){
+            const item=el('label',null,'inv-sheet-option'),check=el('input');
+            check.type='checkbox';check.checked=includedSheets.has(sh.key);check.disabled=disabled||!sh.supported;
+            check.addEventListener('change',()=>{const next=new Set(includedSheets);if(check.checked)next.add(sh.key);else next.delete(sh.key);changeSheets(next);});
+            const name=el('span',sh.sheetName);
+            name.append(el('span',sh.supported?(sh.mode==='asset'?'Activos básicos':SHEETS[sh.mode]||'Revisión especial'):'No compatible','inv-muted'));
+            append(item,check,name);group.append(item);
+          }
+          picker.append(group);
+        }
+      }
+      append(picker,button('Analizar hojas seleccionadas',analyze,busy||!!prepared||!includedSheets.size,true));root.append(picker);
       const banner=el('p',message,'inv-status');banner.dataset.tone=tone;banner.setAttribute('role','status');banner.setAttribute('aria-live','polite');root.append(banner);
       if(completed){
         root.append(el('p',completed.kind==='product'?'Solicitud '+completed.batchId+' · producto '+completed.resultId+' confirmado (sin existencias).':completed.kind==='relationship'?'Solicitud '+completed.batchId+' · vínculo '+completed.resultId+' confirmado.':'Lote '+completed.batchId+' · '+completed.count+' registros confirmados.','inv-panel'));
@@ -263,7 +301,7 @@
         if(!filteredSpecial.length){const tr=el('tr'),td=el('td','No hay filas verificables en esta hoja.');td.colSpan=isIntake||isLink||isSim||isProduct?4:3;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);panel.append(wrap);
         const nav=el('div',null,'inv-controls');append(nav,button('Anterior',()=>{specialPage--;render();},busy||specialPage===0),el('span','Página '+(specialPage+1)+' de '+maxPages),button('Siguiente',()=>{specialPage++;render();},busy||specialPage>=maxPages-1));panel.append(nav);
-        if(isIntake){const eligible=filteredSpecial.filter(r=>canSelectIntake(intakeByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' candidatos a alta · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));const actions=el('div',null,'inv-controls');append(actions,el('span',selectedIntake.size+' / 100 ingresos seleccionados (incluye otras páginas)'),button('Limpiar ingresos',()=>{selectedIntake.clear();render();},busy||!!prepared||!selectedIntake.size),button('Preparar lote de ingresos',prepareIntake,busy||!!prepared||!selectedIntake.size,true));panel.append(actions);}
+        if(isIntake){const eligible=filteredSpecial.filter(r=>canSelectIntake(intakeByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' candidatos a alta · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));const actions=el('div',null,'inv-controls');append(actions,el('span',selectedIntake.size+' ingresos seleccionados · máximo 100 por lote (todas las páginas)'),button('Limpiar ingresos',()=>{selectedIntake.clear();render();},busy||!!prepared||!selectedIntake.size),button('Preparar lote de ingresos',prepareIntake,busy||!!prepared||!selectedIntake.size,true));panel.append(actions);}
         if(isLink){const eligible=filteredSpecial.filter(r=>canSelectRelationship(linkByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' propuestas de vínculo · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
         if(isSim){const eligible=filteredSpecial.filter(r=>canVerifySim(simByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' filas aptas para cotejo físico · '+(filteredSpecial.length-eligible)+' para revisión','inv-muted'));}
         if(isProduct){const eligible=filteredSpecial.filter(r=>canPrepareProduct(productByKey.get(JSON.stringify([r.sourceKey,r.row])))).length;panel.append(el('p',eligible+' propuestas de catálogo · '+(filteredSpecial.length-eligible)+' para revisión. No representa unidades.','inv-muted'));}
@@ -279,7 +317,7 @@
       const filtered=filterRows(analysis.rows,status,query),pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages-1);
       const rows=filtered.slice(page*pageSize,(page+1)*pageSize);
       const selection=el('div',null,'inv-controls');
-      append(selection,el('span',selected.size+' / 100 seleccionados (incluye otras páginas)'),
+      append(selection,el('span',selected.size+' registros seleccionados · máximo 100 por lote (todas las páginas)'),
         button('Seleccionar elegibles de esta página',()=>{
           for(const r of rows)if(selected.size<100&&canSelect(r,choices.get(r.key)||{}))selected.add(r.key);render();
         },busy||!!prepared||selected.size>=100),
@@ -383,5 +421,5 @@
     }
     render();return Object.freeze({destroy});
   }
-  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,canVerifySim,canPrepareProduct,filterRows,selectedPayload,mount});
+  return Object.freeze({canSelect,canSelectIntake,canSelectRelationship,canVerifySim,canPrepareProduct,filterRows,selectedPayload,defaultSheetKeys,mount});
 });

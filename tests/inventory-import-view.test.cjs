@@ -79,3 +79,8 @@ test('only an eligible accessory catalog candidate can enter separate product pr
   assert.equal(canPrepareProduct({...r,partNumber:null}),false);
   assert.equal(canPrepareProduct({...r,sourceKey:'PC.XLSM|HISTORICO'}),false);
 });
+
+test('only compatible ordinary asset sheets are selected by default',()=>{
+  const {defaultSheetKeys}=require('../assets/inventory-import-view.js');
+  assert.deepEqual(defaultSheetKeys([{key:'basic',supported:true,mode:'asset'},{key:'history',supported:true,mode:'history_review'},{key:'unknown',supported:false,mode:null}]),['basic']);
+});

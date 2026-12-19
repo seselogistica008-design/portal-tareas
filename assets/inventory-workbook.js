@@ -127,10 +127,30 @@
     if(type==='n')return {type:'number',value:raw,generalFormat:generalStyles.has(c.getAttribute('s'))};
     return {type:'other'};
   }
-  async function readWorkbook(fileName,buffer){
+  const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
+  async function workbookMetadata(fileName,buffer){
     if(!mapping||typeof fileName!=='string'||! /\.xls(?:x|m)$/i.test(fileName))fail();
     const zip=openZip(buffer);
     const book=xml(await zip.read('xl/workbook.xml'),MAIN,'workbook');
+    const list=one(book,MAIN,'sheets');if(!list)fail();
+    const sheets=children(list,MAIN,'sheet');if(sheets.length>100)fail();
+    const known=new Map(mapping.describe().map(x=>[x.key,x]));
+    const seen=new Set(),entries=[];
+    for(const sh of sheets){
+      const name=sh.getAttribute('name'),key=norm(fileName)+'|'+norm(name||'');
+      if(!name||seen.has(key))fail();seen.add(key);
+      entries.push({key,fileName,sheetName:name,spec:known.get(key),id:sh.getAttributeNS(REL,'id')});
+    }
+    return {zip,entries};
+  }
+  async function discoverWorkbook(fileName,buffer){
+    const {entries}=await workbookMetadata(fileName,buffer);
+    return entries.map(({key,fileName,sheetName,spec})=>({key,fileName,sheetName,mode:spec?.mode||null,supported:!!spec}));
+  }
+  async function readWorkbook(fileName,buffer,selectedKeys=null){
+    const {zip,entries}=await workbookMetadata(fileName,buffer);
+    const selected=selectedKeys===null?entries:entries.filter(e=>selectedKeys.has(e.key)&&e.spec);
+    if(!selected.length)return [];
     const rels=xml(await zip.read('xl/_rels/workbook.xml.rels'),PKG,'Relationships');
     const refs=new Map();let shared=null,stylePath=null;
     for(const r of children(rels,PKG,'Relationship')){
@@ -147,17 +167,10 @@
       for(const si of children(sst,MAIN,'si')){if(strings.length>=100000)fail();strings.push(richText(si));}
     }
     const generalStyles=generalStyleIndices(stylePath?xml(await zip.read(stylePath),MAIN,'styleSheet'):null);
-    const list=one(book,MAIN,'sheets');if(!list)fail();
-    const sheets=children(list,MAIN,'sheet');if(sheets.length>100)fail();
-    const known=new Map(mapping.describe().map(x=>[x.key,x]));
-    const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
-    const results=[],seen=new Set();
-    for(const sh of sheets){
-      const name=sh.getAttribute('name'),key=norm(fileName)+'|'+norm(name||'');
-      if(!name||seen.has(key))fail();seen.add(key);
-      const spec=known.get(key);
+    const results=[];
+    for(const {key,sheetName:name,spec,id} of selected){
       if(!spec){results.push({key,result:mapping.classify(fileName,name,{},[])});continue;}
-      const ref=refs.get(sh.getAttributeNS(REL,'id'));if(!ref||ref.kind!=='worksheet')fail();
+      const ref=refs.get(id);if(!ref||ref.kind!=='worksheet')fail();
       const ws=xml(await zip.read(ref.path),MAIN,'worksheet'),sheetData=one(ws,MAIN,'sheetData');
       if(!sheetData)fail();
       // Conditional or extension formatting may override the visible folio.
@@ -186,24 +199,36 @@
   }
   // Read sequentially, retaining only approved preview fields. Do not pass
   // File objects or their bytes to the persistence layer.
-  async function readFiles(files){
+  function validateFiles(files){
     if(!Array.isArray(files)||files.length<1||files.length>6)fail();
     const names=new Set();let total=0;
     for(const file of files){
       if(!file||typeof file.name!=='string'||typeof file.arrayBuffer!=='function'||
         !Number.isSafeInteger(file.size)||file.size<22||file.size>MAX_FILE)fail();
-      const key=file.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+      const key=norm(file.name);
       if(names.has(key))fail();names.add(key);
       total+=file.size;if(total>40*1024*1024)fail();
     }
+  }
+  async function collectFiles(files,reader){
+    validateFiles(files);
     const results=[];
     for(const file of files){
       const bytes=await file.arrayBuffer();
       if(!(bytes instanceof ArrayBuffer)||bytes.byteLength!==file.size)fail();
-      results.push(...await readWorkbook(file.name,bytes));
+      results.push(...await reader(file.name,bytes));
       if(results.length>100)fail();
     }
     return results;
   }
-  return Object.freeze({openZip,readWorkbook,readFiles,generalStyleIndices});
+  async function discoverFiles(files){return collectFiles(files,discoverWorkbook);}
+  async function readFiles(files,keys){
+    if(keys===undefined)return collectFiles(files,readWorkbook);
+    if(!Array.isArray(keys)||!keys.length||keys.length>100||keys.some(k=>typeof k!=='string')||new Set(keys).size!==keys.length)fail();
+    const selected=new Set(keys);
+    const results=await collectFiles(files,(name,bytes)=>readWorkbook(name,bytes,selected));
+    if(results.length!==selected.size||results.some(r=>!selected.has(r.key)))fail();
+    return results;
+  }
+  return Object.freeze({openZip,readWorkbook,readFiles,discoverWorkbook,discoverFiles,generalStyleIndices});
 });
