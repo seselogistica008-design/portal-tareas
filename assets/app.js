@@ -720,21 +720,33 @@
   }
   function notificationButton() {
     const context=notificationState;
-    return '<div class="portal-notification-anchor"><button type="button" class="icon-btn portal-notification-button" data-action="portal-notification-toggle" aria-label="Notificaciones" aria-expanded="false" aria-controls="portal-notification-popover" title="Notificaciones">' +
-      icon('bell',20) + '<span class="portal-notification-count" aria-live="polite"' + (context.count?'':' hidden') + '>' +
+    const sleeping=context.available&&context.count===0;
+    const label=context.available?(context.count?'Notificaciones: '+context.count+' sin leer':'Notificaciones: todo al día'):'Notificaciones';
+    return '<div class="portal-notification-anchor"><button type="button" class="icon-btn portal-notification-button'+(sleeping?' is-sleeping':'')+'" data-count="'+context.count+'" data-action="portal-notification-toggle" aria-label="'+esc(label)+'" aria-expanded="false" aria-controls="portal-notification-popover" title="'+esc(label)+'">' +
+      icon('bell',20) + '<span class="portal-notification-zzz" aria-hidden="true"><i>z</i><i>z</i><i>Z</i></span><span class="portal-notification-count" aria-live="polite"' + (context.count?'':' hidden') + '>' +
       esc(context.count>99?'99+':context.count) + '</span></button>' +
       '<section id="portal-notification-popover" class="portal-notification-popover" aria-label="Notificaciones recientes" hidden></section></div>';
   }
   function paintNotificationCount() {
     document.querySelectorAll('.portal-notification-button').forEach(function (button) {
       // Keep the entry point visible even during a temporary network failure.
-      const count=button.querySelector('.portal-notification-count');
-      if (count) { count.hidden=!notificationState.count; count.textContent=notificationState.count>99?'99+':String(notificationState.count); }
+      const count=button.querySelector('.portal-notification-count'),context=notificationState;
+      const sleeping=context.available&&context.count===0;
+      const increased=context.available&&context.count>Number(button.dataset.count||0);
+      button.classList.toggle('is-sleeping',sleeping);
+      if(increased){button.classList.remove('is-waking');void button.offsetWidth;button.classList.add('is-waking');}
+      else if(!context.available||!context.count)button.classList.remove('is-waking');
+      button.dataset.count=String(context.count);
+      const label=context.available?(context.count?'Notificaciones: '+context.count+' sin leer':'Notificaciones: todo al día'):'Notificaciones';
+      button.setAttribute('aria-label',label);button.title=label;
+      if (count) { count.hidden=!context.count; count.textContent=context.count>99?'99+':String(context.count); }
     });
   }
   async function refreshNotificationCount(force) {
     const context=notificationState;
-    if (!notificationCurrent(context) || context.loading || (!force && Date.now()-context.last<20000)) return;
+    if (!notificationCurrent(context)) return;
+    if(context.loading){if(force)context.refreshPending=true;return;}
+    if(!force && Date.now()-context.last<20000)return;
     context.loading=true;context.last=Date.now();
     try {
       const count=await DB.portalNotificationCount();
@@ -743,7 +755,10 @@
       paintNotificationCount();
     } catch (error) {
       if (notificationCurrent(context)) { context.available=false;context.count=0;paintNotificationCount(); }
-    } finally { context.loading=false; }
+    } finally {
+      context.loading=false;
+      if(context.refreshPending&&notificationCurrent(context)){context.refreshPending=false;void refreshNotificationCount(true);}
+    }
   }
   function notificationTitle(item) {
     if (item.kind==='private_space_message') return 'Nuevo mensaje en Mi espacio';
@@ -762,10 +777,12 @@
         const read=Array.isArray(item.receipts)&&item.receipts.length>0;
         const target=item.kind==='task_assigned'&&item.task_id?'#/tarea/'+encodeURIComponent(item.task_id):item.kind==='private_space_message'?'#/espacio':'';
         const sub=item.kind==='task_assigned'&&item.task ? item.task.title + (notificationDepartment(item)?' · '+notificationDepartment(item):'') : '';
-        return '<button type="button" class="portal-notification-row'+(read?'':' is-unread')+'" data-action="portal-notification-open" data-id="'+esc(item.id)+'" data-target="'+esc(target)+'">' +
+        return '<div class="portal-notification-item"><button type="button" class="portal-notification-row'+(read?'':' is-unread')+'" data-action="portal-notification-open" data-id="'+esc(item.id)+'" data-target="'+esc(target)+'">' +
           icon(item.kind==='task_assigned'?'list':'lock',18)+'<span><strong>'+esc(notificationTitle(item))+'</strong>' +
           (sub?'<span>'+esc(sub)+'</span>':'')+'<small>'+esc(formatCreatedAt(item.created_at))+'</small></span>'+
-          (read?'':'<span class="portal-notification-dot" aria-label="Sin leer"></span>')+'</button>';
+          (read?'':'<span class="portal-notification-dot" aria-label="Sin leer"></span>')+'</button><div class="portal-notification-item-actions">'+
+          (read?'':'<button type="button" class="icon-btn" data-action="portal-notification-mark-read" data-id="'+esc(item.id)+'" aria-label="Marcar como leída" title="Marcar como leída">'+icon('check',16)+'</button>')+
+          '<button type="button" class="icon-btn portal-notification-delete" data-action="portal-notification-dismiss" data-id="'+esc(item.id)+'" aria-label="Eliminar notificación" title="Eliminar notificación">'+icon('trash',16)+'</button></div></div>';
       }).join('');
   }
   function closeNotificationPopover(restoreFocus) {
@@ -787,10 +804,10 @@
     panel.innerHTML=header+'<p class="portal-notification-empty" role="status">Cargando…</p>'+footer;
     void refreshNotificationCount(true);
     try {
-      const data=await DB.portalNotificationPage(0,5);
+      const data=await DB.portalNotificationPage(0,5,true);
       if(!current())return;
-      panel.innerHTML=header+'<div class="portal-notification-popover-tools"><button type="button" class="btn btn-ghost btn-sm" data-action="portal-notifications-read-all">Marcar todas como leídas</button></div>'+
-        '<div class="portal-notification-recent">'+(notificationRows(data.rows)||'<p class="portal-notification-empty">No tienes notificaciones.</p>')+'</div>'+footer;
+      panel.innerHTML=header+(data.rows.length?'<div class="portal-notification-popover-tools"><button type="button" class="btn btn-ghost btn-sm" data-action="portal-notifications-read-all">Marcar todas como leídas</button></div>':'')+
+        '<div class="portal-notification-recent">'+(notificationRows(data.rows)||'<div class="portal-notification-empty portal-notification-rest">'+icon('bell',28)+'<strong>¡Todo al día!</strong><span>Tu campanita está descansando.</span></div>')+'</div>'+footer;
     }catch(error){
       if(current())panel.innerHTML=header+'<p class="portal-notification-empty" role="alert">No se pudieron cargar las notificaciones.</p><button type="button" class="btn btn-ghost btn-sm portal-notification-retry" data-action="portal-notification-retry">Reintentar</button>'+footer;
     }
@@ -806,7 +823,8 @@
       if (!notificationCurrent(context)||generation!==modalGeneration) return;
       const rows=notificationRows(data.rows);
       openModal(notificationHeader()+'<div class="modal-body">'+
-        '<button type="button" class="btn btn-ghost btn-sm" data-action="portal-notifications-read-all">Marcar todas como leídas</button>'+
+        '<div class="portal-notification-history-tools"><button type="button" class="btn btn-ghost btn-sm" data-action="portal-notifications-read-all">Marcar todas como leídas</button>'+
+        '<button type="button" class="btn btn-ghost btn-sm btn-danger-text" data-action="portal-notifications-dismiss-read">'+icon('trash',14)+' Eliminar leídas</button></div>'+
         '<div class="portal-notification-list">'+(rows||'<p class="muted">No tienes notificaciones.</p>')+'</div></div>'+
         '<div class="modal-foot">'+(page>0?'<button type="button" class="btn btn-ghost" data-action="portal-notifications" data-page="'+(page-1)+'">Anterior</button>':'')+
         (data.more?'<button type="button" class="btn btn-ghost" data-action="portal-notifications" data-page="'+(page+1)+'">Siguiente</button>':'')+
@@ -7152,6 +7170,28 @@
           if (destination==='#/espacio'&&isPrivateSpaceUser(state.user)) go(destination);
           else if (/^#\/tarea\/[0-9a-f-]{36}$/i.test(destination)) go(destination);
         } catch(error) { if(notificationCurrent(context)) toast('Notificación no disponible.','error'); }
+        break;
+      }
+      case 'portal-notification-mark-read':
+      case 'portal-notification-dismiss':
+      case 'portal-notifications-dismiss-read': {
+        const context=notificationState,generation=modalGeneration;
+        const fromPopover=!!target.closest('.portal-notification-popover');
+        const action=target.dataset.action;
+        if (!notificationCurrent(context)||target.disabled) break;
+        target.disabled=true;
+        try {
+          if(action==='portal-notification-mark-read')await DB.portalNotificationRead(target.dataset.id);
+          else if(action==='portal-notification-dismiss')await DB.portalNotificationDismiss(target.dataset.id);
+          else await DB.portalNotificationsDismissRead();
+          if (!notificationCurrent(context)) break;
+          void refreshNotificationCount(true);
+          if(generation!==modalGeneration)break;
+          if(fromPopover){const panel=document.getElementById('portal-notification-popover');if(panel&&!panel.hidden)await openNotificationPopover(true);}
+          else if(modalRoot.querySelector('.portal-notification-modal'))await openNotificationCenter(0);
+        } catch(error) {
+          if(notificationCurrent(context))toast('No se pudo actualizar la notificación.','error');
+        } finally {target.disabled=false;}
         break;
       }
       case 'portal-notifications-read-all': {
