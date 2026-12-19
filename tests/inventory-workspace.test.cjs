@@ -337,6 +337,15 @@ test('catalog pages reject duplicate IDs and malformed or truncated records',()=
   assert.throws(()=>normalizeReferencePage('location',{rows:[{...r,revision:0}],more:false}));
 });
 
+test('catalog delete requests bind entity, revision and immutable request UUID',()=>{
+  const {buildCatalogDeleteRequest}=require('../assets/inventory-workspace.js');
+  const id='a1000000-0000-4000-8000-000000000001',req='a2000000-0000-4000-8000-000000000002',row={id,revision:2};
+  assert.deepEqual(buildCatalogDeleteRequest('product',row,req),{requestId:req,entity:'product',id,expected:2});
+  assert.ok(Object.isFrozen(buildCatalogDeleteRequest('location',row,req)));
+  for(const [entity,r,q] of [['asset',row,req],['product',{id,revision:0},req],['product',row,'bad'],['product',{id:'bad',revision:1},req]])
+    assert.throws(()=>buildCatalogDeleteRequest(entity,r,q));
+});
+
 test('stock route and movement permissions preserve the admin/member split',()=>{
   const {contextKey,buildStockMovement,buildStockCreate}=require('../assets/inventory-workspace.js');
   const id='a1000000-0000-4000-8000-000000000001',req='a2000000-0000-4000-8000-000000000002';

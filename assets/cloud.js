@@ -3415,7 +3415,7 @@
       return result;
     }
     async function rpc(name,payload) {
-      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_retire_asset'||
+      const requireAdmin=name==='inventory_import_snapshot'||name==='inventory_confirm_import'||name==='inventory_confirm_battery_link'||name==='inventory_verify_sim'||name==='inventory_confirm_sim_link'||name==='inventory_confirm_product_import'||name==='inventory_delete_catalog_record'||name==='inventory_retire_asset'||
         name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||name==='inventory_group_transfer_preview'||name==='inventory_transfer_group'||name==='inventory_record_stock_count'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
@@ -3840,6 +3840,24 @@
         try{
           const result=await rpc('inventory_save_record',{
             p_request:request.requestId,p_entity:request.entity,p_id:request.id,p_expected:request.expected,p_fields:{...request.fields}
+          });
+          if(result.error){
+            if(result.error.code==='40001')return {status:'stale'};
+            if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
+            return {status:'unknown'};
+          }
+          return result.data===request.expected+1?{status:'saved',revision:result.data}:{status:'unknown'};
+        }catch(_){return {status:'unknown'};}
+      },
+      deleteCatalogRecord:async function(request){
+        guard(true);
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(!request||!['location','product'].includes(request.entity)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
+          typeof request.id!=='string'||!uuid.test(request.id)||!Number.isSafeInteger(request.expected)||request.expected<1||request.expected>=Number.MAX_SAFE_INTEGER)
+          throw new Error('Solicitud de eliminación inválida.');
+        try{
+          const result=await rpc('inventory_delete_catalog_record',{
+            p_request:request.requestId,p_entity:request.entity,p_id:request.id,p_expected:request.expected
           });
           if(result.error){
             if(result.error.code==='40001')return {status:'stale'};

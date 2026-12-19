@@ -7223,6 +7223,77 @@ as $$ select inventory_private.save_record(p_request,p_entity,p_id,p_expected,p_
 revoke all on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) to authenticated;
 
+-- Safe catalog deletion: only unused products or locations; audit row persists.
+create or replace function inventory_private.delete_catalog_record(
+  p_request uuid,p_entity text,p_id uuid,p_expected bigint
+) returns bigint language plpgsql security definer set search_path=''
+as $delete_catalog$
+declare
+  v_actor uuid:=auth.uid();
+  v_table text;
+  v_old jsonb;
+  v_prior public.inventory_record_audit%rowtype;
+  v_hash text;
+  v_rows integer;
+begin
+  if v_actor is null or not (public.is_super_admin() or (public.is_it() and public.is_admin())) then
+    raise exception using errcode='42501',message='Eliminación de catálogo reservada a administradores autorizados';
+  end if;
+  if p_entity is null or p_entity not in ('product','location') or p_request is null or p_id is null
+     or p_expected is null or p_expected<1 or p_expected>=9007199254740991 then
+    raise exception using errcode='22023',message='Solicitud de eliminación inválida';
+  end if;
+  v_table:=case p_entity when 'product' then 'inventory_products' else 'inventory_locations' end;
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('delete-catalog:'||p_entity||':'||p_id::text||':'||p_expected::text,'UTF8')),'hex');
+  if p_entity='product' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-product-import-v1',0));
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
+  select * into v_prior from public.inventory_record_audit where request_id=p_request;
+  if found then
+    if v_prior.actor_id=v_actor and v_prior.entity=p_entity and v_prior.record_id=p_id
+       and v_prior.previous_revision=p_expected and v_prior.new_revision=p_expected+1 and v_prior.payload_hash=v_hash
+       and v_prior.changed_fields=array['_deleted']::text[] and v_prior.import_source_key is null
+       and v_prior.retirement_reason is null and v_prior.transfer_reason is null then
+      return v_prior.new_revision;
+    end if;
+    raise exception using errcode='22023',message='Identificador de solicitud ya utilizado';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record-row:'||p_entity||':'||p_id::text,0));
+  execute format('select to_jsonb(t) from public.%I t where id=$1 for update',v_table) into v_old using p_id;
+  if v_old is null or (v_old->>'revision')::bigint<>p_expected then
+    raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo';
+  end if;
+  if p_entity='product' then
+    if exists(select 1 from public.inventory_stock where product_id=p_id)
+       or exists(select 1 from public.inventory_stock_transfers where product_id=p_id) then
+      raise exception using errcode='22023',message='El producto tiene existencias o movimientos; no se puede eliminar';
+    end if;
+  else
+    if exists(select 1 from public.inventory_assets where location_id=p_id)
+       or exists(select 1 from public.inventory_stock where location_id=p_id)
+       or exists(select 1 from public.inventory_group_transfers where from_id=p_id or to_id=p_id)
+       or exists(select 1 from public.inventory_record_audit where transfer_from_id=p_id or transfer_to_id=p_id) then
+      raise exception using errcode='22023',message='La ubicación tiene activos, existencias o historial relacionado; no se puede eliminar';
+    end if;
+  end if;
+  execute format('delete from public.%I where id=$1 and revision=$2',v_table) using p_id,p_expected;
+  get diagnostics v_rows = row_count;
+  if v_rows<>1 then raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo'; end if;
+  insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash)
+    values(p_request,v_actor,p_entity,p_id,p_expected,p_expected+1,array['_deleted']::text[],v_hash);
+  return p_expected+1;
+end
+$delete_catalog$;
+revoke all on function inventory_private.delete_catalog_record(uuid,text,uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.delete_catalog_record(uuid,text,uuid,bigint) to authenticated;
+create or replace function public.inventory_delete_catalog_record(
+  p_request uuid,p_entity text,p_id uuid,p_expected bigint
+) returns bigint language sql security invoker set search_path=''
+as $delete_catalog_wrapper$ select inventory_private.delete_catalog_record(p_request,p_entity,p_id,p_expected); $delete_catalog_wrapper$;
+revoke all on function public.inventory_delete_catalog_record(uuid,text,uuid,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_delete_catalog_record(uuid,text,uuid,bigint) to authenticated;
+
 -- Dedicated retirement boundary. No generic state edit can bypass this path.
 create or replace function inventory_private.retire_asset(
   p_request uuid,p_asset uuid,p_expected bigint,p_reason text

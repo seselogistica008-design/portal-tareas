@@ -2918,3 +2918,46 @@ begin
 end
 $asset_sorting$;
 rollback;
+
+-- Safe catalog deletion: unused products/locations only, idempotent, audited, admin-only.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
+do $catalog_delete$
+declare
+  prod uuid:=gen_random_uuid(); loc uuid:=gen_random_uuid();
+  unused_product uuid:=gen_random_uuid(); unused_location uuid:=gen_random_uuid(); req uuid;
+begin
+  perform public.inventory_save_record(gen_random_uuid(),'product',unused_product,0,'{"category_code":"accessory","label":"Synthetic removable product","part_number":"DEL-1"}');
+  req:=gen_random_uuid();
+  if public.inventory_delete_catalog_record(req,'product',unused_product,1)<>2 then raise exception 'product delete failed'; end if;
+  if exists(select 1 from public.inventory_products where id=unused_product) then raise exception 'product survived delete'; end if;
+  if public.inventory_delete_catalog_record(req,'product',unused_product,1)<>2 then raise exception 'product delete retry failed'; end if;
+  if not exists(select 1 from public.inventory_record_audit where request_id=req and entity='product' and record_id=unused_product
+     and previous_revision=1 and new_revision=2 and changed_fields=array['_deleted']::text[]) then raise exception 'delete audit missing'; end if;
+  begin
+    perform public.inventory_delete_catalog_record(gen_random_uuid(),'product',unused_product,1);
+    raise exception using errcode='XX000',message='deleted product deleted twice';
+  exception when serialization_failure then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'location',unused_location,0,'{"name":"Synthetic removable location"}');
+  if public.inventory_delete_catalog_record(gen_random_uuid(),'location',unused_location,1)<>2 then raise exception 'location delete failed'; end if;
+  if exists(select 1 from public.inventory_locations where id=unused_location) then raise exception 'location survived delete'; end if;
+  perform public.inventory_save_record(gen_random_uuid(),'location',loc,0,'{"name":"Synthetic protected location"}');
+  perform public.inventory_save_record(gen_random_uuid(),'product',prod,0,'{"category_code":"accessory","label":"Synthetic protected product","part_number":"DEL-2"}');
+  perform public.inventory_create_stock(gen_random_uuid(),gen_random_uuid(),prod,loc);
+  begin
+    perform public.inventory_delete_catalog_record(gen_random_uuid(),'product',prod,1);
+    raise exception using errcode='XX000',message='product with stock deleted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_delete_catalog_record(gen_random_uuid(),'location',loc,1);
+    raise exception using errcode='XX000',message='location with stock deleted';
+  exception when invalid_parameter_value then null; end;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  begin
+    perform public.inventory_delete_catalog_record(gen_random_uuid(),'product',prod,1);
+    raise exception using errcode='XX000',message='member catalog deletion accepted';
+  exception when insufficient_privilege then null; end;
+end
+$catalog_delete$;
+rollback;
