@@ -6634,7 +6634,7 @@ create table if not exists public.inventory_assets (
   model_number text check (model_number is null or char_length(btrim(model_number)) between 1 and 160),
   device_name text check (device_name is null or char_length(btrim(device_name)) between 1 and 160),
   operational_state text not null default 'unknown'
-    check (operational_state in ('unknown','operational','repair','in_storage','warranty','retired','lost')),
+    check (operational_state in ('unknown','operational','repair','in_storage','warranty','damaged','retired','lost')),
   created_at timestamptz not null default now()
 );
 
@@ -7056,7 +7056,7 @@ alter table public.inventory_record_audit drop constraint if exists inventory_re
 alter table public.inventory_record_audit add constraint inventory_record_retirement_check check (
   (retirement_reason is null and retirement_previous_state is null)
   or (retirement_reason is not null and retirement_reason in ('obsolete','irreparable','lease_end','other_approved')
-      and retirement_previous_state is not null and retirement_previous_state in ('unknown','operational','repair','in_storage','warranty')
+      and retirement_previous_state is not null and retirement_previous_state in ('unknown','operational','repair','in_storage','warranty','damaged')
       and entity='asset' and previous_revision>=1 and changed_fields=array['operational_state']::text[]
       and import_source_key is null and import_source_row is null and import_part_hash is null)
 );
@@ -7328,7 +7328,7 @@ begin
   if not found or v_asset.revision<>p_expected then
     raise exception using errcode='40001',message='Registro cambió; vuelve a consultarlo';
   end if;
-  if v_asset.operational_state not in ('unknown','operational','repair','in_storage','warranty') then
+  if v_asset.operational_state not in ('unknown','operational','repair','in_storage','warranty','damaged') then
     raise exception using errcode='22023',message='Activo retirado o extraviado; requiere revisión separada';
   end if;
   if exists(select 1 from public.inventory_assignments where asset_id=p_asset and returned_at is null)
@@ -7386,7 +7386,7 @@ begin
   if not found or v_asset.revision<>p_expected or v_asset.location_id is distinct from p_from then
     raise exception using errcode='40001',message='Revisión u origen cambió; vuelve a consultar';
   end if;
-  if v_asset.operational_state not in ('unknown','operational','repair','in_storage','warranty') then
+  if v_asset.operational_state not in ('unknown','operational','repair','in_storage','warranty','damaged') then
     raise exception using errcode='22023',message='Activo retirado o extraviado; requiere revisión separada';
   end if;
   if exists(select 1 from public.inventory_assignments where asset_id=p_asset and returned_at is null)
@@ -8128,6 +8128,7 @@ begin
     'available',count(*) filter(where operational_state in ('operational','in_storage') and not in_custody and not linked_child),
     'in_storage',count(*) filter(where operational_state='in_storage'),
     'warranty',count(*) filter(where operational_state='warranty'),
+    'damaged',count(*) filter(where operational_state='damaged'),
     'repair',count(*) filter(where operational_state='repair'),
     'unknown',count(*) filter(where operational_state='unknown'),
     'retired',count(*) filter(where operational_state='retired'),
@@ -8168,7 +8169,7 @@ begin
     raise exception using errcode='42501',message='Acceso a inventarios denegado';
   end if;
   if char_length(v_query)>180 or (p_category is not null and char_length(p_category)>40)
-    or (p_state is not null and p_state not in ('unknown','operational','repair','in_storage','warranty','retired','lost','available','in_custody'))
+    or (p_state is not null and p_state not in ('unknown','operational','repair','in_storage','warranty','damaged','retired','lost','available','in_custody'))
     or p_unlocated is null or (p_unlocated and p_location is not null)
     or v_sort not in ('id','equipo','folio','serie','estado')
     or (p_cursor is not null and char_length(p_cursor)>4096) then
@@ -8236,7 +8237,7 @@ begin
         when 'estado' then
           (case a.operational_state
             when 'unknown' then '0' when 'operational' then '1' when 'in_storage' then '2'
-            when 'repair' then '3' when 'warranty' then '4' when 'retired' then '5' when 'lost' then '6' else '9'
+            when 'repair' then '3' when 'warranty' then '4' when 'damaged' then '5' when 'retired' then '6' when 'lost' then '7' else '9'
           end)||':'||lower(c.label)||E'\x1f'||lower(coalesce(a.brand,''))||E'\x1f'||lower(coalesce(a.model,''))||E'\x1f'||lower(coalesce(a.serial_number,''))
         else null
       end as sort_key
@@ -9473,7 +9474,7 @@ begin
     raise exception using errcode='22023',message='Se requiere un conjunto de 1 a 50 accesorios directos';
   end if;
   if exists(select 1 from public.inventory_assets where id=any(v_ids)
-    and (location_id is distinct from v_source or operational_state not in ('unknown','operational','repair','in_storage','warranty')
+    and (location_id is distinct from v_source or operational_state not in ('unknown','operational','repair','in_storage','warranty','damaged')
       or revision<1 or revision>=9007199254740991))
     or exists(select 1 from public.inventory_assignments where asset_id=any(v_ids) and returned_at is null)
     or exists(select 1 from public.inventory_asset_links where unlinked_at is null

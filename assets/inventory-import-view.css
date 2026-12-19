@@ -112,6 +112,7 @@
 .inventory-workspace .inv-asset-state[data-state="in_storage"]::before { background:#2563eb; }
 .inventory-workspace .inv-asset-state[data-state="repair"]::before { background:#d97706; }
 .inventory-workspace .inv-asset-state[data-state="warranty"]::before { background:#a855f7; }
+.inventory-workspace .inv-asset-state[data-state="damaged"]::before { background:#b91c1c; }
 .inventory-workspace .inv-asset-state[data-state="lost"]::before,.inventory-workspace .inv-asset-state[data-state="retired"]::before { background:#dc2626; }
 .inventory-workspace .inv-asset-data { padding:18px; gap:14px; }
 .inventory-workspace .inv-asset-facts { margin:0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
