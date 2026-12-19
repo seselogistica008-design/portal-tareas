@@ -1222,13 +1222,15 @@ function authLayout(cardHTML) {
     else if (route.name === 'privateSpace') content = viewPrivateSpace();
     else if (route.name === 'inventory') content = '<div id="inventory-workspace-root"></div>';
 
+    const nexusRoutes = ['dashboard','board','tasks','task','resources','library','team','admin','profile','privateSpace','qr'];
+    const isNexusRoute = nexusRoutes.indexOf(route.name) !== -1;
     appEl.innerHTML =
-      '<div class="app" id="app-shell">' +
+      '<div class="app' + (isNexusRoute ? ' nexus-app' : '') + '" id="app-shell">' +
         sidebar +
         '<div class="scrim" data-action="close-nav"></div>' +
         '<div class="main-wrap">' +
           mobileBar +
-          '<main class="content' + (['board','tasks','task','resources','library','team','admin','profile','privateSpace','qr'].indexOf(route.name) !== -1 ? ' nexus-workspace nexus-' + route.name : '') + '" id="content">' + content + '</main>' +
+          '<main class="content' + (isNexusRoute ? ' nexus-workspace nexus-' + route.name : '') + '" id="content">' + content + '</main>' +
         '</div>' +
       '</div>';
 
@@ -6558,7 +6560,10 @@ function authLayout(cardHTML) {
     modalGeneration += 1;
     const wide = opts && opts.wide;
     const extraClass = opts && opts.className ? ' ' + String(opts.className) : '';
-    modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal' + (wide ? ' modal-wide' : '') + extraClass + '" role="dialog" aria-modal="true">' + html + '</div></div>';
+    const modalRoute = parseRoute();
+    const nexusModal = ['dashboard','board','tasks','task','team','admin','profile','resources','library','privateSpace','qr'].indexOf(modalRoute.name) !== -1;
+    const nexusClass = nexusModal ? ' nexus-modal' : '';
+    modalRoot.innerHTML = '<div class="modal-backdrop"><div class="modal' + (wide ? ' modal-wide' : '') + extraClass + nexusClass + '" role="dialog" aria-modal="true">' + html + '</div></div>';
     document.body.classList.add('modal-open');
     const first = modalRoot.querySelector('input:not([type="hidden"]), textarea, select');
     if (first) setTimeout(function () { if (first.isConnected) RichText.focusField(first); }, 40);

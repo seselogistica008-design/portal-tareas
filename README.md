@@ -17,6 +17,7 @@ HTML, CSS y JavaScript · Supabase · GitHub Pages.
 ## Documentación
 
 - [Guía técnica y mantenimiento](docs/technical-reference.md)
+- [Rediseño Nexus](docs/nexus-redesign.md)
 - [Seguridad](SECURITY.md)
 - [Contribuciones](CONTRIBUTORS.md)
 

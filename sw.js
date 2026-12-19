@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v169';
+const CACHE_VERSION = 'portal-tareas-v170';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -18,6 +18,7 @@ const APP_SHELL = [
   './assets/theme.js',
   './assets/pwa.js',
   './assets/styles.css',
+  './assets/nexus.css',
   './assets/login-operations.webp',
   './assets/supabase.js',
   './assets/config.js',
