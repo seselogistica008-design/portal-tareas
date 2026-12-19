@@ -17,7 +17,7 @@
     return JSON.stringify([user.id,user.role,user.department,user.isSuperAdmin===true,route,assetId,assetFilter?.kind??null,assetFilter?.value??null]);
   }
   function normalizeDashboard(value){
-    const keys=['total','in_custody','available','repair','in_storage','warranty','unknown','retired','lost','stock_units'];
+    const keys=['total','in_custody','available','repair','in_storage','warranty','damaged','unknown','retired','lost','stock_units'];
     if(!value||typeof value!=='object'||!Array.isArray(value.categories))throw new Error('Resumen inválido');
     const out={};for(const k of keys){
       if(!Number.isSafeInteger(value[k])||value[k]<0)throw new Error('Resumen inválido');
@@ -30,18 +30,19 @@
       seen.add(c.code);return {code:c.code,label:c.label,active:c.active,total:c.total};
     });
     if(out.categories.reduce((a,c)=>a+c.total,0)!==out.total||
-      out.available+out.in_custody>out.total||out.repair+out.in_storage+out.warranty+out.unknown+out.retired+out.lost>out.total||
-       out.available+out.repair+out.warranty+out.unknown+out.retired+out.lost>out.total)
+      out.available+out.in_custody>out.total||out.repair+out.in_storage+out.warranty+out.damaged+out.unknown+out.retired+out.lost>out.total||
+       out.available+out.repair+out.warranty+out.damaged+out.unknown+out.retired+out.lost>out.total)
       throw new Error('Resumen inconsistente');
     return out;
   }
-  const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',in_storage:'Resguardo',repair:'En reparación',warranty:'En garantía',retired:'Retirado',lost:'Extraviado'});
+  const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',in_storage:'Resguardo',repair:'En reparación',warranty:'En garantía',damaged:'Dañado',retired:'Retirado',lost:'Extraviado'});
   const categoryCode=/^[a-z][a-z0-9_]{1,39}$/;
   const assetListStates=Object.freeze({available:'Disponibles',in_custody:'En custodia',...states});
   const dashboardMetrics=Object.freeze([
     ['total','Activos individuales','database','blue'],['in_custody','En custodia','users','indigo'],
     ['available','Disponibles','checkCircle','green'],['in_storage','Resguardo','archive','cyan'],
     ['repair','En reparación','wrench','orange'],['warranty','En garantía','shield','violet'],
+    ['damaged','Dañados','alert','red'],
     ['unknown','Estado por verificar','clock','amber'],['retired','Retirados','power','slate'],
     ['lost','Extraviados','alert','red'],['stock_units','Unidades de stock','package','teal']
   ].map(Object.freeze));
@@ -154,7 +155,7 @@
   function transferEligible(data){
     const a=data?.asset;
     return !!a&&typeof a.id==='string'&&uuid.test(a.id)&&Number.isSafeInteger(a.revision)&&a.revision>=1&&a.revision<Number.MAX_SAFE_INTEGER&&
-      ['unknown','operational','repair','in_storage','warranty'].includes(a.operational_state)&&data.retirement===null&&validLocationId(a.location_id)&&
+      ['unknown','operational','repair','in_storage','warranty','damaged'].includes(a.operational_state)&&data.retirement===null&&validLocationId(a.location_id)&&
       (a.location_id===null?a.location_name===null:typeof a.location_name==='string'&&!!a.location_name.trim())&&
       Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length===0&&data.links_more===false;
   }
@@ -168,7 +169,7 @@
   function groupTransferEligible(data,manage){
     const a=data?.asset;
     return manage===true&&!!a&&typeof a.id==='string'&&uuid.test(a.id)&&typeof a.location_id==='string'&&uuid.test(a.location_id)&&
-      ['unknown','operational','repair','in_storage','warranty'].includes(a.operational_state)&&data.retirement===null&&
+      ['unknown','operational','repair','in_storage','warranty','damaged'].includes(a.operational_state)&&data.retirement===null&&
       Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length>=1&&data.links.length<=50&&
       data.links_more===false&&data.links.every(l=>l?.direction==='child');
   }
@@ -220,7 +221,7 @@
   function retirementEligible(data,manage){
     const a=data?.asset;
     return manage===true&&!!a&&typeof a.id==='string'&&uuid.test(a.id)&&Number.isSafeInteger(a.revision)&&a.revision>=1&&a.revision<Number.MAX_SAFE_INTEGER&&
-      ['unknown','operational','repair','in_storage','warranty'].includes(a.operational_state)&&data.retirement===null&&
+      ['unknown','operational','repair','in_storage','warranty','damaged'].includes(a.operational_state)&&data.retirement===null&&
       Array.isArray(data.custody)&&data.custody.length===0&&Array.isArray(data.links)&&data.links.length===0&&data.links_more===false;
   }
   function buildRetirementRequest(data,manage,reason,verified,requestId){
@@ -231,7 +232,7 @@
   function normalizeRetirement(value,asset){
     if(value===null)return null; // Legacy retired records have no invented provenance.
     if(!value||asset.operational_state!=='retired'||typeof value.request_id!=='string'||!uuid.test(value.request_id)||
-      !Object.hasOwn(retirementReasons,value.reason)||!['unknown','operational','repair','in_storage','warranty'].includes(value.previous_state)||
+      !Object.hasOwn(retirementReasons,value.reason)||!['unknown','operational','repair','in_storage','warranty','damaged'].includes(value.previous_state)||
       !Number.isSafeInteger(value.previous_revision)||value.previous_revision<1||value.new_revision!==value.previous_revision+1||
       value.new_revision!==asset.revision||typeof value.occurred_at!=='string'||!Number.isFinite(Date.parse(value.occurred_at)))
       throw new Error('Baja no verificable.');

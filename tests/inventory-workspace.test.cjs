@@ -21,7 +21,7 @@ test('route key changes with identity, role, area and route; denied routes retur
   assert.equal(contextKey({...p,active:false},'dashboard'),null);
   assert.equal(contextKey(p,'unknown'),null);
 });
-const summary={total:4,in_custody:2,available:1,repair:1,in_storage:0,warranty:0,unknown:0,retired:0,lost:0,stock_units:30,categories:[{code:'scanner',label:'Escáneres',active:true,total:4}]};
+const summary={total:4,in_custody:2,available:1,repair:1,in_storage:0,warranty:0,damaged:0,unknown:0,retired:0,lost:0,stock_units:30,categories:[{code:'scanner',label:'Escáneres',active:true,total:4}]};
 test('stock and custody are independent of asset totals',()=>{
   assert.deepEqual(normalizeDashboard(summary),summary);
   assert.notStrictEqual(normalizeDashboard(summary).categories,summary.categories);
@@ -35,6 +35,8 @@ test('invalid or incomplete summary fails closed, not fake zeros',()=>{
   assert.throws(()=>normalizeDashboard({...summary,warranty:undefined}));
   assert.throws(()=>normalizeDashboard({...summary,warranty:4}));
   assert.deepEqual(normalizeDashboard({...summary,in_storage:1,warranty:1}),{...summary,in_storage:1,warranty:1});
+  assert.deepEqual(normalizeDashboard({...summary,damaged:1}),{...summary,damaged:1});
+  assert.throws(()=>normalizeDashboard({...summary,damaged:undefined}));
   assert.throws(()=>normalizeDashboard({...summary,categories:[...summary.categories,{...summary.categories[0],total:0}]}));
 });
 
@@ -42,7 +44,7 @@ test('dashboard links are concrete exact routes only for nonzero counters',()=>{
   const {dashboardMetricHref,dashboardCategoryHref,decodeAssetFilter}=require('../assets/inventory-workspace.js');
   assert.equal(dashboardMetricHref('total',1),'#/inventarios/activos');
   assert.equal(dashboardMetricHref('stock_units',1),'#/inventarios/existencias');
-  for(const key of ['in_custody','available','in_storage','repair','warranty','unknown','retired','lost']){
+  for(const key of ['in_custody','available','in_storage','repair','warranty','damaged','unknown','retired','lost']){
     assert.equal(dashboardMetricHref(key,2),'#/inventarios/activos/estado/'+key);
     assert.equal(dashboardMetricHref(key,0),null);
     const filter=decodeAssetFilter('estado',key);
@@ -70,13 +72,16 @@ test('filtered asset response verifies category, physical state, and exact custo
   const page={rows:[a],more:false,categories:[{code:'scanner',label:'Escáneres'}]};
   const f={locationId:null,unlocated:false,category:'scanner',state:'available'};
   assert.equal(normalizeAssetPage(page,f),page);
-  for(const bad of [{...a,category_code:'phone'},{...a,operational_state:'warranty'},{...a,in_custody:true},{...a,linked_child:true},{...a,in_custody:undefined}]){
+  for(const bad of [{...a,category_code:'phone'},{...a,operational_state:'warranty'},{...a,operational_state:'damaged'},{...a,in_custody:true},{...a,linked_child:true},{...a,in_custody:undefined}]){
     assert.throws(()=>normalizeAssetPage({...page,rows:[bad]},f));
   }
   const custody={...page,rows:[{...a,operational_state:'warranty',in_custody:true,linked_child:true}]};
   assert.equal(normalizeAssetPage(custody,{...f,state:'in_custody'}),custody);
   assert.throws(()=>normalizeAssetPage(page,{...f,state:'in_custody'}));
   assert.equal(normalizeAssetPage(page,{...f,state:'in_storage'}),page);
+  const damaged={...page,rows:[{...a,operational_state:'damaged'}]};
+  assert.equal(normalizeAssetPage(damaged,{...f,state:'damaged'}),damaged);
+  assert.throws(()=>normalizeAssetPage(page,{...f,state:'damaged'}));
   assert.throws(()=>normalizeAssetPage(page,{...f,state:'repair'}));
 });
 test('catalog route is permitted for IT members but not other areas',()=>{
@@ -91,7 +96,7 @@ test('asset page validates bounded rows and unique identities',()=>{
   assert.deepEqual(normalizeAssetPage(p),p);
   assert.throws(()=>normalizeAssetPage({...p,rows:[a,a]}));
   assert.throws(()=>normalizeAssetPage({...p,more:true}));
-  for(const state of ['in_storage','warranty']){
+  for(const state of ['in_storage','warranty','damaged']){
     const next={...p,rows:[{...a,operational_state:state}]};assert.deepEqual(normalizeAssetPage(next),next);
   }
   assert.throws(()=>normalizeAssetPage({...p,rows:[{...a,operational_state:'assigned'}]}));
@@ -160,7 +165,7 @@ test('asset editor sends only permitted changes, no synthetic custody or retirem
   const old={category_code:'scanner',operational_state:'operational',serial_number:'0000123',brand:'Synthetic',location_id:'unchanged'};
   assert.deepEqual(buildRecordFields('asset',old,{serial_number:'0000123',brand:'New brand'}),{brand:'New brand'});
   assert.throws(()=>buildRecordFields('asset',old,{category_code:'phone'}));
-  for(const state of ['in_storage','warranty'])assert.deepEqual(buildRecordFields('asset',old,{operational_state:state}),{operational_state:state});
+  for(const state of ['in_storage','warranty','damaged'])assert.deepEqual(buildRecordFields('asset',old,{operational_state:state}),{operational_state:state});
   assert.throws(()=>buildRecordFields('asset',old,{operational_state:'assigned'}));
   assert.throws(()=>buildRecordFields('asset',old,{operational_state:'retired'}));
   assert.throws(()=>buildRecordFields('asset',{...old,operational_state:'retired'},{operational_state:'operational'}));
@@ -179,6 +184,7 @@ test('assignment actions allow shared custody and exact individual returns witho
   assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'repair'}}),[]);
   assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'in_storage'}}),[{action:'assign'}]);
   assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'warranty'}}),[]);
+  assert.deepEqual(assignmentActions({...empty,asset:{...asset,operational_state:'damaged'}}),[]);
   assert.deepEqual(assignmentActions({...empty,links:[{direction:'parent'}]}),[]);
   assert.deepEqual(assignmentActions({...empty,links_more:true}),[]);
   const direct={mode:'direct',assignment_id:assignment,person_id:person,display_name:'Synthetic',assigned_at:'2026-01-01T12:00:00Z'};
@@ -430,6 +436,7 @@ test('retirement requires an authorized administrator, complete free custody, pe
   const id='94000000-0000-4000-8000-000000000001',req='94000000-0000-4000-8000-000000000002';
   const data={asset:{id,revision:4,operational_state:'repair'},custody:[],links:[],links_more:false,retirement:null};
   assert.equal(retirementEligible(data,true),true);
+  assert.equal(retirementEligible({...data,asset:{...data.asset,operational_state:'damaged'}},true),true);
   for(const denied of [{...data,custody:[{}]},{...data,links:[{}]},{...data,links_more:true},{...data,links_more:undefined},
     {...data,retirement:undefined},{...data,asset:{...data.asset,operational_state:'lost'}},{...data,asset:{...data.asset,operational_state:'retired'}}])
     assert.equal(retirementEligible(denied,true),false);
@@ -441,6 +448,7 @@ test('retirement requires an authorized administrator, complete free custody, pe
   const asset={...data.asset,operational_state:'retired',revision:5};
   const retirement={request_id:req,reason:'irreparable',previous_state:'repair',previous_revision:4,new_revision:5,occurred_at:'2026-12-17T00:00:00Z'};
   assert.deepEqual(normalizeRetirement(retirement,asset),retirement);
+  assert.deepEqual(normalizeRetirement({...retirement,previous_state:'damaged'},asset),{...retirement,previous_state:'damaged'});
   assert.equal(normalizeRetirement(null,asset),null);
   assert.throws(()=>normalizeRetirement(retirement,data.asset));
   assert.throws(()=>normalizeRetirement({...retirement,previous_state:'lost'},asset));
@@ -454,6 +462,7 @@ test('location changes require a verified eligible asset, distinct UUIDs, active
   const data={asset:{id,revision:4,location_id:a,location_name:'Synthetic origin',operational_state:'operational'},retirement:null,custody:[],links:[],links_more:false};
   const locations=[{id:b,name:'Synthetic destination',active:true}];
   assert.equal(transferEligible(data),true);
+  assert.equal(transferEligible({...data,asset:{...data.asset,operational_state:'damaged'}}),true);
   for(const den of [{...data,custody:[{}]},{...data,links:[{}]},{...data,links_more:true},{...data,retirement:undefined},{...data,asset:{...data.asset,operational_state:'lost'}},{...data,asset:{...data.asset,operational_state:'retired'}}])
     assert.equal(transferEligible(den),false);
   const request=buildTransferRequest(data,locations,b,'relocation',true,req);
@@ -737,6 +746,7 @@ test('group relocation requires complete exact reviewed membership and active de
   const data={asset:{id:parent,location_id:from,operational_state:'operational'},retirement:null,custody:[],
     links:[{direction:'child'}],links_more:false};
   assert.equal(groupTransferEligible(data,true),true);
+  assert.equal(groupTransferEligible({...data,asset:{...data.asset,operational_state:'damaged'}},true),true);
   for(const bad of [{...data,custody:[{}]},{...data,links:[{direction:'parent'}]},{...data,links_more:true},{...data,links:[]}])
     assert.equal(groupTransferEligible(bad,true),false);
   assert.equal(groupTransferEligible(data,false),false);

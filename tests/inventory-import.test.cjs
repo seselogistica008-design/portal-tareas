@@ -151,7 +151,8 @@ const batterySheet=(...specialRows)=>({key:'ESCANER.XLSX|BATERIAS',result:{statu
 const batteryPreview=(assets=[scanner(),battery()],specialRows=[batteryRow()],baselines=[])=>buildPreview([batterySheet(...specialRows)],{assets,baselines}).relationshipRows;
 test('battery link proposes only unique existing identities with verified flags, no custody or history',()=>{
   assert.equal(batteryPreview()[0].status,'link_candidate');
-  for(const assets of [[scanner()],[scanner(),battery({operational_state:'unknown'})],[scanner({assigned:true}),battery()],[scanner(),battery({assigned:true})],[scanner(),battery({linked_before:true})],[scanner(),battery({linked_before:true,current_parent_id:scannerId})],[scanner(),battery({asset_tag:'OTHER'})],[scanner(),battery({assigned:undefined})],[scanner(),battery(),relationshipAsset(otherId,'phone','BAT-001')],[scanner(),battery(),relationshipAsset(otherId,'battery','NEW',{asset_tag:'BAT-TAG'})]]){
+  assert.equal(batteryPreview([scanner({operational_state:'damaged'}),battery()])[0].status,'link_candidate');
+  for(const assets of [[scanner()],[scanner(),battery({operational_state:'unknown'})],[scanner(),battery({operational_state:'damaged'})],[scanner({assigned:true}),battery()],[scanner(),battery({assigned:true})],[scanner(),battery({linked_before:true})],[scanner(),battery({linked_before:true,current_parent_id:scannerId})],[scanner(),battery({asset_tag:'OTHER'})],[scanner(),battery({assigned:undefined})],[scanner(),battery(),relationshipAsset(otherId,'phone','BAT-001')],[scanner(),battery(),relationshipAsset(otherId,'battery','NEW',{asset_tag:'BAT-TAG'})]]){
     assert.equal(batteryPreview(assets)[0].status,'review');
   }
   const history={asset_id:otherId,source_key:source,revision:1,fields:{serial_number:'BAT-001'}};
