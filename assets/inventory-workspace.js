@@ -125,6 +125,10 @@
     refresh.addEventListener('click',load);wrap.append(label,refresh,status);void load();
     return {wrap,select,refresh:load};
   }
+  function visiblePhoneNumbers(values){
+    if(!Array.isArray(values))return [];
+    return [...new Set(values.filter(v=>typeof v==='string'&&/^[+]?[0-9]{7,15}$/.test(v)))];
+  }
   function normalizeAssetPage(data,filter={locationId:null,unlocated:false}){
     const cursor=data&&data.next_cursor;
     const validCursor=cursor===undefined||cursor===null||(typeof cursor==='string'&&/^[0-9a-f]{1,4096}$/.test(cursor));
@@ -2041,7 +2045,7 @@
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
     const form=el('form',null,'inv-panel'),controls=el('div',null,'inv-controls');
     const field=(label,node)=>{const wrap=el('label',label);wrap.append(node);controls.append(wrap);return node;};
-    const query=field('Buscar equipo',el('input'));query.type='search';query.maxLength=180;query.placeholder='Serie, folio, IMEI, ICCID o modelo';query.autocomplete='off';
+    const query=field('Buscar equipo',el('input'));query.type='search';query.maxLength=180;query.placeholder='Serie, folio, teléfono, IMEI, ICCID o modelo';query.autocomplete='off';
     const category=field('Categoría',el('select')),state=field('Estado o disponibilidad',el('select')),order=field('Ordenar por',el('select'));
     function options(node,items,value){node.replaceChildren();for(const [key,label] of items){const o=el('option',label);o.value=key;node.append(o);}node.value=value;}
     options(category,[['','Todas'],...(filters.category?[[filters.category,'Categoría seleccionada']]:[])],filters.category);
@@ -2074,6 +2078,8 @@
       for(const a of page.rows){
         const tr=el('tr'),identity=el('td'),action=el('td');
         identity.append(el('div',a.serial_number||'Sin serie'),el('div',a.asset_tag||'Sin folio','inv-muted'));
+        const numbers=visiblePhoneNumbers(a.phone_numbers);
+        if(numbers.length)identity.append(el('div','Tel. '+numbers.join(' · '),'inv-muted'));
         action.append(btn('Ver ficha',()=>void detail(a.id)));
         tr.append(el('td',nameOf(a)),el('td',a.category_label),identity,el('td',states[a.operational_state]),action);body.append(tr);
       }
@@ -2219,7 +2225,10 @@
         if(a.operational_state!=='retired'){const edit=btn('Editar activo',()=>void editor(a));edit.className='btn btn-primary';actions.append(edit);}
         header.append(identity,actions);content.replaceChildren(header);
         const fields=section('Datos del equipo',content,'inv-asset-data'),dl=el('dl',null,'inv-asset-facts');
-        for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Revisión',a.revision]]){
+        const isMobile=['scanner','phone','tablet'].includes(a.category_code);
+        const facts=[['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Revisión',a.revision]];
+        if(isMobile)facts.splice(2,0,['Número telefónico (SIM)',visiblePhoneNumbers(data.phone_numbers).join(' · ')||'Sin número registrado']);
+        for(const [label,value] of facts){
           const fact=el('div',null,'inv-asset-fact');fact.append(el('dt',label),el('dd',value??'—'));dl.append(fact);
         }
         fields.append(dl);
@@ -2242,7 +2251,7 @@
           normalizeIdentifierValues(a.category_code,data.identifiers);
           if(a.operational_state!=='retired')ids.append(btn(notesOnly?'Editar observaciones':'Editar identificadores y observaciones',()=>identifierEditor(data)));
         }catch(_){ids.append(el('p',notesOnly?'Hay observaciones no verificables; revisa su origen antes de editarlas.':'Hay identificadores no verificables; revisa su origen antes de editarlos.','inv-status'));}
-        if(['scanner','phone','tablet'].includes(a.category_code))ids.append(el('p','Consulta ICCID y número telefónico en la ficha de la SIM vinculada.','inv-muted'));
+        if(isMobile)ids.append(el('p','El ICCID y el número telefónico se administran desde la ficha de la SIM vinculada.','inv-muted'));
         const custody=section('Custodia actual',cards,'inv-asset-card');
         const choices=assignmentActions(data),shared=data.custody.length>1;
         if(shared)custody.append(el('p',data.custody.length+' responsables · Custodia compartida','inv-muted'));
@@ -2661,5 +2670,5 @@
       return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();if(alive&&child?.refresh)child.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,decodeAssetFilterFromHash,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,buildCatalogDeleteRequest,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,visiblePhoneNumbers,decodeAssetFilter,decodeAssetFilterFromHash,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,buildCatalogDeleteRequest,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });
