@@ -908,31 +908,59 @@
     return '<span class="brand-mark">' + icon('portal360', size || 18) + '</span>';
   }
 
-  function authBoardHTML() {
-    const lanes = [
-      { title: 'Pendientes', chips: [
-        { title: 'Revisar inventario', tag: 'Inventario' },
-        { title: 'Actualizar responsables', tag: 'Equipo' }
-      ] },
-      { title: 'En curso', active: true, chips: [
-        { title: 'Publicar documento', tag: 'Biblioteca' },
-        { title: 'Analizar CV', tag: 'RR. HH.' }
-      ] },
-      { title: 'Listas', chips: [
-        { title: 'Revisar permisos', tag: 'Accesos' }
-      ] }
+  function authSceneHTML() {
+    const tiles = [
+      { label: 'Inventario', x: 25, y: 25, z: 70, rx: 6, ry: -12, float: '6.5s', delay: '0ms' },
+      { label: 'Biblioteca', x: 76, y: 22, z: 30, rx: -4, ry: 14, float: '7.5s', delay: '80ms' },
+      { label: 'CV', x: 78, y: 57, z: 100, rx: 8, ry: -16, float: '8s', delay: '160ms' },
+      { label: 'Equipo', x: 27, y: 71, z: 20, rx: -6, ry: 10, float: '6s', delay: '240ms' },
+      { label: 'Permisos', x: 67, y: 84, z: 60, rx: 4, ry: -8, float: '9s', delay: '320ms' }
     ];
-    return '<div class="auth-board">' + lanes.map(function (lane) {
-      return '<div class="auth-board-lane' + (lane.active ? ' is-active' : '') + '">' +
-        '<p class="auth-board-title"><span class="auth-board-dot"></span>' + lane.title + '</p>' +
-        lane.chips.map(function (chip) {
-          return '<div class="auth-board-chip' + (lane.active ? ' is-active' : '') + '">' +
-            '<span class="auth-board-chip-title">' + chip.title + '</span>' +
-            '<span class="auth-board-chip-tag">' + chip.tag + '</span>' +
-          '</div>';
-        }).join('') +
-      '</div>';
-    }).join('') + '</div>';
+    const links = [
+      'M300 380 Q215 300 150 190',
+      'M300 380 Q390 270 456 167',
+      'M300 380 Q404 400 468 433',
+      'M300 380 Q220 470 162 540',
+      'M300 380 Q348 520 402 638'
+    ];
+    return '<div class="auth-scene">' +
+      '<span class="auth-scene-glow auth-scene-glow-a"></span>' +
+      '<span class="auth-scene-glow auth-scene-glow-b"></span>' +
+      '<svg class="auth-links" viewBox="0 0 600 760" fill="none" aria-hidden="true">' +
+        links.map(function (d) { return '<path class="auth-link" d="' + d + '"></path>'; }).join('') +
+      '</svg>' +
+      '<div class="auth-core">' + productMark(32) + '</div>' +
+      tiles.map(function (tile) {
+        return '<div class="auth-tile" style="--x:' + tile.x + '%;--y:' + tile.y + '%;--z:' + tile.z + 'px;--rx:' + tile.rx + 'deg;--ry:' + tile.ry + 'deg;--float:' + tile.float + ';--delay:' + tile.delay + '">' +
+          '<div class="auth-tile-float">' +
+            '<div class="auth-tile-glass"><span class="auth-tile-dot"></span><span class="auth-tile-label">' + tile.label + '</span></div>' +
+          '</div>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+  }
+
+  function bindAuthScene() {
+    const scene = appEl.querySelector('.auth-scene');
+    if (!scene || !window.matchMedia('(pointer: fine)').matches) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let frame = 0;
+    scene.addEventListener('pointermove', function (event) {
+      if (frame) return;
+      frame = requestAnimationFrame(function () {
+        frame = 0;
+        const rect = scene.getBoundingClientRect();
+        const px = (event.clientX - rect.left) / rect.width - 0.5;
+        const py = (event.clientY - rect.top) / rect.height - 0.5;
+        scene.style.setProperty('--tilt-x', (py * -4).toFixed(2) + 'deg');
+        scene.style.setProperty('--tilt-y', (px * 4).toFixed(2) + 'deg');
+      });
+    });
+    scene.addEventListener('pointerleave', function () {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      scene.style.setProperty('--tilt-x', '0deg');
+      scene.style.setProperty('--tilt-y', '0deg');
+    });
   }
 
   function authLayout(cardHTML) {
@@ -944,7 +972,7 @@
           '<p class="auth-foot">Portal360 · Acceso del equipo</p>' +
         '</div>' +
       '</main>' +
-      '<aside class="auth-brand" aria-hidden="true">' + authBoardHTML() + '</aside>' +
+      '<aside class="auth-brand" aria-hidden="true">' + authSceneHTML() + '</aside>' +
     '</div>';
   }
 
@@ -961,6 +989,7 @@
     else card = loginFormHTML();
 
     appEl.innerHTML = authLayout(card);
+    bindAuthScene();
 
     const firstInput = appEl.querySelector('input:not([type="hidden"])');
     if (firstInput && window.matchMedia('(pointer: fine)').matches) setTimeout(function () {
@@ -980,7 +1009,7 @@
     return (
       '<div class="auth-head">' +
         '<h1>Inicia sesión</h1>' +
-        '<p>Entra con tu correo del equipo para volver a tu tablero.</p>' +
+        '<p>Tu equipo y tus tareas siguen donde los dejaste.</p>' +
       '</div>' +
       '<form data-form="login" novalidate>' +
         '<div class="field">' +
