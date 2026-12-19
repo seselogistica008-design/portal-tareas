@@ -31,3 +31,11 @@ Ver también [diseño del centro interno](docs/portal-notifications-design.md).
 ## Inventarios (borrador 6D)
 
 El seguimiento de mantenimiento se consulta únicamente en la bandeja del resumen de Inventarios. La consulta aplica RLS de ambos módulos, clasifica trabajos abiertos y no persiste ni envía notificaciones. No se incorpora a Teams, email, push ni al centro global; cualquier entrega externa requerirá aprobación específica de audiencia, canal y contenido mínimo. No exponer identificadores de inventario, custodia, documentos ni permisos a usuarios que no tengan acceso. Ver docs/inventory-architecture.md, fase 6D.
+
+## Bandeja de pendientes y descarte personal
+
+La campana muestra hasta cinco avisos sin leer, filtrados antes de paginar. Abrir un aviso o marcarlo como leído lo retira de la bandeja y conserva su historial. El historial permite eliminar avisos individuales (incluidos los pendientes) o todas las leídas. El descarte persiste en `portal_notification_receipts.dismissed_at`, asociado al usuario actual, y no borra eventos compartidos, tareas ni mensajes. Descartar un pendiente también crea su recibo de lectura, por lo que el contador disminuye. Las políticas de visibilidad existentes permanecen vigentes; las RPC se ejecutan con los permisos del usuario y RLS.
+
+La campana duerme con Zzz cuando el conteo confirmado es cero, y se mueve brevemente al aumentar el conteo. Respeta el tema, color personal y reducción de movimiento. Un error de conexión no se interpreta como ausencia confirmada de avisos.
+
+Verificación manual: marcar un aviso sin abrirlo, abrirlo desde el historial, descartar uno pendiente y uno leído, eliminar todas las leídas sin tocar pendientes, recargar en otra sesión del mismo usuario, comprobar que otro usuario autorizado conserva sus propios avisos y comprobar paginación cuando los avisos más recientes ya están leídos. Verificar animación, móvil, tema oscuro y reducción de movimiento.
