@@ -2986,10 +2986,10 @@ begin
     perform public.inventory_save_identifiers(gen_random_uuid(),p,1,'{"notes":"Synthetic"}');
     raise exception using errcode='XX000',message='phone notes accepted';
   exception when invalid_parameter_value then null; end;
-  if public.inventory_save_identifiers(gen_random_uuid(),c,2,'{"notes":"'||repeat('x',500)||'"}')<>3
+  if public.inventory_save_identifiers(gen_random_uuid(),c,2,('{"notes":"'||repeat('x',500)||'"}')::jsonb)<>3
     then raise exception 'computer long notes failed'; end if;
   begin
-    perform public.inventory_save_identifiers(gen_random_uuid(),c,3,'{"notes":"'||repeat('x',501)||'"}');
+    perform public.inventory_save_identifiers(gen_random_uuid(),c,3,('{"notes":"'||repeat('x',501)||'"}')::jsonb);
     raise exception using errcode='XX000',message='oversized computer notes accepted';
   exception when invalid_parameter_value then null; end;
   if public.inventory_save_identifiers(gen_random_uuid(),p,1,'{"imei1":"000000000000001"}')<>2
