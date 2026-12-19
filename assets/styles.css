@@ -5460,3 +5460,38 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 @media (max-width: 600px) { .dash-nexus .dashboard-charts { grid-template-columns: 1fr; } .dash-nexus .hr-hero-brand { min-width: 0; } }
 @media (max-width: 480px) { .dash-nexus .stats-grid { grid-template-columns: 1fr; } }
 @media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .dash-nexus .stat-card:hover { transform: none; } }
+
+/* Nexus workspace — no selectors enter inventory, Splan or CV content. */
+.sidebar .nav-item { border: 1px solid transparent; }
+.sidebar .nav-item.active { border-color: rgba(var(--primary-rgb), .32); box-shadow: inset 3px 0 var(--primary); }
+.sidebar .nav-label { color: #a1afc3; }
+.sidebar .sidebar-user-text span { color: #a1afc3; }
+.content.nexus-workspace { max-width: 1680px; }
+.nexus-workspace .view-head { padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.nexus-workspace .view-head h1 { letter-spacing: -.035em; }
+.nexus-workspace .card { border-radius: 14px; }
+.nexus-board .board { gap: 12px; }
+.nexus-board .board-col { background: var(--surface-2); border-color: var(--line); padding: 12px; }
+.nexus-board .board-col-head h2, .nexus-board .board-col-head .count-pill { color: var(--ink); }
+.nexus-board .board-col-head .count-pill { background: var(--surface); }
+.nexus-board .board-add { color: var(--text-2); }
+.nexus-board .column-empty { color: var(--text-2); border-color: var(--line); }
+.nexus-board .task-card { border-radius: 12px; padding: 14px; background: var(--surface); border-color: var(--line); }
+.nexus-board .task-card-title { color: var(--ink); font-size: 14px; }
+.nexus-board .task-card-desc { color: var(--text-2); }
+.nexus-tasks .task-row-head { color: var(--text-2); background: var(--surface-2); }
+.nexus-tasks .task-row:not(.task-row-head):hover, .nexus-admin .admin-row:hover { background: var(--surface-2); }
+.nexus-resources .resource-card, .nexus-team .team-card { padding: 20px; background: linear-gradient(145deg, rgba(var(--primary-rgb), .045), transparent 55%), var(--surface); }
+.nexus-resources .resource-id h2, .nexus-team .team-card-id h2, .nexus-admin .admin-user strong { color: var(--ink); }
+.nexus-resources .resource-desc, .nexus-team .team-card-id p, .nexus-admin .admin-user span { color: var(--text-2); }
+.nexus-library .library-folder-card, .nexus-library .library-doc { border-radius: 12px; background: var(--surface); border-color: var(--line); }
+.nexus-library .library-folder-name, .nexus-library .library-doc-title h2 { color: var(--ink); }
+.nexus-library .library-doc-meta, .nexus-library .library-doc-desc { color: var(--text-2); }
+.nexus-admin .admin-section { margin-bottom: 24px; }
+.nexus-profile .profile-section { padding: 22px; }
+.nexus-privateSpace .private-entry { background: linear-gradient(145deg, rgba(var(--primary-rgb), .035), transparent 55%), var(--surface); }
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  .nexus-resources .resource-card, .nexus-team .team-card, .nexus-library .library-folder-card { transition: border-color .18s ease, box-shadow .18s ease; }
+  .nexus-resources .resource-card:hover, .nexus-team .team-card:hover, .nexus-library .library-folder-card:hover { border-color: rgba(var(--primary-rgb), .4); box-shadow: 0 12px 30px -22px rgba(var(--primary-rgb), .5); }
+}
+@media (max-width:600px) { .nexus-profile .profile-section, .nexus-resources .resource-card, .nexus-team .team-card { padding: 16px; } }
