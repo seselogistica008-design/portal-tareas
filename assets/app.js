@@ -1688,17 +1688,10 @@ function authLayout(cardHTML) {
           actions: actions
         });
 
-    return '<div class="dash-aurora">' + head +
+    return '<div class="dash-aurora dash-nexus">' + head +
     reflectionCard() +
     stats +
-    '<div class="dashboard-charts">' +
-      chartCardHTML(isAdmin ? (scopeAll ? 'Estado global' : 'Mis tareas') : 'Mis tareas', 'Por estado', statusBarsHTML(scopeTasks)) +
-      chartCardHTML(isAdmin ? (scopeAll ? 'Prioridades globales' : 'Mis prioridades') : 'Mis prioridades', 'Tareas abiertas por prioridad', priorityDonutHTML(openTasks)) +
-      (isAdmin
-        ? chartCardHTML('Tareas por área', 'General, Sistemas y RH', areaChartHTML(scopeTasks))
-        : chartCardHTML('Sin asignar', 'Tareas visibles sin responsable', statusBarsHTML(teamChartTasks))) +
-    '</div>' +
-    '<div class="dash-grid">' +
+    '<div class="nexus-section-label">Tu jornada</div>' + '<div class="dash-grid">' +
       '<div class="stack">' +
         '<section class="card">' +
           '<div class="card-head"><h2>' + listTitle + '</h2><a class="link" href="#/tareas">Ver todas ' + icon('arrowRight', 14) + '</a></div>' +
@@ -1721,6 +1714,13 @@ function authLayout(cardHTML) {
             '</section>'
           : '') +
       '</div>' +
+    '</div>' +
+    '<div class="nexus-section-label">Panorama de tareas</div>' + '<div class="dashboard-charts">' +
+      chartCardHTML(isAdmin ? (scopeAll ? 'Estado global' : 'Mis tareas') : 'Mis tareas', 'Por estado', statusBarsHTML(scopeTasks)) +
+      chartCardHTML(isAdmin ? (scopeAll ? 'Prioridades globales' : 'Mis prioridades') : 'Mis prioridades', 'Tareas abiertas por prioridad', priorityDonutHTML(openTasks)) +
+      (isAdmin
+        ? chartCardHTML('Tareas por área', 'General, Sistemas y RH', areaChartHTML(scopeTasks))
+        : chartCardHTML('Sin asignar', 'Tareas visibles sin responsable', statusBarsHTML(teamChartTasks))) +
     '</div>' +
     '</div>';
   }
