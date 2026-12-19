@@ -576,3 +576,7 @@ Para registrar custodias desde fuentes autorizadas, cotejar categoría y serie e
 ## Ajuste visual v179
 
 Botón de regreso con relleno, altura adaptable y texto que puede envolver; etiquetas con casillas directas alineadas mediante flex y tamaño fijo del control. Cambios limitados a `assets/inventory-import-view.css` y caché `sw.js`. Sin cambios de esquema ni comportamiento; validación visual manual pendiente.
+
+## Observaciones para todos los activos (v180)
+
+Se amplía el identificador `notes` a todas las categorías sin eliminar los identificadores específicos ni modificar permisos. Cambios en inventory-workspace.js, schema.sql, pruebas JS/SQL y sw.js. Migración incremental de save_identifiers requerida antes de publicar; CI y aceptación manual pendientes. Sin datos corporativos en Git.
