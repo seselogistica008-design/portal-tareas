@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: fb3dd6ad1cb5fb23193fa6373c95103d7bbca694)
 /* Service worker de Portal360.
    Cachea la interfaz para que el portal abra sin conexión. Los datos de
    Supabase no se cachean: son peticiones a otro origen y pueden contener
@@ -6,7 +7,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v162';
+const CACHE_VERSION = 'portal-tareas-v163';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
