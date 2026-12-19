@@ -38,6 +38,47 @@ test('invalid or incomplete summary fails closed, not fake zeros',()=>{
   assert.throws(()=>normalizeDashboard({...summary,categories:[...summary.categories,{...summary.categories[0],total:0}]}));
 });
 
+test('dashboard links are concrete exact routes only for nonzero counters',()=>{
+  const {dashboardMetricHref,dashboardCategoryHref,decodeAssetFilter}=require('../assets/inventory-workspace.js');
+  assert.equal(dashboardMetricHref('total',1),'#/inventarios/activos');
+  assert.equal(dashboardMetricHref('stock_units',1),'#/inventarios/existencias');
+  for(const key of ['in_custody','available','in_storage','repair','warranty','unknown','retired','lost']){
+    assert.equal(dashboardMetricHref(key,2),'#/inventarios/activos/estado/'+key);
+    assert.equal(dashboardMetricHref(key,0),null);
+    const filter=decodeAssetFilter('estado',key);
+    assert.notEqual(contextKey(user('member','it'),'assets',null,filter),contextKey(user('member','it'),'assets'));
+    assert.equal(contextKey(user('member','hr'),'assets',null,filter),null);
+    assert.equal(contextKey(user('member','it'),'stock',null,filter),null);
+  }
+  const category=decodeAssetFilter('categoria','computer');
+  assert.equal(dashboardCategoryHref({code:'computer',total:3}),'#/inventarios/activos/categoria/computer');
+  assert.equal(dashboardCategoryHref({code:'computer',total:0}),null);
+  assert.notEqual(contextKey(user('member','it'),'assets',null,category),contextKey(user('member','it'),'assets',null,decodeAssetFilter('estado','available')));
+  for(const [kind,value] of [['estado','constructor'],['estado','unknown/other'],['categoria','../otro'],['categoria','%2F'],['other','computer']]){
+    assert.equal(decodeAssetFilter(kind,value),null);
+    assert.equal(contextKey(user('member','it'),'assets',null,{kind,value}),null);
+  }
+  assert.equal(dashboardMetricHref('total',0),null);
+  assert.equal(dashboardMetricHref('stock_units',0),null);
+  assert.equal(dashboardMetricHref('other',1),null);
+  assert.equal(dashboardMetricHref('available',-1),null);
+  assert.equal(dashboardCategoryHref({code:'../other',total:1}),null);
+});
+test('filtered asset response verifies category, physical state, and exact custody availability',()=>{
+  const {normalizeAssetPage}=require('../assets/inventory-workspace.js');
+  const a={id:'94000000-0000-4000-8000-000000000001',category_code:'scanner',category_label:'Escáneres',operational_state:'in_storage',location_id:null,location_name:null,location_active:null,in_custody:false,linked_child:false};
+  const page={rows:[a],more:false,categories:[{code:'scanner',label:'Escáneres'}]};
+  const f={locationId:null,unlocated:false,category:'scanner',state:'available'};
+  assert.equal(normalizeAssetPage(page,f),page);
+  for(const bad of [{...a,category_code:'phone'},{...a,operational_state:'warranty'},{...a,in_custody:true},{...a,linked_child:true},{...a,in_custody:undefined}]){
+    assert.throws(()=>normalizeAssetPage({...page,rows:[bad]},f));
+  }
+  const custody={...page,rows:[{...a,operational_state:'warranty',in_custody:true,linked_child:true}]};
+  assert.equal(normalizeAssetPage(custody,{...f,state:'in_custody'}),custody);
+  assert.throws(()=>normalizeAssetPage(page,{...f,state:'in_custody'}));
+  assert.equal(normalizeAssetPage(page,{...f,state:'in_storage'}),page);
+  assert.throws(()=>normalizeAssetPage(page,{...f,state:'repair'}));
+});
 test('catalog route is permitted for IT members but not other areas',()=>{
   assert.ok(contextKey(user('member','it'),'assets'));
   assert.equal(contextKey(user('member','hr'),'assets'),null);

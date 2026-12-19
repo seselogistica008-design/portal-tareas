@@ -149,7 +149,7 @@
   }
   function inventoryRouteKey(route, user) {
     return route.name === 'inventory' && window.InventoryWorkspace
-      ? window.InventoryWorkspace.contextKey(user, route.section, route.assetId || null) : null;
+      ? window.InventoryWorkspace.contextKey(user, route.section, route.assetId || null, route.assetFilter || null) : null;
   }
   function mountInventory(route, user) {
     const host = document.getElementById('inventory-workspace-root');
@@ -165,6 +165,7 @@
     try {
       const view = window.InventoryWorkspace.mount(host, user, route.section, DB.inventoryAccess(user.id), {
         assetId: route.assetId || null,
+        assetFilter: route.assetFilter || null,
         openCatalog: function () { go('#/inventarios/activos'); },
         openAsset: function (id) { if (typeof id === 'string' && inventoryRouteUuid.test(id)) go('#/inventarios/activos/' + id.toLowerCase()); },
         openTask: function (id) { if (typeof id === 'string' && inventoryRouteUuid.test(id)) go('#/tarea/' + id.toLowerCase()); }
@@ -473,6 +474,10 @@
     if (parts[0] === 'inventarios' && parts.length === 1) return { name: 'inventory', section: 'dashboard' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'empleados') return { name: 'inventory', section: 'people' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'activos') return { name: 'inventory', section: 'assets' };
+    if (parts[0] === 'inventarios' && parts.length === 4 && parts[1] === 'activos') {
+      const filter = window.InventoryWorkspace?.decodeAssetFilter(parts[2], parts[3]);
+      return filter ? { name: 'inventory', section: 'assets', assetFilter: filter } : { name: 'inventory', section: 'invalid' };
+    }
     if (parts[0] === 'inventarios' && parts.length === 3 && parts[1] === 'activos' && inventoryRouteUuid.test(parts[2])) return { name: 'inventory', section: 'assets', assetId: parts[2].toLowerCase() };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'existencias') return { name: 'inventory', section: 'stock' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'catalogos') return { name: 'inventory', section: 'catalogs' };

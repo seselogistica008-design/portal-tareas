@@ -8031,20 +8031,36 @@ begin
     raise exception using errcode='42501',message='Acceso a inventarios denegado';
   end if;
   if char_length(v_query)>180 or (p_category is not null and char_length(p_category)>40)
-    or (p_state is not null and p_state not in ('unknown','operational','repair','in_storage','warranty','retired','lost'))
+    or (p_state is not null and p_state not in ('unknown','operational','repair','in_storage','warranty','retired','lost','available','in_custody'))
     or p_unlocated is null or (p_unlocated and p_location is not null) then
     raise exception using errcode='22023',message='Filtros inválidos';
   end if;
-  with candidates as (
+  -- Identical custody semantics to inventory_dashboard: direct assignment or
+  -- a currently linked child of an assigned primary device. Filter before paging.
+  with current_assignments as (
+    select asset_id from public.inventory_assignments where returned_at is null
+  ), current_links as (
+    select parent_asset_id,child_asset_id from public.inventory_asset_links where unlinked_at is null
+  ), custody as (
+    select asset_id from current_assignments
+    union
+    select l.child_asset_id from current_links l join current_assignments a on a.asset_id=l.parent_asset_id
+  ), candidates as (
     select a.id,a.category_code,c.label as category_label,a.asset_tag,a.serial_number,a.brand,a.model,
-      a.model_number,a.device_name,a.operational_state,a.location_id,l.name as location_name,l.active as location_active
+      a.model_number,a.device_name,a.operational_state,a.location_id,l.name as location_name,l.active as location_active,
+      exists(select 1 from custody c where c.asset_id=a.id) as in_custody,
+      exists(select 1 from current_links l where l.child_asset_id=a.id) as linked_child
     from public.inventory_assets a join public.inventory_categories c on c.code=a.category_code
     left join public.inventory_locations l on l.id=a.location_id
     where (p_after is null or a.id>p_after)
       and (p_location is null or a.location_id=p_location)
       and (not p_unlocated or a.location_id is null)
       and (p_category is null or a.category_code=p_category)
-      and (p_state is null or a.operational_state=p_state)
+      and (p_state is null or a.operational_state=p_state
+        or (p_state='in_custody' and exists(select 1 from custody c where c.asset_id=a.id))
+        or (p_state='available' and a.operational_state in ('operational','in_storage')
+          and not exists(select 1 from custody c where c.asset_id=a.id)
+          and not exists(select 1 from current_links l where l.child_asset_id=a.id)))
       and (v_query='' or exists(select 1 from unnest(array[a.asset_tag,a.serial_number,a.brand,a.model,a.model_number,a.device_name]) s(value)
         where strpos(lower(s.value),v_query)>0)
         or exists(select 1 from public.inventory_identifiers i where i.asset_id=a.id and lower(i.value)=v_query))
