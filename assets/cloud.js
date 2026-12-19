@@ -3328,13 +3328,13 @@
     }
     return Math.max(0,Number(result.data)||0);
   }
-  async function portalNotificationPage(page, pageSize) {
+  async function portalNotificationPage(page, pageSize, unreadOnly) {
     const actor=notificationActor(), size=Math.max(1,Math.min(25,Number(pageSize)||25)), start=Math.max(0,Number(page)||0)*size;
     // Explicit independent reads avoid PostgREST's ambiguous embedded relationships.
     // All queries retain the caller's JWT and RLS. Never fetch private message text.
-    const result=await client.from('portal_notification_events')
-      .select('id,kind,task_id,entry_id,assignee_id,created_at')
-      .order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+size);
+    const result=await client.rpc('portal_notification_page',{
+      p_unread_only:unreadOnly===true,p_offset:start,p_limit:size+1
+    });
     if (notificationActor() !== actor) throw new Error('Sesión cambió.');
     if (result.error) fail(result.error);
     const rows=(result.data||[]).slice(0,size);
@@ -3346,7 +3346,7 @@
     const results=await Promise.all([
       taskIds.length?client.from('tasks').select('id,title,department').in('id',taskIds):empty(),
       peopleIds.length?client.from('profiles').select('id,name').in('id',peopleIds):empty(),
-      client.from('portal_notification_receipts').select('event_id,user_id').eq('user_id',actor).in('event_id',ids)
+      client.from('portal_notification_receipts').select('event_id,user_id,dismissed_at').eq('user_id',actor).in('event_id',ids)
     ]);
     if (notificationActor() !== actor) throw new Error('Sesión cambió.');
     // Names are optional (some roles cannot see the assignee's profile).
@@ -3354,13 +3354,17 @@
     if (results[2].error) fail(results[2].error);
     const tasks=new Map((results[0].data||[]).map(function (t) {return [t.id,t];}));
     const people=new Map((results[1].error?[]:results[1].data||[]).map(function (p) {return [p.id,p];}));
-    const read=new Set((results[2].data||[]).map(function (r) {return r.event_id;}));
+    const receipts=results[2].data||[];
+    const read=new Set(receipts.map(function (r) {return r.event_id;}));
+    const dismissed=new Set(receipts.filter(function (r) {return r.dismissed_at!==null;}).map(function (r) {return r.event_id;}));
     // Recheck event visibility after enrichment in case the assignment changed.
     const visible=await client.from('portal_notification_events').select('id').in('id',ids);
     if (notificationActor() !== actor) throw new Error('Sesión cambió.');
     if (visible.error) fail(visible.error);
     const allowed=new Set((visible.data||[]).map(function (r) {return r.id;}));
-    return {rows:rows.filter(function (r) {return allowed.has(r.id);}).map(function (r) {
+    return {rows:rows.filter(function (r) {
+      return allowed.has(r.id)&&!dismissed.has(r.id)&&(!unreadOnly||!read.has(r.id));
+    }).map(function (r) {
       return Object.assign({},r,{task:tasks.get(r.task_id)||null,assignee:people.get(r.assignee_id)||null,receipts:read.has(r.id)?[{user_id:actor}]:[]});
     }),more:(result.data||[]).length>size};
   }
@@ -3368,6 +3372,16 @@
     const actor=notificationActor();
     const result=await client.from('portal_notification_receipts').upsert({event_id:id,user_id:actor},
       {onConflict:'event_id,user_id',ignoreDuplicates:true});
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+  }
+  async function portalNotificationDismiss(id) {
+    const actor=notificationActor(),result=await client.rpc('portal_notification_dismiss',{p_event_id:id});
+    if (notificationActor() !== actor) throw new Error('Sesión cambió.');
+    if (result.error) fail(result.error);
+  }
+  async function portalNotificationsDismissRead() {
+    const actor=notificationActor(),result=await client.rpc('portal_notifications_dismiss_read');
     if (notificationActor() !== actor) throw new Error('Sesión cambió.');
     if (result.error) fail(result.error);
   }
@@ -4044,6 +4058,8 @@
     portalNotificationCount: portalNotificationCount,
     portalNotificationPage: portalNotificationPage,
     portalNotificationRead: portalNotificationRead,
+    portalNotificationDismiss: portalNotificationDismiss,
+    portalNotificationsDismissRead: portalNotificationsDismissRead,
     portalNotificationsReadAll: portalNotificationsReadAll,
     STATUSES: STATUSES,
     PRIORITIES: PRIORITIES,
