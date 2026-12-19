@@ -41,6 +41,39 @@
     const v=norm(value);
     return /^(?:N[./ ]?A\.?|S[./ ]?N\.?|N[./ ]?D\.?|SIN (?:SERIE|NUMERO(?: DE SERIE)?|DATO(?:S)?|NOMBRE|ASIGNAR|INFORMACION)|NO (?:APLICA|DISPONIBLE|ASIGNADO|REGISTRADO|TIENE(?: SERIE)?)|POR ASIGNAR|PENDIENTE|DESCONOCIDO|[-–—]+)$/.test(v);
   }
+  function numericFolioText(c){
+    if(!c||c.type!=='number'||typeof c.value!=='string')return null;
+    const raw=c.value.trim();
+    if(!/^[0-9]{1,15}$/.test(raw))return null;
+    const format=c.folioFormat||(c.generalFormat===true?{kind:'general'}:null);
+    if(!format)return null;
+    if(format.kind==='general'||format.kind==='integer'){
+      if(!/^[1-9][0-9]{0,14}$/.test(raw))return null;
+      return raw;
+    }
+    if(format.kind==='padded'){
+      const width=Number(format.padding);
+      if(!Number.isInteger(width)||width<1||width>30)return null;
+      return raw.padStart(width,'0');
+    }
+    return null;
+  }
+  function extractModelNumber(text){
+    if(typeof text!=='string')return null;
+    const match=/\(([^()]+)\)\s*$/.exec(text.trim());
+    if(!match)return null;
+    const code=match[1].trim();
+    if(!/^[A-Za-z0-9]{1,12}(?:[-/][A-Za-z0-9]{1,20})+$/.test(code))return null;
+    if(!/[A-Za-z]/.test(code)||!/\d/.test(code))return null;
+    return code;
+  }
+  function inferModelNumber(fields){
+    const values=[fields.device_name,fields.model].filter(v=>typeof v==='string'&&v.trim());
+    const found=new Set();
+    for(const value of values){const code=extractModelNumber(value);if(code)found.add(code);}
+    if(found.size!==1)return null;
+    return Array.from(found)[0];
+  }
   const cell=(row,col)=>row&&own(row,col)?row[col]:null;
   function isHeader(mapping,row,includeContext=true){
     return [...Object.values(mapping.columns),...(includeContext?mapping.headerChecks:[])].every(([col,label])=>{
@@ -66,15 +99,14 @@
         if(c.formula){meaningful=true;issues.push({field:key,code:'formula_review'});continue;}
         if(c.type==='blank'||(c.type==='text'&&typeof c.value==='string'&&!c.value.trim()))continue;
         meaningful=true;
-        // Only a positive, exact, explicitly General-formatted numeric folio
-        // may become text. Do not coerce serials, ICCID, IMEI, phones or other
-        // identifiers; do not guess display zeros or rounded long numbers.
-        const numericFolio=key==='asset_tag'&&c.type==='number'&&c.generalFormat===true&&
-          typeof c.value==='string'&&/^[1-9][0-9]{0,14}$/.test(c.value);
-        if(!numericFolio&&(c.type!=='text'||typeof c.value!=='string')){
+        // Only a valid numeric folio in a recognized General/integer/zero-padded
+        // cell format may become text. Serials, ICCID, IMEI, phones and other
+        // identifiers are never coerced, and no digit is guessed or rounded.
+        const textValue=c.type==='text'&&typeof c.value==='string'?c.value:(key==='asset_tag'?numericFolioText(c):null);
+        if(textValue===null||typeof textValue!=='string'){
           issues.push({field:key,code:'non_text_review'});continue;
         }
-        const v=c.value.trim();
+        const v=textValue.trim();
         if(v.length>maxLength[key]||/[\u0000-\u001f\u007f]/.test(v)){
           issues.push({field:key,code:'invalid_text'});continue;
         }
@@ -88,6 +120,15 @@
         }
         if(key==='phone_number'&&!/^[+]?[0-9]{7,15}$/.test(v)){issues.push({field:key,code:'phone_format_review'});continue;}
         fields[key]=v;
+      }
+      // Explicit model_number wins. Only when it is absent (blank or optional
+      // absence marker) and unambiguous, derive it from the equipment name.
+      if(!fields.model_number&&!issues.some(i=>i.field==='model_number')){
+        const inferred=inferModelNumber(fields);
+        if(inferred){
+          fields.model_number=inferred;
+          for(let i=notices.length-1;i>=0;i--)if(notices[i].field==='model_number'&&notices[i].code==='optional_placeholder_omitted')notices.splice(i,1);
+        }
       }
       if(!meaningful)return;
       if(special){
