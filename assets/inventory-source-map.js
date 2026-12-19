@@ -60,8 +60,12 @@
         if(c.formula){meaningful=true;issues.push({field:key,code:'formula_review'});continue;}
         if(c.type==='blank'||(c.type==='text'&&typeof c.value==='string'&&!c.value.trim()))continue;
         meaningful=true;
-        if(c.type!=='text'||typeof c.value!=='string'){
-          // Never fabricate lost leading zeros / rounded long identifiers.
+        // Only a positive, exact, explicitly General-formatted numeric folio
+        // may become text. Do not coerce serials, ICCID, IMEI, phones or other
+        // identifiers; do not guess display zeros or rounded long numbers.
+        const numericFolio=key==='asset_tag'&&c.type==='number'&&c.generalFormat===true&&
+          typeof c.value==='string'&&/^[1-9][0-9]{0,14}$/.test(c.value);
+        if(!numericFolio&&(c.type!=='text'||typeof c.value!=='string')){
           issues.push({field:key,code:'non_text_review'});continue;
         }
         const v=c.value.trim();

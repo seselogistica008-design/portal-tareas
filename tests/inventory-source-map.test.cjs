@@ -78,3 +78,18 @@ test('historic and intake PC rows stay isolated; row number reflects header posi
   const i=m.classify('PC.xlsm','Ingreso',headers({A:'MARCA',B:'MODELO',C:'NO. MODELO',D:'SERIE',E:'NUM. INV.',F:'NOMBRE EQUIPO'}),[{D:text('0002')}]);
   assert.equal(i.status,'intake_review');assert.equal(i.specialRows[0].row,2);assert.equal(i.rows.length,0);
 });
+
+test('only confirmed General positive integer folios become exact text',()=>{
+  const h=headers({A:'FOLIO',C:'MARCA',D:'MODELO',E:'NO. MODELO',F:'SERIE',N:'NOMBRE EQUIPO'});
+  const num=(value,generalFormat=true)=>({type:'number',value,generalFormat});
+  const run=(folio,serial=text('SYNTHETIC001'))=>m.classify('PC.xlsm','COMPUTO',h,[{A:folio,F:serial}]).rows[0];
+  for(const val of ['1','42','123456789012345']){
+    const row=run(num(val));assert.equal(row.status,'candidate');assert.equal(row.fields.asset_tag,val);assert.equal(row.fields.serial_number,'SYNTHETIC001');
+  }
+  for(const val of ['0','001','-12','1.0','1e2','1234567890123456']){
+    const row=run(num(val));assert.equal(row.status,'review');assert.equal(row.fields.asset_tag,undefined);
+  }
+  for(const folio of [num('42',false),{type:'number',value:'42'},{...num('42'),formula:true}])assert.equal(run(folio).status,'review');
+  assert.equal(run(num('42'),num('1234')).status,'review');
+  assert.equal(run(text('00042')).fields.asset_tag,'00042');
+});
