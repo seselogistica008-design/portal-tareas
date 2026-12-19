@@ -639,12 +639,12 @@
     const doc=host.ownerDocument,el=(tag,text,cls)=>{
       const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;
     };
-    const form=el('form',null,'inv-panel'),fieldset=el('fieldset',null,'inv-editor-fields');
+    const form=el('form',null,'inv-panel inv-record-editor'),fieldset=el('fieldset',null,'inv-editor-fields');
     const isAsset=entity==='asset',noun={asset:'activo',person:'empleado',location:'ubicación',product:'producto'}[entity],inputs=new Map();
     const recordId=original?.id||globalThis.crypto.randomUUID(),expected=original?.revision||0;
     const status=el('p',null,'inv-status');status.setAttribute('role','status');
-    const reference=el('p',null,'inv-muted');
-    const controls=el('div',null,'inv-controls');
+    const reference=el('p',null,'inv-muted inv-record-reference');
+    const controls=el('div',null,'inv-controls inv-record-actions');
     const save=el('button','Guardar','btn btn-primary');save.type='submit';
     const cancel=el('button','Cancelar','btn btn-ghost');cancel.type='button';
     let pending=null,busy=false,uncertain=false,exitConfirmed=false,finished=false,stale=false;
@@ -1922,11 +1922,12 @@
     controls.append(submit,btn('Limpiar filtros',()=>{query.value='';category.value='';state.value='';search();}),btn('Registrar activo',()=>void editor(null)));
     form.append(controls);form.addEventListener('submit',e=>{e.preventDefault();search();});
     const content=el('div',null,'inv-dashboard-content');content.setAttribute('aria-live','polite');
-    root.append(el('h2','Catálogo de activos'),el('p','Busca por datos del equipo o por identificador completo (IMEI, ICCID, teléfono o número de parte). Las existencias por cantidad se gestionan por separado.','inv-muted'),form,content);
+    const catalogHeading=el('div',null,'inv-catalog-heading');catalogHeading.append(el('h2','Catálogo de activos'),el('p','Busca por serie, folio, modelo, IMEI, ICCID, teléfono o número de parte.','inv-muted'));
+    root.append(catalogHeading,form,content);
     function search(){filters={query:query.value.trim(),category:category.value,state:state.value,locationId:null,unlocated:false};cursors=[null];void load();}
     const busy=()=>{content.replaceChildren(el('p','Consultando…','inv-panel'));};
     async function load(){
-      if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=false;busy();
+      if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=false;catalogHeading.hidden=false;busy();
       try{
         const data=normalizeAssetPage(await api.assetPage({...filters,after:cursors[cursors.length-1]}),filters);
         if(!alive||token!==seq)return;page=data;
@@ -1968,7 +1969,7 @@
     }
     async function editor(original){
       if(!alive)return;
-      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;busy();
+      if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;catalogHeading.hidden=true;busy();
       try{
         const categories=original?[]:normalizeDashboard(await api.dashboard()).categories.filter(c=>c.active);
         if(!alive||token!==seq)return;
@@ -1978,7 +1979,7 @@
         });
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el formulario.','inv-status'),btn('Volver',()=>original?void detail(original.id):void load()));}
     }
-    function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
+    function section(title,parent=content,extra=''){const panel=el('div',null,'inv-panel'+(extra?' '+extra:''));panel.append(el('h3',title));parent.append(panel);return panel;}
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
     async function groupTransferEditor(data){
       if(!alive||!groupTransferEligible(data,manage))return;
@@ -2109,23 +2110,26 @@
     }
     function backCatalog(){if(options.assetId&&typeof options.openCatalog==='function')options.openCatalog();else void load();}
     async function detail(id){
-      if(!alive||!uuid.test(id))return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;busy();
+      if(!alive||!uuid.test(id))return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;catalogHeading.hidden=true;busy();
       try{
         const data=await api.assetDetail(id);
         if(!alive||token!==seq)return;
         if(!data||!data.asset||data.asset.id!==id||!Number.isSafeInteger(data.asset.revision)||data.asset.revision<1||!Object.hasOwn(states,data.asset.operational_state)||
           !['identifiers','custody','links','history'].every(k=>Array.isArray(data[k])))throw new Error('Ficha no disponible');
         const a=data.asset,retirement=normalizeRetirement(data.retirement,a);
-        content.replaceChildren(btn('Volver al catálogo',backCatalog),el('h3',nameOf(a)),el('p',a.category_label,'inv-muted'));
-        if(a.operational_state!=='retired')content.append(btn('Editar activo',()=>void editor(a)));
-        const fields=section('Datos del equipo'),dl=el('dl',null,'inv-record-fields');
-        for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Estado físico',states[a.operational_state]],['Revisión',a.revision]]){
-          dl.append(el('dt',label),el('dd',value??'—'));
+        const header=el('div',null,'inv-asset-header'),identity=el('div',null,'inv-asset-identity'),actions=el('div',null,'inv-detail-actions');
+        identity.append(btn('Volver al catálogo',backCatalog),el('h2',nameOf(a)),el('p',a.category_label,'inv-muted'));
+        const state=el('span',states[a.operational_state],'inv-asset-state');state.dataset.state=a.operational_state;actions.append(state);
+        if(a.operational_state!=='retired'){const edit=btn('Editar activo',()=>void editor(a));edit.className='btn btn-primary';actions.append(edit);}
+        header.append(identity,actions);content.replaceChildren(header);
+        const fields=section('Datos del equipo',content,'inv-asset-data'),dl=el('dl',null,'inv-asset-facts');
+        for(const [label,value] of [['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Revisión',a.revision]]){
+          const fact=el('div',null,'inv-asset-fact');fact.append(el('dt',label),el('dd',value??'—'));dl.append(fact);
         }
         fields.append(dl);
-        mountAssetQr(section('Etiqueta QR de acceso privado'),id,token);
+        const cards=el('div',null,'inv-asset-cards');content.append(cards);
         if(a.operational_state==='retired'){
-          const panel=section('Baja registrada');
+          const panel=section('Baja registrada',content,'inv-asset-retirement');
           if(retirement){
             const detail=el('dl',null,'inv-record-fields');
             for(const [label,value] of [['Motivo',retirementReasons[retirement.reason]],['Estado anterior',states[retirement.previous_state]],['Fecha de registro',date(retirement.occurred_at)],['Solicitud',retirement.request_id],['Revisión',retirement.new_revision]])
@@ -2133,12 +2137,8 @@
             panel.append(detail);
           }else panel.append(el('p','Estado retirado sin solicitud de baja documentada por este flujo. No se infieren motivo ni fecha.','inv-muted'));
           panel.append(el('p','Registro de solo lectura. El historial se conserva.','inv-muted'));
-        }else if(manage){
-          const panel=section('Baja del activo');
-          if(retirementEligible(data,manage))panel.append(btn('Registrar baja definitiva',()=>retirementEditor(data)));
-          else panel.append(el('p',a.operational_state==='lost'?'Activo extraviado: revisa y resuelve ese estado antes de una baja.':'No se admite baja con custodia o vínculos vigentes, o información incompleta.','inv-muted'));
         }
-        const ids=section('Identificadores'),idList=el('dl',null,'inv-record-fields');
+        const ids=section('Identificadores',cards,'inv-asset-card'),idList=el('dl',null,'inv-record-fields');
         for(const item of data.identifiers)if(item&&Object.hasOwn(identifierSpecs,item.kind)&&typeof item.value==='string')idList.append(el('dt',identifierSpecs[item.kind].label),el('dd',item.value));
         ids.append(idList.children.length?idList:el('p','Sin identificadores visibles.','inv-muted'));
         try{
@@ -2146,13 +2146,13 @@
           if(a.operational_state!=='retired')ids.append(btn('Editar identificadores',()=>identifierEditor(data)));
         }catch(_){ids.append(el('p','Hay identificadores no verificables; revisa su origen antes de editarlos.','inv-status'));}
         if(['scanner','phone','tablet'].includes(a.category_code))ids.append(el('p','Consulta ICCID y número telefónico en la ficha de la SIM vinculada.','inv-muted'));
-        const custody=section('Custodia actual');
+        const custody=section('Custodia actual',cards,'inv-asset-card');
         for(const item of data.custody)custody.append(el('p',item.display_name+' · '+(item.mode==='linked'?'Por equipo principal vinculado':'Asignación directa')+' · '+date(item.assigned_at)));
         if(!data.custody.length)custody.append(el('p','Sin custodia vigente registrada. Esto no implica disponibilidad.','inv-muted'));
         const availableAction=assignmentAction(data);
         if(availableAction)custody.append(btn(availableAction.action==='assign'?'Registrar entrega':'Registrar devolución',()=>movement(data)));
         else if(data.custody.some(item=>item.mode==='linked'))custody.append(el('p','La devolución se registra desde la ficha del equipo principal.','inv-muted'));
-        const links=section('Equipos vinculados');
+        const links=section('Equipos vinculados',cards,'inv-asset-card');
         for(const item of data.links){
           const row=el('div',null,'inv-category-row');
           row.append(el('span',(item.direction==='parent'?'Equipo principal: ':'Accesorio: ')+nameOf(item)+' · '+(item.serial_number||'Sin serie')+(item.asset_tag?' · '+item.asset_tag:'')));
@@ -2164,11 +2164,19 @@
         if(!data.links.length)links.append(el('p','Sin vínculos vigentes.','inv-muted'));
         if(data.links_more)links.append(el('p','Se muestran los 50 vínculos más recientes. Consulta el historial para encontrar otros.','inv-muted'));
         if(linkCategories(data).length)links.append(btn('Vincular accesorio',()=>linkEditor(data,null)));
-        const linkHistory=section('Historial de vínculos');
+        mountAssetQr(section('Etiqueta QR de acceso privado',cards,'inv-asset-card inv-asset-qr'),id,token);
+        // Place the custody card first without changing its validation or handlers.
+        cards.prepend(custody);
+        const histories=section('Historial y mantenimiento',content,'inv-asset-histories');
+        function disclosure(title){
+          const item=el('details',null,'inv-asset-disclosure'),body=el('div',null,'inv-asset-disclosure-body');
+          item.append(el('summary',title),body);histories.append(item);return body;
+        }
+        const linkHistory=disclosure('Historial de vínculos');
         mountLinkHistory(linkHistory,api,id,{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
-        const maintenance=section('Tareas relacionadas y mantenimiento');
+        const maintenance=disclosure('Tareas relacionadas y mantenimiento');
         mountAssetTaskLinks(maintenance,api,id,manage,a.operational_state==='retired',{valid:()=>alive&&token===seq,openTask:options.openTask});
-        const history=section('Historial de asignaciones directas');
+        const history=disclosure('Historial de asignaciones directas');
         for(const item of data.history){
           const row=el('div',null,'inv-panel');
           row.append(el('p',item.display_name+' · Entrega: '+date(item.assigned_at)+' · '+(item.returned_at?'Devolución: '+date(item.returned_at):'Vigente')));
@@ -2178,8 +2186,13 @@
         }
         if(!data.history.length)history.append(el('p','Sin asignaciones directas registradas.','inv-muted'));
         if(data.history_more)history.append(el('p','Se muestran las 25 asignaciones más recientes.','inv-muted'));
-        const indirect=section('Historial de custodia indirecta como accesorio');
+        const indirect=disclosure('Historial de custodia indirecta como accesorio');
         mountLinkedCustodyHistory(indirect,api,{assetId:id},{valid:()=>alive&&token===seq,open:peer=>void detail(peer)});
+        if(a.operational_state!=='retired'&&manage){
+          const panel=section('Baja del activo',content,'inv-asset-retirement');
+          if(retirementEligible(data,manage))panel.append(btn('Registrar baja definitiva',()=>retirementEditor(data)));
+          else panel.append(el('p',a.operational_state==='lost'?'Activo extraviado: revisa y resuelve ese estado antes de una baja.':'No se admite baja con custodia o vínculos vigentes, o información incompleta.','inv-muted'));
+        }
       }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',backCatalog),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
     }
     if(options.assetId)void detail(options.assetId);else void load();return Object.freeze({destroy(){alive=false;seq++;if(clearAssetQr)clearAssetQr();page=null;cursors=[];root.remove();},refresh(){if(clearAssetQr)clearAssetQr();}});
@@ -2415,16 +2428,16 @@
     let alive=true,child=null,unsubscribe=null,request=0,batchRequest=0,recordRequest=0,alertView=null;
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const button=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
-    const link=(label,href)=>{const n=el('a',label,'btn btn-ghost');n.href=href;return n;};
+    const link=(label,href,key)=>{const n=el('a',label,'inv-tab');n.href=href;if(route===key)n.setAttribute('aria-current','page');return n;};
     function destroy(){
       if(!alive)return;alive=false;request++;batchRequest++;recordRequest++;
       if(child)child.destroy();if(unsubscribe)unsubscribe();root.remove();host.replaceChildren();
     }
     try{
       unsubscribe=api.onInvalidated(function(){destroy();host.textContent='La sesión cambió. Vuelve a iniciar sesión.';});
-      const nav=el('nav',null,'inv-controls');nav.setAttribute('aria-label','Inventarios');
-      nav.append(link('Resumen','#/inventarios'),link('Activos','#/inventarios/activos'),link('Existencias','#/inventarios/existencias'),link('Empleados','#/inventarios/empleados'));
-      if(access(user).manage)nav.append(link('Catálogos','#/inventarios/catalogos'),link('Importaciones','#/inventarios/importar'));
+      const nav=el('nav',null,'inv-tabs');nav.setAttribute('aria-label','Inventarios');
+      nav.append(link('Resumen','#/inventarios','dashboard'),link('Activos','#/inventarios/activos','assets'),link('Existencias','#/inventarios/existencias','stock'),link('Empleados','#/inventarios/empleados','people'));
+      if(access(user).manage)nav.append(link('Catálogos','#/inventarios/catalogos','catalogs'),link('Importaciones','#/inventarios/importar','import'));
       root.append(nav);
       if(route==='import'){
         const node=el('div');root.append(node);

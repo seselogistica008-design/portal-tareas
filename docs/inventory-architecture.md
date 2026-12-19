@@ -518,3 +518,7 @@ Los marcadores de ausencia se reconocen mediante coincidencia exacta normalizada
 ## Simplificación de ubicaciones en interfaz de activos (v155)
 
 Por decisión de producto, los activos individuales ya no muestran ni capturan ubicación en el alta, listado, filtros o detalle. Se ocultan los flujos de traslado individual/coordinado; los datos históricos y APIs auditadas se conservan intactos, incluida consulta de solicitudes. La edición omite location_id, no envía null ni modifica custodias. El catálogo de productos es la vista administrativa general; ubicaciones operativas permanecen exclusivamente bajo Existencias para administrar su identidad producto/ubicación, movimientos y transferencias, sin crear ubicaciones automáticamente. No se añade almacenamiento de notas ni se modifica SQL/RLS. Pruebas sintéticas y revisión de sintaxis; aceptación manual y CI pendientes.
+
+## Compactación visual de Inventarios (v155)
+
+La navegación se presenta como conjunto de enlaces con aria-current según ruta. La ficha agrupa pares de datos en una cuadrícula fluida, acciones de encabezado y tarjetas de operación; los historiales conservan sus mecanismos de consulta dentro de elementos details/summary accesibles. Baja permanece separada; el estado físico se presenta como texto en cabecera sin reinterpretar disponibilidad. El editor conserva payload, validaciones, confirmaciones y reintentos, con ancho acotado. CSS dedicado al workspace y adaptación a pantallas estrechas y movimiento reducido. Sin cambio de RPC/RLS ni operaciones de datos.
