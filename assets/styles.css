@@ -5429,3 +5429,11 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
   .auth-planet-grid, .auth-planet-orbit, .auth-planet-sheen { animation: none; }
   .auth-planet-sheen { opacity: 0; }
 }
+
+/* Orbital focus: keep the decorative planet isolated from authentication. */
+.auth-brand .auth-scene { width: min(100%, 760px); }
+.auth-scene .auth-core { background: linear-gradient(145deg, #65a9ff, #0757d8 48%, #092d77); border: 1px solid #a6d6ff88; box-shadow: inset 0 1px 1px #ffffff66, 0 12px 36px #001c6066; }
+.auth-planet-art { filter: drop-shadow(0 0 18px #287bff33); }
+.auth-planet-orbit { animation-duration: 36s; }
+.auth-planet-orbit.is-second { animation-duration: 48s; }
+@media (min-width:1024px) and (min-height:621px) { .auth-brand .auth-scene { max-width: min(100%, 76vh); } }
