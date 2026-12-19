@@ -424,7 +424,7 @@
           const product=el('div');product.append(el('div',r.product_label),el('div',r.category_label+(r.part_number?' · '+r.part_number:'')+' · '+r.product_id.slice(0,8)+(r.product_active?'':' · Inactivo'),'inv-muted'));
           return [product,r.location_name+' · '+r.location_id.slice(0,8)+(r.location_active?'':' · Inactiva'),fmt(r.quantity),btn('Ver ficha',()=>void detail(r.id,0))];
         }));
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
         prev.disabled=cursors.length===1;next.disabled=!page.more;nav.append(prev,el('span','Página '+cursors.length),next);content.replaceChildren(list,nav);
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar existencias.','inv-status'),btn('Reintentar',load));}
     }
@@ -440,7 +440,7 @@
         if(r.product_active&&r.location_active){panel.append(btn('Registrar movimiento',()=>movement(r)));if(manage&&r.quantity>0)panel.append(btn('Transferir existencias',()=>void transfer(r)));if(manage)panel.append(btn('Registrar conteo físico',()=>void countEditor(r)));}
         else panel.append(el('p','El producto o ubicación está inactivo. No se admiten movimientos.','inv-muted'));
         panel.append(btn('Historial de conteos',()=>void counts(id,0)));
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>void detail(id,offset-25)),next=btn('Siguiente',()=>void detail(id,offset+25));
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>void detail(id,offset-25)),next=btn('Siguiente',()=>void detail(id,offset+25));
         prev.disabled=offset===0;next.disabled=!data.more||offset>=100000;nav.append(prev,el('span','Página '+(offset/25+1)),next);
         content.replaceChildren(btn('Volver a existencias',load),btn('Actualizar ficha',()=>void detail(id,0)),panel,
           el('h3','Historial de movimientos'),table(['Fecha','Tipo','Variación','Antes','Después','Referencia'],data.rows.map(m=>[
@@ -452,7 +452,7 @@
       try{
         const data=normalizeStockCounts(await api.stockCountHistory(id,offset),id);
         if(!alive||seq!==token)return;
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>void counts(id,offset-25)),next=btn('Siguiente',()=>void counts(id,offset+25));
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>void counts(id,offset-25)),next=btn('Siguiente',()=>void counts(id,offset+25));
         prev.disabled=offset===0;next.disabled=!data.more||offset>=100000;nav.append(prev,el('span','Página '+(offset/25+1)),next);
         content.replaceChildren(btn('Volver a la ficha',()=>void detail(id,0)),el('h3','Historial de conteos físicos'),
           table(['Fecha','Registrado','Contado','Diferencia','Acción','Usuario y solicitud'],data.rows.map(r=>[
@@ -618,7 +618,7 @@
         }
         if(!page.rows.length){const tr=el('tr'),td=el('td','Sin registros con estos filtros.');td.colSpan=columns.length;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
         prev.disabled=cursors.length===1;next.disabled=!page.more;nav.append(prev,el('span','Página '+cursors.length),next);content.replaceChildren(wrap,nav);
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar el catálogo.','inv-status'),btn('Reintentar',load));}
       finally{if(alive&&token===seq)create.disabled=false;}
@@ -893,39 +893,53 @@
   }
 
   // Custody is derived from current assignments and links, never from physical state alone.
-  function assignmentAction(data){
-    const a=data?.asset;
-    if(!a||!uuid.test(a.id)||!Array.isArray(data.custody)||!Array.isArray(data.links))return null;
-    if(data.links.some(l=>l.direction==='parent'))return null;
-    if(data.custody.length===1){
-      const s=data.custody[0];
-      if(s.mode==='direct'&&uuid.test(s.assignment_id)&&uuid.test(s.person_id)&&typeof s.display_name==='string')
-        return {action:'return',assignmentId:s.assignment_id,personName:s.display_name,assignedAt:s.assigned_at};
-      return null;
+  function directCustody(data){
+    if(!Array.isArray(data?.custody))return null;
+    const assignments=new Set(),people=new Set();
+    for(const s of data.custody){
+      if(!s||s.mode!=='direct'||typeof s.assignment_id!=='string'||!uuid.test(s.assignment_id)||
+         typeof s.person_id!=='string'||!uuid.test(s.person_id)||typeof s.display_name!=='string'||
+         typeof s.assigned_at!=='string'||!Number.isFinite(Date.parse(s.assigned_at)))return null;
+      const aid=s.assignment_id.toLowerCase(),pid=s.person_id.toLowerCase();
+      if(assignments.has(aid)||people.has(pid))return null;
+      assignments.add(aid);people.add(pid);
     }
-    return data.custody.length===0&&data.links_more===false&&['operational','in_storage'].includes(a.operational_state)?{action:'assign'}:null;
+    return data.custody;
+  }
+  function assignmentActions(data){
+    const a=data?.asset,custody=directCustody(data);
+    if(!a||!uuid.test(a.id)||!custody||!Array.isArray(data.links)||data.links.some(l=>!l||l.direction!=='child'))return [];
+    const choices=custody.map(s=>({action:'return',assignmentId:s.assignment_id,personName:s.display_name,assignedAt:s.assigned_at}));
+    if(data.links_more===false&&['operational','in_storage'].includes(a.operational_state))choices.push({action:'assign'});
+    return choices;
   }
   function buildAssignmentRequest(action,subjectId,relatedId,requestId){
     if(!['assign','return'].includes(action)||![subjectId,relatedId,requestId].every(v=>typeof v==='string'&&uuid.test(v)))
       throw new Error('Solicitud de movimiento inválida.');
     return Object.freeze({requestId,action,subjectId,relatedId});
   }
-  function mountAssignmentEditor(host,api,data,actions){
-    const choice=assignmentAction(data);if(!choice)throw new Error('Movimiento no disponible');
+  function mountAssignmentEditor(host,api,data,actions,requested){
+    const choice=assignmentActions(data).find(c=>c.action===requested?.action&&c.assignmentId===requested?.assignmentId);
+    if(!choice)throw new Error('Movimiento no disponible');
     const doc=host.ownerDocument,a=data.asset,isAssign=choice.action==='assign';
+    const shared=data.custody.length>0;
+    const assignedPeople=new Set(data.custody.map(s=>s.person_id.toLowerCase()));
+    const assignLabel=shared?'Agregar responsable':'Registrar entrega',returnLabel=data.custody.length>1?'Retirar responsable':'Registrar devolución';
+    const returnConfirm=data.custody.length>1?'Confirmar retiro':'Confirmar devolución';
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const btn=(label,fn)=>{const n=el('button',label,'btn btn-ghost');n.type='button';n.addEventListener('click',fn);return n;};
     const root=el('section',null,'inv-panel');
-    root.append(el('h3',isAssign?'Registrar entrega':'Registrar devolución'),el('p',nameOf(a)+' · '+(a.serial_number||'Sin serie')+' · '+(a.asset_tag||'Sin folio')));
+    root.append(el('h3',isAssign?assignLabel:returnLabel),el('p',nameOf(a)+' · '+(a.serial_number||'Sin serie')+' · '+(a.asset_tag||'Sin folio')));
+    root.append(el('p',isAssign?'Cada responsable conserva su propia asignación vigente. No se sustituyen los responsables existentes.':'Solo se cerrará esta asignación; las demás permanecerán vigentes.','inv-muted'));
     const picker=el('div',null,'inv-movement-picker'),searchForm=el('form',null,'inv-controls');
     const searchLabel=el('label','Buscar responsable activo'),search=el('input');search.type='search';search.maxLength=180;search.placeholder='Nombre, número o empresa';search.autocomplete='off';searchLabel.append(search);
     const find=el('button','Buscar','btn btn-primary');find.type='submit';searchForm.append(searchLabel,find);
     const results=el('div',null,'inv-dashboard-content');results.setAttribute('aria-live','polite');picker.append(searchForm,results);
     const confirmForm=el('form',null,'inv-panel'),target=el('p'),ackLabel=el('label',null,'inv-editor-confirm'),ack=el('input');
     ack.type='checkbox';ack.required=true;
-    ackLabel.append(ack,el('span',isAssign?'Confirmo que la entrega física se realizó a la persona seleccionada.':'Confirmo que recibí físicamente el equipo de esta asignación.'));
+    ackLabel.append(ack,el('span',isAssign?(shared?'Confirmo que la persona seleccionada comparte la responsabilidad de este equipo.':'Confirmo la entrega y asignación del equipo a la persona seleccionada.'):'Confirmo que esta persona deja de tener el equipo bajo su responsabilidad. No se cierran otras custodias.'));
     const reason=el('p','Se registrará la fecha y hora del servidor. Este movimiento no genera una responsiva ni acredita una firma.','inv-muted');
-    const save=el('button',isAssign?'Confirmar entrega':'Confirmar devolución','btn btn-primary');save.type='submit';
+    const save=el('button',isAssign?(shared?'Confirmar asignación':'Confirmar entrega'):returnConfirm,'btn btn-primary');save.type='submit';
     const change=btn('Cambiar responsable',()=>{if(!pending&&!busy&&!finished){selected=null;ack.checked=false;refresh();void loadPeople();}});
     const cancel=btn('Cancelar',()=>{
       if(busy||!actions.valid())return;
@@ -951,7 +965,7 @@
       ack.disabled=busy||!!pending||finished||rejected;
       save.disabled=busy||finished||rejected;
       change.disabled=busy||!!pending||finished||rejected;
-      save.textContent=busy?'Registrando…':pending?'Reintentar el mismo movimiento':isAssign?'Confirmar entrega':'Confirmar devolución';
+      save.textContent=busy?'Registrando…':pending?'Reintentar el mismo movimiento':isAssign?(shared?'Confirmar asignación':'Confirmar entrega'):returnConfirm;
       cancel.disabled=busy;
       cancel.textContent=finished||rejected?'Volver a la ficha':uncertain?'Salir sin verificar':'Cancelar';
     }
@@ -966,11 +980,14 @@
         for(const p of page.rows){
           const row=el('div',null,'inv-category-row'),info=el('div');
           info.append(el('strong',p.display_name),el('p',(p.employee_code||'Sin número')+' · '+(p.company||'Sin empresa'),'inv-muted'),el('p','ID '+p.id,'inv-muted'));
-          row.append(info,btn('Elegir',()=>{if(!actions.valid()||token!==seq||selected)return;selected=p;ack.checked=false;report('');refresh();}));
+          const alreadyAssigned=assignedPeople.has(p.id.toLowerCase());
+          const choose=btn(alreadyAssigned?'Ya asignado':'Elegir',()=>{if(!actions.valid()||token!==seq||selected||assignedPeople.has(p.id.toLowerCase()))return;selected=p;ack.checked=false;report('');refresh();});
+          choose.disabled=alreadyAssigned;
+          row.append(info,choose);
           list.append(row);
         }
         if(!page.rows.length)list.append(el('p','No se encontraron responsables activos.','inv-muted'));
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void loadPeople();}}),
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void loadPeople();}}),
           next=btn('Siguiente',()=>{if(page.more){cursors.push(page.rows[page.rows.length-1].id);void loadPeople();}});
         prev.disabled=cursors.length===1;next.disabled=!page.more;
         nav.append(prev,el('span','Página '+cursors.length),next);results.replaceChildren(list,nav);
@@ -980,7 +997,7 @@
     searchForm.addEventListener('submit',e=>{e.preventDefault();if(!actions.valid()||selected)return;query=search.value.trim();cursors=[null];void loadPeople();});
     confirmForm.addEventListener('submit',async e=>{
       e.preventDefault();
-      if(!actions.valid()||busy||finished||rejected||isAssign&&!selected)return;
+      if(!actions.valid()||busy||finished||rejected||isAssign&&(!selected||assignedPeople.has(selected.id.toLowerCase())))return;
       if(!pending){
         if(!ack.checked)return;
         try{pending=buildAssignmentRequest(choice.action,a.id,isAssign?selected.id:choice.assignmentId,globalThis.crypto.randomUUID());}
@@ -1021,7 +1038,7 @@
     if(!a||typeof a.id!=='string'||!uuid.test(a.id)||!Object.hasOwn(accessoryPairs,a.category_code)||
       !Object.hasOwn(states,a.operational_state)||['retired','lost'].includes(a.operational_state)||
       !Array.isArray(data.links)||data.links_more!==false||data.links.some(l=>!l||l.direction!=='child'||typeof l.id!=='string'||!uuid.test(l.id)||typeof l.link_id!=='string'||!uuid.test(l.link_id))||
-      !Array.isArray(data.custody)||data.custody.length>1||data.custody.some(s=>!s||s.mode!=='direct'||!uuid.test(s.assignment_id)||!uuid.test(s.person_id)))
+      directCustody(data)===null)
       return [];
     return [...accessoryPairs[a.category_code]];
   }
@@ -1073,7 +1090,7 @@
     const date=value=>{const t=new Date(value);return value&&Number.isFinite(t.getTime())?t.toLocaleString('es-MX'):'—';};
     const root=el('section',null,'inv-panel');
     root.append(el('h3',isLink?'Vincular accesorio':'Desvincular accesorio'),el('p','Equipo principal: '+identity(isLink?a:choice.parent),'inv-link-description'));
-    if(data.custody.length===1&&typeof data.custody[0]?.display_name==='string')root.append(el('p','Custodia observada al abrir: '+data.custody[0].display_name+'. Puede cambiar antes de confirmar.','inv-muted'));
+    if(data.custody.length)root.append(el('p','Responsables observados al abrir: '+data.custody.map(s=>s.display_name).join(', ')+'. Pueden cambiar antes de confirmar.','inv-muted'));
     const picker=el('div',null,'inv-movement-picker'),searchForm=el('form',null,'inv-controls');
     const searchLabel=el('label','Buscar accesorio'),search=el('input');search.type='search';search.maxLength=180;search.placeholder='Serie, folio, ICCID o modelo';search.autocomplete='off';searchLabel.append(search);
     const categoryLabel=el('label','Tipo de accesorio'),category=el('select');categoryLabel.append(category);
@@ -1140,7 +1157,7 @@
           list.append(row);
         }
         if(!page.rows.length)list.append(el('p','No se encontraron accesorios operativos con estos filtros.','inv-muted'));
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void loadCandidates();}}),
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void loadCandidates();}}),
           next=btn('Siguiente',()=>{if(page.more){cursors.push(page.rows[page.rows.length-1].id);void loadCandidates();}});
         prev.disabled=cursors.length===1;next.disabled=!page.more;
         nav.append(prev,el('span','Página '+cursors.length),next);results.replaceChildren(list,nav);
@@ -1199,7 +1216,7 @@
           row.append(info,btn('Ver ficha',()=>{if(actions.valid())actions.open(peer.id);}));list.append(row);
         }
         if(!page.rows.length)list.append(el('p','No hay vínculos visibles en esta página.','inv-muted'));
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{if(offset>0){offset-=25;void load();}}),
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{if(offset>0){offset-=25;void load();}}),
           next=btn('Siguiente',()=>{if(page.more&&offset+25<=100000){offset+=25;void load();}}),reload=btn('Actualizar',()=>{offset=0;void load();});
         prev.disabled=offset===0;next.disabled=!page.more||offset+25>100000;
         nav.append(prev,el('span','Página '+(offset/25+1)),next,reload);content.replaceChildren(list,nav);
@@ -1232,7 +1249,7 @@
           list.append(item);
         }
         if(!page.rows.length)list.append(el('p','No hay cambios documentados en esta página.','inv-muted'));
-        const nav=el('div',null,'inv-controls'),
+        const nav=el('div',null,'inv-controls inv-pagination'),
           prev=btn('Anterior',()=>{if(cursors.length>1){cursors.pop();void load();}}),
           next=btn('Siguiente',()=>{if(page.more){cursors.push(page.rows[page.rows.length-1].new_revision);void load();}}),
           reload=btn('Actualizar',()=>{cursors=[null];void load();});
@@ -1305,7 +1322,7 @@
           list.append(item);
         }
         if(!page.rows.length)list.append(el('p','No hay períodos coincidentes registrados en esta página.','inv-muted'));
-        const nav=el('div',null,'inv-controls'),
+        const nav=el('div',null,'inv-controls inv-pagination'),
           prev=btn('Anterior',()=>{if(offset>0){offset-=25;void load();}}),
           next=btn('Siguiente',()=>{if(page.more&&offset+25<=100000){offset+=25;void load();}}),
           reload=btn('Actualizar',()=>{offset=0;void load();});
@@ -1989,14 +2006,14 @@
       }
       if(!page.rows.length){const tr=el('tr'),td=el('td','No hay activos con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
       table.append(body);wrap.append(table);
-      const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+      const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
       prev.disabled=cursors.length===1;next.disabled=!page.more;
       nav.append(prev,el('span','Página '+cursors.length),next);
       content.replaceChildren(wrap,nav);
     }
-    function movement(data){
+    function movement(data,choice){
       if(!alive)return;if(clearAssetQr){clearAssetQr();clearAssetQr=null;}const token=++seq;form.hidden=true;
-      try{mountAssignmentEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
+      try{mountAssignmentEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)},choice);}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el movimiento.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
     function identifierEditor(data){
@@ -2189,11 +2206,20 @@
         }catch(_){ids.append(el('p','Hay identificadores no verificables; revisa su origen antes de editarlos.','inv-status'));}
         if(['scanner','phone','tablet'].includes(a.category_code))ids.append(el('p','Consulta ICCID y número telefónico en la ficha de la SIM vinculada.','inv-muted'));
         const custody=section('Custodia actual',cards,'inv-asset-card');
-        for(const item of data.custody)custody.append(el('p',item.display_name+' · '+(item.mode==='linked'?'Por equipo principal vinculado':'Asignación directa')+' · '+date(item.assigned_at)));
+        const choices=assignmentActions(data),shared=data.custody.length>1;
+        if(shared)custody.append(el('p',data.custody.length+' responsables · Custodia compartida','inv-muted'));
+        for(const item of [...data.custody].sort((a,b)=>String(a.display_name).localeCompare(String(b.display_name),'es-MX')||String(a.assignment_id).localeCompare(String(b.assignment_id)))){
+          const row=el('div',null,'inv-category-row inv-custody-row'),info=el('div');
+          info.append(el('strong',item.display_name),el('p',(item.mode==='linked'?'Por equipo principal vinculado':'Asignación directa')+' · '+date(item.assigned_at),'inv-muted'));
+          row.append(info);
+          const choice=choices.find(c=>c.action==='return'&&c.assignmentId===item.assignment_id);
+          if(choice)row.append(btn(shared?'Retirar responsable':'Registrar devolución',()=>movement(data,choice)));
+          custody.append(row);
+        }
         if(!data.custody.length)custody.append(el('p','Sin custodia vigente registrada. Esto no implica disponibilidad.','inv-muted'));
-        const availableAction=assignmentAction(data);
-        if(availableAction)custody.append(btn(availableAction.action==='assign'?'Registrar entrega':'Registrar devolución',()=>movement(data)));
-        else if(data.custody.some(item=>item.mode==='linked'))custody.append(el('p','La devolución se registra desde la ficha del equipo principal.','inv-muted'));
+        const addChoice=choices.find(c=>c.action==='assign');
+        if(addChoice)custody.append(btn(data.custody.length?'Agregar responsable':'Registrar entrega',()=>movement(data,addChoice)));
+        if(data.custody.some(item=>item.mode==='linked'))custody.append(el('p','La devolución se registra desde la ficha del equipo principal.','inv-muted'));
         const links=section('Equipos vinculados',cards,'inv-asset-card');
         for(const item of data.links){
           const row=el('div',null,'inv-category-row');
@@ -2305,7 +2331,7 @@
         }
         if(!data.rows.length){const tr=el('tr'),td=el('td','No hay empleados con estos filtros.');td.colSpan=5;tr.append(td);body.append(tr);}
         table.append(body);wrap.append(table);
-        const nav=el('div',null,'inv-controls'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
+        const nav=el('div',null,'inv-controls inv-pagination'),prev=btn('Anterior',()=>{cursors.pop();void load();}),next=btn('Siguiente',()=>{cursors.push(page.rows[page.rows.length-1].id);void load();});
         prev.disabled=cursors.length===1;next.disabled=!data.more;
         nav.append(prev,el('span','Página '+cursors.length),next);content.replaceChildren(wrap,nav);
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo consultar el directorio.','inv-status'),btn('Reintentar',load));}
@@ -2320,7 +2346,7 @@
     function date(value){if(!value)return '—';const d=new Date(value);return Number.isFinite(d.getTime())?d.toLocaleString('es-MX'):'—';}
     function section(title){const panel=el('div',null,'inv-panel');panel.append(el('h3',title));content.append(panel);return panel;}
     function pager(panel,offset,total,change){
-      const nav=el('div',null,'inv-controls');
+      const nav=el('div',null,'inv-controls inv-pagination');
       const prev=btn('Anterior',()=>change(Math.max(0,offset-25))),next=btn('Siguiente',()=>change(offset+25));
       prev.disabled=offset===0;next.disabled=offset+25>=total||offset+25>100000;
       nav.append(prev,el('span',total?'Página '+(Math.floor(offset/25)+1)+' · '+total+' registros':'0 registros'),next);panel.append(nav);
@@ -2598,5 +2624,5 @@
       return Object.freeze({destroy,refresh(){if(alive&&alertView)alertView.refresh();if(alive&&child?.refresh)child.refresh();}});
     }catch(e){destroy();throw e;}
   }
-  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentAction,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
+  return Object.freeze({access,contextKey,normalizeDashboard,normalizeAssetPage,decodeAssetFilter,dashboardMetricHref,dashboardCategoryHref,decodeLocationFilter,locationFilterChoices,normalizePeoplePage,normalizePersonDetail,buildRecordFields,assignmentActions,buildAssignmentRequest,linkCategories,canLinkAccessory,unlinkChoice,buildLinkRequest,normalizeLinkHistory,identifierKinds,normalizeIdentifierValues,buildIdentifierFields,normalizeReferencePage,locationOptions,normalizeStockPage,normalizeStockDetail,buildStockCreate,buildStockMovement,normalizeStockTransferCandidates,buildStockTransfer,buildStockCount,normalizeStockCounts,productOptions,retirementEligible,buildRetirementRequest,normalizeRetirement,transferEligible,buildTransferRequest,groupTransferEligible,normalizeGroupPreview,buildGroupTransfer,normalizeTransferHistory,normalizeLinkedCustodyHistory,normalizeResponsivaEvents,buildResponsivaDraft,normalizeResponsivaReference,responsivaReferenceState,buildResponsivaReference,buildResponsivaChange,normalizeAssetTaskHistory,normalizeTaskCandidates,buildTaskLinkRequest,normalizeTaskAssetHistory,taskNavigationAssetId,mountTaskAssetPanel,normalizeMaintenanceHistory,buildMaintenanceRequest,localCalendarDate,maintenanceAttention,normalizeMaintenanceAlerts,mount});
 });
