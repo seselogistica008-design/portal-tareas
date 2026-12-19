@@ -114,7 +114,35 @@
     });
     return general;
   }
-  function readCell(c,strings,generalStyles){
+  const BUILTIN_FOLIO_FORMATS = Object.freeze({ '1': '0' });
+  // Conservative per-style folio formats: General/integer or pure zero padding.
+  function folioStyleFormats(styles){
+    const formats=new Map();
+    if(!styles)return formats;
+    const cellXfs=one(styles,MAIN,'cellXfs'),baseXfs=one(styles,MAIN,'cellStyleXfs'),numFmts=one(styles,MAIN,'numFmts');
+    if(!cellXfs||!baseXfs)return formats;
+    const custom=new Map();
+    if(numFmts)for(const node of children(numFmts,MAIN,'numFmt')){
+      const id=node.getAttribute('numFmtId'),code=node.getAttribute('formatCode');
+      if(id==='0')return formats;
+      if(/^(?:0|[1-9][0-9]*)$/.test(id||'')&&typeof code==='string'&&!custom.has(id))custom.set(id,code);
+    }
+    const xfs=children(cellXfs,MAIN,'xf'),bases=children(baseXfs,MAIN,'xf');
+    if(xfs.length>10000||bases.length>10000)fail();
+    xfs.forEach((x,i)=>{
+      const parentRef=x.getAttribute('xfId'),parent=/^(?:0|[1-9][0-9]*)$/.test(parentRef||'')?bases[Number(parentRef)]:null;
+      let id=x.getAttribute('numFmtId');
+      if((x.getAttribute('applyNumberFormat')==='0'||id===null||id==='')&&parent)id=parent.getAttribute('numFmtId');
+      if(!/^(?:0|[1-9][0-9]*)$/.test(id||''))return;
+      if(id==='0'){formats.set(String(i),Object.freeze({kind:'general'}));return;}
+      const code=custom.has(id)?custom.get(id):BUILTIN_FOLIO_FORMATS[id];
+      if(typeof code!=='string')return;
+      if(code==='0'){formats.set(String(i),Object.freeze({kind:'integer'}));return;}
+      if(/^0+$/.test(code)&&code.length<=30)formats.set(String(i),Object.freeze({kind:'padded',padding:code.length}));
+    });
+    return formats;
+  }
+  function readCell(c,strings,generalStyles,folioFormats){
     if(one(c,MAIN,'f'))return {type:'formula',formula:true};
     const type=c.getAttribute('t')||'n',v=one(c,MAIN,'v'),raw=v?v.textContent:'';
     if(type==='s'){
@@ -124,7 +152,10 @@
     if(type==='inlineStr'){const is=one(c,MAIN,'is');return {type:'text',value:is?richText(is):''};}
     if(type==='str')return {type:'text',value:raw};
     if(!v||raw==='')return {type:'blank'};
-    if(type==='n')return {type:'number',value:raw,generalFormat:generalStyles.has(c.getAttribute('s'))};
+    if(type==='n'){
+      const style=c.getAttribute('s')||'0';
+      return {type:'number',value:raw,generalFormat:generalStyles.has(style),folioFormat:folioFormats.get(style)||null};
+    }
     return {type:'other'};
   }
   const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
@@ -166,16 +197,15 @@
       const sst=xml(await zip.read(shared),MAIN,'sst');
       for(const si of children(sst,MAIN,'si')){if(strings.length>=100000)fail();strings.push(richText(si));}
     }
-    const generalStyles=generalStyleIndices(stylePath?xml(await zip.read(stylePath),MAIN,'styleSheet'):null);
+    const styleXml=stylePath?xml(await zip.read(stylePath),MAIN,'styleSheet'):null;
+    const generalStyles=generalStyleIndices(styleXml);
+    const folioFormats=folioStyleFormats(styleXml);
     const results=[];
     for(const {key,sheetName:name,spec,id} of selected){
       if(!spec){results.push({key,result:mapping.classify(fileName,name,{},[])});continue;}
       const ref=refs.get(id);if(!ref||ref.kind!=='worksheet')fail();
       const ws=xml(await zip.read(ref.path),MAIN,'worksheet'),sheetData=one(ws,MAIN,'sheetData');
       if(!sheetData)fail();
-      // Conditional or extension formatting may override the visible folio.
-      // If present, keep numeric identifiers in review rather than guessing.
-      const sheetGeneral=children(ws,MAIN,'conditionalFormatting').length||children(ws,MAIN,'extLst').length?new Set():generalStyles;
       const rows=[],seenRows=new Set();let header={},max=spec.headerRow;
       for(const row of children(sheetData,MAIN,'row')){
         const raw=row.getAttribute('r'),num=Number(raw);
@@ -187,7 +217,7 @@
           if(!match||Number(match[2])!==num||seenCells.has(match[1]))fail();
           seenCells.add(match[1]);
           // Decode only mapped columns; never return secret columns or raw rows.
-          if(spec.columns.includes(match[1])||(num===spec.headerRow&&spec.headerColumns.includes(match[1])))out[match[1]]=readCell(c,strings,sheetGeneral);
+          if(spec.columns.includes(match[1])||(num===spec.headerRow&&spec.headerColumns.includes(match[1])))out[match[1]]=readCell(c,strings,generalStyles,folioFormats);
         }
         if(num===spec.headerRow)header=out;
         else{rows[num-spec.headerRow-1]=out;max=Math.max(max,num);}
@@ -230,5 +260,5 @@
     if(results.length!==selected.size||results.some(r=>!selected.has(r.key)))fail();
     return results;
   }
-  return Object.freeze({openZip,readWorkbook,readFiles,discoverWorkbook,discoverFiles,generalStyleIndices});
+  return Object.freeze({openZip,readWorkbook,readFiles,discoverWorkbook,discoverFiles,generalStyleIndices,folioStyleFormats});
 });

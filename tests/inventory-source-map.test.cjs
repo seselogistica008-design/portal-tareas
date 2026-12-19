@@ -111,3 +111,36 @@ test('identity placeholders and nontext or formula descriptions continue to bloc
   assert.equal(scan([{H:text('001'),G:{type:'number',value:'123'}}]).rows[0].status,'review');
   assert.equal(scan([{H:text('001'),G:{type:'text',value:'N/A',formula:true}}]).rows[0].status,'review');
 });
+
+test('zero-padded numeric folios preserve leading zeros without losing precision',()=>{
+  const h=headers({A:'FOLIO',C:'MARCA',D:'MODELO',E:'NO. MODELO',F:'SERIE',N:'NOMBRE EQUIPO'});
+  const num=(value,extra={})=>({type:'number',value,generalFormat:false,...extra});
+  const run=folio=>m.classify('PC.xlsm','COMPUTO',h,[{A:folio,F:text('SYNTHETIC001')}]).rows[0];
+  let row=run(num('123',{folioFormat:{kind:'padded',padding:6}}));
+  assert.equal(row.status,'candidate');assert.equal(row.fields.asset_tag,'000123');assert.equal(row.issues.length,0);
+  assert.equal(run(num('7',{folioFormat:{kind:'padded',padding:6}})).fields.asset_tag,'000007');
+  assert.equal(run(num('123456789012345',{folioFormat:{kind:'padded',padding:18}})).fields.asset_tag,'000123456789012345');
+  for(const bad of [num('1234567890123456',{folioFormat:{kind:'padded',padding:16}}),num('12.5',{folioFormat:{kind:'padded',padding:6}}),num('-12',{folioFormat:{kind:'padded',padding:6}}),num('123',{folioFormat:{kind:'padded',padding:40}}),num('123')]){
+    const r=run(bad);assert.equal(r.status,'review');assert.equal(r.fields.asset_tag,undefined);
+    assert.ok(r.issues.some(i=>i.field==='asset_tag'&&i.code==='non_text_review'));
+  }
+});
+
+test('model_number prefers explicit value and infers only unambiguous parenthesized code from equipment name',()=>{
+  const phoneHeaders=headers({A:'FOLIO',C:'MARCA',D:'MODELO',E:'NO. MODELO',H:'SERIE'});
+  const run=(model,modelNumber,extraCell)=>{const row={A:text('0001'),C:text('SAMSUNG'),D:text(model),H:text('SER-1')};if(modelNumber!==undefined)row.E=extraCell||text(modelNumber);return m.classify('TELEFONIA V2.xlsx','TELEFONÍA',phoneHeaders,[row]).rows[0];};
+  for(const [model,expected] of [['SAMSUNG A565G (SM-A566E)','SM-A566E'],['SAMSUNG A355G (SM-A356E)','SM-A356E']]){
+    const r=run(model);assert.equal(r.status,'candidate');assert.equal(r.fields.model_number,expected);assert.deepEqual(r.issues,[]);assert.deepEqual(r.notices,[]);
+  }
+  assert.equal(run('SAMSUNG A565G (SM-A566E)','SM-EXPLICIT').fields.model_number,'SM-EXPLICIT');
+  const placeholder=run('SAMSUNG A565G (SM-A566E)','N/A');
+  assert.equal(placeholder.fields.model_number,'SM-A566E');assert.equal(placeholder.notices.some(n=>n.field==='model_number'),false);assert.deepEqual(placeholder.issues,[]);
+  for(const model of ['SAMSUNG A565G','SAMSUNG A565G (5G)','SAMSUNG A565G (SM-A566E) extra','SAMSUNG A565G (A566)']){
+    const r=run(model);assert.equal(r.fields.model_number,undefined);
+  }
+  const formula=m.classify('TELEFONIA V2.xlsx','TELEFONÍA',phoneHeaders,[{A:text('0001'),C:text('SAMSUNG'),D:text('SAMSUNG A565G (SM-A566E)'),E:{type:'text',value:'CACHED',formula:true},H:text('SER-2')}]).rows[0];
+  assert.equal(formula.fields.model_number,undefined);assert.ok(formula.issues.some(i=>i.field==='model_number'&&i.code==='formula_review'));
+  const pcHeaders=headers({A:'FOLIO',C:'MARCA',D:'MODELO',E:'NO. MODELO',F:'SERIE',N:'NOMBRE EQUIPO'});
+  const pc=m.classify('PC.xlsm','COMPUTO',pcHeaders,[{A:text('0001'),F:text('PC-SER'),N:text('EQUIPO (OPT-1234)')}]).rows[0];
+  assert.equal(pc.fields.model_number,'OPT-1234');
+});
