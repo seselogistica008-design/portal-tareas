@@ -30,6 +30,24 @@ Usuarios con **Área = Recursos Humanos** y el **administrador general**.
 
 La opción **Elegir carpeta Splan** ignora automáticamente la subcarpeta de correos procesados.
 
+## Filtros de revisión
+
+Debajo del resumen hay filtros con contador para localizar los correos problemáticos sin recorrer la lista completa:
+
+- **Todos**: muestra la lista completa.
+- **Listos**: correos sin avisos (incluye los ya procesados).
+- **Con avisos**: cualquier correo que no esté listo; agrupa duplicados, datos con problemas, sin QR y no Splan.
+- **Duplicados**: copias sobrantes detectadas contra otro correo de la lista o del historial.
+- **Datos con problemas**: correos incompletos o con caracteres dañados que requieren edición.
+- **Sin QR**: correos donde no se encontró la imagen del QR.
+- **No es Splan**: correos cuyo asunto no corresponde a un `Visitor Registration`.
+
+Al elegir un filtro solo se muestran las tarjetas de ese grupo y el botón activo queda marcado con `aria-pressed`. Si el filtro no tiene resultados aparece **Ver todos** para regresar a la lista completa. Los contadores se actualizan al editar, quitar duplicados o agregar correos; al cargar un lote nuevo se vuelve automáticamente a **Todos**.
+
+## Cambiar anfitrión de todos los QR
+
+El botón **Cambiar anfitrión** abre un formulario para aplicar el mismo nombre de anfitrión a todos los correos cargados, sin cambiar el correo del anfitrión, el visitante, la fecha, la hora ni el código. El campo se prellena con el anfitrión más frecuente. Al guardar se recalculan estados, duplicados y selección de los correos que quedan listos. Cada tarjeta conserva su edición individual.
+
 ## Duplicados
 
 Splan a veces manda el mismo registro dos veces. La herramienta lo detecta de dos formas:

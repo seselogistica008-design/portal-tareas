@@ -1,7 +1,12 @@
 /* Sección Splan · Lee correos .eml, extrae los datos y genera un PDF.
    Todo el procesamiento ocurre en el navegador: los correos y los QR no se
    suben a ningún servidor. */
-(function () {
+(function (root, factory) {
+  'use strict';
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.SplanTool = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
   const VENDOR = {
@@ -14,12 +19,23 @@
   const PROCESSED_KEY = 'splan.processed.v2';
   const LEGACY_PROCESSED_KEY = 'splan.processed.v1';
 
+  const FILTERS = Object.freeze({
+    all: 'Todos',
+    ok: 'Listos',
+    issues: 'Con avisos',
+    duplicates: 'Duplicados',
+    data: 'Datos con problemas',
+    'no-qr': 'Sin QR',
+    invalid: 'No es Splan'
+  });
+
   const state = {
     root: null,
     files: [],
     busy: false,
     status: '',
     statusKind: 'info',
+    filter: 'all',
     loaded: {},
     loading: {},
     seq: 0,
@@ -588,6 +604,39 @@
     });
   }
 
+  function normalizeFilter(filter) {
+    return Object.hasOwn(FILTERS, filter) ? filter : 'all';
+  }
+
+  function matchesFilter(entry, filter) {
+    if (!entry) return false;
+    const key = normalizeFilter(filter);
+    if (key === 'all') return true;
+    if (key === 'ok') return entry.status === 'ok';
+    if (key === 'issues') return entry.status !== 'ok';
+    if (key === 'duplicates') return entry.status === 'duplicate';
+    if (key === 'data') return entry.status === 'incomplete';
+    if (key === 'no-qr') return entry.status === 'no-qr';
+    if (key === 'invalid') return entry.status === 'invalid';
+    return true;
+  }
+
+  function filterEntries(files, filter) {
+    return Array.isArray(files) ? files.filter(function (entry) { return matchesFilter(entry, filter); }) : [];
+  }
+
+  function filterCounts(files) {
+    const list = Array.isArray(files) ? files : [];
+    const counts = {};
+    Object.keys(FILTERS).forEach(function (key) { counts[key] = 0; });
+    list.forEach(function (entry) {
+      Object.keys(FILTERS).forEach(function (key) {
+        if (matchesFilter(entry, key)) counts[key] += 1;
+      });
+    });
+    return counts;
+  }
+
   function recomputeStatuses() {
     state.files.forEach(function (entry) {
       entry.errors = [];
@@ -809,6 +858,13 @@
     '</article>';
   }
 
+  function filterButtonsHTML() {
+    return Object.keys(FILTERS).map(function (key) {
+      return '<button type="button" class="splan-filter" data-splan-action="filter" data-splan-filter="' + key + '" aria-pressed="' + (key === 'all' ? 'true' : 'false') + '">' +
+        esc(FILTERS[key]) + ' <span class="splan-filter-count" data-splan-filter-count="' + key + '">0</span></button>';
+    }).join('');
+  }
+
   function template() {
     return '<div class="splan-tool">' +
       '<div class="splan-drop" data-splan-drop>' +
@@ -829,11 +885,22 @@
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="select-all">Seleccionar todos</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="select-none">Quitar selección</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="remove-duplicates" hidden>Quitar duplicados</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="bulk-host">Cambiar anfitrión</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="mark-processed">Marcar procesados</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="clear">Quitar todo</button>' +
           '<button type="button" class="btn btn-primary" data-splan-action="generate">' + icon('download', 16) + ' Generar PDF</button>' +
         '</div>' +
       '</div>' +
+      '<div class="splan-filters" data-splan-filters role="group" aria-label="Filtrar correos" hidden>' + filterButtonsHTML() + '</div>' +
+      '<form class="splan-bulk-host" data-splan-bulk-host hidden>' +
+        '<label for="splan-bulk-host-input">Anfitrión para todos los QR' +
+          '<input id="splan-bulk-host-input" type="text" maxlength="180" autocomplete="off" data-splan-bulk-host-input>' +
+        '</label>' +
+        '<div class="splan-bulk-host-actions">' +
+          '<button type="submit" class="btn btn-primary btn-sm">Aplicar a todos</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="cancel-bulk-host">Cancelar</button>' +
+        '</div>' +
+      '</form>' +
       '<p class="splan-block" data-splan-block hidden></p>' +
       '<div class="splan-list" data-splan-list></div>' +
       '<p class="splan-note">' + icon('shield', 15) +
@@ -847,13 +914,24 @@
     if (!state.root) return;
     const list = state.root.querySelector('[data-splan-list]');
     if (!list) return;
+    closeBulkHost();
+    state.filter = normalizeFilter(state.filter);
     if (!state.files.length) {
       list.innerHTML = '<div class="splan-empty">' + icon('mail', 22) + '<p>Aún no hay correos. Agrega los .eml o elige la carpeta Splan.</p></div>';
       updateSummary();
       updateControls();
       return;
     }
-    list.innerHTML = state.files.map(itemHTML).join('');
+    const entries = filterEntries(state.files, state.filter);
+    if (!entries.length) {
+      list.innerHTML = '<div class="splan-empty">' + icon('mail', 22) +
+        '<p>No hay correos en el filtro “' + esc(FILTERS[state.filter]) + '”.</p>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-splan-action="clear-filter">Ver todos</button></div>';
+      updateSummary();
+      updateControls();
+      return;
+    }
+    list.innerHTML = entries.map(itemHTML).join('');
     updateSummary();
     updateControls();
   }
@@ -872,6 +950,21 @@
     if (count) count.textContent = String(total);
     if (readyEl) readyEl.textContent = String(ready);
     if (warnEl) warnEl.textContent = String(warn);
+
+    const filters = state.root.querySelector('[data-splan-filters]');
+    if (filters) {
+      filters.hidden = total === 0;
+      const counts = filterCounts(state.files);
+      filters.querySelectorAll('[data-splan-filter]').forEach(function (button) {
+        const key = button.getAttribute('data-splan-filter');
+        const countEl = button.querySelector('[data-splan-filter-count]');
+        if (countEl && Object.hasOwn(counts, key)) countEl.textContent = String(counts[key]);
+        const active = key === normalizeFilter(state.filter);
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+    if (total === 0) closeBulkHost();
 
     const blocking = blockingEntries();
     const duplicates = state.files.filter(function (entry) { return entry.status === 'duplicate'; });
@@ -917,6 +1010,88 @@
       if (button.getAttribute('data-splan-action') === 'generate') return;
       button.disabled = state.busy;
     });
+  }
+
+  function bulkHostForm() {
+    return state.root ? state.root.querySelector('[data-splan-bulk-host]') : null;
+  }
+
+  function closeBulkHost() {
+    const form = bulkHostForm();
+    if (form) form.hidden = true;
+  }
+
+  function dominantHost() {
+    const counts = Object.create(null);
+    const labels = Object.create(null);
+    let best = '';
+    let bestCount = 0;
+    state.files.forEach(function (entry) {
+      const value = entry && typeof entry.host === 'string' ? entry.host.trim() : '';
+      if (!value) return;
+      const key = value.toLocaleLowerCase('es');
+      counts[key] = (counts[key] || 0) + 1;
+      labels[key] = value;
+      if (counts[key] > bestCount) {
+        best = key;
+        bestCount = counts[key];
+      }
+    });
+    return best ? labels[best] : '';
+  }
+
+  function openBulkHost() {
+    const form = bulkHostForm();
+    if (!form || !state.files.length) return;
+    const input = form.querySelector('[data-splan-bulk-host-input]');
+    form.hidden = false;
+    if (input) {
+      input.value = dominantHost();
+      input.focus();
+      if (input.select) input.select();
+    }
+  }
+
+  function toggleBulkHost() {
+    const form = bulkHostForm();
+    if (!form) return;
+    if (form.hidden) openBulkHost();
+    else form.hidden = true;
+  }
+
+  function applyBulkHost(form) {
+    if (!form || !state.files.length) return;
+    const input = form.querySelector('[data-splan-bulk-host-input]');
+    const value = input ? repairText(input.value.trim()) : '';
+    if (!value) {
+      if (input) input.focus();
+      setStatus('Escribe el nombre del anfitrión para todos los QR.', 'warn');
+      return;
+    }
+    if (value.length > 180 || /[\u0000-\u001f\u007f]/.test(value)) {
+      if (input) input.focus();
+      setStatus('El nombre del anfitrión no es válido.', 'warn');
+      return;
+    }
+    let changed = 0;
+    const newlyReady = [];
+    state.files.forEach(function (entry) {
+      if (entry.host === value) return;
+      const wasOk = entry.status === 'ok';
+      entry.host = value;
+      entry.visitKey = buildVisitKey(entry);
+      changed += 1;
+      if (!wasOk) newlyReady.push(entry);
+    });
+    form.hidden = true;
+    recomputeStatuses();
+    newlyReady.forEach(function (entry) {
+      if (entry.status === 'ok' && !entry.processed) entry.selected = true;
+    });
+    renderList();
+    setStatus(changed
+      ? 'Anfitrión actualizado en ' + changed + ' ' + (changed === 1 ? 'correo' : 'correos') + '.'
+      : 'Todos los correos ya tenían ese anfitrión.', changed ? 'ok' : 'info');
   }
 
   /* Carga de archivos ----------------------------------------------------- */
@@ -978,6 +1153,7 @@
       added.forEach(function (entry) {
         if (entry.status === 'ok' && !entry.processed) entry.selected = true;
       });
+      if (added.length) state.filter = 'all';
       renderList();
 
       const parts = [];
@@ -1009,6 +1185,7 @@
       return;
     }
     state.files = state.files.filter(function (entry) { return entry.status !== 'duplicate'; });
+    if (state.filter === 'duplicates') state.filter = 'all';
     recomputeStatuses();
     renderList();
     setStatus(duplicates.length + ' ' + (duplicates.length === 1 ? 'duplicado eliminado' : 'duplicados eliminados') + '.', 'ok');
@@ -1380,10 +1557,24 @@
       } else if (action === 'select-none') {
         state.files.forEach(function (entry) { entry.selected = false; });
         renderList();
+      } else if (action === 'filter') {
+        const next = actionEl.getAttribute('data-splan-filter');
+        if (next && Object.hasOwn(FILTERS, next)) {
+          state.filter = next;
+          renderList();
+        }
+      } else if (action === 'clear-filter') {
+        state.filter = 'all';
+        renderList();
+      } else if (action === 'bulk-host') {
+        toggleBulkHost();
+      } else if (action === 'cancel-bulk-host') {
+        closeBulkHost();
       } else if (action === 'clear') {
         if (!state.files.length) return;
         if (!window.confirm('¿Quitar todos los correos de la lista?')) return;
         state.files = [];
+        state.filter = 'all';
         renderList();
         setStatus('Lista vacía.', 'info');
       } else if (action === 'edit') {
@@ -1427,6 +1618,12 @@
     });
 
     root.addEventListener('submit', function (event) {
+      const bulkHost = event.target.closest('[data-splan-bulk-host]');
+      if (bulkHost) {
+        event.preventDefault();
+        applyBulkHost(bulkHost);
+        return;
+      }
       const form = event.target.closest('[data-splan-form]');
       if (!form) return;
       event.preventDefault();
@@ -1472,10 +1669,18 @@
     state.busy = false;
     state.status = '';
     state.statusKind = 'info';
+    state.filter = 'all';
     state.seq = 0;
     state.root = null;
     state.processed = { messages: new Set(), codes: new Set(), visits: new Set() };
   }
 
-  window.SplanTool = { mount: mount, reset: reset };
-})();
+  return Object.freeze({
+    mount: mount,
+    reset: reset,
+    filters: FILTERS,
+    matchesFilter: matchesFilter,
+    filterEntries: filterEntries,
+    filterCounts: filterCounts
+  });
+});
