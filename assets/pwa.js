@@ -1,10 +1,13 @@
-/* Registro del service worker. El archivo sw.js vive en la raíz del sitio
-   para que su ámbito cubra todo el portal. */
+/* Registro y actualización explícita del service worker de Portal360.
+   El nuevo shell se activa solo cuando el usuario acepta recargar; eso evita
+   sustituir los assets de un documento abierto a mitad de sesión. */
 (function () {
   'use strict';
 
   if (!('serviceWorker' in navigator)) return;
 
+  let registration = null;
+  let updateRequested = false;
   let hadController = !!navigator.serviceWorker.controller;
 
   function showUpdateBanner() {
@@ -14,18 +17,36 @@
     button.className = 'pwa-update';
     button.setAttribute('aria-live', 'polite');
     button.textContent = 'Hay una nueva versión del portal. Recargar';
-    button.addEventListener('click', function () { location.reload(); });
+    button.addEventListener('click', function () {
+      if (registration && registration.waiting && navigator.serviceWorker.controller) {
+        updateRequested = true;
+        button.disabled = true;
+        button.textContent = 'Actualizando Portal360…';
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      } else {
+        // Another tab may have already activated the update.
+        location.reload();
+      }
+    });
     document.body.appendChild(button);
   }
 
   navigator.serviceWorker.addEventListener('controllerchange', function () {
-    if (hadController) showUpdateBanner();
+    const wasControlled = hadController;
     hadController = true;
+    if (!wasControlled) return;
+    if (updateRequested) {
+      // Reload once the new worker actually controls this document.
+      location.reload();
+    } else {
+      // Another tab activated the update. Do not interrupt a form in progress.
+      showUpdateBanner();
+    }
   });
 
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (registration) {
-      registration.update().catch(function () { /* sin conexión o sin cambios */ });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (next) {
+      registration = next;
       if (registration.waiting && navigator.serviceWorker.controller) showUpdateBanner();
       registration.addEventListener('updatefound', function () {
         const worker = registration.installing;
@@ -36,9 +57,9 @@
           }
         });
       });
+      registration.update().catch(function () { /* sin red o sin cambios */ });
     }).catch(function () {
-      /* Si el navegador no permite service workers (por ejemplo, HTTP sin
-         localhost), el portal sigue funcionando con normalidad. */
+      /* Si el navegador no permite service workers, sigue la carga normal. */
     });
   });
 })();
