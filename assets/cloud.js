@@ -727,12 +727,13 @@
         entry.signedUrlExpiresAt = cached.expires;
       }
     });
-    await hydrateAttachmentUrls(nextAttachments);
-    if (!isCurrent()) return false;
     taskHistory = nextHistory;
     attachments = nextAttachments;
     taskDetailTaskId = id || null;
-    return true;
+    // Las firmas solo actualizan los objetos de esta respuesta; nunca vuelven
+    // a publicar la lista ni pisan altas/bajas realizadas durante la firma.
+    await hydrateAttachmentUrls(nextAttachments);
+    return isCurrent();
   }
 
   const DATA_MODULE_LOADERS = {
