@@ -416,7 +416,7 @@
   function onRouteChange() {
     const route = parseRoute();
     const modules = dataModulesForRoute(route, state.user);
-    const hadData = !!state.user && DB.hasData(modules);
+    const hadData = !!state.user && DB.hasData(modules, dataOptionsForRoute(route));
     render();
     // Si la vista ya tenía datos en caché, se revalidan solo sus módulos.
     if (hadData) void silentRefresh();
@@ -443,7 +443,8 @@
   }
 
   async function refreshPortalData() {
-    const result = await DB.refreshData(dataModulesForRoute(parseRoute(), state.user));
+    const startRoute = parseRoute();
+    const result = await DB.refreshData(dataModulesForRoute(startRoute, state.user), dataOptionsForRoute(startRoute));
     if (result.status === 'pending') {
       state.user = DB.getSessionUser() || result.profile;
       renderPending();
@@ -471,7 +472,7 @@
       }
       const route = parseRoute();
       const routeName = route.name;
-      if (!DB.hasData(dataModulesForRoute(route, state.user))) {
+      if (!DB.hasData(dataModulesForRoute(route, state.user), dataOptionsForRoute(route))) {
         render();
         return;
       }
@@ -875,6 +876,10 @@
     return modules;
   }
 
+  function dataOptionsForRoute(route) {
+    return route.name === 'task' && route.id ? { taskId: route.id } : null;
+  }
+
   let routeDataRequest = null;
   let routeDataError = null;
 
@@ -904,11 +909,11 @@
     if (routeDataRequest && routeDataRequest.key === key) return;
     routeDataError = null;
     const request = { key: key };
-    request.promise = DB.ensureData(modules).then(function () {
+    request.promise = DB.ensureData(modules, dataOptionsForRoute(route)).then(function () {
       if (routeDataRequest === request) routeDataRequest = null;
       const current = parseRoute();
       const owner = DB.getSessionUser();
-      if (state.user && owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key && DB.hasData(modules)) render();
+      if (state.user && owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key && DB.hasData(modules, dataOptionsForRoute(current))) render();
     }, function (error) {
       if (routeDataRequest !== request) return;
       routeDataRequest = null;
@@ -1008,7 +1013,7 @@
     }
 
     const routeModules = dataModulesForRoute(route, state.user);
-    if (!DB.hasData(routeModules)) {
+    if (!DB.hasData(routeModules, dataOptionsForRoute(route))) {
       renderRouteDataState(route, routeModules);
       return;
     }
