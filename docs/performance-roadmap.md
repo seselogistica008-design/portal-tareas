@@ -124,3 +124,28 @@ Entrega independiente de la fase 7 de modularización. Se comparó el catálogo 
 - Verificación posterior: RLS habilitada, solo política SELECT del historial; `authenticated` no tiene INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES ni TRIGGER, `anon` no tiene privilegios; el trigger sigue habilitado y su propietario conserva INSERT. Los asesores de seguridad conservan los mismos tres avisos preexistentes; ninguno nuevo.
 - Reversión: el cambio de Biblioteca es exclusivamente documental/de referencia y se puede revertir en Git. El ajuste de historial fue aplicado en producción para cumplir el contrato documentado; cualquier restauración de privilegios anteriores requiere verificar una dependencia legítima y revisar seguridad, no se revierte automáticamente con el PR. No requiere restauración de datos.
 - Sin cambios en frontend, CSS, Inventarios ni CV; caché permanece v187 en esta entrega. Validación manual pendiente del propietario: crear/editar una tarea y confirmar que el historial automático aparece; abrir Biblioteca y gestionar categorías con admin general, consultar con miembro activo y comprobar que conserva acceso de lectura.
+
+## Fase 7 · modularización progresiva: utilidades de formato
+
+Primera extracción pequeña de `assets/app.js` a un archivo clásico sin build ni dependencias, cargado antes que `app.js` con `<script defer>`.
+
+- Nuevo `assets/format.js` (IIFE `'use strict'`) expone `window.PortalFormat` congelado con `plural`, `truncate`, `formatLongDate`, `formatDateShort`, `formatCreatedAt`, `timeAgo`, `isThisWeek` y `formatBytes`. Son funciones puras sin DOM, Supabase ni estado; el código se movió literal desde `app.js`.
+- `assets/app.js` conserva los mismos nombres locales mediante alias de `window.PortalFormat`; no cambian las llamadas, plantillas, estados, cachés, guardas de concurrencia, contratos de `window.DB`, rutas, permisos ni estilos.
+- `index.html` carga `assets/format.js` antes de `assets/app.js`; `assets/test-bootstrap.js` lo incluye en la misma posición para el portal de pruebas; `sw.js` lo añade al precache del shell y sube `CACHE_VERSION` de v187 a v188. Sin peticiones extra después de la precarga.
+- `assets/cloud.js` no se tocó. Sin cambios en inventarios, CV, SQL, Supabase ni `schema.sql`.
+
+Medición (LF, bytes UTF-8; la modularidad no implica mejora de velocidad):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8873 líneas · 421 324 B | 8804 líneas · 419 006 B |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` | — | 95 líneas · 3 230 B |
+| Total JS | 13 266 líneas · 614 706 B | 13 292 líneas · 615 618 B (+0.15 % por cabecera y alias del módulo) |
+
+Interfaz: `window.PortalFormat.{plural(n, one, many), truncate(text, max), formatLongDate(), formatDateShort(iso), formatCreatedAt(iso), timeAgo(iso), isThisWeek(iso), formatBytes(bytes)}`.
+
+Verificación: `node --check` de `app.js`, `format.js`, `test-bootstrap.js` y `sw.js`; prueba de humo en Node de las 8 funciones (12/12: plural, truncado, tamaños B/KB/MB, entradas vacías o inválidas y formato ISO); CI del PR. No se ejecutaron pruebas de navegador ni E2E. La primera visita descarga `format.js` una vez y el service worker lo sirve desde caché.
+
+Reversión: revertir el PR (eliminar `format.js`, devolver las funciones a `app.js`, quitar el script de `index.html`, `test-bootstrap.js` y el precache de `sw.js`, y volver `CACHE_VERSION` a v187). Sin cambios de datos ni permisos.
+
+Siguientes candidatos: (1) helpers puros de color/apariencia (`normalizeHex`, `hexToRgb`, `rgbToHex`, `mixHex`) a `assets/color.js`; (2) utilidades puras de recursos (`resourceHost`, `resourceInitial`); (3) helpers de rol/permisos de solo lectura (`isHrUser`, `isItUser`, `isSuperAdmin`, `isAreaAdmin`, `roleLabel`, `departmentLabel`) una vez acordado su contrato; (4) vistas de autenticación fuera de `app.js` en una extracción posterior con prueba de contrato. Evitar extraer bloques que dependan de `state` o del DOM sin interfaz explícita.
