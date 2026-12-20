@@ -370,7 +370,7 @@
   // Arranque y navegación
 
   function init() {
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', onRouteChange);
     document.addEventListener('click', onClick);
     document.addEventListener('submit', onSubmit);
     document.addEventListener('change', onChange);
@@ -413,6 +413,15 @@
     window.addEventListener('focus', silentRefresh);
   }
 
+  function onRouteChange() {
+    const route = parseRoute();
+    const modules = dataModulesForRoute(route, state.user);
+    const hadData = !!state.user && DB.hasData(modules);
+    render();
+    // Si la vista ya tenía datos en caché, se revalidan solo sus módulos.
+    if (hadData) void silentRefresh();
+  }
+
   async function silentRefresh() {
     if (syncInProgress || !DB.isAuthenticated() || !DB.isReady() || document.hidden) return;
     if (Date.now() - lastSyncAttempt < 4000) return;
@@ -434,7 +443,7 @@
   }
 
   async function refreshPortalData() {
-    const result = await DB.refreshData();
+    const result = await DB.refreshData(dataModulesForRoute(parseRoute(), state.user));
     if (result.status === 'pending') {
       state.user = DB.getSessionUser() || result.profile;
       renderPending();
@@ -454,16 +463,23 @@
         previousUser.active !== state.user.active
       );
       if (userChanged || permissionsChanged) {
+        routeDataRequest = null;
+        routeDataError = null;
         if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
         render();
         return;
       }
-      const routeName = parseRoute().name;
+      const route = parseRoute();
+      const routeName = route.name;
+      if (!DB.hasData(dataModulesForRoute(route, state.user))) {
+        render();
+        return;
+      }
       if ((result.changed && routeName !== 'qr' && routeName !== 'splan') || (routeName === 'inventory' && !inventoryMount)) render();
       else if (routeName === 'inventory' && inventoryMount) inventoryMount.view.refresh?.();
       else if (routeName === 'task') {
         if (taskAssetsMount) taskAssetsMount.view.refresh();
-        else mountTaskAssets(parseRoute(), state.user);
+        else mountTaskAssets(route, state.user);
       }
     } else if (parseRoute().name === 'task') {
       destroyTaskAssetsMount();
@@ -844,6 +860,84 @@
     }
   }
 
+  // Carga de datos por módulo: cada vista declara qué información necesita.
+  function dataModulesForRoute(route, user) {
+    const modules = ['core'];
+    const add = function (name) { if (modules.indexOf(name) === -1) modules.push(name); };
+    if (!user) return modules;
+    if (route.name === 'dashboard') { add('tasks'); add('resources'); }
+    else if (route.name === 'board' || route.name === 'tasks' || route.name === 'team') add('tasks');
+    else if (route.name === 'task') { add('tasks'); add('taskDetail'); }
+    else if (route.name === 'admin') { if (isSuperAdmin(user)) add('tasks'); }
+    else if (route.name === 'resources') add('resources');
+    else if (route.name === 'library') add('library');
+    else if (route.name === 'privateSpace') add('privateSpace');
+    return modules;
+  }
+
+  let routeDataRequest = null;
+  let routeDataError = null;
+
+  function routeDataKey(route, modules) {
+    return route.name + ':' + (route.id || '') + ':' + (route.section || '') + '|' + modules.join(',');
+  }
+
+  function routeLoadingHTML() {
+    return '<div class="route-loading" role="status" aria-live="polite">' +
+      '<p class="route-loading-status">Cargando…</p>' +
+      '<div class="portal-sk-hero" aria-hidden="true"><span class="portal-sk-block portal-sk-title"></span><span class="portal-sk-block portal-sk-subtitle"></span></div>' +
+      '<div class="portal-sk-stats" aria-hidden="true">' +
+        [0, 1, 2, 3].map(function () {
+          return '<div class="portal-sk-stat"><span class="portal-sk-block portal-sk-icon"></span><span class="portal-sk-block portal-sk-value"></span><span class="portal-sk-block portal-sk-line"></span></div>';
+        }).join('') +
+      '</div>' +
+      '<div class="portal-sk-panels" aria-hidden="true">' +
+        [0, 1, 2].map(function () {
+          return '<div class="portal-sk-panel"><span class="portal-sk-block portal-sk-heading"></span><div class="portal-sk-chart"><span class="portal-sk-block"></span><span class="portal-sk-block"></span><span class="portal-sk-block"></span></div></div>';
+        }).join('') +
+      '</div>' +
+    '</div>';
+  }
+
+  function ensureRouteData(route, modules) {
+    const key = routeDataKey(route, modules);
+    if (routeDataRequest && routeDataRequest.key === key) return;
+    routeDataError = null;
+    const request = { key: key };
+    request.promise = DB.ensureData(modules).then(function () {
+      if (routeDataRequest === request) routeDataRequest = null;
+      const current = parseRoute();
+      const owner = DB.getSessionUser();
+      if (state.user && owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key && DB.hasData(modules)) render();
+    }, function (error) {
+      if (routeDataRequest !== request) return;
+      routeDataRequest = null;
+      routeDataError = { key: key, message: (error && error.message) || 'No se pudieron cargar los datos de esta sección.' };
+      const current = parseRoute();
+      const owner = DB.getSessionUser();
+      if (state.user && owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key) render();
+    });
+    routeDataRequest = request;
+  }
+
+  function renderRouteDataState(route, modules) {
+    const key = routeDataKey(route, modules);
+    let content;
+    if (routeDataError && routeDataError.key === key) {
+      content = emptyState({
+        iconName: 'alert',
+        title: 'No se pudieron cargar los datos',
+        text: esc(routeDataError.message) + ' Revisa tu conexión e inténtalo de nuevo.',
+        action: '<button type="button" class="btn btn-primary btn-sm" data-action="retry-route-data">Reintentar</button>'
+      });
+    } else {
+      ensureRouteData(route, modules);
+      content = routeLoadingHTML();
+    }
+    destroyInventoryMount();
+    renderShell(route, { content: content });
+  }
+
   function render() {
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyTaskAssetsMount();
@@ -911,6 +1005,12 @@
       state.library.department = 'all';
       state.library.category = 'all';
       state.library.folderId = null;
+    }
+
+    const routeModules = dataModulesForRoute(route, state.user);
+    if (!DB.hasData(routeModules)) {
+      renderRouteDataState(route, routeModules);
+      return;
     }
 
     if (route.name === 'cvs') loadCvViewIfNeeded();
@@ -1141,8 +1241,9 @@ function authLayout(cardHTML) {
 
   // Estructura de la aplicación
 
-  function renderShell(route) {
+  function renderShell(route, options) {
     const me = state.user;
+    const customContent = options && options.content ? options.content : '';
     const activeKey = route.name === 'task' ? 'tasks' : route.name;
     const titles = {
       dashboard: 'Resumen',
@@ -1217,7 +1318,8 @@ function authLayout(cardHTML) {
       '</header>';
 
     let content = '';
-    if (route.name === 'dashboard') content = viewDashboard();
+    if (customContent) content = customContent;
+    else if (route.name === 'dashboard') content = viewDashboard();
     else if (route.name === 'board') content = viewBoard();
     else if (route.name === 'tasks') content = viewTasks();
     else if (route.name === 'task') content = viewTaskDetail(route.id);
@@ -1247,6 +1349,7 @@ function authLayout(cardHTML) {
       '</div>';
 
     document.title = (titles[route.name] || 'Tareas') + ' · Portal360';
+    if (customContent) return;
     if (route.name === 'inventory') mountInventory(route, me);
     if (route.name === 'task') mountTaskAssets(route, me);
 
@@ -7814,6 +7917,12 @@ function authLayout(cardHTML) {
         bootApp();
         break;
 
+      case 'retry-route-data':
+        routeDataError = null;
+        routeDataRequest = null;
+        render();
+        break;
+
       case 'retry-pending':
         await retryPending();
         break;
@@ -8510,9 +8619,9 @@ function authLayout(cardHTML) {
     else refreshList();
   }
 
-  function downloadBackup() {
+  async function downloadBackup() {
     try {
-      const json = DB.exportData();
+      const json = await DB.exportData();
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const today = new Date();

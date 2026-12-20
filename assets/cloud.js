@@ -65,6 +65,12 @@
   let ready = false;
   let libraryCleanupRunning = false;
 
+  // Carga por módulos: cada vista declara los datos que necesita.
+  // `core` (perfiles y avatares) es la base común de toda vista autenticada.
+  const DATA_MODULES = ['core', 'tasks', 'resources', 'library', 'privateSpace', 'taskDetail'];
+  let dataLoaded = {};
+  let modulePromises = {};
+
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
   const PRIVATE_SPACE_IMAGE_BUCKET = 'private-space-images';
@@ -519,8 +525,11 @@
     libraryVersions = [];
     cvDocuments = [];
     cvCandidates = [];
+    cvFilters = [];
+    cvFiltersAvailable = false;
     cvLoaded = false;
     cvLoading = null;
+    resetDataModules();
     ready = false;
   }
 
@@ -546,88 +555,155 @@
     taskHistory = taskHistory.filter(function (entry) { return entry.taskId !== taskId; }).concat(rows);
   }
 
-  async function loadData() {
+  function resetDataModules() {
+    dataLoaded = {};
+    modulePromises = {};
+  }
+
+  function normalizeDataModules(modules) {
+    const requested = Array.isArray(modules) ? modules : (modules ? [modules] : []);
+    const list = ['core'];
+    requested.forEach(function (name) {
+      if (DATA_MODULES.indexOf(name) !== -1 && list.indexOf(name) === -1) list.push(name);
+    });
+    return list;
+  }
+
+  function optionalRows(result) {
+    if (!result.error) return result.data || [];
+    if (result.error.code === 'PGRST205') return [];
+    fail(result.error);
+    return [];
+  }
+
+  function hydrateUrlCache(entries, signed) {
+    const cache = {};
+    entries.forEach(function (entry) {
+      if (!signed(entry)) return;
+      const url = signed(entry);
+      if (url) cache[entry.storagePath] = { url: url, expires: entry.signedUrlExpiresAt || 0 };
+    });
+    return cache;
+  }
+
+  // Carga base: perfiles visibles y avatares firmados. Presente en toda vista.
+  async function loadCoreData() {
+    const result = await client.from('profiles').select('*').order('created_at', { ascending: true });
+    if (result.error) fail(result.error);
+    const avatarCache = {};
+    profiles.forEach(function (entry) {
+      if (entry.avatarPath && entry.avatarUrl) avatarCache[entry.avatarPath] = entry.avatarUrl;
+    });
+    profiles = (result.data || []).map(mapProfile);
+    profiles.forEach(function (entry) {
+      if (entry.avatarPath && avatarCache[entry.avatarPath]) entry.avatarUrl = avatarCache[entry.avatarPath];
+    });
+    await hydrateAvatarUrls();
+    if (profile) {
+      const fresh = profiles.find(function (entry) { return entry.id === profile.id; });
+      if (fresh) profile = fresh;
+    }
+  }
+
+  // Tareas, comentarios y perfiles visibles en tareas (Resumen, Tablero, Tareas, Equipo, Administración).
+  async function loadTasksData() {
+    const taskProfilesPromise = (async function () {
+      try { return await client.rpc('get_visible_task_profiles'); } catch (error) { return null; }
+    })();
     const results = await Promise.all([
-      client.from('profiles').select('*').order('created_at', { ascending: true }),
       client.from('tasks').select('*').order('created_at', { ascending: true }),
-      client.from('comments').select('*').order('created_at', { ascending: true }),
+      client.from('comments').select('*').order('created_at', { ascending: true })
+    ]);
+    if (results[0].error) fail(results[0].error);
+    if (results[1].error) fail(results[1].error);
+    const taskProfilesResult = await taskProfilesPromise;
+    tasks = (results[0].data || []).map(mapTask);
+    comments = (results[1].data || []).map(mapComment);
+    rebuildComments();
+    if (taskProfilesResult && !taskProfilesResult.error) {
+      const avatarCache = {};
+      taskProfiles.forEach(function (entry) {
+        if (entry.avatarPath && entry.avatarUrl) avatarCache[entry.avatarPath] = entry.avatarUrl;
+      });
+      taskProfiles = (taskProfilesResult.data || []).map(mapTaskProfile);
+      taskProfiles.forEach(function (entry) {
+        if (entry.avatarPath && avatarCache[entry.avatarPath]) entry.avatarUrl = avatarCache[entry.avatarPath];
+      });
+      await hydrateAvatarUrls();
+    }
+  }
+
+  // Recursos y favoritos (Recursos y Resumen).
+  async function loadResourcesData() {
+    const results = await Promise.all([
       client.from('resources').select('*').order('created_at', { ascending: false }),
-      client.from('task_history').select('*').order('created_at', { ascending: true }),
-      client.from('task_attachments').select('*').order('created_at', { ascending: true }),
-      client.from('resource_favorites').select('*'),
-      client.from('private_space_entries').select('*').order('updated_at', { ascending: false }),
-      client.from('private_space_images').select('*').order('created_at', { ascending: true }),
-      client.from('private_space_replies').select('*').order('created_at', { ascending: true }),
+      client.from('resource_favorites').select('*')
+    ]);
+    resources = optionalRows(results[0]).map(mapResource);
+    resourceFavorites = optionalRows(results[1]).map(function (row) { return row.resource_id; });
+  }
+
+  // Biblioteca documental: catálogo, carpetas, documentos y versiones.
+  async function loadLibraryData() {
+    const results = await Promise.all([
       client.from('library_categories').select('*').order('sort_order', { ascending: true }),
       client.from('library_folders').select('*').order('name', { ascending: true }),
       client.from('library_documents').select('*').order('updated_at', { ascending: false }),
-      client.from('library_document_versions').select('*').order('version_number', { ascending: false }),
+      client.from('library_document_versions').select('*').order('version_number', { ascending: false })
+    ]);
+    libraryCategories = optionalRows(results[0]).map(mapLibraryCategory);
+    libraryFolders = optionalRows(results[1]).map(mapLibraryFolder);
+    libraryDocuments = optionalRows(results[2]).map(mapLibraryDocument);
+    libraryVersions = optionalRows(results[3]).map(mapLibraryVersion);
+  }
+
+  // Mi espacio privado: entradas, fotos, respuestas, reacciones y perfiles autorizados.
+  async function loadPrivateSpaceData() {
+    const profilesPromise = (async function () {
+      try { return await client.rpc('get_private_space_profiles'); } catch (error) { return null; }
+    })();
+    const results = await Promise.all([
+      client.from('private_space_entries').select('*').order('updated_at', { ascending: false }),
+      client.from('private_space_images').select('*').order('created_at', { ascending: true }),
+      client.from('private_space_replies').select('*').order('created_at', { ascending: true }),
       client.from('private_space_reactions').select('*').order('created_at', { ascending: true })
     ]);
-
-    results.forEach(function (result, index) {
-      if (!result.error) return;
-      // Las tablas nuevas pueden no existir hasta ejecutar sus migraciones.
-      if (index >= 3 && result.error.code === 'PGRST205') return;
-      fail(result.error);
-    });
-
-    // Las dos RPC consultan conjuntos independientes y mantienen sus fallbacks.
-    await Promise.all([
-      (async function () {
-        try {
-          const privateProfiles = await client.rpc('get_private_space_profiles');
-          if (!privateProfiles.error) {
-            privateSpaceProfiles = (privateProfiles.data || []).map(mapPrivateSpaceProfile);
-          }
-        } catch (error) {
-          /* Si la RPC aún no está desplegada, Mi espacio usa el fallback. */
-        }
-      })(),
-      (async function () {
-        try {
-          const visibleTaskProfiles = await client.rpc('get_visible_task_profiles');
-          if (!visibleTaskProfiles.error) {
-            taskProfiles = (visibleTaskProfiles.data || []).map(mapTaskProfile);
-          }
-        } catch (error) {
-          /* Si la RPC aún no está desplegada, se usan los perfiles visibles por RLS. */
-        }
-      })()
-    ]);
-
-    const avatarCache = {};
-    profiles.forEach(function (p) {
-      if (p.avatarPath && p.avatarUrl) avatarCache[p.avatarPath] = p.avatarUrl;
-    });
-    const attachmentCache = {};
-    attachments.forEach(function (entry) {
-      if (entry.signedUrl) {
-        attachmentCache[entry.storagePath] = {
-          url: entry.signedUrl,
-          expires: entry.signedUrlExpiresAt || 0
-        };
-      }
-    });
-    const privateImageCache = {};
+    const profilesResult = await profilesPromise;
+    const imageCache = hydrateUrlCache(privateSpaceImages, function (entry) { return entry.signedUrl; });
+    privateSpaceEntries = optionalRows(results[0]).map(mapPrivateSpaceEntry);
+    privateSpaceImages = optionalRows(results[1]).map(mapPrivateSpaceImage);
+    privateSpaceReplies = optionalRows(results[2]).map(mapPrivateSpaceReply);
+    privateSpaceReactions = optionalRows(results[3]).map(mapPrivateSpaceReaction);
     privateSpaceImages.forEach(function (entry) {
-      if (entry.signedUrl) {
-        privateImageCache[entry.storagePath] = {
-          url: entry.signedUrl,
-          expires: entry.signedUrlExpiresAt || 0
-        };
+      const cached = imageCache[entry.storagePath];
+      if (cached && cached.expires > Date.now() + 300000) {
+        entry.signedUrl = cached.url;
+        entry.signedUrlExpiresAt = cached.expires;
       }
     });
+    if (profilesResult && !profilesResult.error) {
+      const avatarCache = {};
+      privateSpaceProfiles.forEach(function (entry) {
+        if (entry.avatarPath && entry.avatarUrl) avatarCache[entry.avatarPath] = entry.avatarUrl;
+      });
+      privateSpaceProfiles = (profilesResult.data || []).map(mapPrivateSpaceProfile);
+      privateSpaceProfiles.forEach(function (entry) {
+        if (entry.avatarPath && avatarCache[entry.avatarPath]) entry.avatarUrl = avatarCache[entry.avatarPath];
+      });
+    }
+    sortPrivateSpaceEntries();
+    await Promise.all([hydratePrivateSpaceImageUrls(), hydrateAvatarUrls()]);
+  }
 
-    profiles = (results[0].data || []).map(mapProfile);
-    profiles.forEach(function (p) {
-      if (p.avatarPath && avatarCache[p.avatarPath]) p.avatarUrl = avatarCache[p.avatarPath];
-    });
-    tasks = (results[1].data || []).map(mapTask);
-    comments = (results[2].data || []).map(mapComment);
-    resources = (results[3].data || []).map(mapResource);
-    taskHistory = (results[4].data || []).map(mapHistory);
-    attachments = (results[5].data || []).map(mapAttachment);
+  // Detalle de tarea: historial y adjuntos.
+  async function loadTaskDetailData() {
+    const results = await Promise.all([
+      client.from('task_history').select('*').order('created_at', { ascending: true }),
+      client.from('task_attachments').select('*').order('created_at', { ascending: true })
+    ]);
+    const attachmentCache = hydrateUrlCache(attachments, function (entry) { return entry.signedUrl; });
+    taskHistory = optionalRows(results[0]).map(mapHistory);
+    attachments = optionalRows(results[1]).map(mapAttachment);
     attachments.forEach(function (entry) {
       const cached = attachmentCache[entry.storagePath];
       if (cached && cached.expires > Date.now() + 300000) {
@@ -635,34 +711,89 @@
         entry.signedUrlExpiresAt = cached.expires;
       }
     });
-    resourceFavorites = (results[6].data || []).map(function (row) { return row.resource_id; });
-    privateSpaceEntries = (results[7].data || []).map(mapPrivateSpaceEntry);
-    privateSpaceImages = (results[8].data || []).map(mapPrivateSpaceImage);
-    privateSpaceReplies = (results[9].data || []).map(mapPrivateSpaceReply);
-    privateSpaceReactions = (results[14].data || []).map(mapPrivateSpaceReaction);
-    libraryCategories = (results[10].data || []).map(mapLibraryCategory);
-    libraryFolders = (results[11].data || []).map(mapLibraryFolder);
-    libraryDocuments = (results[12].data || []).map(mapLibraryDocument);
-    libraryVersions = (results[13].data || []).map(mapLibraryVersion);
-    privateSpaceImages.forEach(function (entry) {
-      const cached = privateImageCache[entry.storagePath];
-      if (cached && cached.expires > Date.now() + 300000) {
-        entry.signedUrl = cached.url;
-        entry.signedUrlExpiresAt = cached.expires;
-      }
+    await hydrateAttachmentUrls();
+  }
+
+  const DATA_MODULE_LOADERS = {
+    core: loadCoreData,
+    tasks: loadTasksData,
+    resources: loadResourcesData,
+    library: loadLibraryData,
+    privateSpace: loadPrivateSpaceData,
+    taskDetail: loadTaskDetailData
+  };
+
+  function loadModule(name) {
+    if (modulePromises[name]) return modulePromises[name];
+    const loader = DATA_MODULE_LOADERS[name];
+    if (!loader) return Promise.resolve();
+    const promise = Promise.resolve().then(loader).then(function () {
+      dataLoaded[name] = true;
+      if (modulePromises[name] === promise) delete modulePromises[name];
+    }, function (error) {
+      if (modulePromises[name] === promise) delete modulePromises[name];
+      throw error;
     });
-    sortPrivateSpaceEntries();
-    rebuildComments();
-    // Cada hidratación trabaja con un bucket y colecciones independientes.
-    await Promise.all([hydrateAttachmentUrls(), hydrateAvatarUrls(), hydratePrivateSpaceImageUrls()]);
+    modulePromises[name] = promise;
+    return promise;
+  }
 
-    if (profile) {
-      const fresh = profiles.find(function (p) { return p.id === profile.id; });
-      if (fresh) profile = fresh;
-    }
+  function hasData(modules) {
+    return normalizeDataModules(modules).every(function (name) { return dataLoaded[name] === true; });
+  }
 
+  // Carga los módulos que falten para la vista actual (sin repetir los ya cargados).
+  async function ensureData(modules) {
+    if (!profile || !profile.active) return;
+    const names = normalizeDataModules(modules);
+    const missing = names.filter(function (name) { return dataLoaded[name] !== true; });
+    if (!missing.length) return;
+    if (missing.indexOf('core') !== -1) await loadModule('core');
+    const rest = missing.filter(function (name) { return name !== 'core'; });
+    if (rest.length) await Promise.all(rest.map(loadModule));
     await flushLibraryCleanupQueue();
     ready = true;
+  }
+
+  // Refresca la verificación de sesión y solo los módulos de la vista activa.
+  async function refreshData(modules) {
+    if (!session) return { status: 'anon' };
+    try {
+      const freshProfile = await fetchProfile(session.user.id);
+      if (!freshProfile) {
+        const access = await fetchAccessState();
+        if (access && access.active === false) {
+          clearData();
+          profile = pendingProfile(access);
+          return { status: 'pending', profile: profile };
+        }
+        return { status: 'error', error: 'No se encontró tu perfil.' };
+      }
+      const previous = profile;
+      const accessChanged = !previous || previous.id !== freshProfile.id ||
+        previous.role !== freshProfile.role || previous.isSuperAdmin !== freshProfile.isSuperAdmin ||
+        previous.department !== freshProfile.department || previous.active !== freshProfile.active;
+      profile = freshProfile;
+      if (!profile.active) {
+        clearData();
+        return { status: 'pending', profile: profile };
+      }
+      if (accessChanged) clearData();
+
+      const before = signature();
+      const names = normalizeDataModules(modules);
+      await loadModule('core');
+      const rest = names.filter(function (name) { return name !== 'core'; });
+      if (rest.length) await Promise.all(rest.map(loadModule));
+      await flushLibraryCleanupQueue();
+      ready = true;
+
+      const after = signature();
+      if (!profile.active) return { status: 'pending', profile: profile };
+      return { status: 'ready', changed: accessChanged || before !== after };
+    } catch (error) {
+      return { status: 'error', error: friendlyError(error) };
+    }
   }
 
   async function hydrateAttachmentUrls() {
@@ -806,7 +937,6 @@
         return { status: 'error', message: 'No se pudo comprobar el estado de tu cuenta.' };
       }
 
-      await loadData();
       return { status: 'ready', profile: profile };
     } catch (error) {
       return { status: 'error', message: friendlyError(error) };
@@ -838,7 +968,6 @@
         return { status: 'pending', profile: profile };
       }
 
-      await loadData();
       return { status: 'ready', profile: profile };
     } catch (error) {
       return { status: 'error', error: friendlyError(error) };
@@ -897,7 +1026,6 @@
         return { status: 'created', email: cleanEmail, profile: pending };
       }
 
-      await loadData();
       return { status: 'ready', profile: profile };
     } catch (error) {
       return { status: 'error', error: friendlyError(error) };
@@ -912,14 +1040,7 @@
     }
     session = null;
     profile = null;
-    profiles = [];
-    tasks = [];
-    comments = [];
-    resources = [];
-    resourceFavorites = [];
-    taskHistory = [];
-    attachments = [];
-    ready = false;
+    clearData();
     return { ok: true };
   }
 
@@ -940,37 +1061,7 @@
         clearData();
         return { status: 'pending', profile: profile };
       }
-      await loadData();
       return { status: 'ready', profile: profile };
-    } catch (error) {
-      return { status: 'error', error: friendlyError(error) };
-    }
-  }
-
-  async function refreshData() {
-    if (!session) return { status: 'anon' };
-    try {
-      const freshProfile = await fetchProfile(session.user.id);
-      if (!freshProfile) {
-        const access = await fetchAccessState();
-        if (access && access.active === false) {
-          clearData();
-          profile = pendingProfile(access);
-          return { status: 'pending', profile: profile };
-        }
-        return { status: 'error', error: 'No se encontró tu perfil.' };
-      }
-      profile = freshProfile;
-      if (!profile.active) {
-        clearData();
-        return { status: 'pending', profile: profile };
-      }
-
-      const before = signature();
-      await loadData();
-      const after = signature();
-      if (!profile.active) return { status: 'pending', profile: profile };
-      return { status: 'ready', changed: before !== after };
     } catch (error) {
       return { status: 'error', error: friendlyError(error) };
     }
@@ -1027,7 +1118,11 @@
   }
 
   async function updateTask(id, patch) {
-    const existing = tasks.find(function (t) { return t.id === id; });
+    let existing = tasks.find(function (t) { return t.id === id; });
+    if (!existing && dataLoaded.tasks !== true) {
+      await ensureData(['tasks']);
+      existing = tasks.find(function (t) { return t.id === id; });
+    }
     if (!existing) throw new Error('Tarea no encontrada.');
 
     const payload = {};
@@ -1096,7 +1191,15 @@
   }
 
   async function deleteTask(id) {
-    const files = attachments.filter(function (entry) { return entry.taskId === id; });
+    let files = attachments.filter(function (entry) { return entry.taskId === id; });
+    if (dataLoaded.taskDetail !== true) {
+      try {
+        const result = await client.from('task_attachments').select('*').eq('task_id', id);
+        if (!result.error) files = (result.data || []).map(mapAttachment);
+      } catch (error) {
+        /* La limpieza de Storage es best-effort. */
+      }
+    }
     for (const file of files) {
       try { await client.storage.from(ATTACHMENT_BUCKET).remove([file.storagePath]); } catch (error) { /* archivo huérfano: se limpia en Supabase */ }
     }
@@ -3152,8 +3255,9 @@
     return body.url;
   }
 
-  function exportData() {
+  async function exportData() {
     if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede descargar respaldos.');
+    await ensureData(['tasks', 'resources', 'taskDetail']);
     return JSON.stringify({
       app: 'tareas',
       version: 2,
@@ -4102,6 +4206,8 @@
     logout: logout,
     retryPending: retryPending,
     refreshData: refreshData,
+    ensureData: ensureData,
+    hasData: hasData,
 
     getSessionUser: getSessionUser,
     isAuthenticated: isAuthenticated,
