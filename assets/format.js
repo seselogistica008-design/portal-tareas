@@ -1,6 +1,7 @@
-/* Utilidades puras de formato de Portal360: texto, fechas y tamaños.
-   Sin dependencias del DOM, de Supabase ni del estado de la aplicación.
-   Se cargan antes de assets/app.js y se exponen como window.PortalFormat. */
+/* Utilidades puras de formato de Portal360: texto, fechas, tamaños y
+   etiquetas simples de recursos. Sin dependencias del DOM, de Supabase ni del
+   estado de la aplicación. Se cargan antes de assets/app.js y se exponen como
+   window.PortalFormat. */
 (function () {
   'use strict';
 
@@ -82,6 +83,18 @@
     return (value / (1024 * 1024)).toFixed(1).replace('.0', '') + ' MB';
   }
 
+  function resourceHost(url) {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch (error) {
+      return url;
+    }
+  }
+
+  function resourceInitial(resource) {
+    return String(resource.title || '?').trim().charAt(0).toUpperCase() || '?';
+  }
+
   window.PortalFormat = Object.freeze({
     plural: plural,
     truncate: truncate,
@@ -90,6 +103,8 @@
     formatCreatedAt: formatCreatedAt,
     timeAgo: timeAgo,
     isThisWeek: isThisWeek,
-    formatBytes: formatBytes
+    formatBytes: formatBytes,
+    resourceHost: resourceHost,
+    resourceInitial: resourceInitial
   });
 })();
