@@ -201,3 +201,31 @@ Próximos candidatos acordados: no extraer autenticación ni helpers de roles si
 - `assets/nexus.css`: bloque con alcance `.nexus-app .nexus-task .detail-card .task-asset-links` que replica el cuerpo de Descripción/Adjuntos: padding `14px 18px 16px`, avisos `12px/1.6` en `--muted`, alertas `inv-status` con padding/borde/radio propios, controles alineados al inicio, paneles internos con borde `--line`, radio 12 px, padding `12px 14px` y jerarquía tipográfica 12.5/11.5/11 px. Solo usa tokens (`--surface`, `--line`, `--muted`, `--text-2`, `--ink`, `--primary`), por lo que cubre claro y oscuro. Cubre estado inicial (aviso + «Consultar activos relacionados»), carga, vacío, error con «Reintentar», paginación/«Actualizar» y lista de activos; `min-width:0` y `overflow-wrap:anywhere` evitan desbordes en móvil.
 - No se modificó `assets/inventory-workspace.js` ni las acciones, permisos, advertencia de reparación o lógica de inventarios. Sin cambios de SQL/Supabase.
 - `CACHE_VERSION` v190 → v191. Reversión: revertir el PR (retirar la clase y el bloque CSS; volver a v190). Verificación: `node --check assets/app.js` y CI; sin pruebas de navegador (queda checklist del propietario).
+
+## Fase 10a · modularización de vistas y pruebas de contrato permanentes
+
+Inventario de dependencias (revisión estática; sin cambios de carga):
+- `assets/app.js` depende de `window.DB` (sesión, perfiles, tareas, recursos, biblioteca, CV, notificaciones y espacio privado), `window.Icons.icon`, `window.CvCore`, `window.RichText`, `window.PortalFormat`, `window.PortalColor`, `window.PortalView`, `window.QRTool`, `window.SplanTool`, `window.InventoryWorkspace`, `window.EMOJI_GROUPS`, `window.EmojiShortcuts` y `window.APP_CONFIG` (solo lectura). Sin bundler: scripts clásicos `defer` en orden.
+- `assets/cloud.js` depende de `window.supabase`, `window.APP_CONFIG`, `window.localStorage`, `window.crypto` y `window.InventoryImport`; expone `window.DB` con constantes (`STATUSES`, `PRIORITIES`, `AVATAR_COLORS`) y métodos de sesión/datos/storage. No usa DOM.
+- Módulos extraídos: `format.js` y `color.js` son puros; `view-components.js` consume `Icons.icon`, `DB.escapeHtml`, `DB.STATUSES`, `DB.PRIORITIES` y `PortalFormat.plural`; `app.js` consume todos mediante alias locales.
+- Candidatos siguientes tras acuerdo: vistas de recursos (estado/DB), listados/tablas, vistas de autenticación con contrato explícito y helpers de roles/perfiles (coordinar antes). Inventarios y CV quedan fuera.
+
+Cambio:
+- Nuevo `assets/view-components.js` (IIFE `'use strict'`, sin dependencias nuevas): `window.PortalView` congelado con `viewHead`, `emptyState`, `statCard`, `chartCardHTML`, `statusBarsHTML`, `areaChartHTML` y `priorityDonutHTML`, movidos literalmente desde `app.js`.
+- `assets/app.js`: alias locales a `window.PortalView`; sin cambios en llamadas, plantillas, estados, guardas de concurrencia de fase 5, permisos, estilos ni contratos.
+- `index.html` y `assets/test-bootstrap.js`: cargan `assets/view-components.js` antes de `app.js`. `sw.js`: precache del nuevo archivo y `CACHE_VERSION` v191 → v192.
+- Pruebas permanentes: `tests/view-components.test.cjs` (Node `node:test`, sin dependencias) con 8 pruebas de contrato (API congelada, `viewHead`, `emptyState`, `statCard`, `chartCardHTML`, `statusBarsHTML`, `areaChartHTML`, `priorityDonutHTML`: vacío, porcentajes, orden, plural, escaping de atributos/títulos y paradas del donut). Se ejecutan en CI (`.github/workflows/integration-release-validation.yml`, job `edge-functions`) junto a `node --check assets/view-components.js`.
+
+Medición (LF, bytes UTF-8; modularidad no equivale a velocidad):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8768 líneas · 418 141 B | 8661 líneas · 413 130 B |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| `assets/view-components.js` | — | 138 líneas · 6 103 B |
+| Total JS de shell | 13 315 líneas · 616 414 B | 13 346 líneas · 617 506 B (+0.18 %) |
+| `tests/view-components.test.cjs` | — | 147 líneas · 7 616 B |
+
+Verificación: `node --check` de `app.js`, `view-components.js`, `test-bootstrap.js` y `sw.js`; `node --test tests/view-components.test.cjs` 8/8; CI completo. Sin pruebas de navegador ni E2E.
+
+Reversión: revertir el PR (eliminar `view-components.js` y su prueba, devolver las funciones a `app.js`, quitar el script de `index.html`/`test-bootstrap.js`, el precache y las líneas de CI, y volver `CACHE_VERSION` a v191). Sin cambios de datos, SQL ni permisos.

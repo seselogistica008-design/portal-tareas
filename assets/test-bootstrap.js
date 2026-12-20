@@ -13,6 +13,7 @@
     'assets/splan.js',
     'assets/color.js',
     'assets/format.js',
+    'assets/view-components.js',
     'assets/app.js'
   ];
 
