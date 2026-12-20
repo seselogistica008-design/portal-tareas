@@ -9698,3 +9698,30 @@ end
 $stock_count_history$;
 revoke all on function public.inventory_stock_count_history(uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_stock_count_history(uuid,integer) to authenticated;
+
+-- ============================================================
+-- Privilegios del cliente: no TRUNCATE ni CREATE TRIGGER.
+-- En produccion se aplico la migracion operacional
+-- 20261220012633_harden_public_client_truncate_trigger_grants.
+-- RLS NO protege TRUNCATE. Los permisos DML siguen sujetos a RLS.
+-- ============================================================
+revoke truncate, trigger on table
+  public.comments,
+  public.library_categories,
+  public.library_document_versions,
+  public.library_folders,
+  public.private_space_entries,
+  public.private_space_images,
+  public.private_space_reactions,
+  public.private_space_replies,
+  public.profiles,
+  public.resource_favorites,
+  public.resources,
+  public.task_attachments,
+  public.tasks
+from public, anon, authenticated;
+
+-- Evita volver a entregar esos permisos a clientes cuando postgres
+-- cree nuevas tablas public. No modifica los privilegios de service_role.
+alter default privileges for role postgres in schema public
+  revoke truncate, trigger on tables from anon, authenticated;
