@@ -49,6 +49,7 @@ Advisors de rendimiento: **14 claves foráneas sin índice de cobertura** y **53
 ## Validación y límites
 
 - SQL de producción: migración y consultas de comprobación completadas; sin cambios de registros.
+- Prevención de regresiones: `tests/sql/client_grants_fixture.sql` simula los 13 permisos inseguros, `tests/sql/client_grants_smoke.sql` comprueba su revocación y los permisos predeterminados de una tabla futura. El job `sql-drafts` aplica exclusivamente el bloque de seguridad extraído de `schema.sql` en un PostgreSQL desechable; nunca en producción.
 - No se probaron transacciones de usuario real, frontend, navegador ni E2E, conforme a `AGENTS.md`.
 - Verificación funcional pendiente del propietario: crear/editar tarea y comentario, leer historial/adjuntos, abrir Recursos/Biblioteca/Mi espacio y gestionar categorías con administrador general.
 - Reversión: cualquier restauración de `TRUNCATE`/`TRIGGER` a clientes reabre el hallazgo. Si existe una dependencia inesperada, diagnosticarla y proporcionar un permiso mínimo alternativo mediante migración nueva. Revertir la documentación no revierte privilegios ya corregidos en producción.
