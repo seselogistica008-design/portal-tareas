@@ -68,3 +68,12 @@ Solicitudes fijas por refresco. La limpieza de adjuntos al eliminar una tarea pa
 - El detalle sigue haciendo 2 solicitudes (historial y adjuntos), pero el payload baja de «todo el historial y adjuntos del portal» a «solo los de la tarea abierta»; el ahorro crece con el número de tareas e historial acumulado. Sin cambios en SQL, RLS, UI ni contrato de datos. `CACHE_VERSION` v186.
 
 Pendiente para próximas entregas: paginación explícita de tareas, recursos o biblioteca si el volumen lo exige; revisión de índices con planes y carga representativa; y modularización progresiva de `app.js` y `cloud.js` en extracciones pequeñas.
+
+## Fase 5 · concurrencia del detalle y de la sesión
+
+- La carga del detalle comprueba la tarea que sigue visible antes de publicar historial y adjuntos, incluso después de firmar URLs. Las respuestas de otra vista se descartan; volver rápidamente A → B → A permite reutilizar la solicitud de A si aún es válida. No se marca como cargado un resultado descartado.
+- Una solicitud de ruta obsoleta no vuelve a pintar ni muestra errores en otra sesión. Si una solicitud vigente terminó sin aplicar sus datos (por navegación), la vista solicita únicamente los módulos pendientes, sin esperar el sondeo de 30 s.
+- La generación de sesión se comprueba antes de iniciar módulos tras cargar perfiles y después de operaciones asíncronas de verificación de acceso e hidratación. Se reinicia el estado de carga de la vista al mostrar autenticación, cuenta pendiente o arranque.
+- Sin cambios en SQL, RLS, permisos, estilos, Inventarios o Resumir CV. El número de consultas en navegación normal se conserva; las respuestas de detalle que ya no corresponde mostrar no desencadenan solicitudes adicionales de firmas. Caché v187.
+- Validación pendiente del propietario: cambiar A → B → A con red lenta; repetir con A ya en caché, cambiar a otra vista en medio del refresco, cerrar/reabrir sesión e intentar con una cuenta distinta o pendiente; comprobar detalle, adjuntos, edición y errores/reintentos. No se ejecutan pruebas del portal ni navegador por AGENTS.md.
+- Reversión: revertir el PR completo; no requiere restaurar datos ni SQL.
