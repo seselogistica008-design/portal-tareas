@@ -759,7 +759,11 @@
   async function refreshData(modules) {
     if (!session) return { status: 'anon' };
     try {
-      const freshProfile = await fetchProfile(session.user.id);
+      const before = signature();
+      const previous = profile;
+      // La lista de perfiles ya incluye el perfil propio activo (RLS: id = auth.uid()).
+      await loadModule('core');
+      const freshProfile = profiles.find(function (entry) { return entry.id === session.user.id; }) || null;
       if (!freshProfile) {
         const access = await fetchAccessState();
         if (access && access.active === false) {
@@ -769,7 +773,6 @@
         }
         return { status: 'error', error: 'No se encontró tu perfil.' };
       }
-      const previous = profile;
       const accessChanged = !previous || previous.id !== freshProfile.id ||
         previous.role !== freshProfile.role || previous.isSuperAdmin !== freshProfile.isSuperAdmin ||
         previous.department !== freshProfile.department || previous.active !== freshProfile.active;
@@ -780,9 +783,7 @@
       }
       if (accessChanged) clearData();
 
-      const before = signature();
       const names = normalizeDataModules(modules);
-      await loadModule('core');
       const rest = names.filter(function (name) { return name !== 'core'; });
       if (rest.length) await Promise.all(rest.map(loadModule));
       await flushLibraryCleanupQueue();
@@ -1200,8 +1201,13 @@
         /* La limpieza de Storage es best-effort. */
       }
     }
-    for (const file of files) {
-      try { await client.storage.from(ATTACHMENT_BUCKET).remove([file.storagePath]); } catch (error) { /* archivo huérfano: se limpia en Supabase */ }
+    if (files.length) {
+      try {
+        // Una sola llamada por lote en lugar de una por archivo.
+        await client.storage.from(ATTACHMENT_BUCKET).remove(files.map(function (file) { return file.storagePath; }));
+      } catch (error) {
+        /* Archivo huérfano: se limpia en Supabase. */
+      }
     }
 
     const result = await client.from('tasks').delete().eq('id', id);
