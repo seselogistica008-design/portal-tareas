@@ -1507,13 +1507,21 @@ function authLayout(cardHTML) {
     return DB.getUser(id) || (DB.getTaskUser ? DB.getTaskUser(id) : null);
   }
 
-  // Resolvedor local por render: se crea y se descarta en cada vista.
-  function taskUserLookup() {
+  function createUserLookup(loadUser) {
     const users = new Map();
     return function (id) {
-      if (!users.has(id)) users.set(id, taskUserById(id));
+      if (!users.has(id)) users.set(id, loadUser(id));
       return users.get(id);
     };
+  }
+
+  // Resolvedores locales por render: se crean y se descartan en cada vista.
+  function taskUserLookup() {
+    return createUserLookup(taskUserById);
+  }
+
+  function userByIdLookup() {
+    return createUserLookup(userById);
   }
 
   function taskHasAssignee(task, userId) {
@@ -1578,10 +1586,11 @@ function authLayout(cardHTML) {
 
   // Vista: Resumen
 
-  function viewGeneralAdminHero(me, actions) {
-    const activeUsers = DB.getUsers().filter(function (u) { return u.active; }).length;
+  function viewGeneralAdminHero(me, actions, users) {
+    const allUsers = users || DB.getUsers();
+    const activeUsers = allUsers.filter(function (u) { return u.active; }).length;
     const activeAreas = ['general', 'it', 'hr'].filter(function (area) {
-      return DB.getUsers().some(function (u) { return u.active && u.department === area; });
+      return allUsers.some(function (u) { return u.active && u.department === area; });
     }).length;
     return '<section class="hr-hero admin-hero">' +
         '<div class="hr-hero-copy">' +
@@ -1630,6 +1639,9 @@ function authLayout(cardHTML) {
     if (isHrWorkspace(me)) return viewAreaDashboard('hr');
     if (isItWorkspace(me)) return viewAreaDashboard('it');
     const all = DB.getTasks();
+    const allUsers = isAdmin ? DB.getUsers() : null;
+    const resolveTaskUser = taskUserLookup();
+    const resolveUserById = userByIdLookup();
     const mine = all.filter(function (t) { return taskHasAssignee(t, me.id); });
     const scopeAll = isAdmin && state.dashboardScope === 'all';
     const scopeTasks = scopeAll ? all : mine;
@@ -1660,7 +1672,7 @@ function authLayout(cardHTML) {
 
     const listTitle = scopeAll ? 'Todas las tareas' : 'Mis tareas';
     const myTasksHTML = openTasks.length
-      ? openTasks.slice(0, 6).map(miniTaskRow).join('')
+      ? openTasks.slice(0, 6).map(function (task) { return miniTaskRow(task, resolveTaskUser); }).join('')
       : emptyState({
           compact: true,
           iconName: 'checkCircle',
@@ -1686,53 +1698,65 @@ function authLayout(cardHTML) {
         }).join('')
       : '<p class="panel-empty">No hay tareas sin responsable.</p>';
 
-    const activeUsers = DB.getUsers().filter(function (u) { return u.active; }).slice().sort(function (a, b) {
-      return a.name.localeCompare(b.name, 'es');
-    });
-    const teamCounts = activeUsers.map(function (u) {
-      return {
-        user: u,
-        open: all.filter(function (t) { return taskHasAssignee(t, u.id) && t.status !== 'done'; }).length
-      };
-    });
-    const maxOpen = Math.max.apply(null, [1].concat(teamCounts.map(function (c) { return c.open; })));
-
-    const teamHTML = teamCounts.length
-      ? teamCounts.map(function (item) {
-          const pct = Math.round((item.open / maxOpen) * 100);
-          return '<button type="button" class="team-mini" data-action="go-user-tasks" data-id="' + item.user.id + '">' +
-            avatar(item.user, 'sm') +
-            '<span class="team-mini-info">' +
-              '<span class="team-mini-line"><span class="team-mini-name">' + esc(item.user.name) + '</span><span class="team-mini-count">' + item.open + '</span></span>' +
-              '<span class="bar"><span style="width:' + pct + '%;background:' + item.user.color + '"></span></span>' +
-            '</span>' +
-          '</button>';
-        }).join('')
-      : '<p class="panel-empty">Todavía no hay personas en el equipo.</p>';
+    let teamHTML = '';
+    if (isAdmin) {
+      const activeUsers = (allUsers || []).filter(function (u) { return u.active; }).slice().sort(function (a, b) {
+        return a.name.localeCompare(b.name, 'es');
+      });
+      const openCounts = new Map();
+      activeUsers.forEach(function (u) { openCounts.set(u.id, 0); });
+      all.forEach(function (t) {
+        if (t.status === 'done') return;
+        const seen = new Set();
+        taskAssigneeIds(t).forEach(function (id) {
+          if (seen.has(id) || !openCounts.has(id)) return;
+          seen.add(id);
+          openCounts.set(id, openCounts.get(id) + 1);
+        });
+      });
+      const teamCounts = activeUsers.map(function (u) {
+        return { user: u, open: openCounts.get(u.id) || 0 };
+      });
+      const maxOpen = Math.max.apply(null, [1].concat(teamCounts.map(function (c) { return c.open; })));
+      teamHTML = teamCounts.length
+        ? teamCounts.map(function (item) {
+            const pct = Math.round((item.open / maxOpen) * 100);
+            return '<button type="button" class="team-mini" data-action="go-user-tasks" data-id="' + item.user.id + '">' +
+              avatar(item.user, 'sm') +
+              '<span class="team-mini-info">' +
+                '<span class="team-mini-line"><span class="team-mini-name">' + esc(item.user.name) + '</span><span class="team-mini-count">' + item.open + '</span></span>' +
+                '<span class="bar"><span style="width:' + pct + '%;background:' + item.user.color + '"></span></span>' +
+              '</span>' +
+            '</button>';
+          }).join('')
+        : '<p class="panel-empty">Todavía no hay personas en el equipo.</p>';
+    }
 
     const events = [];
     all.forEach(function (t) {
-      const creator = userById(t.createdBy);
-      events.push({ at: t.createdAt, kind: 'created', user: creator, task: t });
+      events.push({ at: t.createdAt, kind: 'created', actorId: t.createdBy, task: t });
       if (t.completedAt) {
-        events.push({ at: t.completedAt, kind: 'done', user: taskAssigneeUsers(t)[0] || null, task: t });
+        events.push({ at: t.completedAt, kind: 'done', task: t });
       }
       t.comments.forEach(function (c) {
-        events.push({ at: c.createdAt, kind: 'comment', user: userById(c.userId), task: t, body: c.body });
+        events.push({ at: c.createdAt, kind: 'comment', actorId: c.userId, task: t, body: c.body });
       });
     });
     events.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
 
     const activityHTML = events.length
       ? events.slice(0, 7).map(function (event) {
-          const name = event.user ? event.user.name : 'Alguien';
+          const user = event.kind === 'done'
+            ? (taskAssigneeUsers(event.task, resolveTaskUser)[0] || null)
+            : resolveUserById(event.actorId);
+          const name = user ? user.name : 'Alguien';
           const taskLink = '<a class="inline-link" href="#/tarea/' + event.task.id + '">' + esc(truncate(event.task.title, 46)) + '</a>';
           let sentence = '';
           if (event.kind === 'created') sentence = '<strong>' + esc(name) + '</strong> creó ' + taskLink;
           else if (event.kind === 'done') sentence = '<strong>' + esc(name) + '</strong> completó ' + taskLink;
           else sentence = '<strong>' + esc(name) + '</strong> comentó en ' + taskLink;
           return '<div class="activity-row">' +
-            avatar(event.user, 'sm') +
+            avatar(user, 'sm') +
             '<div class="activity-body">' +
               '<p>' + sentence + '</p>' +
               (event.kind === 'comment' ? '<p class="activity-snippet">“' + esc(truncate(event.body, 74)) + '”</p>' : '') +
@@ -1743,7 +1767,7 @@ function authLayout(cardHTML) {
       : '<p class="panel-empty">Aún no hay actividad. Crea la primera tarea para empezar.</p>';
 
     const head = isAdmin
-      ? viewGeneralAdminHero(me, actions)
+      ? viewGeneralAdminHero(me, actions, allUsers)
       : viewHead({
           eyebrow: formatLongDate(),
           title: 'Hola, ' + esc(me.name) + (isHrUser(me) ? ' <span class="role-chip dept">Recursos Humanos</span>' : ''),
@@ -1810,8 +1834,9 @@ function authLayout(cardHTML) {
         statCard('checkCircle', 'green', doneWeek, 'Completadas', 'Esta semana', 'doneWeek') +
       '</div>';
 
+    const resolveTaskUser = taskUserLookup();
     const tasksHTML = openTasks.length
-      ? openTasks.slice(0, 6).map(miniTaskRow).join('')
+      ? openTasks.slice(0, 6).map(function (task) { return miniTaskRow(task, resolveTaskUser); }).join('')
       : emptyState({
           compact: true,
           iconName: 'checkCircle',
@@ -1934,14 +1959,15 @@ function authLayout(cardHTML) {
     );
   }
 
-  function miniTaskRow(task) {
+  function miniTaskRow(task, resolveUser) {
+    const assignees = taskAssigneeUsers(task, resolveUser);
     return '<div class="mini-task">' +
       '<button type="button" class="check-round" data-action="quick-done" data-id="' + task.id + '" title="Marcar como completada" aria-label="Completar ' + esc(task.title) + '">' + icon('check', 13) + '</button>' +
       '<div class="mini-task-main">' +
         '<a class="mini-task-title" href="#/tarea/' + task.id + '">' + esc(task.title) + '</a>' +
         '<div class="mini-task-meta">' + statusBadge(task.status) + priorityBadge(task.priority) + '</div>' +
       '</div>' +
-      taskAssigneeAvatars(task, 'xs') +
+      taskAssigneeAvatars(task, 'xs', false, assignees) +
     '</div>';
   }
 
