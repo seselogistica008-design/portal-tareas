@@ -200,10 +200,13 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  // All scripts/styles/assets in one controlled document come from the
-  // active worker's complete shell cache, not from a moving GitHub Pages main.
-  if (SHELL_URLS.has(url.href)) {
-    event.respondWith(cachedShell(request));
+  // All shell scripts/styles/assets are served from the validated release.
+  // Version query strings on existing static icons are cache aliases, not
+  // distinct resources. Never interpret arbitrary query strings as shell.
+  const shellResource = url.origin + url.pathname;
+  if (SHELL_URLS.has(shellResource) &&
+      (!url.search || /^\\?v=\\d+$/.test(url.search))) {
+    event.respondWith(cachedShell(shellResource));
     return;
   }
 
