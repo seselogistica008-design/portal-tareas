@@ -44,6 +44,10 @@ jobs:
           node --test tests/inventory-responsiva-docx.test.cjs
           node --check assets/inventory-workspace.js
           node --test tests/inventory-workspace.test.cjs
+          node --check assets/format.js
+          node --check assets/color.js
+          node --check assets/view-components.js
+          node --test tests/view-components.test.cjs
           node --check sw.js
       - name: Typecheck Edge Functions
         run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
