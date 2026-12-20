@@ -1112,16 +1112,18 @@ alter table public.resources enable row level security;
 
 -- Perfiles
 drop policy if exists "profiles_select" on public.profiles;
+-- Funciones dependientes de sesion envueltas en (select ...) para evaluarse una
+-- vez por consulta (InitPlan) y no una vez por fila.
 create policy "profiles_select"
   on public.profiles
   for select
   to authenticated
   using (
-    public.is_active()
+    (select public.is_active())
     and (
-      id = auth.uid()
-      or public.is_super_admin()
-      or department = public.current_department()
+      id = (select auth.uid())
+      or (select public.is_super_admin())
+      or department = (select public.current_department())
     )
   );
 
@@ -1151,11 +1153,31 @@ create policy "profiles_update_own_or_admin"
 -- los miembros, lo suyo y lo sin responsable de su área (RH solo lo suyo).
 drop policy if exists "tasks_select_active" on public.tasks;
 drop policy if exists "tasks_select_visible" on public.tasks;
+-- Equivalente a can_view_task_row_ids(department, assignee_ids, created_by)
+-- con el contexto del usuario evaluado una vez por consulta (InitPlan).
 create policy "tasks_select_visible"
   on public.tasks
   for select
   to authenticated
-  using (public.can_view_task_row_ids(department, assignee_ids, created_by));
+  using (
+    (select public.is_active())
+    and (
+      (select public.is_super_admin())
+      or (select auth.uid()) = any(assignee_ids)
+      or created_by = (select auth.uid())
+      or (
+        (select public.is_admin())
+        and not (select public.is_super_admin())
+        and department = (select public.current_department())
+      )
+      or (
+        not (select public.is_admin())
+        and department = (select public.current_department())
+        and coalesce(cardinality(assignee_ids), 0) = 0
+        and (select public.current_department()) <> 'hr'
+      )
+    )
+  );
 
 drop policy if exists "tasks_insert_active" on public.tasks;
 drop policy if exists "tasks_insert_visible" on public.tasks;
@@ -1236,14 +1258,13 @@ create policy "tasks_delete_visible"
 -- Comentarios: solo de tareas visibles para el usuario.
 drop policy if exists "comments_select_active" on public.comments;
 drop policy if exists "comments_select_visible" on public.comments;
+-- La tarea visible se resuelve con la política SELECT de public.tasks (mismo
+-- criterio que can_view_task) una vez por consulta, no por cada comentario.
 create policy "comments_select_visible"
   on public.comments
   for select
   to authenticated
-  using (
-    public.is_active()
-    and public.can_view_task(task_id)
-  );
+  using (task_id in (select id from public.tasks));
 
 drop policy if exists "comments_insert_active" on public.comments;
 drop policy if exists "comments_insert_visible" on public.comments;
@@ -1275,20 +1296,21 @@ create policy "comments_delete_visible"
 
 -- Recursos / enlaces útiles
 drop policy if exists "resources_select_active" on public.resources;
+-- Contexto de sesion en InitPlan por consulta; la audiencia se compara por fila.
 create policy "resources_select_active"
   on public.resources
   for select
   to authenticated
   using (
-    public.is_active()
+    (select public.is_active())
     and (
-      public.is_super_admin()
+      (select public.is_super_admin())
       or audience = 'everyone'
-      or (public.is_hr() and audience in ('hr', 'both'))
-      or (public.is_it() and audience = 'it')
+      or ((select public.is_hr()) and audience in ('hr', 'both'))
+      or ((select public.is_it()) and audience = 'it')
       or (
-        not public.is_hr()
-        and not public.is_it()
+        not (select public.is_hr())
+        and not (select public.is_it())
         and audience in ('all', 'both')
       )
     )
@@ -1504,14 +1526,12 @@ alter table public.task_history enable row level security;
 
 drop policy if exists "task_history_insert_visible" on public.task_history;
 drop policy if exists "task_history_select_visible" on public.task_history;
+-- Mismo criterio que can_view_task(task_id) mediante la tarea visible.
 create policy "task_history_select_visible"
   on public.task_history
   for select
   to authenticated
-  using (
-    public.is_active()
-    and public.can_view_task(task_id)
-  );
+  using (task_id in (select id from public.tasks));
 
 -- Solo lectura para el cliente. El historial lo escribe el trigger SECURITY DEFINER.
 revoke all on public.task_history from public, anon, authenticated;
@@ -1628,14 +1648,12 @@ create index if not exists task_attachments_task_idx
 alter table public.task_attachments enable row level security;
 
 drop policy if exists "task_attachments_select_visible" on public.task_attachments;
+-- Mismo criterio que can_view_task(task_id) mediante la tarea visible.
 create policy "task_attachments_select_visible"
   on public.task_attachments
   for select
   to authenticated
-  using (
-    public.is_active()
-    and public.can_view_task(task_id)
-  );
+  using (task_id in (select id from public.tasks));
 
 drop policy if exists "task_attachments_insert_visible" on public.task_attachments;
 create policy "task_attachments_insert_visible"
@@ -2130,7 +2148,7 @@ create policy "private_space_entries_select_members"
   on public.private_space_entries
   for select
   to authenticated
-  using (public.is_private_space_member());
+  using ((select public.is_private_space_member()));
 
 drop policy if exists "private_space_entries_insert_members" on public.private_space_entries;
 create policy "private_space_entries_insert_members"
@@ -2162,7 +2180,7 @@ create policy "private_space_replies_select_members"
   on public.private_space_replies
   for select
   to authenticated
-  using (public.is_private_space_member());
+  using ((select public.is_private_space_member()));
 
 drop policy if exists "private_space_replies_insert_members" on public.private_space_replies;
 create policy "private_space_replies_insert_members"
@@ -2196,7 +2214,7 @@ create policy "private_space_reactions_select_members"
   on public.private_space_reactions
   for select
   to authenticated
-  using (public.is_private_space_member());
+  using ((select public.is_private_space_member()));
 
 drop policy if exists "private_space_reactions_insert_members" on public.private_space_reactions;
 create policy "private_space_reactions_insert_members"
@@ -2225,7 +2243,7 @@ create policy "private_space_images_select_members"
   on public.private_space_images
   for select
   to authenticated
-  using (public.is_private_space_member());
+  using ((select public.is_private_space_member()));
 
 drop policy if exists "private_space_images_insert_members" on public.private_space_images;
 create policy "private_space_images_insert_members"
@@ -2815,11 +2833,20 @@ create policy "library_categories_manage_super_admin"
 
 -- Carpetas: lectura por departamento; gestion solo de su area o admin general.
 drop policy if exists "library_folders_select_department" on public.library_folders;
+-- Equivalente a can_view_library_department(department) con el contexto de
+-- sesion en InitPlan por consulta.
 create policy "library_folders_select_department"
   on public.library_folders
   for select
   to authenticated
-  using (public.can_view_library_department(department));
+  using (
+    (select public.is_active())
+    and (
+      department = 'general'
+      or (select public.is_super_admin())
+      or department = (select public.current_department())
+    )
+  );
 
 drop policy if exists "library_folders_insert_managers" on public.library_folders;
 create policy "library_folders_insert_managers"
@@ -2848,11 +2875,20 @@ create policy "library_folders_delete_managers"
 
 -- Documentos: lectura por departamento; gestion de su area o admin general.
 drop policy if exists "library_documents_select_department" on public.library_documents;
+-- Equivalente a can_view_library_department(department) con el contexto de
+-- sesion en InitPlan por consulta.
 create policy "library_documents_select_department"
   on public.library_documents
   for select
   to authenticated
-  using (public.can_view_library_department(department));
+  using (
+    (select public.is_active())
+    and (
+      department = 'general'
+      or (select public.is_super_admin())
+      or department = (select public.current_department())
+    )
+  );
 
 drop policy if exists "library_documents_insert_managers" on public.library_documents;
 create policy "library_documents_insert_managers"
@@ -2880,18 +2916,13 @@ drop policy if exists "library_documents_delete_managers" on public.library_docu
 
 -- Versiones: solo lectura/insercion, nunca se sobrescriben.
 drop policy if exists "library_versions_select_department" on public.library_document_versions;
+-- La visibilidad del documento ya aplica su propia politica SELECT; se resuelve
+-- como conjunto una vez por consulta.
 create policy "library_versions_select_department"
   on public.library_document_versions
   for select
   to authenticated
-  using (
-    exists (
-      select 1
-      from public.library_documents d
-      where d.id = document_id
-        and public.can_view_library_department(d.department)
-    )
-  );
+  using (document_id in (select id from public.library_documents));
 
 drop policy if exists "library_versions_insert_managers" on public.library_document_versions;
 create policy "library_versions_insert_managers"
