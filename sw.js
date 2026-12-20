@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v192';
+const CACHE_VERSION = 'portal-tareas-v193';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 

@@ -39,7 +39,7 @@ function load() {
 test('PortalView expone el contrato congelado de componentes de vista', () => {
   const View = load();
   assert.ok(View && Object.isFrozen(View));
-  for (const name of ['viewHead', 'emptyState', 'statCard', 'chartCardHTML', 'statusBarsHTML', 'areaChartHTML', 'priorityDonutHTML']) {
+  for (const name of ['viewHead', 'emptyState', 'statCard', 'chartCardHTML', 'statusBarsHTML', 'areaChartHTML', 'priorityDonutHTML', 'updateHTML']) {
     assert.equal(typeof View[name], 'function', name);
   }
 });
@@ -144,4 +144,71 @@ test('priorityDonutHTML calcula paradas continuas, leyenda y total', () => {
   assert.ok(!html.includes('Urgente'));
   const single = View.priorityDonutHTML([{ priority: 'urgent' }]);
   assert.ok(single.includes('conic-gradient(#ef4444 0% 100%)'));
+});
+
+function fakeElement() {
+  let html = '';
+  return {
+    writes: 0,
+    get innerHTML() { return html; },
+    set innerHTML(value) { html = value; this.writes += 1; }
+  };
+}
+
+test('updateHTML omite escrituras DOM cuando el HTML derivado no cambió', () => {
+  const View = load();
+  const el = fakeElement();
+  assert.equal(View.updateHTML(el, '<p>Sin resultados</p>'), true);
+  assert.equal(el.writes, 1);
+  assert.equal(el.innerHTML, '<p>Sin resultados</p>');
+  assert.equal(View.updateHTML(el, '<p>Sin resultados</p>'), false);
+  assert.equal(View.updateHTML(el, '<p>Sin resultados</p>'), false);
+  assert.equal(el.writes, 1);
+  assert.equal(View.updateHTML(el, '<p>Otro resultado</p>'), true);
+  assert.equal(el.writes, 2);
+  assert.equal(el.innerHTML, '<p>Otro resultado</p>');
+  assert.equal(View.updateHTML(el, '<p>Sin resultados</p>'), true);
+  assert.equal(el.writes, 3);
+});
+
+test('updateHTML no reutiliza HTML entre contenedores ni sesiones', () => {
+  const View = load();
+  const first = fakeElement();
+  const second = fakeElement();
+  assert.equal(View.updateHTML(first, '<div>mismo HTML</div>'), true);
+  assert.equal(View.updateHTML(second, '<div>mismo HTML</div>'), true);
+  assert.equal(first.writes, 1);
+  assert.equal(second.writes, 1);
+  // Una vista o sesión nueva crea contenedores nuevos: siempre pintan su HTML.
+  const nextSession = fakeElement();
+  assert.equal(View.updateHTML(nextSession, '<div>mismo HTML</div>'), true);
+  assert.equal(nextSession.writes, 1);
+});
+
+test('updateHTML ignora contenedores ausentes y valores no textuales', () => {
+  const View = load();
+  assert.equal(View.updateHTML(null, '<p>x</p>'), false);
+  assert.equal(View.updateHTML(undefined, '<p>x</p>'), false);
+  const el = fakeElement();
+  assert.equal(View.updateHTML(el, null), false);
+  assert.equal(View.updateHTML(el, 42), false);
+  assert.equal(el.writes, 0);
+});
+
+test('los refrescos de Tablero, Lista, Recursos y Biblioteca usan updateHTML', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
+  const contracts = {
+    refreshBoard: 'board-results',
+    refreshList: 'list-results',
+    refreshResources: 'resources-results',
+    refreshLibrary: 'library-browser'
+  };
+  for (const [name, containerId] of Object.entries(contracts)) {
+    const match = source.match(new RegExp('function ' + name + '\\(\\) \\{[\\s\\S]*?\\n  \\}'));
+    assert.ok(match, 'falta ' + name);
+    const body = match[0];
+    assert.ok(body.includes("getElementById('" + containerId + "')"), name + ' debe leer #' + containerId);
+    assert.ok(/updateHTML\(/.test(body), name + ' debe usar updateHTML');
+    assert.ok(!/\.innerHTML\s*=/.test(body), name + ' no debe asignar innerHTML directo');
+  }
 });

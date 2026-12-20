@@ -1,5 +1,6 @@
 /* Componentes de vista reutilizables de Portal360.
-   Funciones puras que devuelven HTML con los contratos de datos actuales.
+   Funciones puras que devuelven HTML con los contratos de datos actuales y
+   utilidad de escritura DOM que evita reemplazos idénticos.
    Se cargan antes de assets/app.js y dependen de window.Icons, window.DB y
    window.PortalFormat. Se exponen como window.PortalView. */
 (function () {
@@ -10,6 +11,18 @@
   const STATUSES = window.DB.STATUSES;
   const PRIORITIES = window.DB.PRIORITIES;
   const plural = window.PortalFormat.plural;
+
+  // Caché por elemento vivo: al reconstruir la vista o cambiar de sesión los
+  // contenedores son nuevos y nunca se reutiliza HTML de otra sesión.
+  const renderedHTML = new WeakMap();
+
+  function updateHTML(el, html) {
+    if (!el || typeof html !== 'string') return false;
+    if (renderedHTML.get(el) === html) return false;
+    el.innerHTML = html;
+    renderedHTML.set(el, html);
+    return true;
+  }
 
   function viewHead(opts) {
     return '<div class="view-head">' +
@@ -133,6 +146,7 @@
     chartCardHTML: chartCardHTML,
     statusBarsHTML: statusBarsHTML,
     areaChartHTML: areaChartHTML,
-    priorityDonutHTML: priorityDonutHTML
+    priorityDonutHTML: priorityDonutHTML,
+    updateHTML: updateHTML
   });
 })();

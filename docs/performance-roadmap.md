@@ -229,3 +229,41 @@ Medición (LF, bytes UTF-8; modularidad no equivale a velocidad):
 Verificación: `node --check` de `app.js`, `view-components.js`, `test-bootstrap.js` y `sw.js`; `node --test tests/view-components.test.cjs` 8/8; CI completo. Sin pruebas de navegador ni E2E.
 
 Reversión: revertir el PR (eliminar `view-components.js` y su prueba, devolver las funciones a `app.js`, quitar el script de `index.html`/`test-bootstrap.js`, el precache y las líneas de CI, y volver `CACHE_VERSION` a v191). Sin cambios de datos, SQL ni permisos.
+
+## Fase 10b · renderizado de listas sin reemplazos idénticos (#165)
+
+Problema medible (revisión estática de `assets/app.js`; sin navegador):
+- `refreshBoard`, `refreshList`, `refreshResources` y `refreshLibrary` asignaban `innerHTML` en cada evento. Se disparan en cada tecla de búsqueda (`onInput`), en filtros (`applyFilter`), al alternar favoritos y al navegar carpetas de Biblioteca.
+- Casos reproducibles con HTML derivado idéntico: teclear caracteres adicionales cuando la búsqueda ya no tiene resultados (`Sin resultados`), cambios de mayúsculas o espacios que no alteran la consulta normalizada, o refrescar la misma vista. Cada evento destruía y recreaba tarjetas, enlaces, iconos y nodos del contenedor aunque el resultado fuera el mismo.
+- Resumen (`viewDashboard`) no tiene refresco parcial: solo se repinta en `render()` cuando cambian datos o ruta; no se modificó.
+
+Cambio:
+- `assets/view-components.js`: nuevo `PortalView.updateHTML(el, html)` en el contrato congelado. Usa un `WeakMap` por elemento para recordar el último HTML escrito y omitir la asignación cuando coincide; devuelve `true` si escribió y `false` si omitió o la entrada no es válida. La caché vive con el elemento: al reconstruir la vista o cambiar de sesión hay contenedores nuevos y nunca se reutiliza HTML entre sesiones.
+- `assets/app.js`: alias local `updateHTML` y uso en `refreshBoard`, `refreshList`, `refreshResources` y `refreshLibrary`. `refreshBoard` conserva el contrato de llevar cada columna al inicio en cambios de búsqueda/filtro aun cuando el HTML se omite (recorre `.board-col-body` solo en ese caso). Sin cambios en plantillas, estado, filtros, contadores, guardas de concurrencia de fase 5, permisos, accesibilidad ni estilos.
+- `sw.js`: `CACHE_VERSION` v192 → v193; sin cambios de estrategia PWA ni de precache (no hay scripts nuevos).
+- `tests/view-components.test.cjs`: 4 pruebas nuevas (12 en total): `updateHTML` omite HTML idéntico, escribe al cambiar y al volver al estado anterior, aísla contenedores/sesiones y rechaza entradas ausentes o no textuales; además comprueba estáticamente que los cuatro refrescos usan `updateHTML`, leen su contenedor correcto y no asignan `innerHTML` directo. CI ya ejecuta la prueba.
+
+Medición (determinista, sin navegador; LF y bytes UTF-8):
+| Archivo / escenario | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8661 líneas · 413 130 B | 8666 líneas · 413 332 B |
+| `assets/view-components.js` | 138 líneas · 6 103 B | 152 líneas · 6 606 B |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| Total JS de shell | 13 346 líneas · 617 506 B | 13 365 líneas · 618 211 B (+0.11 %) |
+| `tests/view-components.test.cjs` | 147 líneas · 7 616 B | 214 líneas · 10 360 B |
+| Simulación unitaria: 6 refrescos con HTML idéntico en 4 contenedores (24 llamadas) | 24 asignaciones `innerHTML` | 4 asignaciones (-83.3 %) |
+
+La simulación carga el `assets/view-components.js` real con contenedores falsos que cuentan escrituras; no mide tiempos de navegador. El primer refresco de cada contenedor escribe (la caché empieza vacía tras el render inicial) y los 5 siguientes se omiten.
+
+Verificación: `node --check` de `assets/app.js`, `assets/view-components.js` y `sw.js`; `node --test tests/view-components.test.cjs` 12/12; CI completo. Sin pruebas de navegador ni E2E.
+
+Reversión: revertir el PR (retirar `updateHTML` y sus pruebas, volver las cuatro asignaciones directas en `assets/app.js`, y bajar `CACHE_VERSION` a v192). Sin cambios de datos, SQL ni permisos.
+
+Checklist manual del propietario:
+1. Recargar una vez (service worker v193) y revisar Resumen, Tablero, Tareas, Recursos y Biblioteca en claro y oscuro.
+2. En Tareas y Tablero, buscar un término sin resultados y seguir escribiendo: la vista no debe parpadear; al cambiar filtros debe repintarse y, en Tablero, las columnas deben volver al inicio.
+3. En Recursos, alternar favoritos, categoría y búsqueda: tarjetas, orden, botones y contadores deben quedar iguales. En Biblioteca, entrar/salir de carpetas, buscar y limpiar filtros.
+4. Confirmar que el buscador conserva el foco, sin errores en consola, y revisar en móvil.
+
+Próximos candidatos: medir antes de optimizar el costo de derivar HTML (`resourceResultsHTML`, `libraryBrowserHTML`) por tecla; valorar debounce solo si el propietario acepta el cambio de comportamiento. Extracciones de vistas de autenticación/roles quedan fuera hasta coordinar con ChatGPT; inventarios y CV fuera.
