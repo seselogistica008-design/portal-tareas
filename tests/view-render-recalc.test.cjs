@@ -110,6 +110,8 @@ function loadApp() {
 
   const counters = {
     updateHTML: 0,
+    getUser: 0,
+    userIds: [],
     getTasks: 0,
     getResources: 0,
     getResourceFavorites: 0,
@@ -128,7 +130,7 @@ function loadApp() {
     PRIORITIES,
     AVATAR_COLORS: [],
     getSessionUser() { return null; },
-    getUser(id) { return users[id] || null; },
+    getUser(id) { counters.getUser += 1; counters.userIds.push(id); return users[id] || null; },
     getUsers() { return Object.values(users); },
     getTasks() { counters.getTasks += 1; return tasks; },
     getResources() { counters.getResources += 1; return resources; },
@@ -203,12 +205,12 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshResources, refreshLibrary, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
   app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true };
-  return { app, state: app.state, counters, elements, favorites, documents, folders, categories, versions };
+  return { app, state: app.state, counters, elements, favorites, documents, folders, categories, versions, tasks, users };
 }
 
 function searchTarget(selector, value) {
@@ -565,4 +567,110 @@ test('Biblioteca refleja mutaciones de versión, carpeta y categoría entre rend
   assert.ok(html.includes('guia-ingreso-2028.pdf'));
   assert.ok(html.includes('Operaciones 2027'));
   assert.ok(html.includes('Manuales 2027'));
+});
+
+test('Tablero y Lista resuelven cada usuario responsable una vez por render', () => {
+  const { app, state, counters, elements, tasks } = loadApp();
+  const repeated = [['u1'], ['u2'], ['u1', 'u2'], ['u1', 'u2'], ['u1'], ['u2'], ['u1', 'u2'], ['u1'], ['u2'], ['u1', 'u2']];
+  repeated.forEach(function (assigneeIds, index) {
+    tasks.push({
+      id: 'tx' + (index + 1),
+      title: 'Tarea extra ' + (index + 1),
+      description: '',
+      status: index % 2 ? 'todo' : 'doing',
+      priority: index % 2 ? 'medium' : 'high',
+      department: 'general',
+      createdBy: 'u1',
+      assigneeIds: assigneeIds,
+      createdAt: '2026-12-' + String(10 + index).padStart(2, '0') + 'T10:00:00.000Z',
+      updatedAt: '2026-12-' + String(10 + index).padStart(2, '0') + 'T12:00:00.000Z',
+      comments: []
+    });
+  });
+
+  resetCounters(counters);
+  app.refreshBoard();
+  assert.equal(counters.getUser, 2);
+  assert.equal(counters.userIds.length, 2);
+  assert.deepEqual([...counters.userIds].sort(), ['u1', 'u2']);
+  const boardHtml = elements['board-results'].innerHTML;
+  assert.ok(boardHtml.includes('Ana'));
+  assert.ok(boardHtml.includes('Beto'));
+  assert.ok(boardHtml.includes('Tarea extra 10'));
+
+  state.list.status = 'all';
+  resetCounters(counters);
+  app.refreshList();
+  assert.equal(counters.getUser, 2);
+  assert.equal(counters.userIds.length, 2);
+  assert.deepEqual([...counters.userIds].sort(), ['u1', 'u2']);
+  const listHtml = elements['list-results'].innerHTML;
+  assert.ok(listHtml.includes('Ana'));
+  assert.ok(listHtml.includes('Beto'));
+  assert.ok(listHtml.includes('Tarea extra 10'));
+});
+
+test('mutaciones de usuarios y responsables se reflejan sin caché persistente', () => {
+  const { app, state, counters, elements, tasks, users } = loadApp();
+  resetCounters(counters);
+  app.refreshBoard();
+  assert.equal(counters.getUser, 2);
+  assert.ok(elements['board-results'].innerHTML.includes('Ana'));
+  assert.ok(elements['board-results'].innerHTML.includes('Beto'));
+
+  users.u1.name = 'Ana Nueva';
+  users.u3 = { id: 'u3', name: 'Carla', role: 'member', department: 'general', active: true, avatar: null, avatarPreset: null };
+  tasks.find(function (task) { return task.id === 't3'; }).assigneeIds = ['u1', 'u3'];
+  resetCounters(counters);
+  app.refreshBoard();
+  assert.equal(counters.getUser, 3);
+  assert.deepEqual([...counters.userIds].sort(), ['u1', 'u2', 'u3']);
+  let boardHtml = elements['board-results'].innerHTML;
+  assert.ok(boardHtml.includes('Ana Nueva'));
+  assert.ok(boardHtml.includes('Carla'));
+  assert.ok(boardHtml.includes('Beto'));
+
+  delete users.u2;
+  resetCounters(counters);
+  app.refreshBoard();
+  assert.equal(counters.getUser, 3);
+  boardHtml = elements['board-results'].innerHTML;
+  assert.ok(boardHtml.includes('Ana Nueva'));
+  assert.ok(boardHtml.includes('Carla'));
+  assert.ok(!boardHtml.includes('Beto'));
+  assert.equal(boardHtml.match(/<span>Sin responsable<\/span>/g).length, 1);
+
+  state.list.status = 'all';
+  resetCounters(counters);
+  app.refreshList();
+  assert.equal(counters.getUser, 3);
+  const listHtml = elements['list-results'].innerHTML;
+  assert.ok(listHtml.includes('Ana Nueva'));
+  assert.ok(listHtml.includes('Carla'));
+  assert.ok(!listHtml.includes('Beto'));
+});
+
+test('los permisos de Lista se conservan con el resolvedor local de usuarios', () => {
+  const { app, state, counters, elements } = loadApp();
+  state.list.status = 'all';
+  state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true };
+  resetCounters(counters);
+  app.refreshList();
+  assert.equal(counters.getUser, 2);
+  assert.equal((elements['list-results'].innerHTML.match(/class="row-delete"/g) || []).length, 3);
+
+  state.user = { id: 'u1', name: 'Ana', role: 'member', department: 'general', active: true };
+  resetCounters(counters);
+  app.refreshList();
+  assert.equal(counters.getUser, 2);
+  const html = elements['list-results'].innerHTML;
+  assert.equal((html.match(/class="row-delete"/g) || []).length, 1);
+  assert.ok(html.includes('Ana'));
+  assert.ok(html.includes('Beto'));
+
+  resetCounters(counters);
+  app.refreshBoard();
+  assert.equal(counters.getUser, 2);
+  assert.ok(elements['board-results'].innerHTML.includes('Ana'));
+  assert.ok(elements['board-results'].innerHTML.includes('Beto'));
 });

@@ -1507,24 +1507,34 @@ function authLayout(cardHTML) {
     return DB.getUser(id) || (DB.getTaskUser ? DB.getTaskUser(id) : null);
   }
 
+  // Resolvedor local por render: se crea y se descarta en cada vista.
+  function taskUserLookup() {
+    const users = new Map();
+    return function (id) {
+      if (!users.has(id)) users.set(id, taskUserById(id));
+      return users.get(id);
+    };
+  }
+
   function taskHasAssignee(task, userId) {
     return taskAssigneeIds(task).indexOf(userId) !== -1;
   }
 
-  function taskAssigneeUsers(task) {
-    return taskAssigneeIds(task).map(taskUserById).filter(Boolean);
+  function taskAssigneeUsers(task, resolveUser) {
+    const loadUser = resolveUser || taskUserById;
+    return taskAssigneeIds(task).map(function (id) { return loadUser(id); }).filter(Boolean);
   }
 
-  function taskAssigneeLabel(task) {
-    const assignees = taskAssigneeUsers(task);
-    if (!assignees.length) return 'Sin responsable';
-    return assignees.map(function (user) { return user.name; }).join(', ');
+  function taskAssigneeLabel(task, assignees) {
+    const users = assignees || taskAssigneeUsers(task);
+    if (!users.length) return 'Sin responsable';
+    return users.map(function (user) { return user.name; }).join(', ');
   }
 
-  function taskAssigneeAvatars(task, size, interactive) {
-    const assignees = taskAssigneeUsers(task);
-    if (!assignees.length) return avatar(null, size || 'xs');
-    return '<span class="avatar-stack">' + assignees.map(function (user) { return interactive ? profileTrigger(user, size || 'xs') : avatar(user, size || 'xs'); }).join('') + '</span>';
+  function taskAssigneeAvatars(task, size, interactive, assignees) {
+    const users = assignees || taskAssigneeUsers(task);
+    if (!users.length) return avatar(null, size || 'xs');
+    return '<span class="avatar-stack">' + users.map(function (user) { return interactive ? profileTrigger(user, size || 'xs') : avatar(user, size || 'xs'); }).join('') + '</span>';
   }
 
   function canChangeTaskAssignees(task, user) {
@@ -1971,6 +1981,7 @@ function authLayout(cardHTML) {
       });
     }
     const tasks = getBoardTasks();
+    const resolveUser = taskUserLookup();
     const hasFilters = !!(state.board.q.trim() || state.board.assignee !== 'all' || state.board.priority !== 'all');
     return '<div class="nexus-board-summary"><span><strong>' + tasks.length + '</strong> de ' + all.length + ' tareas visibles</span><span>' + (hasFilters ? 'Filtros activos' : 'Todos los estados') + '</span></div>' + '<div class="board">' + STATUSES.map(function (status) {
       const column = sortForView(tasks.filter(function (t) { return t.status === status.id; }));
@@ -1982,19 +1993,20 @@ function authLayout(cardHTML) {
           (status.id === 'done' ? '' : '<button type="button" class="icon-btn board-add" data-action="new-task" data-status="' + status.id + '" title="Nueva tarea en ' + status.name + '" aria-label="Nueva tarea en ' + status.name + '">' + icon('plus', 16) + '</button>') +
         '</header>' +
         '<div class="board-col-body" data-status="' + status.id + '" role="region" tabindex="0" aria-label="Tareas en ' + esc(status.name) + '">' +
-          (column.length ? column.map(taskCardHTML).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
+          (column.length ? column.map(function (task) { return taskCardHTML(task, resolveUser); }).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
         '</div>' +
       '</section>';
     }).join('') + '</div>';
   }
 
-  function taskCardHTML(task) {
+  function taskCardHTML(task, resolveUser) {
+    const assignees = taskAssigneeUsers(task, resolveUser);
     return '<article class="task-card prio-' + task.priority + '" draggable="true" data-task-id="' + task.id + '" data-action="open-task" tabindex="0" aria-label="Abrir ' + esc(task.title) + '">' +
       '<div class="task-card-top">' + priorityBadge(task.priority) + '<span class="task-card-created">' + esc(formatCreatedAt(task.createdAt)) + '</span></div>' +
       '<h3 class="task-card-title">' + esc(task.title) + '</h3>' +
       (task.description ? '<p class="task-card-desc">' + esc(truncate(RichText.preview(task.description), 110)) + '</p>' : '') +
       '<div class="task-card-foot">' +
-        '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs', true) + '<span>' + esc(taskAssigneeLabel(task)) + '</span></span>' +
+        '<span class="task-assignee">' + taskAssigneeAvatars(task, 'xs', true, assignees) + '<span>' + esc(taskAssigneeLabel(task, assignees)) + '</span></span>' +
         (task.comments.length ? '<span class="meta-count">' + icon('message', 14) + task.comments.length + '</span>' : '') +
       '</div>' +
     '</article>';
@@ -2091,6 +2103,7 @@ function authLayout(cardHTML) {
       }) + '</div>';
     }
 
+    const resolveUser = taskUserLookup();
     return '<p class="results-hint">' + tasks.length + ' de ' + all.length + ' ' + plural(all.length, 'tarea', 'tareas') + '</p>' +
       '<div class="card table-card">' +
         '<div class="task-row task-row-head">' +
@@ -2099,6 +2112,7 @@ function authLayout(cardHTML) {
         tasks.map(function (t) {
           const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
           const canDelete = canDeleteTask(t, state.user);
+          const assignees = taskAssigneeUsers(t, resolveUser);
           return '<div class="task-row-wrap">' +
             '<a class="task-row" href="#/tarea/' + t.id + '">' +
               '<span class="cell-title">' +
@@ -2110,7 +2124,7 @@ function authLayout(cardHTML) {
               '</span>' +
               '<span class="cell">' + statusBadge(t.status) + '</span>' +
               '<span class="cell">' + priorityBadge(t.priority) + '</span>' +
-              '<span class="cell cell-assignee">' + taskAssigneeAvatars(t, 'xs') + '<span>' + esc(taskAssigneeLabel(t)) + '</span></span>' +
+              '<span class="cell cell-assignee">' + taskAssigneeAvatars(t, 'xs', false, assignees) + '<span>' + esc(taskAssigneeLabel(t, assignees)) + '</span></span>' +
               '<span class="cell cell-comments">' + (t.comments.length ? icon('message', 14) + t.comments.length : '') + '</span>' +
             '</a>' +
             (canDelete ? '<button type="button" class="row-delete" data-action="delete-task" data-id="' + t.id + '" title="Eliminar tarea" aria-label="Eliminar tarea">' + icon('trash', 15) + '</button>' : '') +
