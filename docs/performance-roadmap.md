@@ -71,7 +71,7 @@ Pendiente para próximas entregas: paginación explícita de tareas, recursos o 
 
 ## Fase 5 · concurrencia del detalle y de la sesión
 
-- La carga del detalle comprueba la tarea que sigue visible antes de publicar historial y adjuntos, incluso después de firmar URLs. Las respuestas de otra vista se descartan; volver rápidamente A → B → A permite reutilizar la solicitud de A si aún es válida. No se marca como cargado un resultado descartado.
+- La carga del detalle comprueba la tarea que sigue visible antes de publicar historial y adjuntos y antes de marcarla como cargada. Las firmas actúan sobre los objetos de esa respuesta y no vuelven a publicar la lista tras operaciones de alta/baja. Las respuestas de otra vista se descartan; volver rápidamente A → B → A permite reutilizar la solicitud de A si aún es válida. No se marca como cargado un resultado descartado.
 - Una solicitud de ruta obsoleta no vuelve a pintar ni muestra errores en otra sesión. Si una solicitud vigente terminó sin aplicar sus datos (por navegación), la vista solicita únicamente los módulos pendientes, sin esperar el sondeo de 30 s.
 - La generación de sesión se comprueba antes de iniciar módulos tras cargar perfiles y después de operaciones asíncronas de verificación de acceso e hidratación. Se reinicia el estado de carga de la vista al mostrar autenticación, cuenta pendiente o arranque.
 - Sin cambios en SQL, RLS, permisos, estilos, Inventarios o Resumir CV. El número de consultas en navegación normal se conserva; las respuestas de detalle que ya no corresponde mostrar no desencadenan solicitudes adicionales de firmas. Caché v187.
