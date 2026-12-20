@@ -444,7 +444,9 @@
 
   async function refreshPortalData() {
     const startRoute = parseRoute();
+    const syncSession = routeDataSession;
     const result = await DB.refreshData(dataModulesForRoute(startRoute, state.user), dataOptionsForRoute(startRoute));
+    if (syncSession !== routeDataSession) return;
     if (result.status === 'pending') {
       state.user = DB.getSessionUser() || result.profile;
       renderPending();
@@ -877,11 +879,20 @@
   }
 
   function dataOptionsForRoute(route) {
-    return route.name === 'task' && route.id ? { taskId: route.id } : null;
+    if (route.name !== 'task' || !route.id) return null;
+    const taskId = route.id;
+    return {
+      taskId: taskId,
+      isTaskDetailCurrent: function () {
+        const current = parseRoute();
+        return current.name === 'task' && current.id === taskId;
+      }
+    };
   }
 
   let routeDataRequest = null;
   let routeDataError = null;
+  let routeDataSession = 0;
 
   function routeDataKey(route, modules) {
     return route.name + ':' + (route.id || '') + ':' + (route.section || '') + '|' + modules.join(',');
@@ -908,19 +919,22 @@
     const key = routeDataKey(route, modules);
     if (routeDataRequest && routeDataRequest.key === key) return;
     routeDataError = null;
-    const request = { key: key };
+    const request = { key: key, owner: state.user.id };
     request.promise = DB.ensureData(modules, dataOptionsForRoute(route)).then(function () {
-      if (routeDataRequest === request) routeDataRequest = null;
+      if (routeDataRequest !== request) return;
+      routeDataRequest = null;
       const current = parseRoute();
       const owner = DB.getSessionUser();
-      if (state.user && owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key && DB.hasData(modules, dataOptionsForRoute(current))) render();
+      // Si la carga se descartó por navegación, render vuelve a solicitar los
+      // módulos que falten en vez de dejar el skeleton hasta el próximo sondeo.
+      if (state.user && owner && owner.active && owner.id === request.owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key) render();
     }, function (error) {
       if (routeDataRequest !== request) return;
       routeDataRequest = null;
       routeDataError = { key: key, message: (error && error.message) || 'No se pudieron cargar los datos de esta sección.' };
       const current = parseRoute();
       const owner = DB.getSessionUser();
-      if (state.user && owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key) render();
+      if (state.user && owner && owner.active && owner.id === request.owner && routeDataKey(current, dataModulesForRoute(current, owner)) === key) render();
     });
     routeDataRequest = request;
   }
@@ -1112,6 +1126,9 @@ function authLayout(cardHTML) {
   }
 
   function renderAuth() {
+    routeDataSession += 1;
+    routeDataRequest = null;
+    routeDataError = null;
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     const mode = state.authMode || 'login';
@@ -1204,6 +1221,9 @@ function authLayout(cardHTML) {
   }
 
   function renderPending() {
+    routeDataSession += 1;
+    routeDataRequest = null;
+    routeDataError = null;
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     const me = state.user || DB.getSessionUser();
@@ -1226,6 +1246,9 @@ function authLayout(cardHTML) {
   }
 
   function renderBoot() {
+    routeDataSession += 1;
+    routeDataRequest = null;
+    routeDataError = null;
     destroyInventoryMount();
     document.title = 'Conectando · Portal360';
     if (bootPlaceholder) appEl.replaceChildren(bootPlaceholder.cloneNode(true));
@@ -1233,6 +1256,9 @@ function authLayout(cardHTML) {
   }
 
   function renderBootError(message) {
+    routeDataSession += 1;
+    routeDataRequest = null;
+    routeDataError = null;
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     document.title = 'Sin conexión · Portal360';
