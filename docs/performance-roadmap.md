@@ -420,3 +420,53 @@ Checklist manual del propietario:
 5. Subir una nueva versión a un documento y renombrar una carpeta/categoría (como admin): la vista debe reflejarlo al refrescar, sin valores obsoletos; revisar consola y móvil.
 
 Próximos candidatos: medir resoluciones repetidas de usuarios (`DB.getUser`) y ordenamientos de listas dentro de un render; cualquier nueva optimización debe crear estructuras locales por render y añadir prueba de mutación/permisos. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.
+
+## Fase 10f · usuarios de responsables una vez por render en Tablero y Lista (#178)
+
+Contexto y diagnóstico (arnés Node con `assets/app.js` real en `vm` y DOM/DB falsos; 18 tareas, 4 usuarios, 3 con responsables, comentarios y estados variados; sin navegador):
+- `taskCardHTML` (Tablero) y cada fila de Lista llamaban por separado a `taskAssigneeAvatars` y `taskAssigneeLabel`; ambas funciones volvían a resolver los mismos responsables con `DB.getUser` (o `DB.getTaskUser`). Con 21 asignaciones, Tablero hacía 42 lecturas para 3 usuarios únicos y Lista 36 para 3 usuarios únicos.
+- Candidatos evaluados en el mismo arnés (antes): Resumen 37 `DB.getUser` (4 únicos) + 5 `DB.getUsers` y varios recorridos de tareas; dashboard de área 5 `DB.getUser`; detalle de tarea 2 `DB.getUser` (1 único). También se revisaron filtros/ordenamientos: `getBoardTasks` + columnas por estado, doble `DB.getTasks()` en Tablero/Lista (devuelve la misma referencia en `cloud.js`), y versiones/favoritos ya resueltos en fases 10d/10e. No se cambió el ordenamiento porque su beneficio es menor y tocaría particiones/orden estable.
+- Candidato elegido por mayor beneficio comprobable y menor riesgo: **resolución de usuarios responsables por render en Tablero y Lista**, que comparten `taskAssigneeUsers`. Resumen queda como siguiente candidato (mayor superficie: eventos, `getUsers` y agregados por usuario).
+
+Cambio:
+- `assets/app.js`: nuevo `taskUserLookup()` que devuelve un resolvedor con `Map` local por render (se crea y se descarta en cada construcción) usando `taskUserById` (`DB.getUser` y respaldo `DB.getTaskUser`). `taskAssigneeUsers(task, resolveUser)` acepta el resolvedor; `taskAssigneeLabel` y `taskAssigneeAvatars` aceptan los responsables ya calculados y mantienen el respaldo directo a `DB` para los demás llamadores. `boardResultsHTML` crea el resolvedor una vez y `taskCardHTML` calcula los responsables una vez por tarjeta; `listResultsHTML` hace lo equivalente por fila. Sin caché persistente entre renders, rutas, sesiones ni usuarios.
+- `sw.js`: `CACHE_VERSION` v196 → v197; sin cambios de estrategia PWA ni precache.
+- `tests/view-render-recalc.test.cjs`: 16 pruebas (3 nuevas): Tablero/Lista resuelven cada usuario una vez (2 lecturas para 13 tareas con responsables repetidos), mutación de nombre/usuarios/tareas y desaparición de usuario entre renders sin caché obsoleta, y permisos de Lista (superadmin vs miembro: botones de eliminar y mismos datos) más Tablero. El resto de pruebas de fases anteriores sigue pasando.
+- `docs/performance-roadmap.md`: esta sección.
+
+Medición determinista (antes/después; mismo hash HTML en las cinco vistas):
+| Vista / escenario | Antes: `DB.getUser` (únicos) | Después | `DB.getUsers` | HTML |
+| --- | --- | --- | --- | --- |
+| Tablero, 18 tareas (3 usuarios únicos) | 42 (3) | 3 | 0 → 0 | idéntico |
+| Lista, 18 tareas (3 usuarios únicos) | 36 (3) | 3 | 0 → 0 | idéntico |
+| Resumen general (no modificado) | 37 (4) | 37 | 5 → 5 | idéntico |
+| Dashboard RH (no modificado) | 5 (3) | 5 | 0 → 0 | idéntico |
+| Detalle de tarea (no modificado) | 2 (1) | 2 | 0 → 0 | idéntico |
+
+Son conteos deterministas de llamadas del arnés; no representan tiempos ni porcentajes de navegador.
+
+Riesgos y mitigación: el resolvedor es local a cada render (una mutación o cambio de permisos en el siguiente render se lee de nuevo); se conserva el orden de `assigneeIds` y el filtrado de usuarios nulos; el respaldo `DB.getTaskUser` no cambia; la salida HTML es idéntica byte a byte en el arnés. No se toca autenticación, permisos ni SQL.
+
+Medición de archivos (LF, bytes UTF-8):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8712 líneas · 415 617 B | 8726 líneas · 416 304 B |
+| `assets/view-components.js` | 178 líneas · 7 538 B | igual |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| Total JS de shell | 13 437 líneas · 621 428 B | 13 451 líneas · 622 115 B (+0.11 %) |
+| `tests/view-components.test.cjs` | 261 líneas · 12 259 B | igual |
+| `tests/view-render-recalc.test.cjs` | 568 líneas · 26 960 B | 676 líneas · 31 397 B |
+
+Verificación: `node --check` de `assets/app.js`, `sw.js` y `tests/view-render-recalc.test.cjs`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 16/16; CI completo. Sin pruebas de navegador ni E2E.
+
+Reversión: revertir el PR (restaurar `taskAssigneeUsers`/`taskAssigneeLabel`/`taskAssigneeAvatars` y las llamadas directas en Tablero/Lista; retirar `taskUserLookup` y las 3 pruebas nuevas; bajar `CACHE_VERSION` a v196). Sin cambios de datos, SQL ni permisos.
+
+Checklist manual del propietario:
+1. Recargar una vez (service worker v197) y revisar Tablero y Tareas en claro/oscuro.
+2. Confirmar que las tarjetas/filas muestran los mismos avatares, nombres y orden que antes, incluidos varios responsables y tareas sin responsable.
+3. Probar búsquedas y filtros de Tablero/Lista; las columnas y contadores deben conservarse y el rendimiento no debe degradarse.
+4. Reasignar tareas o cambiar un nombre de usuario (como admin) y refrescar: debe verse el cambio sin recargar la página completa; con un perfil miembro comprobar que los botones de eliminar/editar siguen sus permisos.
+5. Revisar consola y móvil; sin cambios esperados en Resumen, Recursos, Biblioteca, inventarios ni CV.
+
+Próximos candidatos: resolver por render los usuarios y `DB.getUsers()` repetidos en Resumen (incluidos creadores, comentarios y eventos) y agregar los conteos por persona en una sola pasada; valorar recorridos de columnas de Tablero y usuarios de creadores en Biblioteca/Recursos. Cualquier nueva optimización debe usar estructuras locales por render, medir antes/después y añadir pruebas de mutación/permisos. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.
