@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v189';
+const CACHE_VERSION = 'portal-tareas-v190';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -24,6 +24,7 @@ const APP_SHELL = [
   './assets/config.js',
   './assets/cloud.js',
   './assets/cv-core.js',
+  './assets/rich-text.js',
   './assets/icons.js',
   './assets/emoji-data.js',
   './assets/qr-tool.js',
@@ -59,34 +60,18 @@ function absolute(path) {
   return new URL(path, self.location.href).href;
 }
 
-function fetchWithTimeout(request, timeout) {
+function fetchWithTimeout(request, timeout, options) {
   return new Promise(function (resolve, reject) {
     const controller = new AbortController();
     const timer = setTimeout(function () {
       controller.abort();
       reject(new Error('Tiempo de espera agotado'));
     }, timeout);
-
-    fetch(request, { signal: controller.signal }).then(
-      function (response) {
-        clearTimeout(timer);
-        resolve(response);
-      },
-      function (error) {
-        clearTimeout(timer);
-        reject(error);
-      }
+    fetch(request, Object.assign({}, options || {}, { signal: controller.signal })).then(
+      function (response) { clearTimeout(timer); resolve(response); },
+      function (error) { clearTimeout(timer); reject(error); }
     );
   });
-}
-
-function putInCache(request, response) {
-  if (!response || !response.ok) return response;
-  const copy = response.clone();
-  caches.open(CACHE_VERSION).then(function (cache) {
-    cache.put(request, copy).catch(function () { /* caché llena o no disponible */ });
-  });
-  return response;
 }
 
 function currentCacheMatch(request) {
@@ -95,38 +80,21 @@ function currentCacheMatch(request) {
   });
 }
 
-function cacheFirst(request) {
-  return currentCacheMatch(request).then(function (cached) {
-    const network = fetchWithTimeout(request, NETWORK_TIMEOUT)
-      .then(function (response) {
-        return putInCache(request, response);
-      })
-      .catch(function () {
-        return cached || Response.error();
-      });
+const SHELL_URLS = new Set(APP_SHELL.map(absolute));
 
-    return cached || network;
+function cachedShell(request) {
+  return currentCacheMatch(request).then(function (cached) {
+    if (cached) return cached;
+    // Do not fall through to a different deployment if a cache entry is lost.
+    return new Response('Recurso de Portal360 no disponible en la caché actual.', {
+      status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+    });
   });
 }
 
-// El código y los estilos se piden primero a la red para que un despliegue
-// nuevo no quede oculto por una caché anterior. Sin conexión se responde con
-// la copia local.
-function networkFirst(request) {
-  return fetchWithTimeout(request, NETWORK_TIMEOUT)
-    .then(function (response) {
-      if (!response || !response.ok) {
-        return currentCacheMatch(request).then(function (cached) {
-          return cached || response || Response.error();
-        });
-      }
-      return putInCache(request, response);
-    })
-    .catch(function () {
-      return currentCacheMatch(request).then(function (cached) {
-        return cached || Response.error();
-      });
-    });
+function liveNetwork(request) {
+  // Files outside the static shell are never cached.
+  return fetchWithTimeout(request, NETWORK_TIMEOUT);
 }
 
 function verifyPrecache(cache) {
@@ -168,7 +136,7 @@ function precache() {
 self.addEventListener('install', function (event) {
   event.waitUntil(
     precache().then(function () {
-      return self.skipWaiting();
+      return true;
     })
   );
 });
@@ -212,68 +180,40 @@ function isSameOriginGet(request) {
 
 self.addEventListener('fetch', function (event) {
   const request = event.request;
-
   if (!isSameOriginGet(request)) return;
-
   const url = new URL(request.url);
   if (url.pathname.endsWith('/sw.js')) return;
 
-  /* Navegación: red con tiempo máximo. Si GitHub Pages no responde, se usa
-     inmediatamente la copia local o la página de sin conexión. */
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetchWithTimeout(request, NETWORK_TIMEOUT)
+      fetchWithTimeout(request, NETWORK_TIMEOUT, { cache: 'no-store' })
         .then(function (response) {
-          return putInCache(request, response);
+          if (response && response.ok) return response;
+          return currentCacheMatch(absolute('./index.html')).then(function (cached) {
+            return cached || response;
+          });
         })
         .catch(function () {
-          return currentCacheMatch(absolute('./index.html'))
-            .then(function (cached) {
-              return (
-                cached ||
-                currentCacheMatch(absolute('./offline.html')).then(function (offline) {
-                  return offline || new Response('Sin conexión', {
-                    status: 503,
-                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-                  });
-                })
-              );
+          return currentCacheMatch(absolute('./index.html')).then(function (cached) {
+            if (cached) return cached;
+            return currentCacheMatch(absolute('./offline.html')).then(function (offline) {
+              return offline || new Response('Sin conexión', {
+                status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+              });
             });
+          });
         })
     );
     return;
   }
 
-  /* Código y estilos: red primero para no servir una versión vieja tras un
-     despliegue. Si la red falla, se usa la copia local. */
-  if (request.destination === 'script' || request.destination === 'style') {
-    event.respondWith(networkFirst(request));
+  // All scripts/styles/assets in one controlled document come from the
+  // active worker's complete shell cache, not from a moving GitHub Pages main.
+  if (SHELL_URLS.has(url.href)) {
+    event.respondWith(cachedShell(request));
     return;
   }
 
-  /* Iconos, fuentes, imágenes y manifiesto: caché primero para que la app
-     abra rápido y siga disponible sin conexión. */
-  if (
-    request.destination === 'worker' ||
-    request.destination === 'image' ||
-    request.destination === 'font' ||
-    request.destination === 'manifest'
-  ) {
-    event.respondWith(cacheFirst(request));
-    return;
-  }
-
-  /* Resto de peticiones del mismo origen: red con tiempo máximo y respaldo
-     local. */
-  event.respondWith(
-    fetchWithTimeout(request, NETWORK_TIMEOUT)
-      .then(function (response) {
-        return putInCache(request, response);
-      })
-      .catch(function () {
-        return currentCacheMatch(request).then(function (cached) {
-          return cached || new Response('', { status: 504 });
-        });
-      })
-  );
+  // No arbitrary same-origin URL (or Supabase cross-origin URL) is cached.
+  event.respondWith(liveNetwork(request));
 });
