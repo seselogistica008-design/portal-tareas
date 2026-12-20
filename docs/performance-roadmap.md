@@ -77,3 +77,39 @@ Pendiente para próximas entregas: paginación explícita de tareas, recursos o 
 - Sin cambios en SQL, RLS, permisos, estilos, Inventarios o Resumir CV. El número de consultas en navegación normal se conserva; las respuestas de detalle que ya no corresponde mostrar no desencadenan solicitudes adicionales de firmas. Caché v187.
 - Validación pendiente del propietario: cambiar A → B → A con red lenta; repetir con A ya en caché, cambiar a otra vista en medio del refresco, cerrar/reabrir sesión e intentar con una cuenta distinta o pendiente; comprobar detalle, adjuntos, edición y errores/reintentos. No se ejecutan pruebas del portal ni navegador por AGENTS.md.
 - Reversión: revertir el PR completo; no requiere restaurar datos ni SQL.
+
+## Fase 6 · diagnóstico SQL y optimización de RLS
+
+Diagnóstico de solo lectura con el MCP de Supabase (sin datos de negocio):
+- Asesores: `unindexed_foreign_keys` (14, en inventario, notificaciones y mensajes) y `unused_index` (53). No se eliminó ningún índice por poco uso ni se crearon todos los sugeridos; tampoco se tocaron inventario, CV ni permisos.
+- `pg_stat_statements` mostró consultas de lectura/conteo sobre comentarios, historial y adjuntos con tiempos desproporcionados para tablas pequeñas y millones de `seq_scan` sobre `profiles`.
+- `EXPLAIN (ANALYZE, BUFFERS)` como `authenticated` mostró que las políticas SELECT reevaluaban por fila `is_active()`, `can_view_task(task_id)`, `can_view_task_row_ids(...)`, `can_view_library_department(...)`, `is_private_space_member()` y `is_*()`. Esas funciones `SECURITY DEFINER` consultan `profiles` en cada fila. Las lecturas y los volúmenes actuales son pequeños (decenas de filas) y quedan lejos del límite de filas de PostgREST; no se añadió paginación porque truncaría KPIs, búsqueda local o Tablero, o exigiría una arquitectura mayor.
+
+Cambio aplicado (13 políticas SELECT; mismas reglas de acceso, sin tocar escrituras, funciones ni permisos):
+- `tasks_select_visible`: equivalente a `can_view_task_row_ids(department, assignee_ids, created_by)` con el contexto de sesión en InitPlan (`(select public.is_active())`, `(select auth.uid())`, `is_super_admin`, `is_admin`, `current_department`) y comparaciones por fila de `department`, `assignee_ids` y `created_by`.
+- `comments_select_visible`, `task_history_select_visible`, `task_attachments_select_visible`: `task_id in (select id from public.tasks)`. La política SELECT de `tasks` (misma regla que `can_view_task`) se resuelve una vez por consulta como subplan hash.
+- `resources_select_active`, `profiles_select`, `library_documents_select_department`, `library_folders_select_department`: contexto de sesión envuelto en `(select ...)`; se conserva la condición por fila de audiencia o departamento.
+- `library_versions_select_department`: `document_id in (select id from public.library_documents)` (evita evaluar dos veces la política de documentos).
+- `private_space_entries/images/replies/reactions_select_members`: `(select public.is_private_space_member())`.
+- `supabase/schema.sql` actualizado. La migración operativa se aplicó fuera del repo con el MCP de Supabase. Reversión: `ALTER POLICY` de las 13 políticas a sus definiciones previas capturadas de `pg_policies`; no requiere cambios de datos.
+
+Medición (EXPLAIN ANALYZE en caliente, administrador general activo; Execution Time y `shared hit`):
+| Consulta | Antes | Después |
+| --- | --- | --- |
+| tareas | 1.036 ms · 30 buffers | 0.440 ms · 5 buffers |
+| comentarios | 3.469 ms · 270 buffers | 0.491 ms · 7 buffers |
+| historial | 2.361 ms · 187 buffers | 0.433 ms · 6 buffers |
+| adjuntos | 1.341 ms · 65 buffers | 0.400 ms · 6 buffers |
+| recursos | 0.544 ms · 17 buffers | 0.353 ms · 3 buffers |
+| documentos de biblioteca | 0.348 ms · 9 buffers | 0.389 ms · 3 buffers |
+| versiones de biblioteca | 0.623 ms · 18 buffers | 0.392 ms · 4 buffers |
+| entradas de Mi espacio | 0.449 ms · 18 buffers | 0.223 ms · 3 buffers |
+| perfiles | 0.433 ms · 6 buffers | 0.343 ms · 3 buffers |
+
+En tablas de pocas filas el tiempo absoluto es bajo y las diferencias sub-milisegundo son ruido; el trabajo por fila y los buffers bajan de forma consistente y el ahorro crece con el número de filas. La tabla `library_folders` (vacía) no mostró diferencia relevante.
+
+Equivalencia: prueba transaccional con `ROLLBACK` y datos sintéticos (8 perfiles: admin general, admin de IT, admin de RH, miembros de General/IT/RH activos e inactivos; tareas con y sin responsables, multirresponsables, creador y autoría; comentarios, historial, adjuntos, recursos de las 5 audiencias y biblioteca con documentos/versiones en las 3 áreas). Se compararon conteo y hash de claves naturales de las filas visibles antes y después por perfil: 8/8 iguales, 0 diferencias.
+
+Notas de coordinación:
+- Sin cambios de frontend: `CACHE_VERSION` sigue en v187. Validación visual y tiempos reales en navegador quedan para el propietario.
+- Se detectó una diferencia previa entre producción y `schema.sql` en `library_categories_select_active` y las políticas de gestión de `library_categories`; está fuera del alcance de esta fase y no se modificó. Reconciliar con ChatGPT antes de cualquier cambio.
