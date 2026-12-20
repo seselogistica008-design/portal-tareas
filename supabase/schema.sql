@@ -2816,20 +2816,36 @@ alter table public.library_documents enable row level security;
 alter table public.library_document_versions enable row level security;
 
 -- Categorias: visibles para el equipo activo; solo el admin general las administra.
+-- Definiciones separadas por operacion, alineadas con produccion.
+drop policy if exists "library_categories_manage_super_admin" on public.library_categories; -- legado
 drop policy if exists "library_categories_select_active" on public.library_categories;
 create policy "library_categories_select_active"
   on public.library_categories
   for select
   to authenticated
-  using (public.is_active());
+  using (public.is_active() or public.is_super_admin());
 
-drop policy if exists "library_categories_manage_super_admin" on public.library_categories;
-create policy "library_categories_manage_super_admin"
+drop policy if exists "library_categories_insert_super_admin" on public.library_categories;
+create policy "library_categories_insert_super_admin"
   on public.library_categories
-  for all
+  for insert
+  to authenticated
+  with check (public.is_super_admin());
+
+drop policy if exists "library_categories_update_super_admin" on public.library_categories;
+create policy "library_categories_update_super_admin"
+  on public.library_categories
+  for update
   to authenticated
   using (public.is_super_admin())
   with check (public.is_super_admin());
+
+drop policy if exists "library_categories_delete_super_admin" on public.library_categories;
+create policy "library_categories_delete_super_admin"
+  on public.library_categories
+  for delete
+  to authenticated
+  using (public.is_super_admin());
 
 -- Carpetas: lectura por departamento; gestion solo de su area o admin general.
 drop policy if exists "library_folders_select_department" on public.library_folders;
