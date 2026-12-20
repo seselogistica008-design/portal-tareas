@@ -16,6 +16,13 @@
   const timeAgo = Format.timeAgo;
   const isThisWeek = Format.isThisWeek;
   const formatBytes = Format.formatBytes;
+  const resourceHost = Format.resourceHost;
+  const resourceInitial = Format.resourceInitial;
+  const Color = window.PortalColor;
+  const normalizeHex = Color.normalizeHex;
+  const hexToRgb = Color.hexToRgb;
+  const rgbToHex = Color.rgbToHex;
+  const mixHex = Color.mixHex;
 
   const STATUSES = DB.STATUSES;
   const PRIORITIES = DB.PRIORITIES;
@@ -225,37 +232,6 @@
   }
   let currentTheme = themePreference === 'system' ? systemTheme() : themePreference;
   document.documentElement.setAttribute('data-theme', currentTheme);
-
-  function normalizeHex(value, fallback) {
-    return /^#[0-9a-fA-F]{6}$/.test(String(value || '')) ? String(value).toLowerCase() : fallback;
-  }
-
-  function hexToRgb(hex) {
-    const value = String(hex || '').replace('#', '');
-    return {
-      r: parseInt(value.slice(0, 2), 16),
-      g: parseInt(value.slice(2, 4), 16),
-      b: parseInt(value.slice(4, 6), 16)
-    };
-  }
-
-  function rgbToHex(r, g, b) {
-    function part(value) {
-      return Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0');
-    }
-    return '#' + part(r) + part(g) + part(b);
-  }
-
-  function mixHex(first, second, weightFirst) {
-    const a = hexToRgb(first);
-    const b = hexToRgb(second);
-    const weight = Math.max(0, Math.min(1, weightFirst));
-    return rgbToHex(
-      a.r * weight + b.r * (1 - weight),
-      a.g * weight + b.g * (1 - weight),
-      a.b * weight + b.b * (1 - weight)
-    );
-  }
 
   function shadeHex(hex, percent) {
     const target = percent < 0 ? '#000000' : '#ffffff';
@@ -2549,18 +2525,6 @@ function authLayout(cardHTML) {
   // Vista: Recursos / enlaces útiles
 
   const RESOURCE_CATEGORIES = ['Sistemas', 'Documentación', 'Proveedores', 'Herramientas', 'General'];
-
-  function resourceHost(url) {
-    try {
-      return new URL(url).hostname.replace(/^www\./, '');
-    } catch (error) {
-      return url;
-    }
-  }
-
-  function resourceInitial(resource) {
-    return String(resource.title || '?').trim().charAt(0).toUpperCase() || '?';
-  }
 
   function canManageResource(resource) {
     if (isSuperAdmin(state.user)) return true;

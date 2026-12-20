@@ -149,3 +149,32 @@ Verificación: `node --check` de `app.js`, `format.js`, `test-bootstrap.js` y `s
 Reversión: revertir el PR (eliminar `format.js`, devolver las funciones a `app.js`, quitar el script de `index.html`, `test-bootstrap.js` y el precache de `sw.js`, y volver `CACHE_VERSION` a v187). Sin cambios de datos ni permisos.
 
 Siguientes candidatos: (1) helpers puros de color/apariencia (`normalizeHex`, `hexToRgb`, `rgbToHex`, `mixHex`) a `assets/color.js`; (2) utilidades puras de recursos (`resourceHost`, `resourceInitial`); (3) helpers de rol/permisos de solo lectura (`isHrUser`, `isItUser`, `isSuperAdmin`, `isAreaAdmin`, `roleLabel`, `departmentLabel`) una vez acordado su contrato; (4) vistas de autenticación fuera de `app.js` en una extracción posterior con prueba de contrato. Evitar extraer bloques que dependan de `state` o del DOM sin interfaz explícita.
+
+## Fase 7b · color y utilidades de recursos
+
+Segunda extracción pequeña desde `assets/app.js`, sin cambios de comportamiento ni de diseño.
+
+- Nuevo `assets/color.js` (IIFE `'use strict'`, sin dependencias) expone `window.PortalColor` congelado con `normalizeHex`, `hexToRgb`, `rgbToHex` y `mixHex`, movidos literalmente desde `app.js`. `shadeHex`, `relativeLuminance` y `contrastInk` permanecen en `app.js` y consumen esos alias.
+- `assets/format.js` amplía `window.PortalFormat` con `resourceHost` y `resourceInitial` (mismo código que en `app.js`; `resourceHost` usa el constructor estándar `URL` y devuelve la entrada si no es una URL válida).
+- `assets/app.js` conserva los mismos nombres locales mediante alias de `window.PortalColor` y `window.PortalFormat`; no cambian llamadas, plantillas, estados, permisos, contratos ni estilos.
+- `index.html` carga `assets/color.js` antes de `assets/format.js` y `assets/app.js`; `assets/test-bootstrap.js` añade `assets/color.js` en la misma posición; `sw.js` añade `./assets/color.js` al precache del shell y sube `CACHE_VERSION` de v188 a v189.
+- `assets/cloud.js` no se tocó. Sin cambios en inventarios, CV, SQL, Supabase ni `schema.sql`.
+
+Medición (LF, bytes UTF-8; la modularidad no implica mejora de velocidad):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8804 líneas · 419 006 B | 8768 líneas · 418 099 B |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` | 95 líneas · 3 230 B | 110 líneas · 3 608 B |
+| `assets/color.js` | — | 44 líneas · 1 283 B |
+| Total JS | 13 292 líneas · 615 618 B | 13 315 líneas · 616 372 B (+0.12 %) |
+
+Interfaz: `window.PortalColor.{normalizeHex(value, fallback), hexToRgb(hex), rgbToHex(r, g, b), mixHex(first, second, weightFirst)}` y `window.PortalFormat.{resourceHost(url), resourceInitial(resource)}` además de las utilidades de la fase 7.
+
+Verificación: `node --check` de `app.js`, `color.js`, `format.js`, `test-bootstrap.js` y `sw.js`; prueba de humo en Node de las funciones nuevas y las existentes (13/13: normalización, RGB, mezcla con pesos extremos, host con/sin `www`, URL inválida, inicial y respaldo `?`); CI del PR. No se ejecutaron pruebas de navegador ni E2E.
+
+Caché del shell: `sw.js` sirve scripts y estilos con `networkFirst`, por lo que el precache no elimina por sí solo las peticiones de red y puede haber mezcla de versiones entre archivos durante un despliegue. En esta entrega no se cambia esa estrategia; queda para la revisión separada de caché PWA acordada con ChatGPT. El nuevo `color.js` sigue el mismo orden de carga y precache que `format.js`.
+
+Reversión: revertir el PR (eliminar `assets/color.js`, devolver las cuatro funciones de color a `app.js`, retirar `resourceHost`/`resourceInitial` de `format.js` y devolverlas a `app.js`, quitar el script de `index.html`, `test-bootstrap.js` y el precache, y volver `CACHE_VERSION` a v188). Sin cambios de datos ni permisos.
+
+Próximos candidatos acordados: no extraer autenticación ni helpers de roles sin coordinar antes con ChatGPT; posibles siguientes pasos son `assets/color.js` ampliado con `shadeHex`/luminancia/contraste si se acuerda el contrato, o un módulo de vistas con pruebas de contrato.
