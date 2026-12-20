@@ -72,7 +72,6 @@
   let modulePromises = {};
   let dataGeneration = 0;
   let taskDetailTaskId = null;
-  let taskDetailGeneration = 0;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
@@ -607,6 +606,7 @@
       if (entry.avatarPath && avatarCache[entry.avatarPath]) entry.avatarUrl = avatarCache[entry.avatarPath];
     });
     await hydrateAvatarUrls();
+    if (!isCurrent()) return;
     if (profile) {
       const fresh = profiles.find(function (entry) { return entry.id === profile.id; });
       if (fresh) profile = fresh;
@@ -710,26 +710,29 @@
   // Detalle de tarea: historial y adjuntos solo de la tarea abierta.
   async function loadTaskDetailData(isCurrent, taskId) {
     const id = taskId ? String(taskId) : '';
-    const detailGeneration = ++taskDetailGeneration;
     const historyQuery = client.from('task_history').select('*').order('created_at', { ascending: true });
     const attachmentsQuery = client.from('task_attachments').select('*').order('created_at', { ascending: true });
     const results = await Promise.all([
       id ? historyQuery.eq('task_id', id) : historyQuery,
       id ? attachmentsQuery.eq('task_id', id) : attachmentsQuery
     ]);
-    if (!isCurrent() || detailGeneration !== taskDetailGeneration) return;
+    if (!isCurrent()) return false;
     const attachmentCache = hydrateUrlCache(attachments, function (entry) { return entry.signedUrl; });
-    taskHistory = optionalRows(results[0]).map(mapHistory);
-    attachments = optionalRows(results[1]).map(mapAttachment);
-    attachments.forEach(function (entry) {
+    const nextHistory = optionalRows(results[0]).map(mapHistory);
+    const nextAttachments = optionalRows(results[1]).map(mapAttachment);
+    nextAttachments.forEach(function (entry) {
       const cached = attachmentCache[entry.storagePath];
       if (cached && cached.expires > Date.now() + 300000) {
         entry.signedUrl = cached.url;
         entry.signedUrlExpiresAt = cached.expires;
       }
     });
+    await hydrateAttachmentUrls(nextAttachments);
+    if (!isCurrent()) return false;
+    taskHistory = nextHistory;
+    attachments = nextAttachments;
     taskDetailTaskId = id || null;
-    await hydrateAttachmentUrls();
+    return true;
   }
 
   const DATA_MODULE_LOADERS = {
@@ -741,19 +744,28 @@
     taskDetail: loadTaskDetailData
   };
 
-  function loadModule(name, arg) {
+  function loadModule(name, arg, isTaskDetailCurrent) {
     const scopedKey = name === 'taskDetail' && arg ? name + ':' + arg : name;
     if (modulePromises[scopedKey]) return modulePromises[scopedKey];
     const loader = DATA_MODULE_LOADERS[name];
     if (!loader) return Promise.resolve();
     const generation = dataGeneration;
-    const isCurrent = function () { return generation === dataGeneration; };
-    const promise = Promise.resolve().then(function () { return loader(isCurrent, arg); }).then(function () {
+    // Para el detalle importa la tarea visible al recibir la respuesta, no cuál
+    // solicitud empezó al final: A → B → A puede reutilizar la carga vigente de A.
+    const isCurrent = function () {
+      return generation === dataGeneration &&
+        (name !== 'taskDetail' || !isTaskDetailCurrent || isTaskDetailCurrent());
+    };
+    const promise = Promise.resolve().then(function () {
+      if (!isCurrent()) return false;
+      return loader(isCurrent, arg);
+    }).then(function (applied) {
       if (modulePromises[scopedKey] === promise) delete modulePromises[scopedKey];
-      if (!isCurrent()) return;
+      if (!isCurrent() || applied === false) return;
       dataLoaded[name] = true;
     }, function (error) {
       if (modulePromises[scopedKey] === promise) delete modulePromises[scopedKey];
+      if (!isCurrent()) return;
       throw error;
     });
     modulePromises[scopedKey] = promise;
@@ -786,9 +798,10 @@
     });
     if (!missing.length) return;
     if (missing.indexOf('core') !== -1) await loadModule('core');
+    if (generation !== dataGeneration || !profile || !profile.active) return;
     const rest = missing.filter(function (name) { return name !== 'core'; });
     if (rest.length) await Promise.all(rest.map(function (name) {
-      return loadModule(name, name === 'taskDetail' ? taskId : undefined);
+      return loadModule(name, name === 'taskDetail' ? taskId : undefined, options && options.isTaskDetailCurrent);
     }));
     if (generation !== dataGeneration || !profile || !profile.active) return;
     ready = true;
@@ -809,6 +822,8 @@
       const freshProfile = profiles.find(function (entry) { return entry.id === session.user.id; }) || null;
       if (!freshProfile) {
         const access = await fetchAccessState();
+        if (!session) return { status: 'anon' };
+        if (generation !== dataGeneration) return { status: 'error', error: 'La sesión cambió durante la actualización.' };
         if (access && access.active === false) {
           clearData();
           profile = pendingProfile(access);
@@ -833,12 +848,14 @@
       const names = normalizeDataModules(modules);
       const rest = names.filter(function (name) { return name !== 'core'; });
       if (rest.length) await Promise.all(rest.map(function (name) {
-        return loadModule(name, name === 'taskDetail' ? taskId : undefined);
+        return loadModule(name, name === 'taskDetail' ? taskId : undefined, options && options.isTaskDetailCurrent);
       }));
       if (!session) return { status: 'anon' };
       if (generation !== dataGeneration) return { status: 'error', error: 'La sesión cambió durante la actualización.' };
       ready = true;
       await flushLibraryCleanupQueue();
+      if (!session) return { status: 'anon' };
+      if (generation !== dataGeneration) return { status: 'error', error: 'La sesión cambió durante la actualización.' };
 
       const after = signature();
       if (!profile.active) return { status: 'pending', profile: profile };
@@ -848,8 +865,8 @@
     }
   }
 
-  async function hydrateAttachmentUrls() {
-    const pending = attachments.filter(function (entry) {
+  async function hydrateAttachmentUrls(entries) {
+    const pending = entries.filter(function (entry) {
       return !entry.signedUrl || !entry.signedUrlExpiresAt || entry.signedUrlExpiresAt < Date.now() + 300000;
     });
     if (!pending.length) return;
