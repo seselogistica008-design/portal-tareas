@@ -135,9 +135,7 @@ function precache() {
 
 self.addEventListener('install', function (event) {
   event.waitUntil(
-    precache().then(function () {
-      return true;
-    })
+    precache()
   );
 });
 
@@ -185,25 +183,20 @@ self.addEventListener('fetch', function (event) {
   if (url.pathname.endsWith('/sw.js')) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetchWithTimeout(request, NETWORK_TIMEOUT, { cache: 'no-store' })
-        .then(function (response) {
-          if (response && response.ok) return response;
-          return currentCacheMatch(absolute('./index.html')).then(function (cached) {
-            return cached || response;
-          });
-        })
-        .catch(function () {
-          return currentCacheMatch(absolute('./index.html')).then(function (cached) {
-            if (cached) return cached;
-            return currentCacheMatch(absolute('./offline.html')).then(function (offline) {
-              return offline || new Response('Sin conexión', {
-                status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-              });
-            });
-          });
-        })
-    );
+    const homePath = new URL('./', self.location.href).pathname;
+    const indexPath = new URL('./index.html', self.location.href).pathname;
+    if (url.pathname === homePath || url.pathname === indexPath) {
+      // Match the document with its scripts and styles in this worker's
+      // version. Network-first HTML could run against old cached scripts.
+      event.respondWith(cachedShell(absolute('./index.html')));
+      return;
+    }
+    if (SHELL_URLS.has(url.href)) {
+      event.respondWith(cachedShell(request));
+      return;
+    }
+    // Unrelated pages such as test.html are not substituted by the portal.
+    event.respondWith(liveNetwork(request));
     return;
   }
 
