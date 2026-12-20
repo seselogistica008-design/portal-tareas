@@ -31,6 +31,7 @@
   const statusBarsHTML = View.statusBarsHTML;
   const areaChartHTML = View.areaChartHTML;
   const priorityDonutHTML = View.priorityDonutHTML;
+  const updateHTML = View.updateHTML;
 
   const STATUSES = DB.STATUSES;
   const PRIORITIES = DB.PRIORITIES;
@@ -2021,8 +2022,12 @@ function authLayout(cardHTML) {
 
   function refreshBoard() {
     const el = document.getElementById('board-results');
+    if (!el) return;
     // Search/filter changes deliberately start each column from the top.
-    if (el) el.innerHTML = boardResultsHTML();
+    if (updateHTML(el, boardResultsHTML())) return;
+    el.querySelectorAll('.board-col-body').forEach(function (column) {
+      if (column.scrollTop !== 0) column.scrollTop = 0;
+    });
   }
 
   // Vista: Lista de tareas
@@ -2137,7 +2142,7 @@ function authLayout(cardHTML) {
 
   function refreshList() {
     const el = document.getElementById('list-results');
-    if (el) el.innerHTML = listResultsHTML();
+    if (el) updateHTML(el, listResultsHTML());
   }
 
   function matchesAssignee(task, value) {
@@ -2579,7 +2584,7 @@ function authLayout(cardHTML) {
 
   function refreshResources() {
     const el = document.getElementById('resources-results');
-    if (el) el.innerHTML = resourceResultsHTML();
+    if (el) updateHTML(el, resourceResultsHTML());
   }
 
   function openResourceModal(resource) {
@@ -3327,7 +3332,7 @@ function authLayout(cardHTML) {
 
   function refreshLibrary() {
     const browser = document.getElementById('library-browser');
-    if (browser) browser.innerHTML = libraryBrowserHTML();
+    if (browser) updateHTML(browser, libraryBrowserHTML());
   }
 
   function libraryCategoryChipsHTML() {
