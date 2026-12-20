@@ -302,7 +302,7 @@ Medición de archivos (LF, bytes UTF-8):
 | `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
 | Total JS de shell | 13 365 líneas · 618 211 B | 13 402 líneas · 619 794 B (+0.26 %) |
 | `tests/view-components.test.cjs` | 214 líneas · 10 360 B | 261 líneas · 12 259 B |
-| `tests/view-render-recalc.test.cjs` | — | 316 líneas · 13 951 B |
+| `tests/view-render-recalc.test.cjs` | — | 316 líneas · 13 929 B |
 
 Verificación: `node --check` de `assets/app.js`, `assets/view-components.js` y `sw.js`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 6/6; CI completo. Sin pruebas de navegador ni E2E.
 
@@ -316,3 +316,56 @@ Checklist manual del propietario:
 5. Revisar consola y móvil; confirmar que no hay regresiones de permisos, contadores ni tema.
 
 Próximos candidatos: evaluar con medición previa la resolución única de favoritos en Recursos (`isResourceFavorite` repetido en orden/render) y las consultas de versiones/carpetas en Biblioteca dentro de cada render; sin cachés entre sesiones. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.
+
+## Fase 10d · favoritos de Recursos resueltos una vez por render (#170)
+
+Contexto y flujo elegido:
+- `resourceResultsHTML` llamaba a `DB.isResourceFavorite` dentro del filtro «Favoritos», en cada comparación del orden y otra vez por cada tarjeta. Con 12 recursos y 4 favoritos se contabilizaron 70 lecturas por render; el comparador consultaba el arreglo de favoritos repetidamente.
+- Se eligió este flujo por alto beneficio (afecta cada render de Recursos con o sin búsqueda) y bajo riesgo; Biblioteca queda como candidato medido sin tocar en esta fase.
+
+Cambio:
+- `assets/app.js` (`resourceResultsHTML`): tras filtrar por búsqueda/categoría se crea un `Set` local con `DB.getResourceFavorites()` (solo si hay coincidencias), se calcula `favorite` una vez por recurso y se reutiliza en el filtro «Favoritos», el orden estable (favoritos primero, mismo comparador) y el render de la tarjeta. El `Set` y el arreglo de decoración se crean y se descartan dentro de la misma llamada; no hay caché persistente entre renders, rutas ni sesiones. Los datos de permisos (`visibleResources`, `canManageResource`), contadores, textos, estrellas/aria y plantillas no cambian.
+- `sw.js`: `CACHE_VERSION` v194 → v195; sin cambios de estrategia PWA ni precache.
+- `tests/view-render-recalc.test.cjs`: 9 pruebas (3 nuevas) con el arnés `vm` sobre `assets/app.js` real: favoritos resueltos una sola vez (`isResourceFavorite` = 0, `getResourceFavorites` = 1), orden estable y estado de estrella; actualización de favoritos entre derivaciones sucesivas (sin caché); y cambio de permisos superadmin → miembro General → miembro RH comprobando tarjetas, contadores y orden. Fixtures con audiencias `everyone`/`hr`/`it`/`both`.
+- `docs/performance-roadmap.md`: esta sección.
+
+Medición determinista (arnés Node con DOM/DB falsos, un render por escenario; el HTML resultante conserva el mismo hash y orden antes/después):
+| Escenario | Antes: `isResourceFavorite` · `getResourceFavorites` | Después | Resultado |
+| --- | --- | --- | --- |
+| Superadmin, 12 recursos, 4 favoritos | 70 · 0 | 0 · 1 | 12 tarjetas, mismo orden/hash |
+| Filtro «Favoritos» | 22 · 0 | 0 · 1 | 4 de 12, mismo orden/hash |
+| Búsqueda «guía» | 9 · 0 | 0 · 1 | 3 de 12, mismo orden/hash |
+| Categoría «General» | 26 · 0 | 0 · 1 | 6 de 12, mismo orden/hash |
+| Miembro General (6 visibles) | 26 · 0 | 0 · 1 | 6 tarjetas, mismo hash |
+| Miembro RH (9 visibles) | 43 · 0 | 0 · 1 | 9 tarjetas, mismo hash |
+| Tras mutar favoritos a r1, r4, r9 | 64 · 0 | 0 · 1 | Nuevo orden/estado aplicado |
+| Tras mutación, filtro «Favoritos» | 19 · 0 | 0 · 1 | 3 tarjetas r1, r4, r9 |
+| Búsqueda sin resultados | 0 · 0 | 0 · 0 | Estado vacío, mismo hash |
+
+Son conteos deterministas de llamadas del arnés, no tiempos ni porcentajes de navegador. La Biblioteca no se modificó; como referencia, un render raíz hace 3 `getCurrentLibraryVersion` y la búsqueda «guia» 4 (3 en filtro + 1 en render), además de lecturas de carpetas/categorías por documento; queda para una entrega posterior.
+
+Límite de `updateHTML` revisado (comentario de revisión del PR #169): se auditaron mutaciones de descendientes en los cuatro contenedores. Solo existen clases transitorias de arrastre en Tablero (`dragging` en `.task-card`, `drop-target` en `.board-col-body`), que se limpian en `dragend`/`drop` (el drop con cambio llama a `render()` completo), y `scrollTop` de columnas, que `refreshBoard` reinicia al omitir HTML. `setBusy` y las acciones de Recursos/Biblioteca operan sobre botones de modales/formularios o provocan `refresh*`/`render()`, no mutan texto/atributos persistentes dentro de los contenedores. No se halló una regresión reproducible; se mantiene la comparación de hijos directos sin ampliar la caché.
+
+Medición de archivos (LF, bytes UTF-8):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8677 líneas · 413 983 B | 8683 líneas · 414 235 B |
+| `assets/view-components.js` | 178 líneas · 7 538 B | igual |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| Total JS de shell | 13 402 líneas · 619 794 B | 13 408 líneas · 620 046 B (+0.04 %) |
+| `tests/view-components.test.cjs` | 261 líneas · 12 259 B | igual |
+| `tests/view-render-recalc.test.cjs` | 316 líneas · 13 929 B | 406 líneas · 18 290 B |
+
+Verificación: `node --check` de `assets/app.js` y `sw.js`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 9/9; CI completo. Sin pruebas de navegador ni E2E.
+
+Reversión: revertir el PR (restaurar las llamadas a `DB.isResourceFavorite` en filtro, orden y render de `resourceResultsHTML`; retirar las 3 pruebas nuevas y la ampliación de fixtures; bajar `CACHE_VERSION` a v194). Sin cambios de datos, SQL ni permisos.
+
+Checklist manual del propietario:
+1. Recargar una vez (service worker v195) y revisar Recursos en claro/oscuro.
+2. Alternar favoritos en varias tarjetas: la estrella/`aria-pressed`, el orden (favoritos primero) y el contador deben actualizarse al confirmar la operación; recargar y confirmar que persisten.
+3. Activar «Favoritos» y combinarlo con búsqueda y categoría: deben mostrarse solo los favoritos que coinciden, con orden estable y «Limpiar filtros» funcionando.
+4. Revisar con perfiles de distinto rol/área (superadmin, miembro General, miembro RH/IT) que cada uno ve sus recursos permitidos y los botones de administración correspondientes.
+5. Revisar consola y móvil; sin cambios esperados en Biblioteca, Tablero, Tareas ni tema.
+
+Próximos candidatos: resolver una vez por render las versiones actuales de Biblioteca (`getCurrentLibraryVersion`) y los conteos de carpetas, y revisar lecturas repetidas de `getLibraryFolder`/`getLibraryCategory` dentro de `libraryBrowserHTML`; medir antes y sin cachés entre sesiones. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.

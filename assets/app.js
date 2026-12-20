@@ -2528,11 +2528,16 @@ function authLayout(cardHTML) {
       const matchesCategory = category === 'all' || resource.category === category;
       return matchesQuery && matchesCategory;
     });
+    // Instantánea por render: el Set se crea y se descarta dentro de esta llamada.
+    const favoriteIds = new Set(list.length ? DB.getResourceFavorites() : []);
+    list = list.map(function (resource) {
+      return { resource: resource, favorite: favoriteIds.has(resource.id) };
+    });
     if (state.resources.favoritesOnly) {
-      list = list.filter(function (resource) { return DB.isResourceFavorite(resource.id); });
+      list = list.filter(function (entry) { return entry.favorite; });
     }
     list.sort(function (a, b) {
-      return (DB.isResourceFavorite(b.id) ? 1 : 0) - (DB.isResourceFavorite(a.id) ? 1 : 0);
+      return (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0);
     });
 
     if (!list.length) {
@@ -2546,10 +2551,11 @@ function authLayout(cardHTML) {
     }
 
     return '<p class="results-hint">' + list.length + ' de ' + all.length + ' ' + plural(all.length, 'recurso', 'recursos') + '</p>' +
-      '<div class="resources-grid">' + list.map(function (resource) {
+      '<div class="resources-grid">' + list.map(function (entry) {
+        const resource = entry.resource;
         const creator = userById(resource.createdBy);
         const manage = canManageResource(resource);
-        const favorite = DB.isResourceFavorite(resource.id);
+        const favorite = entry.favorite;
         return '<article class="card resource-card">' +
           '<div class="resource-head">' +
             '<span class="resource-logo">' + esc(resourceInitial(resource)) + '</span>' +
