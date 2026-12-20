@@ -40,3 +40,22 @@ La entrega 1 de la lista anterior queda cubierta por esta fase.
 Antes: 15 consultas de tablas + 2 RPC + 1 lectura de perfil en cualquier vista, más hasta 3 firmas de Storage. Después: 1 lectura de perfil + los módulos de la vista. El volumen descargado baja en mayor proporción porque antes se traían todas las filas de tareas, historial, biblioteca y Mi espacio en cualquier vista. Tiempo real en navegador: pendiente de validación del propietario; no se ejecutaron pruebas de navegador.
 
 Reversión: restaurar `loadData()` y el refresco completo, retirar las llamadas de módulos en `app.js` y revertir `CACHE_VERSION`. Sin cambios de datos ni de seguridad.
+
+## Fase 3 · refresco sin lectura duplicada y limpieza por lotes
+
+- `refreshData()` deja de hacer la lectura individual del perfil: la lista de perfiles del módulo `core` ya incluye al usuario propio activo según `profiles_select` (`id = auth.uid()`) y se usa para verificar estado y permisos. Si el perfil propio no aparece, se consulta `get_my_access_state` como antes para distinguir una cuenta pendiente de un error.
+- `deleteTask()` elimina los adjuntos de Storage con una sola llamada `remove(paths)` en lugar de una por archivo.
+- Guarda de generación de datos: si la sesión o los permisos se reinician mientras una consulta de módulo está en vuelo, su resultado ya no se aplica ni marca el módulo como cargado.
+- Sin cambios de contrato de UI ni de seguridad. `CACHE_VERSION` v185.
+
+| Vista activa | Antes de fase 2 | Fase 2 | Fase 3 |
+| --- | ---: | ---: | ---: |
+| Resumen | 18 | 7 | 6 |
+| Tablero, Tareas, Equipo, Administración general | 18 | 5 | 4 |
+| Detalle de tarea | 18 | 7 | 6 |
+| Recursos | 18 | 4 | 3 |
+| Biblioteca | 18 | 6 | 5 |
+| Mi espacio | 18 | 7 | 6 |
+| Perfil, QR, Splan, Inventarios, Resumir CV, Administración de área | 18 | 2 | 1 |
+
+Solicitudes fijas por refresco. La limpieza de adjuntos al eliminar una tarea pasa de N llamadas de Storage a 1 cuando hay varios archivos. Tiempo real en navegador: pendiente de validación del propietario.
