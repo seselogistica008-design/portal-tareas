@@ -369,3 +369,54 @@ Checklist manual del propietario:
 5. Revisar consola y móvil; sin cambios esperados en Biblioteca, Tablero, Tareas ni tema.
 
 Próximos candidatos: resolver una vez por render las versiones actuales de Biblioteca (`getCurrentLibraryVersion`) y los conteos de carpetas, y revisar lecturas repetidas de `getLibraryFolder`/`getLibraryCategory` dentro de `libraryBrowserHTML`; medir antes y sin cachés entre sesiones. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.
+
+## Fase 10e · versiones, carpetas y categorías de Biblioteca una vez por render (#174)
+
+Problema medible (revisión estática + arnés Node con `assets/app.js` real en `vm` y DOM/DB falsos; sin navegador):
+- `libraryBrowserHTML` resolvía `DB.getCurrentLibraryVersion(doc.id)` en el filtro de búsqueda y otra vez al pintar cada tarjeta; `libraryDocumentHTML` repetía `getLibraryCategory` por documento y `libraryFolderPath` repetía `getLibraryFolder` por cada documento y ancestro; `libraryBrowserHTML` validaba/cargaba la carpeta actual dos veces y `libraryFolderCardsHTML` pedía `getLibraryDocuments()` y filtraba la lista completa por cada carpeta.
+- Medición con 7 documentos, 6 carpetas (incluida jerarquía `f1 → f3 → f4 → f5`), 2 categorías, varias versiones por documento y audiencias General/IT/RH (un render por escenario; hash HTML idéntico antes/después):
+
+| Escenario | Antes: docs · versiones · carpetas · categorías | Después | Notas |
+| --- | --- | --- | --- |
+| Superadmin raíz (7 docs) | 1 · 7 · 10 · 7 | 1 · 7 · 6 · 2 | Versiones únicas por doc; carpetas/categorías únicas |
+| Superadmin búsqueda «guia» (2 docs) | 1 · 9 · 4 · 2 | 1 · 7 · 3 · 1 | Versión del filtro reutilizada en tarjeta |
+| Superadmin búsqueda sin resultados | 1 · 7 · 0 · 0 | 1 · 7 · 0 · 0 | Sin lecturas extra |
+| Carpetas raíz con conteos (2 carpetas) | 3 · 1 · 0 · 2 | 1 · 1 · 0 · 1 | `getLibraryDocuments` una vez; conteo en una pasada |
+| Carpeta anidada f4 (2 docs, 1 subcarpeta) | 2 · 2 · 11 · 3 | 1 · 2 · 3 · 1 | Ruta y breadcrumb reutilizan f4/f3/f1 |
+| Miembro General, búsqueda «guia» | 1 · 7 · 4 · 2 | 1 · 5 · 3 · 1 | Solo documentos general; sin leer versiones IT/RH |
+| Miembro IT, búsqueda «guia» | 1 · 8 · 4 · 2 | 1 · 6 · 3 · 1 | Solo General+IT; no lee RH |
+| Miembro RH, raíz (6 docs) | 1 · 6 · 9 · 6 | 1 · 6 · 5 · 2 | Excluye IT; sin lecturas de documentos excluidos |
+| Tras nueva versión de d1 y renombrar carpeta/categoría | 1 · 9 · 4 · 2 | 1 · 7 · 3 · 1 | HTML refleja versión v3 y nombres nuevos |
+
+Los conteos son llamadas deterministas del arnés; no representan tiempos ni porcentajes de navegador. El orden de documentos (por `updatedAt`/`createdAt` descendente), el HTML, los contadores, breadcrumbs y permisos se conservaron (mismo hash en todos los escenarios).
+
+Cambio:
+- `assets/app.js` (`libraryBrowserHTML`): se crean `Map` locales de `folder`, `category` y `version` dentro de la llamada y se descartan al terminar (sin caché entre renders, rutas, sesiones ni usuarios). El lookup de versión se usa en el filtro de búsqueda y en la tarjeta, por lo que cada documento consultado se resuelve una sola vez; solo se consultan documentos que superan el filtro de ámbito/categoría.
+- `libraryDocumentHTML`, `libraryBreadcrumbHTML` y `libraryFolderPath` aceptan el resolvedor local (con respaldo directo a `DB` si se llaman sin él). `libraryFolderCardsHTML` recibe los conteos calculados en una pasada sobre los documentos ya obtenidos, en lugar de pedir `getLibraryDocuments` por carpeta. La validación de categoría/carpeta y la ruta anidada reutilizan las mismas resoluciones.
+- `sw.js`: `CACHE_VERSION` v195 → v196; sin cambios de estrategia PWA ni precache.
+- `tests/view-render-recalc.test.cjs`: 13 pruebas (4 nuevas) con el arnés `vm`: reutilización de versiones/categorías/carpetas en búsqueda y tarjetas, conteos de carpetas y ruta anidada, permisos General/IT/RH sin leer versiones de documentos excluidos y mutación de versión/carpeta/categoría entre renders. Fixtures con varias versiones por documento y jerarquía de carpetas. La prueba de la fase 10c actualiza su expectativa de `getCurrentLibraryVersion` de 7 a 6 por la reutilización (misma secuencia de 2 renders efectivos).
+- `docs/performance-roadmap.md`: esta sección.
+
+Medición de archivos (LF, bytes UTF-8):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8683 líneas · 414 235 B | 8712 líneas · 415 617 B |
+| `assets/view-components.js` | 178 líneas · 7 538 B | igual |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| Total JS de shell | 13 408 líneas · 620 046 B | 13 437 líneas · 621 428 B (+0.22 %) |
+| `tests/view-components.test.cjs` | 261 líneas · 12 259 B | igual |
+| `tests/view-render-recalc.test.cjs` | 406 líneas · 18 290 B | 568 líneas · 26 960 B |
+
+Verificación: `node --check` de `assets/app.js`, `sw.js` y `tests/view-render-recalc.test.cjs`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 13/13; CI completo. Sin pruebas de navegador ni E2E.
+
+Reversión: revertir el PR (restaurar las llamadas directas a `DB.getCurrentLibraryVersion`, `DB.getLibraryCategory`, `DB.getLibraryFolder` y el conteo por carpeta con `DB.getLibraryDocuments`; retirar los parámetros de lookup y las 4 pruebas nuevas; volver la expectativa de la prueba de fase 10c a 7; bajar `CACHE_VERSION` a v195). Sin cambios de datos, SQL ni permisos.
+
+Checklist manual del propietario:
+1. Recargar una vez (service worker v196) y revisar Biblioteca en claro/oscuro.
+2. Verificar lista raíz, búsqueda por título/archivo (p. ej. «guia»), tarjetas con versión vigente, botones de vista previa/descarga e historial.
+3. Navegar categorías y carpetas anidadas: breadcrumb, tarjetas de carpeta con conteos, orden de documentos y estado vacío deben conservarse.
+4. Probar con perfiles superadmin, miembro General y miembros IT/RH: cada uno debe ver solo sus documentos permitidos y los botones de administración que correspondan.
+5. Subir una nueva versión a un documento y renombrar una carpeta/categoría (como admin): la vista debe reflejarlo al refrescar, sin valores obsoletos; revisar consola y móvil.
+
+Próximos candidatos: medir resoluciones repetidas de usuarios (`DB.getUser`) y ordenamientos de listas dentro de un render; cualquier nueva optimización debe crear estructuras locales por render y añadir prueba de mutación/permisos. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.

@@ -100,9 +100,12 @@ function loadApp() {
     { id: 'd3', title: 'Manual de sistemas', description: 'IT', categoryId: 'c1', department: 'it', folderId: null, createdBy: 'u2', createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-03T10:00:00.000Z' }
   ];
   const versions = {
-    d1: { id: 'v1', documentId: 'd1', versionNumber: 2, fileName: 'guia-ingreso.pdf', mimeType: 'application/pdf', sizeBytes: 2048 },
-    d2: { id: 'v2', documentId: 'd2', versionNumber: 1, fileName: 'plan.docx', mimeType: 'application/msword', sizeBytes: 1024 },
-    d3: { id: 'v3', documentId: 'd3', versionNumber: 1, fileName: 'manual.pdf', mimeType: 'application/pdf', sizeBytes: 4096 }
+    d1: [
+      { id: 'v1a', documentId: 'd1', versionNumber: 1, fileName: 'guia-ingreso-v1.pdf', mimeType: 'application/pdf', sizeBytes: 1000 },
+      { id: 'v1', documentId: 'd1', versionNumber: 2, fileName: 'guia-ingreso.pdf', mimeType: 'application/pdf', sizeBytes: 2048 }
+    ],
+    d2: [{ id: 'v2', documentId: 'd2', versionNumber: 1, fileName: 'plan.docx', mimeType: 'application/msword', sizeBytes: 1024 }],
+    d3: [{ id: 'v3', documentId: 'd3', versionNumber: 1, fileName: 'manual.pdf', mimeType: 'application/pdf', sizeBytes: 4096 }]
   };
 
   const counters = {
@@ -112,7 +115,11 @@ function loadApp() {
     getResourceFavorites: 0,
     isResourceFavorite: 0,
     getLibraryDocuments: 0,
-    getCurrentLibraryVersion: 0
+    getCurrentLibraryVersion: 0,
+    getLibraryFolder: 0,
+    getLibraryCategory: 0,
+    getLibraryFolders: 0,
+    versionDocIds: []
   };
 
   const DB = {
@@ -128,16 +135,22 @@ function loadApp() {
     getResourceFavorites() { counters.getResourceFavorites += 1; return favorites; },
     isResourceFavorite(id) { counters.isResourceFavorite += 1; return favorites.indexOf(id) !== -1; },
     getLibraryCategories() { return categories; },
-    getLibraryCategory(id) { return categories.find((category) => category.id === id) || null; },
+    getLibraryCategory(id) { counters.getLibraryCategory += 1; return categories.find((category) => category.id === id) || null; },
     getLibraryFolders(department, categoryId) {
+      counters.getLibraryFolders += 1;
       return folders
         .filter((folder) => (!department || folder.department === department) && (!categoryId || folder.categoryId === categoryId))
         .slice()
         .sort((a, b) => a.name.localeCompare(b.name, 'es'));
     },
-    getLibraryFolder(id) { return folders.find((folder) => folder.id === id) || null; },
+    getLibraryFolder(id) { counters.getLibraryFolder += 1; return folders.find((folder) => folder.id === id) || null; },
     getLibraryDocuments() { counters.getLibraryDocuments += 1; return documents; },
-    getCurrentLibraryVersion(documentId) { counters.getCurrentLibraryVersion += 1; return versions[documentId] || null; },
+    getCurrentLibraryVersion(documentId) {
+      counters.getCurrentLibraryVersion += 1;
+      counters.versionDocIds.push(documentId);
+      const list = versions[documentId] || [];
+      return list.slice().sort((a, b) => b.versionNumber - a.versionNumber)[0] || null;
+    },
     isReady() { return false; },
     isAuthenticated() { return false; }
   };
@@ -190,12 +203,12 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshResources, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshResources, refreshLibrary, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
   app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true };
-  return { app, state: app.state, counters, elements, favorites };
+  return { app, state: app.state, counters, elements, favorites, documents, folders, categories, versions };
 }
 
 function searchTarget(selector, value) {
@@ -211,7 +224,10 @@ function favoriteOrder(html) {
 }
 
 function resetCounters(counters) {
-  for (const key of Object.keys(counters)) counters[key] = 0;
+  for (const key of Object.keys(counters)) {
+    if (Array.isArray(counters[key])) counters[key].length = 0;
+    else counters[key] = 0;
+  }
 }
 
 test('búsqueda de Tablero omite derivaciones HTML con la misma consulta efectiva', () => {
@@ -264,7 +280,8 @@ test('búsqueda de Biblioteca omite derivaciones y consultas de versiones repeti
   }
   assert.equal(counters.updateHTML, 2);
   assert.equal(counters.getLibraryDocuments, 2);
-  assert.equal(counters.getCurrentLibraryVersion, 7);
+  assert.equal(counters.getCurrentLibraryVersion, 6);
+  assert.equal(counters.versionDocIds.length, 6);
   assert.equal(events.length - counters.updateHTML, 4);
   assert.equal(state.library.q, 'guias ');
   assert.equal(elements['library-browser'].writes, 2);
@@ -403,4 +420,149 @@ test('cambios de permisos se aplican en cada derivación de Recursos', () => {
   html = elements['resources-results'].innerHTML;
   assert.ok(html.includes('<p class="results-hint">9 de 9 recursos</p>'));
   assert.deepEqual(favoriteOrder(html), ['r2', 'r5', 'r1', 'r4', 'r6', 'r8', 'r9', 'r10', 'r12']);
+});
+
+test('Biblioteca reutiliza versiones, categorías y carpetas en búsqueda y tarjetas', () => {
+  const { app, state, counters, elements, documents, versions } = loadApp();
+  documents.push({
+    id: 'd4', title: 'Anexo de guía', description: 'Anexo', categoryId: 'c1', department: 'general', folderId: 'f1',
+    createdBy: 'u2', createdAt: '2026-12-06T10:00:00.000Z', updatedAt: '2026-12-09T10:00:00.000Z'
+  });
+  versions.d4 = [
+    { id: 'v4a', documentId: 'd4', versionNumber: 1, fileName: 'guia-anexo-v1.pdf', mimeType: 'application/pdf', sizeBytes: 700 },
+    { id: 'v4b', documentId: 'd4', versionNumber: 2, fileName: 'guia-anexo-2027.pdf', mimeType: 'application/pdf', sizeBytes: 800 }
+  ];
+  state.library = { q: 'guia', category: 'all', department: '', folderId: null };
+  resetCounters(counters);
+  app.refreshLibrary();
+  assert.equal(counters.getLibraryDocuments, 1);
+  assert.equal(counters.getCurrentLibraryVersion, 4);
+  assert.equal(counters.versionDocIds.length, 4);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d1', 'd2', 'd3', 'd4']);
+  assert.equal(counters.getLibraryCategory, 1);
+  assert.equal(counters.getLibraryFolder, 1);
+  assert.equal(counters.getLibraryFolders, 0);
+  const html = elements['library-browser'].innerHTML;
+  assert.ok(html.includes('guia-ingreso.pdf'));
+  assert.ok(html.includes('guia-anexo-2027.pdf'));
+  assert.ok(!html.includes('guia-anexo-v1.pdf'));
+  assert.ok(html.indexOf('Anexo de guía') < html.indexOf('Guía de ingreso'));
+  assert.ok(html.includes('Manuales'));
+});
+
+test('Biblioteca cuenta carpetas y resuelve rutas anidadas una vez por render', () => {
+  const { app, state, counters, elements, documents, folders, versions } = loadApp();
+  folders.push(
+    { id: 'f3', name: 'Suboperaciones', department: 'general', categoryId: 'c1', parentId: 'f1' },
+    { id: 'f4', name: 'Detalle', department: 'general', categoryId: 'c1', parentId: 'f3' },
+    { id: 'f5', name: 'Archivo', department: 'general', categoryId: 'c1', parentId: 'f4' }
+  );
+  documents.push(
+    { id: 'd4', title: 'Procedimiento anexo', description: 'Anexo', categoryId: 'c1', department: 'general', folderId: 'f4', createdBy: 'u2', createdAt: '2026-12-07T10:00:00.000Z', updatedAt: '2026-12-08T10:00:00.000Z' },
+    { id: 'd5', title: 'Guía interna profunda', description: 'Detalle', categoryId: 'c1', department: 'general', folderId: 'f4', createdBy: 'u1', createdAt: '2026-12-08T10:00:00.000Z', updatedAt: '2026-12-07T10:00:00.000Z' }
+  );
+  versions.d4 = [{ id: 'v4', documentId: 'd4', versionNumber: 1, fileName: 'anexo.txt', mimeType: 'text/plain', sizeBytes: 512 }];
+  versions.d5 = [{ id: 'v5', documentId: 'd5', versionNumber: 1, fileName: 'guia-interna.pdf', mimeType: 'application/pdf', sizeBytes: 2048 }];
+
+  state.library = { q: '', category: 'c1', department: 'general', folderId: null };
+  resetCounters(counters);
+  app.refreshLibrary();
+  const htmlRoot = elements['library-browser'].innerHTML;
+  assert.equal(counters.getLibraryDocuments, 1);
+  assert.equal(counters.getLibraryFolders, 1);
+  assert.equal(counters.getLibraryFolder, 0);
+  assert.equal(counters.getLibraryCategory, 1);
+  assert.equal(counters.getCurrentLibraryVersion, 0);
+  assert.equal((htmlRoot.match(/class="library-folder-card"/g) || []).length, 2);
+  assert.equal((htmlRoot.match(/class="count-pill">1</g) || []).length, 2);
+  assert.ok(!htmlRoot.includes('<article class="card library-doc">'));
+
+  state.library.folderId = 'f4';
+  resetCounters(counters);
+  app.refreshLibrary();
+  const htmlNested = elements['library-browser'].innerHTML;
+  assert.equal(counters.getLibraryDocuments, 1);
+  assert.equal(counters.getLibraryFolders, 1);
+  assert.equal(counters.getCurrentLibraryVersion, 2);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d4', 'd5']);
+  assert.equal(counters.getLibraryCategory, 1);
+  assert.equal(counters.getLibraryFolder, 3);
+  assert.ok(htmlNested.includes('Suboperaciones'));
+  assert.ok(htmlNested.includes('Detalle'));
+  assert.ok(htmlNested.includes('Operaciones'));
+  assert.ok(htmlNested.includes('Procedimiento anexo'));
+  assert.ok(htmlNested.includes('Guía interna profunda'));
+  assert.ok(htmlNested.indexOf('Procedimiento anexo') < htmlNested.indexOf('Guía interna profunda'));
+  assert.equal((htmlNested.match(/class="library-folder-card"/g) || []).length, 1);
+});
+
+test('Biblioteca respeta permisos General, IT y RH sin leer versiones excluidas', () => {
+  const { app, state, counters, elements, documents, versions } = loadApp();
+  documents.push({
+    id: 'dhr', title: 'Guía de RH', description: 'Manual RH', categoryId: 'c1', department: 'hr', folderId: null,
+    createdBy: 'u2', createdAt: '2026-12-06T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z'
+  });
+  versions.dhr = [{ id: 'vh', documentId: 'dhr', versionNumber: 1, fileName: 'guia-rh.pdf', mimeType: 'application/pdf', sizeBytes: 2048 }];
+  state.library = { q: 'guia', category: 'all', department: '', folderId: null };
+
+  state.user = { id: 'u1', name: 'Ana', role: 'member', department: 'general', active: true };
+  resetCounters(counters);
+  app.refreshLibrary();
+  let html = elements['library-browser'].innerHTML;
+  assert.equal(counters.getLibraryDocuments, 1);
+  assert.equal(counters.getCurrentLibraryVersion, 2);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d1', 'd2']);
+  assert.equal(counters.getLibraryCategory, 1);
+  assert.equal(counters.getLibraryFolder, 1);
+  assert.ok(html.includes('Guía de ingreso'));
+  assert.ok(!html.includes('Manual de sistemas'));
+  assert.ok(!html.includes('Guía de RH'));
+
+  state.user = { id: 'u1', name: 'Ana', role: 'member', department: 'it', active: true };
+  resetCounters(counters);
+  app.refreshLibrary();
+  html = elements['library-browser'].innerHTML;
+  assert.equal(counters.getCurrentLibraryVersion, 3);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d1', 'd2', 'd3']);
+  assert.ok(html.includes('Guía de ingreso'));
+  assert.ok(!html.includes('Manual de sistemas'));
+  assert.ok(!html.includes('Guía de RH'));
+
+  state.user = { id: 'u1', name: 'Ana', role: 'member', department: 'hr', active: true };
+  resetCounters(counters);
+  app.refreshLibrary();
+  html = elements['library-browser'].innerHTML;
+  assert.equal(counters.getCurrentLibraryVersion, 3);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d1', 'd2', 'dhr']);
+  assert.ok(html.includes('Guía de ingreso'));
+  assert.ok(html.includes('Guía de RH'));
+  assert.ok(!html.includes('Manual de sistemas'));
+  assert.equal(counters.getLibraryCategory, 1);
+  assert.equal(counters.getLibraryFolder, 1);
+});
+
+test('Biblioteca refleja mutaciones de versión, carpeta y categoría entre renders', () => {
+  const { app, state, counters, elements, folders, categories, versions } = loadApp();
+  state.library = { q: 'guia', category: 'all', department: '', folderId: null };
+  resetCounters(counters);
+  app.refreshLibrary();
+  assert.equal(counters.getCurrentLibraryVersion, 3);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d1', 'd2', 'd3']);
+  let html = elements['library-browser'].innerHTML;
+  assert.ok(html.includes('guia-ingreso.pdf'));
+  assert.ok(html.includes('Operaciones'));
+  assert.ok(html.includes('Manuales'));
+  assert.ok(!html.includes('guia-ingreso-2028.pdf'));
+
+  versions.d1.push({ id: 'v1c', documentId: 'd1', versionNumber: 3, fileName: 'guia-ingreso-2028.pdf', mimeType: 'application/pdf', sizeBytes: 9000 });
+  folders.find((folder) => folder.id === 'f1').name = 'Operaciones 2027';
+  categories.find((category) => category.id === 'c1').name = 'Manuales 2027';
+  resetCounters(counters);
+  app.refreshLibrary();
+  assert.equal(counters.getCurrentLibraryVersion, 3);
+  assert.deepEqual([...counters.versionDocIds].sort(), ['d1', 'd2', 'd3']);
+  html = elements['library-browser'].innerHTML;
+  assert.ok(html.includes('guia-ingreso-2028.pdf'));
+  assert.ok(html.includes('Operaciones 2027'));
+  assert.ok(html.includes('Manuales 2027'));
 });

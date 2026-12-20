@@ -3262,13 +3262,14 @@ function authLayout(cardHTML) {
     return department !== 'general' && user.role === 'admin' && user.department === department;
   }
 
-  function libraryFolderPath(folderId) {
+  function libraryFolderPath(folderId, findFolder) {
+    const loadFolder = findFolder || function (id) { return DB.getLibraryFolder(id); };
     const path = [];
-    let current = folderId ? DB.getLibraryFolder(folderId) : null;
+    let current = folderId ? loadFolder(folderId) : null;
     let guard = 0;
     while (current && guard < 20) {
       path.unshift(current);
-      current = current.parentId ? DB.getLibraryFolder(current.parentId) : null;
+      current = current.parentId ? loadFolder(current.parentId) : null;
       guard++;
     }
     return path;
@@ -3354,8 +3355,8 @@ function authLayout(cardHTML) {
     '</div>';
   }
 
-  function libraryBreadcrumbHTML(folderId) {
-    const path = libraryFolderPath(folderId);
+  function libraryBreadcrumbHTML(folderId, findFolder) {
+    const path = libraryFolderPath(folderId, findFolder);
     return '<nav class="library-breadcrumb" aria-label="Ruta de carpetas">' +
       '<button type="button" data-action="library-folder" data-id="">' + icon('folder', 14) + ' Biblioteca</button>' +
       path.map(function (folder) {
@@ -3364,10 +3365,12 @@ function authLayout(cardHTML) {
     '</nav>';
   }
 
-  function libraryFolderCardsHTML(folders) {
+  function libraryFolderCardsHTML(folders, folderCounts) {
     return '<div class="library-folders">' +
       folders.map(function (folder) {
-        const count = DB.getLibraryDocuments().filter(function (document) { return document.folderId === folder.id; }).length;
+        const count = folderCounts
+          ? (folderCounts.get(folder.id) || 0)
+          : DB.getLibraryDocuments().filter(function (document) { return document.folderId === folder.id; }).length;
         return '<button type="button" class="library-folder-card" data-action="library-folder" data-id="' + esc(folder.id) + '">' +
           '<span class="library-folder-icon">' + icon('folder', 20) + '</span>' +
           '<span class="library-folder-name">' + esc(folder.name) + '</span>' +
@@ -3381,14 +3384,14 @@ function authLayout(cardHTML) {
     return !!version && (version.mimeType === 'application/pdf' || /\.pdf$/i.test(version.fileName || ''));
   }
 
-  function libraryDocumentHTML(doc) {
+  function libraryDocumentHTML(doc, lookup) {
     const me = state.user;
     const scope = libraryDepartment();
-    const version = DB.getCurrentLibraryVersion(doc.id);
-    const category = DB.getLibraryCategory(doc.categoryId);
+    const version = lookup ? lookup.version(doc.id) : DB.getCurrentLibraryVersion(doc.id);
+    const category = lookup ? lookup.category(doc.categoryId) : DB.getLibraryCategory(doc.categoryId);
     const author = doc.createdBy ? userById(doc.createdBy) : null;
     const manage = scope !== 'all' && doc.department === scope && canManageLibraryDepartment(me, doc.department);
-    const folderPath = libraryFolderPath(doc.folderId).map(function (folder) { return folder.name; }).join(' / ');
+    const folderPath = libraryFolderPath(doc.folderId, lookup ? lookup.folder : null).map(function (folder) { return folder.name; }).join(' / ');
     const extension = version ? String(version.fileName || '').split('.').pop().toUpperCase().slice(0, 5) : 'DOC';
     return '<article class="card library-doc">' +
       '<div class="library-doc-icon"><span>' + esc(extension || 'DOC') + '</span>' + icon('fileText', 20) + '</div>' +
@@ -3422,16 +3425,34 @@ function authLayout(cardHTML) {
     const allowed = libraryAllowedDepartments(me);
     const allScopes = scope === 'all';
     const departments = allScopes ? allowed : [scope];
+    // Resoluciones de un solo render: se crean y se descartan en esta llamada.
+    const folderCache = new Map();
+    const categoryCache = new Map();
+    const versionCache = new Map();
+    const lookup = {
+      folder: function (id) {
+        if (!folderCache.has(id)) folderCache.set(id, DB.getLibraryFolder(id));
+        return folderCache.get(id);
+      },
+      category: function (id) {
+        if (!categoryCache.has(id)) categoryCache.set(id, DB.getLibraryCategory(id));
+        return categoryCache.get(id);
+      },
+      version: function (documentId) {
+        if (!versionCache.has(documentId)) versionCache.set(documentId, DB.getCurrentLibraryVersion(documentId));
+        return versionCache.get(documentId);
+      }
+    };
     let categoryId = state.library.category;
-    if (categoryId !== 'all' && !DB.getLibraryCategory(categoryId)) categoryId = 'all';
+    if (categoryId !== 'all' && !lookup.category(categoryId)) categoryId = 'all';
     const q = normalizeSearch(state.library.q);
     let folderId = state.library.folderId;
     if (allScopes || categoryId === 'all' || q) folderId = null;
     if (folderId) {
-      const folder = DB.getLibraryFolder(folderId);
+      const folder = lookup.folder(folderId);
       if (!folder || folder.department !== scope || folder.categoryId !== categoryId) folderId = null;
     }
-    const currentFolder = folderId ? DB.getLibraryFolder(folderId) : null;
+    const currentFolder = folderId ? lookup.folder(folderId) : null;
     const canManage = canManageLibraryDepartment(me, scope);
     const folders = !allScopes && categoryId !== 'all' && !q
       ? DB.getLibraryFolders(scope, categoryId).filter(function (folder) {
@@ -3439,13 +3460,14 @@ function authLayout(cardHTML) {
         })
       : [];
 
-    let documents = DB.getLibraryDocuments().filter(function (doc) {
+    const allDocuments = DB.getLibraryDocuments();
+    let documents = allDocuments.filter(function (doc) {
       return departments.indexOf(doc.department) !== -1;
     });
     if (categoryId !== 'all') documents = documents.filter(function (doc) { return doc.categoryId === categoryId; });
     if (q) {
       documents = documents.filter(function (doc) {
-        const version = DB.getCurrentLibraryVersion(doc.id);
+        const version = lookup.version(doc.id);
         const haystack = doc.title + ' ' + doc.description + ' ' + (version ? version.fileName : '');
         return haystack.toLowerCase().indexOf(q) !== -1;
       });
@@ -3458,9 +3480,16 @@ function authLayout(cardHTML) {
       return String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt));
     });
 
-    const crumbs = !allScopes && categoryId !== 'all' && !q ? libraryBreadcrumbHTML(folderId) : '';
-    const folderCards = folders.length ? libraryFolderCardsHTML(folders) : '';
-    const docsHTML = documents.length ? '<div class="library-docs">' + documents.map(libraryDocumentHTML).join('') + '</div>' : '';
+    const crumbs = !allScopes && categoryId !== 'all' && !q ? libraryBreadcrumbHTML(folderId, lookup.folder) : '';
+    let folderCards = '';
+    if (folders.length) {
+      const folderCounts = new Map();
+      allDocuments.forEach(function (document) {
+        if (document.folderId) folderCounts.set(document.folderId, (folderCounts.get(document.folderId) || 0) + 1);
+      });
+      folderCards = libraryFolderCardsHTML(folders, folderCounts);
+    }
+    const docsHTML = documents.length ? '<div class="library-docs">' + documents.map(function (document) { return libraryDocumentHTML(document, lookup); }).join('') + '</div>' : '';
     let empty = '';
 
     if (!folders.length && !documents.length) {
