@@ -84,7 +84,7 @@ function loadApp() {
     url: 'https://example.com/' + (i + 1),
     description: 'Descripción ' + (i + 1),
     category: i % 2 ? 'Sistemas' : 'General',
-    audience: i % 4 === 0 ? 'everyone' : 'all',
+    audience: i % 4 === 0 ? 'everyone' : i % 4 === 1 ? 'hr' : i % 4 === 2 ? 'it' : 'both',
     createdBy: i % 2 ? 'u2' : 'u1',
     createdAt: '2026-12-' + String((i % 9) + 1).padStart(2, '0') + 'T10:00:00.000Z'
   }));
@@ -190,16 +190,24 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshResources, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
   app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true };
-  return { app, state: app.state, counters, elements };
+  return { app, state: app.state, counters, elements, favorites };
 }
 
 function searchTarget(selector, value) {
   return { value, matches(candidate) { return candidate === selector; }, closest() { return null; } };
+}
+
+function favoriteOrder(html) {
+  const order = [];
+  const pattern = /class="icon-btn favorite-btn[^"]*" data-action="toggle-resource-favorite" data-id="([^"]+)"/g;
+  let match;
+  while ((match = pattern.exec(html))) order.push(match[1]);
+  return order;
 }
 
 function resetCounters(counters) {
@@ -313,4 +321,86 @@ test('filtros repetidos con el mismo valor no reconstruyen HTML y al cambiar sí
   assert.equal(counters.updateHTML, 1);
   assert.equal(counters.getTasks, 2);
   assert.equal(state.list.sort, 'title');
+});
+
+test('Recursos resuelve favoritos una vez por render y conserva orden y estado', () => {
+  const { app, state, counters, elements } = loadApp();
+  state.resources = { q: '', category: 'all', favoritesOnly: false };
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  const html = elements['resources-results'].innerHTML;
+  assert.ok(html.includes('<p class="results-hint">12 de 12 recursos</p>'));
+  assert.deepEqual(favoriteOrder(html), ['r2', 'r5', 'r7', 'r11', 'r1', 'r3', 'r4', 'r6', 'r8', 'r9', 'r10', 'r12']);
+  assert.ok(html.includes('class="icon-btn favorite-btn is-favorite" data-action="toggle-resource-favorite" data-id="r2"'));
+  assert.ok(!html.includes('class="icon-btn favorite-btn is-favorite" data-action="toggle-resource-favorite" data-id="r1"'));
+
+  state.resources.favoritesOnly = true;
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  const favoritesHtml = elements['resources-results'].innerHTML;
+  assert.ok(favoritesHtml.includes('<p class="results-hint">4 de 12 recursos</p>'));
+  assert.deepEqual(favoriteOrder(favoritesHtml), ['r2', 'r5', 'r7', 'r11']);
+});
+
+test('favoritos de Recursos se actualizan en derivaciones sucesivas sin caché persistente', () => {
+  const { app, state, counters, elements, favorites } = loadApp();
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+
+  favorites.length = 0;
+  favorites.push('r1', 'r4', 'r9');
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  const html = elements['resources-results'].innerHTML;
+  assert.deepEqual(favoriteOrder(html), ['r1', 'r4', 'r9', 'r2', 'r3', 'r5', 'r6', 'r7', 'r8', 'r10', 'r11', 'r12']);
+  assert.ok(html.includes('is-favorite" data-action="toggle-resource-favorite" data-id="r1"'));
+  assert.ok(!html.includes('is-favorite" data-action="toggle-resource-favorite" data-id="r2"'));
+
+  state.resources.favoritesOnly = true;
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  assert.deepEqual(favoriteOrder(elements['resources-results'].innerHTML), ['r1', 'r4', 'r9']);
+});
+
+test('cambios de permisos se aplican en cada derivación de Recursos', () => {
+  const { app, state, counters, elements } = loadApp();
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  assert.equal(favoriteOrder(elements['resources-results'].innerHTML).length, 12);
+
+  state.user = { id: 'u1', name: 'Ana', role: 'member', department: 'general', active: true };
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  let html = elements['resources-results'].innerHTML;
+  assert.ok(html.includes('<p class="results-hint">6 de 6 recursos</p>'));
+  assert.deepEqual(favoriteOrder(html), ['r5', 'r1', 'r4', 'r8', 'r9', 'r12']);
+
+  state.user = { id: 'u1', name: 'Ana', role: 'member', department: 'hr', active: true };
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getResourceFavorites, 1);
+  assert.equal(counters.isResourceFavorite, 0);
+  html = elements['resources-results'].innerHTML;
+  assert.ok(html.includes('<p class="results-hint">9 de 9 recursos</p>'));
+  assert.deepEqual(favoriteOrder(html), ['r2', 'r5', 'r1', 'r4', 'r6', 'r8', 'r9', 'r10', 'r12']);
 });
