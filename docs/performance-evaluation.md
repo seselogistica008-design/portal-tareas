@@ -102,3 +102,14 @@ Las pruebas permanentes añaden mantenimiento en el repositorio, no peso de desc
 3. En Tablero/Tareas: búsquedas inmediatas, filtros, orden, contadores, columnas, responsables múltiples y botones según permisos; reasignar/cambiar nombres y refrescar.
 4. En Recursos: favoritos (orden/estrella), búsqueda/categoría y botones de administración; en Biblioteca: versiones, carpetas anidadas, breadcrumbs, conteos, búsqueda y permisos por área.
 5. Comprobar que el aviso de actualización del service worker no interrumpe ediciones, que el shell abre sin conexión cuando corresponde y que no hay errores en consola; validar en móvil.
+
+## 8. Actualización · fase 11a (diagnóstico de rendimiento y escalabilidad)
+
+Fecha: 2026-12-20, `main` `856d316` (v198). Sin cambios de producción ni de `CACHE_VERSION`; ver `docs/performance-diagnostic-phase-11a.md` y `tools/performance-diagnostic.cjs` para la evidencia completa y reproducibilidad.
+
+- **Escalado sintético 100/500/1 000/5 000 tareas (VM Node):** Tablero/Tareas alcanzan 5.94/6.11 MiB de HTML, ~81k/104k etiquetas y ~1.70/1.33 s a 5 000 tareas; el HTML crece linealmente. El parseo/DOM real del navegador queda pendiente de DevTools.
+- **Resumen:** HTML constante por top‑6/top‑7, pero trabajo interno O(N log N) en eventos/orden y ~2.5–2.75·N llamadas `taskAssigneeIds` a 5 000 tareas; `DB.getUser`/`DB.getUsers` son constantes tras 10f/10g.
+- **Arranque:** 1.43 MB de JS inicial y 2.34 MB de precache bruto; Inventarios+CV+QR/Splan+rich-text+emoji suman 575 587 B (40.2 % del JS inicial) como candidatos diferibles; `jspdf` (420 KB) ya se carga bajo demanda pero está en la precarga PWA.
+- **Modularidad:** `app.js` (8 752 líneas; CV 1 811, eventos 1 875) y `cloud.js` (4 393 líneas; API Inventarios 680) requieren extracción progresiva; se propone empezar por modelos puros y controles UI, luego vistas/dominios con carga diferida.
+- **Nuevas prioridades:** B1 DOM/HTML de Tablero/Tareas, B2 recorridos/eventos de Resumen, B3 carga inicial/precache, B4 payload/sync sin paginación (coordinar con ChatGPT), B5 modularización; B6–B8 (Recursos/Biblioteca, detalle, memoria de navegador) requieren medición específica. Plan manual de Chrome DevTools incluido en el documento de diagnóstico.
+- No se inició la fase 11b ni se implementó optimización alguna.

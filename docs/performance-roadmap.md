@@ -531,3 +531,18 @@ Checklist manual del propietario:
 5. Revisar consola y móvil; sin cambios esperados en Tablero, Tareas, Recursos, Biblioteca, inventarios ni CV.
 
 Próximos candidatos: recorridos restantes de estadísticas/orden en Resumen, doble `visibleResources()` en el render completo de Recursos, `getUser` por creador en Recursos/Biblioteca, y `libraryFolderOptionsHTML` en modales; evaluar siempre con medición previa y sin cachés persistentes. No se inicia otra fase automáticamente.
+
+## Fase 11a · diagnóstico de rendimiento y escalabilidad (sin optimizaciones todavía)
+
+Base: `main` tras PR #181 (`856d316`, `CACHE_VERSION` v198). Entrega exclusivamente documental y de diagnóstico; no se modificó producción, `assets/`, `sw.js`, `index.html`, SQL/Supabase, RLS, autenticación, roles, Inventarios, CV ni estilos.
+
+- Nuevo `tools/performance-diagnostic.cjs` (Node sin dependencias; carga `assets/app.js` real en `vm` con DOM/DB falsos y datos sintéticos locales; no usa Supabase/red/navegador). Comando: `node --expose-gc tools/performance-diagnostic.cjs [--sizes=100,500,1000,5000] [--json]`.
+- Nuevo `docs/performance-diagnostic-phase-11a.md`: resultados para 100/500/1 000/5 000 tareas, complejidad, memoria/HTML aproximados, arranque y precache, oportunidades de modularización y carga diferida, clasificación impacto/riesgo/esfuerzo, plan de Chrome DevTools para el propietario y decisiones pendientes.
+- Hallazgos principales (detalle y tablas en el documento):
+  - Tablero/Tareas a 5 000 tareas: 5.94/6.11 MiB de HTML, 80 911/103 810 etiquetas y ~1.70/1.33 s en VM Node; crecimiento lineal del HTML (~1.2–1.6 KiB/tarea). El parseo/DOM real en navegador queda para DevTools.
+  - Resumen mantiene HTML constante (~24.7/17.5 KiB) pero a 5 000 tareas hace ~12 500–13 800 `taskAssigneeIds`, 5 000 `taskHasAssignee`, ordena ~8 750 eventos (solo se muestran 7) y recorre filtros/gráficos; `DB.getUser`/`DB.getUsers` ya son constantes.
+  - Arranque: 1 432 735 B de JS inicial en 23 scripts; `APP_SHELL` 2 336 921 B en 43 entradas, incluido `jspdf` 420 165 B ya cargado bajo demanda por QR/Splan. Candidatos diferibles de rutas/roles (Inventarios, CV, QR/Splan, rich-text, emoji): hasta 575 587 B (40.2 % del JS inicial), con decisiones de offline/permisos pendientes.
+  - Modularidad: `app.js` 8 752 líneas/417 383 B (~296 funciones; CV UI 1 811 líneas/89 KB, eventos 1 875 líneas/68 KB) y `cloud.js` 4 393 líneas/193 382 B (~200 funciones; API Inventarios 680 líneas/48 KB, CV+export 590 líneas/24 KB). Propuesta progresiva en 7 etapas (modelos puros → UI controls → Biblioteca/Recursos → CV → Inventarios → eventos → adaptadores cloud).
+- `docs/performance-evaluation.md`: añadida actualización de fase 11a con los nuevos cuellos de botella y prioridades.
+- `CACHE_VERSION` permanece en v198 (sin cambios frontend). Sin pruebas de navegador/E2E; sin datos sintéticos en Supabase.
+- Presentar a ChatGPT y Luis para revisión antes de iniciar cualquier optimización (fase 11b). No se inicia automáticamente la siguiente fase.
