@@ -644,6 +644,11 @@
   .nexus-app .nexus-admin .admin-head { min-width: 640px; }
   .nexus-app .nexus-admin .admin-row { min-width: 640px; }
 }
+/* Carga de los datos de una vista por módulos. */
+.nexus-app .route-loading { display: grid; gap: 14px; --sk-fill: var(--line-soft); --sk-glint: rgba(255, 255, 255, .55); }
+[data-theme="dark"] .nexus-app .route-loading { --sk-fill: rgba(255, 255, 255, .08); --sk-glint: rgba(255, 255, 255, .09); }
+.nexus-app .route-loading-status { margin: 0; color: var(--muted); font-size: 12px; }
+
 @media (prefers-reduced-motion: reduce) {
   .nexus-app *, .nexus-modal.nexus-modal, .portal-notification-popover { animation: none !important; scroll-behavior: auto !important; }
   .nexus-app .nexus-workspace .btn, .nexus-app .nexus-workspace .stat-card, .nexus-app .nexus-resources .resource-card, .nexus-app .nexus-team .team-card, .nexus-app .nexus-board .task-card, .nexus-app .nexus-library .library-folder-card { transition: none !important; }
