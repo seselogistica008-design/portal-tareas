@@ -70,12 +70,12 @@ function loadApp() {
     title: ''
   };
   const users = {
-    u1: { id: 'u1', name: 'Ana', role: 'member', department: 'general', active: true, avatar: null, avatarPreset: null },
-    u2: { id: 'u2', name: 'Beto', role: 'admin', department: 'it', active: true, avatar: null, avatarPreset: null }
+    u1: { id: 'u1', name: 'Ana', role: 'member', department: 'general', active: true, color: '#0066f9', avatar: null, avatarPreset: null },
+    u2: { id: 'u2', name: 'Beto', role: 'admin', department: 'it', active: true, color: '#0891b2', avatar: null, avatarPreset: null }
   };
   const tasks = [
     { id: 't1', title: 'Informe mensual', description: 'Preparar informe', status: 'todo', priority: 'high', department: 'general', createdBy: 'u1', assigneeIds: ['u1'], createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z', comments: [] },
-    { id: 't2', title: 'Plan de trabajo', description: 'Revisar plan', status: 'doing', priority: 'medium', department: 'general', createdBy: 'u1', assigneeIds: ['u2'], createdAt: '2026-12-02T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z', comments: [{}] },
+    { id: 't2', title: 'Plan de trabajo', description: 'Revisar plan', status: 'doing', priority: 'medium', department: 'general', createdBy: 'u1', assigneeIds: ['u2'], createdAt: '2026-12-02T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z', comments: [{ id: 'ct2', userId: 'u2', body: 'Comentario de prueba', createdAt: '2026-12-05T10:00:00.000Z' }] },
     { id: 't3', title: 'Guía interna', description: 'Documento', status: 'done', priority: 'low', department: 'general', createdBy: 'u2', assigneeIds: [], createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-03T10:00:00.000Z', comments: [] }
   ];
   const resources = Array.from({ length: 12 }, (_, i) => ({
@@ -111,6 +111,7 @@ function loadApp() {
   const counters = {
     updateHTML: 0,
     getUser: 0,
+    getUsers: 0,
     userIds: [],
     getTasks: 0,
     getResources: 0,
@@ -131,7 +132,7 @@ function loadApp() {
     AVATAR_COLORS: [],
     getSessionUser() { return null; },
     getUser(id) { counters.getUser += 1; counters.userIds.push(id); return users[id] || null; },
-    getUsers() { return Object.values(users); },
+    getUsers() { counters.getUsers += 1; return Object.values(users); },
     getTasks() { counters.getTasks += 1; return tasks; },
     getResources() { counters.getResources += 1; return resources; },
     getResourceFavorites() { counters.getResourceFavorites += 1; return favorites; },
@@ -205,12 +206,29 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewDashboard, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
-  app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true };
-  return { app, state: app.state, counters, elements, favorites, documents, folders, categories, versions, tasks, users };
+  app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
+  return { app, state: app.state, counters, elements, favorites, documents, folders, categories, versions, tasks, users, resources };
+}
+
+function dashboardTask(id, fields) {
+  return Object.assign({
+    id,
+    title: 'Tarea ' + id,
+    description: '',
+    status: 'todo',
+    priority: 'medium',
+    department: 'general',
+    createdBy: 'u1',
+    assigneeIds: ['u1'],
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z',
+    completedAt: null,
+    comments: []
+  }, fields);
 }
 
 function searchTarget(selector, value) {
@@ -673,4 +691,175 @@ test('los permisos de Lista se conservan con el resolvedor local de usuarios', (
   assert.equal(counters.getUser, 2);
   assert.ok(elements['board-results'].innerHTML.includes('Ana'));
   assert.ok(elements['board-results'].innerHTML.includes('Beto'));
+});
+
+test('Resumen general resuelve usuarios y equipo una vez por render según el rol', () => {
+  const { app, state, counters, tasks, users } = loadApp();
+  users.u3 = { id: 'u3', name: 'Carla', role: 'admin', department: 'hr', active: true, color: '#65a30d', avatar: null, avatarPreset: null };
+  users.u6 = { id: 'u6', name: 'Inactiva', role: 'member', department: 'general', active: false, color: '#64748b', avatar: null, avatarPreset: null };
+  tasks.length = 0;
+  [
+    dashboardTask('b1', { department: 'hr', status: 'doing', createdBy: 'u1', assigneeIds: ['u1', 'u2'], createdAt: '2026-12-01T10:00:00.000Z', comments: [{ id: 'c1', userId: 'u1', body: 'Comentario b1', createdAt: '2026-12-10T10:00:00.000Z' }] }),
+    dashboardTask('b2', { createdBy: 'u2', assigneeIds: ['u2'], createdAt: '2026-12-02T10:00:00.000Z', comments: [{ id: 'c2', userId: 'u2', body: 'Comentario b2', createdAt: '2026-12-11T10:00:00.000Z' }] }),
+    dashboardTask('b3', { status: 'done', createdBy: 'u1', assigneeIds: ['u1', 'u2'], createdAt: '2026-12-03T10:00:00.000Z', completedAt: '2026-12-12T10:00:00.000Z', comments: [{ id: 'c3', userId: 'u1', body: 'Comentario b3', createdAt: '2026-12-09T10:00:00.000Z' }] }),
+    dashboardTask('b4', { status: 'review', createdBy: 'u2', assigneeIds: ['u1'], createdAt: '2026-12-04T10:00:00.000Z' }),
+    dashboardTask('b5', { department: 'hr', status: 'doing', createdBy: 'u1', assigneeIds: ['u2'], createdAt: '2026-12-05T10:00:00.000Z', comments: [{ id: 'c5', userId: 'u2', body: 'Comentario b5', createdAt: '2026-12-08T10:00:00.000Z' }] }),
+    dashboardTask('b6', { assigneeIds: ['u1'], createdAt: '2026-12-06T10:00:00.000Z' }),
+    dashboardTask('b7', { department: 'it', createdBy: 'u2', assigneeIds: ['u2'], createdAt: '2026-12-07T10:00:00.000Z' }),
+    dashboardTask('b8', { assigneeIds: [], createdAt: '2026-12-08T10:00:00.000Z' })
+  ].forEach(function (task) { tasks.push(task); });
+
+  state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
+  state.dashboardScope = 'all';
+  resetCounters(counters);
+  let html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 4);
+  assert.deepEqual([...new Set(counters.userIds)].sort(), ['u1', 'u2']);
+  assert.equal((html.match(/class="team-mini"/g) || []).length, 3);
+  assert.equal((html.match(/class="activity-row"/g) || []).length, 7);
+  assert.ok(html.includes('Equipo'));
+  assert.ok(html.includes('completó'));
+  assert.ok(html.includes('comentó'));
+  assert.ok(html.includes('creó'));
+  assert.ok(html.includes('team-mini-count">4'));
+  assert.ok(html.includes('Tarea b3'));
+  assert.ok(html.includes('Tarea b8'));
+  assert.ok(!html.includes('Inactiva'));
+
+  state.user = { id: 'u2', name: 'Beto', role: 'member', department: 'general', active: true, color: '#0891b2' };
+  state.dashboardScope = 'mine';
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 0);
+  assert.equal(counters.getUser, 4);
+  assert.ok(html.includes('Mis tareas'));
+  assert.ok(!html.includes('<h2>Equipo</h2>'));
+  assert.equal((html.match(/class="activity-row"/g) || []).length, 7);
+
+  state.user = { id: 'u3', name: 'Carla', role: 'admin', department: 'hr', active: true, color: '#65a30d' };
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 0);
+  assert.equal(counters.getUser, 2);
+  assert.ok(html.includes('Recursos Humanos'));
+  assert.ok(html.includes('Tareas del área'));
+  assert.ok(html.includes('Recursos de RH'));
+
+  state.user = { id: 'u2', name: 'Beto', role: 'member', department: 'it', active: true, color: '#0891b2' };
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 0);
+  assert.equal(counters.getUser, 1);
+  assert.ok(html.includes('Sistemas'));
+  assert.ok(html.includes('Recursos de IT'));
+  assert.ok(html.includes('Mis tareas'));
+});
+
+test('Resumen general con usuario ausente muestra Alguien y Sin responsable sin lecturas duplicadas', () => {
+  const { app, state, counters, tasks } = loadApp();
+  tasks.length = 0;
+  tasks.push(
+    dashboardTask('g1', {
+      title: 'Huérfana abierta', status: 'doing', createdBy: 'ghost', assigneeIds: ['ghost'],
+      createdAt: '2026-12-01T10:00:00.000Z',
+      comments: [{ id: 'gc1', userId: 'ghost', body: 'Comentario fantasma', createdAt: '2026-12-10T10:00:00.000Z' }]
+    }),
+    dashboardTask('g2', {
+      title: 'Completada huérfana', status: 'done', createdBy: 'u1', assigneeIds: ['ghost'],
+      createdAt: '2026-12-02T10:00:00.000Z', completedAt: '2026-12-11T10:00:00.000Z'
+    })
+  );
+  state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
+  state.dashboardScope = 'all';
+  resetCounters(counters);
+  const html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 3);
+  assert.deepEqual([...counters.userIds].sort(), ['ghost', 'ghost', 'u1']);
+  assert.ok(html.includes('Huérfana abierta'));
+  assert.ok(html.includes('Completada huérfana'));
+  assert.ok(html.includes('Alguien'));
+  assert.ok(html.includes('title="Sin responsable"'));
+  assert.ok(!html.includes('ghost'));
+});
+
+test('mutaciones de datos y usuarios se reflejan en Resumen sin caché persistente', () => {
+  const { app, state, counters, tasks, users } = loadApp();
+  tasks.length = 0;
+  tasks.push(dashboardTask('m1', { title: 'Original', status: 'doing', createdBy: 'u1', assigneeIds: ['u1'], createdAt: '2026-12-05T10:00:00.000Z' }));
+  state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
+  state.dashboardScope = 'all';
+  resetCounters(counters);
+  let html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 2);
+  assert.ok(html.includes('Ana'));
+  assert.ok(html.includes('Original'));
+
+  users.u1.name = 'Ana Nueva';
+  tasks[0].title = 'Mutada';
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 2);
+  assert.ok(html.includes('Ana Nueva'));
+  assert.ok(html.includes('Mutada'));
+  assert.ok(!html.includes('Original'));
+
+  delete users.u1;
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 2);
+  assert.ok(html.includes('Alguien'));
+  assert.ok(html.includes('Sin responsable'));
+  assert.ok(html.includes('Mutada'));
+  assert.ok(!html.includes('Ana Nueva'));
+});
+
+test('Resumen general con conjuntos vacíos conserva estados y evita lecturas innecesarias', () => {
+  const { app, state, counters, tasks, users, resources } = loadApp();
+  tasks.length = 0;
+  state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
+  state.dashboardScope = 'all';
+  resetCounters(counters);
+  let html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 0);
+  assert.ok(html.includes('Sin tareas abiertas'));
+  assert.ok(html.includes('No hay tareas sin responsable.'));
+  assert.ok(html.includes('Aún no hay actividad'));
+  assert.ok(html.includes('Sin tareas todavía.'));
+  assert.equal((html.match(/class="team-mini"/g) || []).length, 2);
+
+  state.user = { id: 'u2', name: 'Beto', role: 'member', department: 'general', active: true, color: '#0891b2' };
+  state.dashboardScope = 'mine';
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 0);
+  assert.equal(counters.getUser, 0);
+  assert.ok(html.includes('Todo al día'));
+  assert.ok(html.includes('Aún no hay actividad'));
+  assert.ok(!html.includes('<h2>Equipo</h2>'));
+
+  resources.length = 0;
+  state.user = { id: 'u3', name: 'Carla', role: 'admin', department: 'hr', active: true, color: '#65a30d' };
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 0);
+  assert.equal(counters.getUser, 0);
+  assert.equal(counters.getResources, 1);
+  assert.ok(html.includes('Sin tareas abiertas en el área'));
+  assert.ok(html.includes('Sin recursos asignados'));
+
+  Object.keys(users).forEach(function (id) { delete users[id]; });
+  state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
+  state.dashboardScope = 'all';
+  resetCounters(counters);
+  html = app.viewDashboard();
+  assert.equal(counters.getUsers, 1);
+  assert.equal(counters.getUser, 0);
+  assert.ok(html.includes('0 personas activas'));
+  assert.ok(html.includes('Todavía no hay personas en el equipo.'));
 });

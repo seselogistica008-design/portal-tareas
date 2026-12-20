@@ -470,3 +470,64 @@ Checklist manual del propietario:
 5. Revisar consola y móvil; sin cambios esperados en Resumen, Recursos, Biblioteca, inventarios ni CV.
 
 Próximos candidatos: resolver por render los usuarios y `DB.getUsers()` repetidos en Resumen (incluidos creadores, comentarios y eventos) y agregar los conteos por persona en una sola pasada; valorar recorridos de columnas de Tablero y usuarios de creadores en Biblioteca/Recursos. Cualquier nueva optimización debe usar estructuras locales por render, medir antes/después y añadir pruebas de mutación/permisos. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.
+
+## Fase 10g · Resumen general: usuarios, eventos y agregados una vez por render (#180)
+
+Contexto: tras PR #179 (fase 10f, `16d8c7c`, v197), se analizaron las 37 llamadas a `DB.getUser` y 5 a `DB.getUsers` del Resumen general, además de los recorridos repetidos para estadísticas, eventos, comentarios y agregados por persona.
+
+Diagnóstico (arnés Node con `assets/app.js` real en `vm` y DOM/DB falsos; escenarios pequeño 6 tareas/4 usuarios, mediano 18/4 y grande 60/8; sin navegador):
+- `viewGeneralAdminHero` llamaba a `DB.getUsers()` cuatro veces (conteo activo + tres áreas) y el panel de equipo otra; el panel de equipo y sus agregados se calculaban también para roles no admin aunque no se renderizaban.
+- `teamCounts` recorría todas las tareas por cada persona activa (`O(U×N)` con `taskHasAssignee` → `taskAssigneeIds` por celda).
+- La actividad resolvía creador, comentarios y responsable de cada tarea completada de todo el historial, aunque solo se muestran 7 eventos; `taskAssigneeUsers(t)[0]` resolvía todos los responsables para quedarse con el primero.
+- Las mini filas de «Mis tareas» y del dashboard de área resolvían avatares sin un `Map` local compartido.
+- Se descartaron optimizaciones de filtros/ordenamientos de estadísticas y de construcción/orden de eventos no mostrados por bajo beneficio o riesgo de alterar orden/empates; el orden de `events.sort` se conservó intacto.
+
+Cambio (solo optimizaciones con beneficio demostrable y bajo riesgo):
+- `assets/app.js`: nuevo `createUserLookup(loadUser)` reutilizado por `taskUserLookup()` (responsables, respaldo `DB.getTaskUser`) y `userByIdLookup()` (creadores/comentarios, `DB.getUser` puro), preservando la semántica de cada llamador. Ambos `Map` se crean y descartan por render.
+- `viewDashboard`: un solo `DB.getUsers()` para admin (compartido con `viewGeneralAdminHero(me, actions, users)`); cero para roles no admin; panel de equipo solo si `isAdmin`; `openCounts` se calcula en una pasada sobre tareas abiertas usando `Set` por tarea para no contar duplicados de `assigneeIds` (mismo orden y conteos); las mini filas usan `taskUserLookup` compartido.
+- Eventos: se construyen con `actorId`/tarea sin resolver usuarios; solo los 7 eventos mostrados resuelven su usuario (responsable con `taskUserLookup` para `done`, `userByIdLookup` para creador/comentario). El comparador, inserción y desempates no cambian.
+- `viewAreaDashboard`: resolvedor local compartido para las mini filas; `miniTaskRow(task, resolveUser)` acepta el resolvedor y reutiliza los responsables ya calculados (respaldo directo a `DB`).
+- `sw.js`: `CACHE_VERSION` v197 → v198; sin cambios de estrategia PWA ni precache.
+- `tests/view-render-recalc.test.cjs`: 20 pruebas (4 nuevas): roles superadmin (Todo/Mis tareas), miembro General, admin RH y workspace IT con conteos; contrato de eventos/equipo/actividad; usuario ausente (`Alguien`/`Sin responsable`) sin duplicar lecturas por resolvedor; mutaciones de nombre/título/borrado de usuario entre renders sin caché persistente; y conjuntos vacíos de tareas, recursos y usuarios.
+- `docs/performance-evaluation.md`: evaluación acumulada de todas las fases de rendimiento (mejoras, límites, crecimiento JS y cuellos de botella).
+
+Medición determinista (un render por combinación; los 15 hashes HTML resultaron idénticos antes/después):
+| Escenario | Rol | `DB.getUser` antes → después | `DB.getUsers` | `taskAssigneeIds` antes → después | `taskHasAssignee` antes → después |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Pequeño (6 tareas/4 usuarios) | Superadmin Todo | 15 → 7 | 5 → 1 | 41 → 22 | 30 → 6 |
+| Mediano (18/4) | Superadmin Todo | 37 → 6 | 5 → 1 | 114 → 56 | 90 → 18 |
+| Mediano (18/4) | Miembro General | 30 → 4 | 1 → 0 | 126 → 54 | 90 → 18 |
+| Grande (60/8) | Superadmin Todo | 112 → 3 | 5 → 1 | 546 → 163 | 480 → 60 |
+| Grande (60/8) | Miembro General | 102 → 1 | 1 → 0 | 600 → 172 | 480 → 60 |
+| Mediano (18/4) | Admin RH (área) | 5 → 2 | 0 → 0 | 4 → 4 | 0 → 0 |
+| Mediano (18/4) | Workspace IT (área) | 6 → 2 | 0 → 0 | 5 → 5 | 0 → 0 |
+| Grande (60/8) | Admin RH (área) | 9 → 2 | 0 → 0 | 6 → 6 | 0 → 0 |
+
+Los conteos son llamadas deterministas del arnés (el número posterior depende de los usuarios únicos visibles en las 6 mini filas y los 7 eventos), no tiempos ni porcentajes de velocidad real. `taskAssigneeIds`/`taskHasAssignee` restantes corresponden al filtro de «Mis tareas» y recorridos conservados; el agregado de equipo dejó de multiplicar por persona activa.
+
+Medición de archivos (LF, bytes UTF-8):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8712 líneas · 415 617 B | 8752 líneas · 417 383 B |
+| `assets/view-components.js` | 178 líneas · 7 538 B | igual |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| Total JS de shell | 13 437 líneas · 621 428 B | 13 477 líneas · 623 194 B (+0.28 %) |
+| `tests/view-components.test.cjs` | 261 líneas · 12 259 B | igual |
+| `tests/view-render-recalc.test.cjs` | 568 líneas · 26 960 B | 865 líneas · 40 715 B |
+| `docs/performance-evaluation.md` | — | evaluación acumulada |
+
+Verificación: `node --check` de `assets/app.js`, `sw.js` y `tests/view-render-recalc.test.cjs`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 20/20; CI completo. Sin pruebas de navegador ni E2E.
+
+Riesgos y mitigación: los dos resolvedores son locales al render y mantienen la diferencia semántica `taskUserById` (con `DB.getTaskUser`) frente a `userById`; los eventos conservan inserción, comparador y recorte de 7; el agregado de equipo usa `Set` por tarea para duplicados de `assigneeIds` y conserva el orden de `activeUsers`; los usuarios inactivos siguen excluidos del equipo; HTML idéntico en los 15 escenarios.
+
+Reversión: revertir el PR (restaurar el cálculo inline de equipo y eventos con usuarios resueltos al construir, el `DB.getUsers()` múltiple de `viewGeneralAdminHero`, las llamadas directas de `miniTaskRow`; retirar `createUserLookup`/`userByIdLookup`, las pruebas nuevas y la evaluación acumulada; volver `CACHE_VERSION` a v197). Sin cambios de datos, SQL ni permisos.
+
+Checklist manual del propietario:
+1. Recargar una vez (service worker v198) y revisar Resumen como superadmin en «Todo el equipo» y «Mis tareas», en claro y oscuro.
+2. Comprobar KPIs, gráficos, «Mis tareas», «Tareas sin responsable», «Equipo» (conteos por persona y barras), «Actividad reciente» (7 eventos, orden y textos) y estados vacíos.
+3. Verificar que usuarios inactivos no aparecen en Equipo y que un usuario eliminado muestra «Alguien» o «Sin responsable» sin errores.
+4. Cambiar nombre de usuario/tarea o completar una tarea y refrescar: los cambios deben verse sin recargar toda la página; con roles miembro General, admin RH y workspace IT comprobar vistas y permisos.
+5. Revisar consola y móvil; sin cambios esperados en Tablero, Tareas, Recursos, Biblioteca, inventarios ni CV.
+
+Próximos candidatos: recorridos restantes de estadísticas/orden en Resumen, doble `visibleResources()` en el render completo de Recursos, `getUser` por creador en Recursos/Biblioteca, y `libraryFolderOptionsHTML` en modales; evaluar siempre con medición previa y sin cachés persistentes. No se inicia otra fase automáticamente.
