@@ -2471,7 +2471,7 @@ function authLayout(cardHTML) {
             '<div class="card-head"><h2>Descripción</h2></div>' +
             '<div class="detail-description rich-content">' + (task.description ? RichText.render(task.description) : '<span class="muted">Sin descripción.</span>') + '</div>' +
           '</section>' +
-          (canShowTaskAssets(task, me) ? '<section class="card detail-card"><div class="card-head"><h2>Activos relacionados</h2></div><div id="task-asset-links-root"></div></section>' : '') +
+          (canShowTaskAssets(task, me) ? '<section class="card detail-card task-assets-card"><div class="card-head"><h2>Activos relacionados</h2></div><div id="task-asset-links-root" class="task-asset-links"></div></section>' : '') +
           '<section class="card detail-card attachment-card" data-attachment-drop="' + task.id + '">' +
             '<div class="card-head"><h2>Adjuntos</h2><span class="count-pill">' + files.length + '</span></div>' +
             '<div class="attachments">' + attachmentsHTML + '</div>' +
