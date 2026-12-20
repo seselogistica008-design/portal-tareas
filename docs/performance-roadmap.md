@@ -178,3 +178,19 @@ Caché del shell: `sw.js` sirve scripts y estilos con `networkFirst`, por lo que
 Reversión: revertir el PR (eliminar `assets/color.js`, devolver las cuatro funciones de color a `app.js`, retirar `resourceHost`/`resourceInitial` de `format.js` y devolverlas a `app.js`, quitar el script de `index.html`, `test-bootstrap.js` y el precache, y volver `CACHE_VERSION` a v188). Sin cambios de datos ni permisos.
 
 Próximos candidatos acordados: no extraer autenticación ni helpers de roles sin coordinar antes con ChatGPT; posibles siguientes pasos son `assets/color.js` ampliado con `shadeHex`/luminancia/contraste si se acuerda el contrato, o un módulo de vistas con pruebas de contrato.
+
+
+## Fase 8a · shell PWA coherente y actualizaciones explícitas
+
+- `sw.js` v190 precarga `assets/rich-text.js`, que faltaba aunque `index.html` lo utiliza. `APP_SHELL` incluye las dependencias estáticas usadas para la carga ordinaria (incluidos `assets/color.js` y `assets/format.js`).
+- La navegación al portal (`./` y `index.html`) usa su HTML **del caché de la versión activa**, junto con sus scripts/estilos/imágenes precargados. Se evita mezclar HTML recuperado por red con scripts de un despliegue distinto mientras una versión está activa.
+- Los assets del shell se sirven desde su caché validada; no se hacen peticiones repetidas a GitHub Pages por cada script, hoja de estilos, fuente o imagen estática. La nueva versión descarga el shell durante su instalación y no se activa si la precarga falla.
+- Los `?v=N` de iconos estáticos apuntan a su entrada precargada. Rutas fuera del shell (incluidos `test.html` y archivos dinámicos del mismo origen) se sirven por red **sin caché del service worker**. Las solicitudes de Supabase son de otro origen y siguen sin interceptarse.
+- `assets/pwa.js` muestra el aviso de actualización y envía `SKIP_WAITING` **cuando el propietario pulsa «Recargar»**. La pestaña espera `controllerchange` antes de recargar. Una actualización activada por otra pestaña muestra el aviso en lugar de interrumpir formularios. Se conserva la recarga normal cuando no hay worker en espera.
+- Sin cambios de SQL, RLS, inventarios, CV, estilos ni contratos `window.DB`. El incremento de versión es `v189 → v190`. No se añadieron dependencias ni herramientas.
+
+**Limitación importante:** la precarga no incluye una verificación criptográfica de todos los recursos. Un despliegue parcial de GitHub Pages podría responder archivos de revisiones diferentes durante la instalación; el cambio garantiza que una pestaña controlada no mezcla versiones por solicitudes posteriores de `networkFirst`, pero no una atomicidad global del alojamiento. La primera visita sin control del service worker sigue siendo de red. Tampoco se garantiza una mejora de tiempo real sin medición de navegador.
+
+**Checklist del propietario:** tras publicar, abrir Portal360 con red y comprobar Tareas/Recursos/Biblioteca/Mi espacio e inventarios; recargar y comprobar uso sin red (shell disponible; Supabase requiere red); actualizar con dos pestañas abiertas y comprobar que el aviso no interrumpe una edición, que al pulsarlo se carga la nueva versión; comprobar página de pruebas `test.html` independiente; en DevTools comprobar ausencia de nuevas peticiones a GitHub Pages para scripts/estilos ya precargados. No se ejecutaron pruebas del portal, de navegador ni E2E según `AGENTS.md`.
+
+**Reversión:** revertir los cambios en `sw.js` y `assets/pwa.js`, publicar una versión de caché **nueva** (no reutilizar v189/v190) para que los navegadores la detecten; permitir que el worker previo termine la transición mediante el aviso. No hay cambios de datos ni SQL.
