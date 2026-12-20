@@ -205,7 +205,7 @@ self.addEventListener('fetch', function (event) {
   // distinct resources. Never interpret arbitrary query strings as shell.
   const shellResource = url.origin + url.pathname;
   if (SHELL_URLS.has(shellResource) &&
-      (!url.search || /^\\?v=\\d+$/.test(url.search))) {
+      (!url.search || /^[?]v=[0-9]+$/.test(url.search))) {
     event.respondWith(cachedShell(shellResource));
     return;
   }
