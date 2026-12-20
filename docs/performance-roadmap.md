@@ -267,3 +267,52 @@ Checklist manual del propietario:
 4. Confirmar que el buscador conserva el foco, sin errores en consola, y revisar en móvil.
 
 Próximos candidatos: medir antes de optimizar el costo de derivar HTML (`resourceResultsHTML`, `libraryBrowserHTML`) por tecla; valorar debounce solo si el propietario acepta el cambio de comportamiento. Extracciones de vistas de autenticación/roles quedan fuera hasta coordinar con ChatGPT; inventarios y CV fuera.
+
+## Fase 10c · omitir derivaciones HTML redundantes en búsquedas y filtros (#168)
+
+Problema y evidencia reproducible (sin navegador):
+- Aunque `updateHTML` ya omitía escrituras idénticas, `onInput` y `applyFilter` invocaban siempre `refreshBoard`, `refreshList`, `refreshResources` o `refreshLibrary`: se ejecutaban filtrado, orden, lecturas a `DB` y construcción del HTML completo antes de comparar.
+- Casos reproducibles con la misma entrada efectiva (tras `trim().toLowerCase()`): secuencias como `plan`, `plan `, `Plan`, `PLAN `; filtros reaplicados con el mismo valor (`applyFilter('board-assignee','all')` repetido); y búsqueda en Biblioteca estando dentro de una carpeta, que debe salir de ella aunque la consulta normalizada no cambie.
+- Medición con un arnés Node que carga `assets/app.js` real en `vm` con DOM/DB falsos (mismos fixtures y secuencias; 6 eventos de búsqueda por vista y 4 filtros repetidos):
+
+| Escenario | Antes: derivaciones HTML (`updateHTML`) · lecturas | Después | Omitido |
+| --- | --- | --- | --- |
+| Búsqueda Tablero (6 eventos, 2 consultas efectivas) | 6 derivaciones · 12 `getTasks` | 2 · 4 | 4 derivaciones · 8 `getTasks` |
+| Búsqueda Lista (6 eventos, 2 consultas efectivas) | 6 · 12 `getTasks` | 2 · 4 | 4 · 8 |
+| Búsqueda Recursos (6 eventos, 2 consultas efectivas) | 6 · 6 `getResources` · 280 `isResourceFavorite` | 2 · 2 · 70 | 4 · 4 · 210 |
+| Búsqueda Biblioteca (6 eventos, 2 consultas efectivas) | 6 · 6 `getLibraryDocuments` · 22 `getCurrentLibraryVersion` | 2 · 2 · 7 | 4 · 4 · 15 |
+| Filtro repetido mismo valor (4 llamadas) | 4 derivaciones · 8 `getTasks` | 0 · 0 | 4 · 8 |
+| Biblioteca dentro de carpeta + espacio | 1 derivación · 1 `getLibraryDocuments` | 1 · 1 | 0 (se conserva la salida de carpeta) |
+
+Son conteos deterministas de llamadas en el arnés unitario, no tiempos ni porcentajes de navegador. El caso de Recursos mide además lecturas de favoritos dentro del orden y render (solo se ejecuta una derivación con resultados tras omitir las repetidas).
+
+Cambio:
+- `assets/view-components.js`: `PortalView.normalizeSearch(value)` (`trim().toLowerCase()` y `null`/`undefined` → `''`) y `PortalView.searchChanged(previous, next)` en el contrato congelado; los filtros de Tablero, Lista, Recursos y Biblioteca usan la misma normalización. `updateHTML` ahora guarda además la identidad de los hijos directos escritos: si otro código reemplaza, agrega o quita hijos (`innerHTML`, `textContent`, `append`), la comprobación falla y reescribe el HTML en vez de omitirlo. Sigue siendo una caché `WeakMap` por elemento vivo, sin reutilizar HTML entre vistas, usuarios ni sesiones.
+- `assets/app.js`: `onInput` actualiza siempre el valor crudo del estado, pero solo llama al refresco si cambió la consulta efectiva; en Biblioteca también refresca si había una carpeta abierta (para salir de ella). `applyFilter` vuelve sin refrescar cuando el valor ya estaba seleccionado; si cambia, actualiza y refresca. Búsqueda inmediata sin debounce; sin cambios en orden, contadores, permisos, plantillas, foco, accesibilidad, estilos ni concurrencia.
+- `sw.js`: `CACHE_VERSION` v193 → v194; sin cambios de estrategia PWA ni precache (no hay scripts nuevos).
+- `tests/view-components.test.cjs`: 15 pruebas (3 nuevas): invalidación de `updateHTML` ante reemplazo/alteración externa de hijos, normalización de búsqueda y `searchChanged`.
+- `tests/view-render-recalc.test.cjs`: 6 pruebas permanentes (`node:test`, sin dependencias) que cargan `assets/app.js` real en `vm` con DOM/DB falsos y ejecutan `onInput`, `applyFilter`, `refresh*` y `updateHTML`: verifican los conteos anteriores, la consulta cruda preservada en estado, la salida de carpeta en Biblioteca y que un cambio real sí refresca. CI las ejecuta en el job `edge-functions`.
+
+Medición de archivos (LF, bytes UTF-8):
+| Archivo | Antes | Después |
+| --- | ---: | ---: |
+| `assets/app.js` | 8666 líneas · 413 332 B | 8677 líneas · 413 983 B |
+| `assets/view-components.js` | 152 líneas · 6 606 B | 178 líneas · 7 538 B |
+| `assets/cloud.js` | 4393 líneas · 193 382 B | igual |
+| `assets/format.js` + `assets/color.js` | 154 líneas · 4 891 B | igual |
+| Total JS de shell | 13 365 líneas · 618 211 B | 13 402 líneas · 619 794 B (+0.26 %) |
+| `tests/view-components.test.cjs` | 214 líneas · 10 360 B | 261 líneas · 12 259 B |
+| `tests/view-render-recalc.test.cjs` | — | 316 líneas · 13 951 B |
+
+Verificación: `node --check` de `assets/app.js`, `assets/view-components.js` y `sw.js`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 6/6; CI completo. Sin pruebas de navegador ni E2E.
+
+Reversión: revertir el PR (retirar `normalizeSearch`/`searchChanged` y la validación de hijos de `updateHTML`; restaurar llamadas directas en `onInput`/`applyFilter` y la normalización anterior en los filtros; quitar la prueba nueva y `CACHE_VERSION` a v193). Sin cambios de datos, SQL ni permisos.
+
+Checklist manual del propietario:
+1. Recargar una vez (service worker v194) y revisar Tablero, Tareas, Recursos y Biblioteca en claro/oscuro.
+2. En Tablero y Tareas, escribir una búsqueda y luego agregar espacios o cambiar mayúsculas: la lista no debe parpadear ni perder foco; al cambiar la consulta real o un filtro debe actualizarse al instante y, en Tablero, las columnas volver al inicio.
+3. Reaplicar un filtro con el mismo valor (si la interfaz lo permite) no debe alterar la vista; al elegir otro valor sí debe refrescar.
+4. En Biblioteca, entrar en una carpeta y escribir un espacio en el buscador: debe salir de la carpeta mostrando el resultado de búsqueda; alternar carpetas, categorías y búsquedas debe conservar el comportamiento.
+5. Revisar consola y móvil; confirmar que no hay regresiones de permisos, contadores ni tema.
+
+Próximos candidatos: evaluar con medición previa la resolución única de favoritos en Recursos (`isResourceFavorite` repetido en orden/render) y las consultas de versiones/carpetas en Biblioteca dentro de cada render; sin cachés entre sesiones. Inventarios, CV, autenticación y SQL quedan fuera hasta coordinar con ChatGPT.

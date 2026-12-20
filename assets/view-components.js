@@ -1,6 +1,7 @@
 /* Componentes de vista reutilizables de Portal360.
-   Funciones puras que devuelven HTML con los contratos de datos actuales y
-   utilidad de escritura DOM que evita reemplazos idénticos.
+   Funciones puras que devuelven HTML con los contratos de datos actuales,
+   normalización de búsqueda y utilidad de escritura DOM que omite reemplazos
+   idénticos y detecta cambios externos en los hijos del contenedor.
    Se cargan antes de assets/app.js y dependen de window.Icons, window.DB y
    window.PortalFormat. Se exponen como window.PortalView. */
 (function () {
@@ -16,11 +17,34 @@
   // contenedores son nuevos y nunca se reutiliza HTML de otra sesión.
   const renderedHTML = new WeakMap();
 
+  function normalizeSearch(value) {
+    return String(value == null ? '' : value).trim().toLowerCase();
+  }
+
+  function searchChanged(previous, next) {
+    return normalizeSearch(previous) !== normalizeSearch(next);
+  }
+
+  function directChildren(el) {
+    return el && el.childNodes ? Array.prototype.slice.call(el.childNodes) : [];
+  }
+
+  function sameChildren(el, children) {
+    const current = el && el.childNodes;
+    if (!current) return children.length === 0;
+    if (current.length !== children.length) return false;
+    for (let i = 0; i < children.length; i++) {
+      if (current[i] !== children[i]) return false;
+    }
+    return true;
+  }
+
   function updateHTML(el, html) {
     if (!el || typeof html !== 'string') return false;
-    if (renderedHTML.get(el) === html) return false;
+    const cached = renderedHTML.get(el);
+    if (cached && cached.html === html && sameChildren(el, cached.children)) return false;
     el.innerHTML = html;
-    renderedHTML.set(el, html);
+    renderedHTML.set(el, { html: html, children: directChildren(el) });
     return true;
   }
 
@@ -147,6 +171,8 @@
     statusBarsHTML: statusBarsHTML,
     areaChartHTML: areaChartHTML,
     priorityDonutHTML: priorityDonutHTML,
+    normalizeSearch: normalizeSearch,
+    searchChanged: searchChanged,
     updateHTML: updateHTML
   });
 })();
