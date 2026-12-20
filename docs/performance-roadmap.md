@@ -45,6 +45,7 @@ Reversión: restaurar `loadData()` y el refresco completo, retirar las llamadas 
 
 - `refreshData()` deja de hacer la lectura individual del perfil: la lista de perfiles del módulo `core` ya incluye al usuario propio activo según `profiles_select` (`id = auth.uid()`) y se usa para verificar estado y permisos. Si el perfil propio no aparece, se consulta `get_my_access_state` como antes para distinguir una cuenta pendiente de un error.
 - `deleteTask()` elimina los adjuntos de Storage con una sola llamada `remove(paths)` en lugar de una por archivo.
+- Guarda de generación de datos: si la sesión o los permisos se reinician mientras una consulta de módulo está en vuelo, su resultado ya no se aplica ni marca el módulo como cargado.
 - Sin cambios de contrato de UI ni de seguridad. `CACHE_VERSION` v185.
 
 | Vista activa | Antes de fase 2 | Fase 2 | Fase 3 |

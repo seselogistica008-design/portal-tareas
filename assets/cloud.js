@@ -70,6 +70,7 @@
   const DATA_MODULES = ['core', 'tasks', 'resources', 'library', 'privateSpace', 'taskDetail'];
   let dataLoaded = {};
   let modulePromises = {};
+  let dataGeneration = 0;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
@@ -555,7 +556,10 @@
     taskHistory = taskHistory.filter(function (entry) { return entry.taskId !== taskId; }).concat(rows);
   }
 
+  // Invalida las cargas en curso: si la sesión o los permisos cambian mientras
+  // una consulta viaja, su resultado ya no se aplica ni marca el módulo cargado.
   function resetDataModules() {
+    dataGeneration += 1;
     dataLoaded = {};
     modulePromises = {};
   }
@@ -587,9 +591,10 @@
   }
 
   // Carga base: perfiles visibles y avatares firmados. Presente en toda vista.
-  async function loadCoreData() {
+  async function loadCoreData(isCurrent) {
     const result = await client.from('profiles').select('*').order('created_at', { ascending: true });
     if (result.error) fail(result.error);
+    if (!isCurrent()) return;
     const avatarCache = {};
     profiles.forEach(function (entry) {
       if (entry.avatarPath && entry.avatarUrl) avatarCache[entry.avatarPath] = entry.avatarUrl;
@@ -606,7 +611,7 @@
   }
 
   // Tareas, comentarios y perfiles visibles en tareas (Resumen, Tablero, Tareas, Equipo, Administración).
-  async function loadTasksData() {
+  async function loadTasksData(isCurrent) {
     const taskProfilesPromise = (async function () {
       try { return await client.rpc('get_visible_task_profiles'); } catch (error) { return null; }
     })();
@@ -617,6 +622,7 @@
     if (results[0].error) fail(results[0].error);
     if (results[1].error) fail(results[1].error);
     const taskProfilesResult = await taskProfilesPromise;
+    if (!isCurrent()) return;
     tasks = (results[0].data || []).map(mapTask);
     comments = (results[1].data || []).map(mapComment);
     rebuildComments();
@@ -634,23 +640,25 @@
   }
 
   // Recursos y favoritos (Recursos y Resumen).
-  async function loadResourcesData() {
+  async function loadResourcesData(isCurrent) {
     const results = await Promise.all([
       client.from('resources').select('*').order('created_at', { ascending: false }),
       client.from('resource_favorites').select('*')
     ]);
+    if (!isCurrent()) return;
     resources = optionalRows(results[0]).map(mapResource);
     resourceFavorites = optionalRows(results[1]).map(function (row) { return row.resource_id; });
   }
 
   // Biblioteca documental: catálogo, carpetas, documentos y versiones.
-  async function loadLibraryData() {
+  async function loadLibraryData(isCurrent) {
     const results = await Promise.all([
       client.from('library_categories').select('*').order('sort_order', { ascending: true }),
       client.from('library_folders').select('*').order('name', { ascending: true }),
       client.from('library_documents').select('*').order('updated_at', { ascending: false }),
       client.from('library_document_versions').select('*').order('version_number', { ascending: false })
     ]);
+    if (!isCurrent()) return;
     libraryCategories = optionalRows(results[0]).map(mapLibraryCategory);
     libraryFolders = optionalRows(results[1]).map(mapLibraryFolder);
     libraryDocuments = optionalRows(results[2]).map(mapLibraryDocument);
@@ -658,7 +666,7 @@
   }
 
   // Mi espacio privado: entradas, fotos, respuestas, reacciones y perfiles autorizados.
-  async function loadPrivateSpaceData() {
+  async function loadPrivateSpaceData(isCurrent) {
     const profilesPromise = (async function () {
       try { return await client.rpc('get_private_space_profiles'); } catch (error) { return null; }
     })();
@@ -669,6 +677,7 @@
       client.from('private_space_reactions').select('*').order('created_at', { ascending: true })
     ]);
     const profilesResult = await profilesPromise;
+    if (!isCurrent()) return;
     const imageCache = hydrateUrlCache(privateSpaceImages, function (entry) { return entry.signedUrl; });
     privateSpaceEntries = optionalRows(results[0]).map(mapPrivateSpaceEntry);
     privateSpaceImages = optionalRows(results[1]).map(mapPrivateSpaceImage);
@@ -696,11 +705,12 @@
   }
 
   // Detalle de tarea: historial y adjuntos.
-  async function loadTaskDetailData() {
+  async function loadTaskDetailData(isCurrent) {
     const results = await Promise.all([
       client.from('task_history').select('*').order('created_at', { ascending: true }),
       client.from('task_attachments').select('*').order('created_at', { ascending: true })
     ]);
+    if (!isCurrent()) return;
     const attachmentCache = hydrateUrlCache(attachments, function (entry) { return entry.signedUrl; });
     taskHistory = optionalRows(results[0]).map(mapHistory);
     attachments = optionalRows(results[1]).map(mapAttachment);
@@ -727,9 +737,12 @@
     if (modulePromises[name]) return modulePromises[name];
     const loader = DATA_MODULE_LOADERS[name];
     if (!loader) return Promise.resolve();
-    const promise = Promise.resolve().then(loader).then(function () {
-      dataLoaded[name] = true;
+    const generation = dataGeneration;
+    const isCurrent = function () { return generation === dataGeneration; };
+    const promise = Promise.resolve().then(function () { return loader(isCurrent); }).then(function () {
       if (modulePromises[name] === promise) delete modulePromises[name];
+      if (!isCurrent()) return;
+      dataLoaded[name] = true;
     }, function (error) {
       if (modulePromises[name] === promise) delete modulePromises[name];
       throw error;
@@ -745,24 +758,29 @@
   // Carga los módulos que falten para la vista actual (sin repetir los ya cargados).
   async function ensureData(modules) {
     if (!profile || !profile.active) return;
+    const generation = dataGeneration;
     const names = normalizeDataModules(modules);
     const missing = names.filter(function (name) { return dataLoaded[name] !== true; });
     if (!missing.length) return;
     if (missing.indexOf('core') !== -1) await loadModule('core');
     const rest = missing.filter(function (name) { return name !== 'core'; });
     if (rest.length) await Promise.all(rest.map(loadModule));
-    await flushLibraryCleanupQueue();
+    if (generation !== dataGeneration || !profile || !profile.active) return;
     ready = true;
+    await flushLibraryCleanupQueue();
   }
 
   // Refresca la verificación de sesión y solo los módulos de la vista activa.
   async function refreshData(modules) {
     if (!session) return { status: 'anon' };
     try {
+      let generation = dataGeneration;
       const before = signature();
       const previous = profile;
       // La lista de perfiles ya incluye el perfil propio activo (RLS: id = auth.uid()).
       await loadModule('core');
+      if (!session) return { status: 'anon' };
+      if (generation !== dataGeneration) return { status: 'error', error: 'La sesión cambió durante la actualización.' };
       const freshProfile = profiles.find(function (entry) { return entry.id === session.user.id; }) || null;
       if (!freshProfile) {
         const access = await fetchAccessState();
@@ -781,13 +799,18 @@
         clearData();
         return { status: 'pending', profile: profile };
       }
-      if (accessChanged) clearData();
+      if (accessChanged) {
+        clearData();
+        generation = dataGeneration;
+      }
 
       const names = normalizeDataModules(modules);
       const rest = names.filter(function (name) { return name !== 'core'; });
       if (rest.length) await Promise.all(rest.map(loadModule));
-      await flushLibraryCleanupQueue();
+      if (!session) return { status: 'anon' };
+      if (generation !== dataGeneration) return { status: 'error', error: 'La sesión cambió durante la actualización.' };
       ready = true;
+      await flushLibraryCleanupQueue();
 
       const after = signature();
       if (!profile.active) return { status: 'pending', profile: profile };
