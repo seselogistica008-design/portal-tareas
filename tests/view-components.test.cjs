@@ -39,7 +39,7 @@ function load() {
 test('PortalView expone el contrato congelado de componentes de vista', () => {
   const View = load();
   assert.ok(View && Object.isFrozen(View));
-  for (const name of ['viewHead', 'emptyState', 'statCard', 'chartCardHTML', 'statusBarsHTML', 'areaChartHTML', 'priorityDonutHTML', 'updateHTML']) {
+  for (const name of ['viewHead', 'emptyState', 'statCard', 'chartCardHTML', 'statusBarsHTML', 'areaChartHTML', 'priorityDonutHTML', 'normalizeSearch', 'searchChanged', 'updateHTML']) {
     assert.equal(typeof View[name], 'function', name);
   }
 });
@@ -150,8 +150,13 @@ function fakeElement() {
   let html = '';
   return {
     writes: 0,
+    childNodes: [],
     get innerHTML() { return html; },
-    set innerHTML(value) { html = value; this.writes += 1; }
+    set innerHTML(value) {
+      html = value;
+      this.writes += 1;
+      this.childNodes = html ? [{ nodeType: 1, html }] : [];
+    }
   };
 }
 
@@ -193,6 +198,48 @@ test('updateHTML ignora contenedores ausentes y valores no textuales', () => {
   assert.equal(View.updateHTML(el, null), false);
   assert.equal(View.updateHTML(el, 42), false);
   assert.equal(el.writes, 0);
+});
+
+test('updateHTML reescribe si otro código reemplaza o altera los hijos del DOM', () => {
+  const View = load();
+  const el = fakeElement();
+  assert.equal(View.updateHTML(el, '<p>Original</p>'), true);
+  assert.equal(View.updateHTML(el, '<p>Original</p>'), false);
+  // Otro código reemplaza el contenido: la caché debe invalidarse.
+  el.innerHTML = '<p>Externo</p>';
+  assert.equal(el.writes, 2);
+  assert.equal(View.updateHTML(el, '<p>Original</p>'), true);
+  assert.equal(el.writes, 3);
+  assert.equal(el.innerHTML, '<p>Original</p>');
+  // Otro código agrega un hijo directo: también debe reescribirse.
+  el.childNodes.push({ nodeType: 1, html: 'Añadido' });
+  assert.equal(View.updateHTML(el, '<p>Original</p>'), true);
+  assert.equal(el.writes, 4);
+  assert.equal(el.innerHTML, '<p>Original</p>');
+});
+
+test('normalizeSearch unifica espacios y mayúsculas como los filtros', () => {
+  const View = load();
+  assert.equal(View.normalizeSearch('  Informe  2026  '), 'informe  2026');
+  assert.equal(View.normalizeSearch('\tÁREA\n'), 'área');
+  assert.equal(View.normalizeSearch(null), '');
+  assert.equal(View.normalizeSearch(undefined), '');
+});
+
+test('searchChanged omite refrescos cuando la consulta efectiva no cambió', () => {
+  const View = load();
+  assert.equal(View.searchChanged('', '   '), false);
+  assert.equal(View.searchChanged('Informe', 'informe '), false);
+  assert.equal(View.searchChanged('informe', 'informes'), true);
+  const events = ['plan', 'plan ', 'Plan', 'PLAN ', 'planes', 'planes '];
+  let current = '';
+  let refreshes = 0;
+  for (const value of events) {
+    if (View.searchChanged(current, value)) refreshes += 1;
+    current = value;
+  }
+  assert.equal(refreshes, 2);
+  assert.equal(events.length - refreshes, 4);
 });
 
 test('los refrescos de Tablero, Lista, Recursos y Biblioteca usan updateHTML', () => {

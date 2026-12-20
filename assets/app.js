@@ -31,6 +31,8 @@
   const statusBarsHTML = View.statusBarsHTML;
   const areaChartHTML = View.areaChartHTML;
   const priorityDonutHTML = View.priorityDonutHTML;
+  const normalizeSearch = View.normalizeSearch;
+  const searchChanged = View.searchChanged;
   const updateHTML = View.updateHTML;
 
   const STATUSES = DB.STATUSES;
@@ -1999,7 +2001,7 @@ function authLayout(cardHTML) {
   }
 
   function getBoardTasks() {
-    const q = state.board.q.trim().toLowerCase();
+    const q = normalizeSearch(state.board.q);
     return DB.getTasks().filter(function (t) {
       return matchesAssignee(t, state.board.assignee) &&
         (state.board.priority === 'all' || t.priority === state.board.priority) &&
@@ -2118,7 +2120,7 @@ function authLayout(cardHTML) {
   }
 
   function getListTasks() {
-    const q = state.list.q.trim().toLowerCase();
+    const q = normalizeSearch(state.list.q);
     const tasks = DB.getTasks().filter(function (t) {
       return matchesQuery(t, q) &&
         (state.list.status === 'all' || (state.list.status === 'active' ? t.status !== 'done' : t.status === state.list.status)) &&
@@ -2519,7 +2521,7 @@ function authLayout(cardHTML) {
       });
     }
 
-    const query = state.resources.q.trim().toLowerCase();
+    const query = normalizeSearch(state.resources.q);
     const category = state.resources.category;
     let list = all.filter(function (resource) {
       const matchesQuery = !query || (resource.title + ' ' + resource.description + ' ' + resource.url).toLowerCase().indexOf(query) !== -1;
@@ -3416,7 +3418,7 @@ function authLayout(cardHTML) {
     const departments = allScopes ? allowed : [scope];
     let categoryId = state.library.category;
     if (categoryId !== 'all' && !DB.getLibraryCategory(categoryId)) categoryId = 'all';
-    const q = String(state.library.q || '').trim().toLowerCase();
+    const q = normalizeSearch(state.library.q);
     let folderId = state.library.folderId;
     if (allScopes || categoryId === 'all' || q) folderId = null;
     if (folderId) {
@@ -8410,35 +8412,44 @@ function authLayout(cardHTML) {
       return;
     }
     if (el.matches('[data-search="board"]')) {
+      const changed = searchChanged(state.board.q, el.value);
       state.board.q = el.value;
-      refreshBoard();
+      if (changed) refreshBoard();
     } else if (el.matches('[data-search="list"]')) {
+      const changed = searchChanged(state.list.q, el.value);
       state.list.q = el.value;
-      refreshList();
+      if (changed) refreshList();
     } else if (el.matches('[data-search="resources"]')) {
+      const changed = searchChanged(state.resources.q, el.value);
       state.resources.q = el.value;
-      refreshResources();
+      if (changed) refreshResources();
     } else if (el.matches('[data-search="library"]')) {
+      const changed = searchChanged(state.library.q, el.value) || state.library.folderId !== null;
       state.library.q = el.value;
       state.library.folderId = null;
-      refreshLibrary();
+      if (changed) refreshLibrary();
     }
   }
 
   function applyFilter(key, value) {
     if (key === 'resources-category') {
+      if (state.resources.category === value) return;
       state.resources.category = value;
       refreshResources();
       return;
     }
-    if (key === 'board-assignee') state.board.assignee = value;
-    else if (key === 'board-priority') state.board.priority = value;
-    else if (key === 'list-status') state.list.status = value;
-    else if (key === 'list-assignee') state.list.assignee = value;
-    else if (key === 'list-priority') state.list.priority = value;
-    else if (key === 'list-sort') state.list.sort = value;
+    let target;
+    let field;
+    if (key === 'board-assignee') { target = state.board; field = 'assignee'; }
+    else if (key === 'board-priority') { target = state.board; field = 'priority'; }
+    else if (key === 'list-status') { target = state.list; field = 'status'; }
+    else if (key === 'list-assignee') { target = state.list; field = 'assignee'; }
+    else if (key === 'list-priority') { target = state.list; field = 'priority'; }
+    else if (key === 'list-sort') { target = state.list; field = 'sort'; }
     else return;
+    if (target[field] === value) return;
 
+    target[field] = value;
     if (key.indexOf('board-') === 0) refreshBoard();
     else refreshList();
   }
