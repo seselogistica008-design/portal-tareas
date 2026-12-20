@@ -384,6 +384,38 @@
 .nexus-app .nexus-task .detail-card .card-head { padding: 14px 18px 11px; background: linear-gradient(180deg, var(--surface-2), var(--surface)); }
 .nexus-app .nexus-task .detail-card .card-head h2 { color: var(--ink); font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
 .nexus-app .nexus-task .detail-description { padding: 16px 18px 18px; color: var(--text); font-size: 13px; line-height: 1.7; }
+
+/* Activos relacionados: el panel de inventario usa el cuerpo y la tipografía de las tarjetas del detalle. */
+.nexus-app .nexus-task .detail-card .task-asset-links {
+  display: grid; gap: 10px; min-width: 0;
+  padding: 14px 18px 16px;
+  color: var(--muted); font-size: 12px; line-height: 1.6;
+}
+.nexus-app .nexus-task .detail-card .task-asset-links > p,
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-dashboard-content > p { margin: 0; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-muted { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-dashboard-content { display: grid; gap: 12px; align-items: start; min-width: 0; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-dashboard-content > .btn { justify-self: start; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-panel {
+  display: grid; gap: 4px; min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-panel > strong {
+  color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere;
+}
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-panel > p {
+  margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-panel > p.inv-muted { color: var(--muted); font-size: 11px; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-panel > .btn { justify-self: start; margin-top: 4px; }
+.nexus-app .nexus-task .detail-card .task-asset-links .inv-status {
+  margin: 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-left: 3px solid var(--primary); border-radius: 10px;
+  background: var(--surface-soft); color: var(--text-2);
+  font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
+}
 .nexus-app .nexus-task .side-card { position: sticky; top: 16px; border-radius: var(--nx-radius); }
 .nexus-app .nexus-task .side-card .card-body, .nexus-app .nexus-task .side-fields { padding: 14px 18px 16px; }
 .nexus-app .nexus-task .side-field { margin-bottom: 12px; }
