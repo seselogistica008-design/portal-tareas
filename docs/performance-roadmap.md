@@ -59,3 +59,12 @@ Reversión: restaurar `loadData()` y el refresco completo, retirar las llamadas 
 | Perfil, QR, Splan, Inventarios, Resumir CV, Administración de área | 18 | 2 | 1 |
 
 Solicitudes fijas por refresco. La limpieza de adjuntos al eliminar una tarea pasa de N llamadas de Storage a 1 cuando hay varios archivos. Tiempo real en navegador: pendiente de validación del propietario.
+
+## Fase 4 · detalle de tarea acotado a la tarea abierta
+
+- El módulo `taskDetail` deja de traer todas las filas de `task_history` y `task_attachments`: al entrar al detalle consulta solo `task_id = <tarea abierta>`. Al cambiar de tarea se reemplaza la caché acotada; una carga en vuelo de otra tarea se descarta por generación de detalle.
+- `deleteTask()` consulta los adjuntos de la tarea por `task_id`, sin depender de la caché del detalle.
+- `exportData()` conserva el respaldo completo: consulta todas las filas de historial y adjuntos al generar el JSON.
+- El detalle sigue haciendo 2 solicitudes (historial y adjuntos), pero el payload baja de «todo el historial y adjuntos del portal» a «solo los de la tarea abierta»; el ahorro crece con el número de tareas e historial acumulado. Sin cambios en SQL, RLS, UI ni contrato de datos. `CACHE_VERSION` v186.
+
+Pendiente para próximas entregas: paginación explícita de tareas, recursos o biblioteca si el volumen lo exige; revisión de índices con planes y carga representativa; y modularización progresiva de `app.js` y `cloud.js` en extracciones pequeñas.

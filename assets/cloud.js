@@ -71,6 +71,8 @@
   let dataLoaded = {};
   let modulePromises = {};
   let dataGeneration = 0;
+  let taskDetailTaskId = null;
+  let taskDetailGeneration = 0;
 
   const ATTACHMENT_BUCKET = 'task-attachments';
   const AVATAR_BUCKET = 'avatars';
@@ -562,6 +564,7 @@
     dataGeneration += 1;
     dataLoaded = {};
     modulePromises = {};
+    taskDetailTaskId = null;
   }
 
   function normalizeDataModules(modules) {
@@ -704,13 +707,17 @@
     await Promise.all([hydratePrivateSpaceImageUrls(), hydrateAvatarUrls()]);
   }
 
-  // Detalle de tarea: historial y adjuntos.
-  async function loadTaskDetailData(isCurrent) {
+  // Detalle de tarea: historial y adjuntos solo de la tarea abierta.
+  async function loadTaskDetailData(isCurrent, taskId) {
+    const id = taskId ? String(taskId) : '';
+    const detailGeneration = ++taskDetailGeneration;
+    const historyQuery = client.from('task_history').select('*').order('created_at', { ascending: true });
+    const attachmentsQuery = client.from('task_attachments').select('*').order('created_at', { ascending: true });
     const results = await Promise.all([
-      client.from('task_history').select('*').order('created_at', { ascending: true }),
-      client.from('task_attachments').select('*').order('created_at', { ascending: true })
+      id ? historyQuery.eq('task_id', id) : historyQuery,
+      id ? attachmentsQuery.eq('task_id', id) : attachmentsQuery
     ]);
-    if (!isCurrent()) return;
+    if (!isCurrent() || detailGeneration !== taskDetailGeneration) return;
     const attachmentCache = hydrateUrlCache(attachments, function (entry) { return entry.signedUrl; });
     taskHistory = optionalRows(results[0]).map(mapHistory);
     attachments = optionalRows(results[1]).map(mapAttachment);
@@ -721,6 +728,7 @@
         entry.signedUrlExpiresAt = cached.expires;
       }
     });
+    taskDetailTaskId = id || null;
     await hydrateAttachmentUrls();
   }
 
@@ -733,45 +741,62 @@
     taskDetail: loadTaskDetailData
   };
 
-  function loadModule(name) {
-    if (modulePromises[name]) return modulePromises[name];
+  function loadModule(name, arg) {
+    const scopedKey = name === 'taskDetail' && arg ? name + ':' + arg : name;
+    if (modulePromises[scopedKey]) return modulePromises[scopedKey];
     const loader = DATA_MODULE_LOADERS[name];
     if (!loader) return Promise.resolve();
     const generation = dataGeneration;
     const isCurrent = function () { return generation === dataGeneration; };
-    const promise = Promise.resolve().then(function () { return loader(isCurrent); }).then(function () {
-      if (modulePromises[name] === promise) delete modulePromises[name];
+    const promise = Promise.resolve().then(function () { return loader(isCurrent, arg); }).then(function () {
+      if (modulePromises[scopedKey] === promise) delete modulePromises[scopedKey];
       if (!isCurrent()) return;
       dataLoaded[name] = true;
     }, function (error) {
-      if (modulePromises[name] === promise) delete modulePromises[name];
+      if (modulePromises[scopedKey] === promise) delete modulePromises[scopedKey];
       throw error;
     });
-    modulePromises[name] = promise;
+    modulePromises[scopedKey] = promise;
     return promise;
   }
 
-  function hasData(modules) {
-    return normalizeDataModules(modules).every(function (name) { return dataLoaded[name] === true; });
+  function taskDetailReady(taskId) {
+    if (dataLoaded.taskDetail !== true) return false;
+    if (!taskId) return true;
+    return taskDetailTaskId === null || taskDetailTaskId === taskId;
+  }
+
+  function hasData(modules, options) {
+    const taskId = options && options.taskId ? String(options.taskId) : null;
+    return normalizeDataModules(modules).every(function (name) {
+      if (name === 'taskDetail') return taskDetailReady(taskId);
+      return dataLoaded[name] === true;
+    });
   }
 
   // Carga los módulos que falten para la vista actual (sin repetir los ya cargados).
-  async function ensureData(modules) {
+  async function ensureData(modules, options) {
     if (!profile || !profile.active) return;
+    const taskId = options && options.taskId ? String(options.taskId) : null;
     const generation = dataGeneration;
     const names = normalizeDataModules(modules);
-    const missing = names.filter(function (name) { return dataLoaded[name] !== true; });
+    const missing = names.filter(function (name) {
+      if (name === 'taskDetail') return !taskDetailReady(taskId);
+      return dataLoaded[name] !== true;
+    });
     if (!missing.length) return;
     if (missing.indexOf('core') !== -1) await loadModule('core');
     const rest = missing.filter(function (name) { return name !== 'core'; });
-    if (rest.length) await Promise.all(rest.map(loadModule));
+    if (rest.length) await Promise.all(rest.map(function (name) {
+      return loadModule(name, name === 'taskDetail' ? taskId : undefined);
+    }));
     if (generation !== dataGeneration || !profile || !profile.active) return;
     ready = true;
     await flushLibraryCleanupQueue();
   }
 
   // Refresca la verificación de sesión y solo los módulos de la vista activa.
-  async function refreshData(modules) {
+  async function refreshData(modules, options) {
     if (!session) return { status: 'anon' };
     try {
       let generation = dataGeneration;
@@ -804,9 +829,12 @@
         generation = dataGeneration;
       }
 
+      const taskId = options && options.taskId ? String(options.taskId) : null;
       const names = normalizeDataModules(modules);
       const rest = names.filter(function (name) { return name !== 'core'; });
-      if (rest.length) await Promise.all(rest.map(loadModule));
+      if (rest.length) await Promise.all(rest.map(function (name) {
+        return loadModule(name, name === 'taskDetail' ? taskId : undefined);
+      }));
       if (!session) return { status: 'anon' };
       if (generation !== dataGeneration) return { status: 'error', error: 'La sesión cambió durante la actualización.' };
       ready = true;
@@ -1215,14 +1243,13 @@
   }
 
   async function deleteTask(id) {
-    let files = attachments.filter(function (entry) { return entry.taskId === id; });
-    if (dataLoaded.taskDetail !== true) {
-      try {
-        const result = await client.from('task_attachments').select('*').eq('task_id', id);
-        if (!result.error) files = (result.data || []).map(mapAttachment);
-      } catch (error) {
-        /* La limpieza de Storage es best-effort. */
-      }
+    let files = [];
+    try {
+      // Los adjuntos pueden ser de otra tarea: se consultan los de esta tarea.
+      const result = await client.from('task_attachments').select('*').eq('task_id', id);
+      if (!result.error) files = (result.data || []).map(mapAttachment);
+    } catch (error) {
+      /* La limpieza de Storage es best-effort. */
     }
     if (files.length) {
       try {
@@ -3286,7 +3313,14 @@
 
   async function exportData() {
     if (!profile || !profile.isSuperAdmin) throw new Error('Solo un administrador general puede descargar respaldos.');
-    await ensureData(['tasks', 'resources', 'taskDetail']);
+    await ensureData(['tasks', 'resources']);
+    // El respaldo incluye todo el historial y los adjuntos, no solo los de la tarea abierta.
+    const results = await Promise.all([
+      client.from('task_history').select('*').order('created_at', { ascending: true }),
+      client.from('task_attachments').select('*').order('created_at', { ascending: true })
+    ]);
+    const exportedHistory = optionalRows(results[0]).map(mapHistory);
+    const exportedAttachments = optionalRows(results[1]).map(mapAttachment);
     return JSON.stringify({
       app: 'tareas',
       version: 2,
@@ -3304,8 +3338,8 @@
       comments: comments,
       resources: resources,
       resourceFavorites: resourceFavorites.slice(),
-      taskHistory: taskHistory,
-      attachments: attachments.map(function (entry) {
+      taskHistory: exportedHistory,
+      attachments: exportedAttachments.map(function (entry) {
         const copy = Object.assign({}, entry);
         delete copy.signedUrl;
         delete copy.signedUrlExpiresAt;
