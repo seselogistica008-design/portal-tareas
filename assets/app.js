@@ -2873,6 +2873,7 @@ function authLayout(cardHTML) {
   }
 
   function viewResources() {
+    const all = visibleResources();
     const hr = isHrWorkspace(state.user);
     const it = isItWorkspace(state.user);
     const actions = '<button type="button" class="btn btn-primary" data-action="new-resource">' + icon('plus', 17) + ' Agregar enlace</button>';
@@ -2881,13 +2882,13 @@ function authLayout(cardHTML) {
       sub: hr ? 'Enlaces y herramientas asignados a Recursos Humanos.' : it ? 'Enlaces y herramientas asignados a Sistemas.' : 'Enlaces útiles y páginas que usa el equipo.',
       actions: actions
     }) +
-    resourceToolbarHTML() +
-    '<div id="resources-results">' + resourceResultsHTML() + '</div>';
+    resourceToolbarHTML(all) +
+    '<div id="resources-results">' + resourceResultsHTML(all) + '</div>';
   }
 
-  function resourceToolbarHTML() {
+  function resourceToolbarHTML(resources) {
     const categories = {};
-    visibleResources().forEach(function (r) {
+    (resources || visibleResources()).forEach(function (r) {
       if (r.category) categories[r.category] = true;
     });
     const options = Object.keys(categories).sort(function (a, b) { return a.localeCompare(b, 'es'); });
@@ -2909,10 +2910,10 @@ function authLayout(cardHTML) {
     '</div>';
   }
 
-  function resourceResultsHTML() {
+  function resourceResultsHTML(resources) {
     const hr = isHrWorkspace(state.user);
     const it = isItWorkspace(state.user);
-    const all = visibleResources();
+    const all = resources || visibleResources();
     if (!all.length) {
       return emptyState({
         iconName: 'link',
@@ -2955,10 +2956,11 @@ function authLayout(cardHTML) {
       }) + '</div>';
     }
 
+    const resolveCreator = userByIdLookup();
     return '<p class="results-hint">' + list.length + ' de ' + all.length + ' ' + plural(all.length, 'recurso', 'recursos') + '</p>' +
       '<div class="resources-grid">' + list.map(function (entry) {
         const resource = entry.resource;
-        const creator = userById(resource.createdBy);
+        const creator = resolveCreator(resource.createdBy);
         const manage = canManageResource(resource);
         const favorite = entry.favorite;
         return '<article class="card resource-card">' +
@@ -3682,9 +3684,14 @@ function authLayout(cardHTML) {
 
   function libraryFolderOptionsHTML(department, categoryId, selectedId, rootLabel) {
     const options = ['<option value="">' + esc(rootLabel || 'Sin carpeta') + '</option>'];
-    const all = DB.getLibraryFolders(department, categoryId);
+    const children = new Map();
+    DB.getLibraryFolders(department, categoryId).forEach(function (folder) {
+      const parentId = folder.parentId;
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(folder);
+    });
     const walk = function (parentId, depth) {
-      all.filter(function (folder) { return folder.parentId === parentId; }).forEach(function (folder) {
+      (children.get(parentId) || []).forEach(function (folder) {
         options.push(
           '<option value="' + esc(folder.id) + '"' + (selectedId === folder.id ? ' selected' : '') + '>' +
             '— '.repeat(Math.min(depth, 8)) + esc(folder.name) +
@@ -3794,7 +3801,7 @@ function authLayout(cardHTML) {
     const scope = libraryDepartment();
     const version = lookup ? lookup.version(doc.id) : DB.getCurrentLibraryVersion(doc.id);
     const category = lookup ? lookup.category(doc.categoryId) : DB.getLibraryCategory(doc.categoryId);
-    const author = doc.createdBy ? userById(doc.createdBy) : null;
+    const author = doc.createdBy ? (lookup && lookup.user ? lookup.user : userById)(doc.createdBy) : null;
     const manage = scope !== 'all' && doc.department === scope && canManageLibraryDepartment(me, doc.department);
     const folderPath = libraryFolderPath(doc.folderId, lookup ? lookup.folder : null).map(function (folder) { return folder.name; }).join(' / ');
     const extension = version ? String(version.fileName || '').split('.').pop().toUpperCase().slice(0, 5) : 'DOC';
@@ -3835,6 +3842,7 @@ function authLayout(cardHTML) {
     const categoryCache = new Map();
     const versionCache = new Map();
     const lookup = {
+      user: userByIdLookup(),
       folder: function (id) {
         if (!folderCache.has(id)) folderCache.set(id, DB.getLibraryFolder(id));
         return folderCache.get(id);

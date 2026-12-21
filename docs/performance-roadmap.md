@@ -706,3 +706,23 @@ Checklist manual del propietario:
 3. Sin red, recargar el portal, abrir una pestaña nueva y entrar a Inventarios: shell, vistas y scripts precargados deben abrir; Supabase sigue necesitando red.
 4. Revisar Resumen, Tareas y Tablero en claro/oscuro y móvil; confirmar que no hay cambios visuales ni errores en consola.
 5. No iniciar otra fase ni fusionar sin revisión de ChatGPT/Luis.
+
+## Fase 11f · Recursos y Biblioteca: derivaciones locales (#191)
+
+Responsable: ChatGPT. Base main 7e1485a (11e/v202); candidato v203. En Recursos, el render completo comparte el mismo conjunto autorizado entre toolbar y resultados; el refresco parcial vuelve a obtenerlo. Las tarjetas de Recursos y documentos de Biblioteca reutilizan userByIdLookup (solo DB.getUser, incluso ausencias; sin fallback de tareas) durante cada render, después de filtros y favoritos. En los selectores de carpeta, Map de parentId a hijos creado en una pasada sobre las carpetas ya filtradas/ordenadas por DB.getLibraryFolders; preserva recorrido en profundidad, orden de hermanos, selección, escape, raíz null y sangría máxima de ocho niveles. No persiste nada entre llamadas.
+
+Medición determinista: mismo arnés Node VM de view-render-recalc (app.js real, DOM/DB falsos) para v202 y v203. 0/100/1000/5000 recursos y documentos, cuatro roles (superadmin, General, IT, RH), sin filtros y búsqueda "guia" (favoritos en Recursos); autores u1/u2/ausente, cinco audiencias de Recursos, tres ámbitos de Biblioteca; cada quinto registro coincide con la consulta, cada cuarto recurso es favorito. 64 comparaciones SHA-256 de HTML idénticas, más 4 de opciones de carpeta (0/100/1000/5000, un padre raíz por cada diez, nueve hijos). Ejemplos con 5000 registros:
+
+| Escenario | getResources antes→después | getUser antes→después (Recursos) | getUser antes→después (Biblioteca) |
+|---|---:|---:|---:|
+| Superadmin, sin filtros | 2→1 | 5000→3 | 5000→3 |
+| Superadmin, búsqueda | 2→1 | 250→3 | 1000→3 |
+| General, sin filtros | 2→1 | 3000→3 | 1667→1 |
+| IT, sin filtros | 2→1 | 2000→3 | 3334→2 |
+| RH, sin filtros | 2→1 | 3000→3 | 3333→2 |
+
+Lecturas de parentId en selectores (getter instrumentado): 100 carpetas 10 100→100; 1000: 1 001 000→1000; 5000: 25 005 000→5000. Complejidad del recorrido normal O(F²)→O(F), dejando intacto el orden previo de DB y el costo de construir las opciones. Son operaciones deterministas de memoria local, no solicitudes HTTP ni tiempos de navegador. Casos extremos con datos corruptos/ciclos no cambian el contrato; no se introduce ninguna política de reparación. El HTML completo de Recursos/Biblioteca aún crece con el volumen.
+
+Pruebas: 4 nuevas en tests/view-render-recalc.test.cjs (27/27): roles y lectura compartida, autores ausentes/renombrados/filtrados, cambios de usuario y autor en Biblioteca, selectores con ámbito/huérfanas/orden/selección/mutación. Comparaciones y pruebas históricas sin cambios. 215 pruebas Node del workflow; 20 checks de sintaxis; diff check limpio. app.js +8 líneas/+370 B (433 867→434 237 B). Sin navegador/E2E, datos, SQL, Supabase/RLS, cloud.js, estilos, módulos Inventarios/CV ni estrategia PWA.
+
+Reversión: revertir PR y restaurar lecturas directas y filtro por cada padre, retirar las cuatro pruebas y actualizar documentación. Si v203 llegó a publicarse, usar una versión nueva posterior, no v202. Manual: actualizar con red, revisar Recursos General/IT/RH y admin, favoritos, búsqueda/categoría, autores, acciones según permisos; Biblioteca con ámbitos, rutas, versiones y selectores de carpeta en modales (jerarquía, seleccionado, renombres y movimiento). Probar modo claro/oscuro y recarga offline.

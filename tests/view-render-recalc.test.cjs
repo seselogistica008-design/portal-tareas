@@ -206,7 +206,7 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
@@ -936,4 +936,98 @@ test('Resumen conserva totales, prioridades y responsables heredados fuera del t
   html = app.viewDashboard();
   assert.ok(html.includes('stat-value">35</span>'));
   assert.ok(!html.includes('<h2>Equipo</h2>'));
+});
+
+test('Recursos comparte datos autorizados entre toolbar y tarjetas y resuelve solo creadores visibles', () => {
+  const { app, state, counters, resources } = loadApp();
+  const roles = [
+    [{ id: 'u1', role: 'admin', department: 'general', isSuperAdmin: true, active: true }, 12, ['u1', 'u2']],
+    [{ id: 'u1', role: 'member', department: 'general', active: true }, 6, ['u1', 'u2']],
+    [{ id: 'u1', role: 'member', department: 'it', active: true }, 6, ['u1']],
+    [{ id: 'u1', role: 'member', department: 'hr', active: true }, 9, ['u1', 'u2']]
+  ];
+  for (const [user, total, creators] of roles) {
+    state.user = user;
+    resetCounters(counters);
+    const html = app.viewResources();
+    assert.equal(counters.getResources, 1);
+    assert.equal(counters.getUser, creators.length);
+    assert.deepEqual([...counters.userIds].sort(), creators);
+    assert.equal(favoriteOrder(html).length, total);
+    assert.ok(html.includes(total + ' de ' + total + ' recursos'));
+  }
+  resources.length = 0;
+  resetCounters(counters);
+  assert.ok(app.viewResources().includes('Sin recursos de RH'));
+  assert.equal(counters.getResources, 1);
+  assert.equal(counters.getUser, 0);
+});
+
+test('Recursos vuelve a resolver creadores faltantes y renombrados después de filtros y mutaciones', () => {
+  const { app, state, counters, elements, resources, users } = loadApp();
+  resources.forEach((r) => { r.createdBy = 'missing'; });
+  resetCounters(counters);
+  app.refreshResources();
+  assert.deepEqual(counters.userIds, ['missing']);
+  assert.ok(elements['resources-results'].innerHTML.includes('Alguien'));
+  users.missing = { id: 'missing', name: 'Nuevo autor' };
+  state.resources.favoritesOnly = true;
+  resetCounters(counters);
+  app.refreshResources();
+  assert.deepEqual(counters.userIds, ['missing']);
+  assert.ok(elements['resources-results'].innerHTML.includes('Nuevo autor'));
+  state.resources.q = 'inexistente';
+  resetCounters(counters);
+  app.refreshResources();
+  assert.equal(counters.getUser, 0);
+  assert.ok(elements['resources-results'].innerHTML.includes('Sin resultados'));
+});
+
+test('Biblioteca resuelve autores visibles una vez y refleja bajas y cambios de rol', () => {
+  const { app, state, counters, elements, documents, users } = loadApp();
+  documents.push({ ...documents[0], id: 'd4', title: 'Anexo', createdBy: 'u1' },
+    { ...documents[2], id: 'd5', createdBy: 'it-only' },
+    { ...documents[0], id: 'd6', createdBy: 'missing' },
+    { ...documents[0], id: 'd7', createdBy: 'missing' },
+    { ...documents[0], id: 'd8', createdBy: null });
+  state.user = { id: 'u1', role: 'member', department: 'general', active: true };
+  resetCounters(counters);
+  app.refreshLibrary();
+  assert.deepEqual([...counters.userIds].sort(), ['missing', 'u1', 'u2']);
+  assert.equal(counters.getUser, 3);
+  assert.ok(elements['library-browser'].innerHTML.includes('Alguien'));
+  users.u1.name = 'Autora renombrada';
+  delete users.u2;
+  state.user = { id: 'u1', role: 'admin', department: 'general', isSuperAdmin: true, active: true };
+  resetCounters(counters);
+  app.refreshLibrary();
+  assert.deepEqual([...counters.userIds].sort(), ['it-only', 'missing', 'u1', 'u2']);
+  assert.ok(elements['library-browser'].innerHTML.includes('Autora renombrada'));
+  assert.ok(!elements['library-browser'].innerHTML.includes('Beto'));
+});
+
+test('Opciones de Biblioteca indexan parentId una vez, preservan orden, selección y ámbito', () => {
+  const { app, counters, folders } = loadApp();
+  folders.push(
+    { id: 'f3', name: 'A & B', department: 'general', categoryId: 'c1', parentId: 'f1' },
+    { id: 'f4', name: 'Zeta', department: 'general', categoryId: 'c1', parentId: 'f3' },
+    { id: 'f5', name: 'Huérfana', department: 'general', categoryId: 'c1', parentId: 'absent' },
+    { id: 'f6', name: 'Privada IT', department: 'it', categoryId: 'c1', parentId: null },
+    { id: 'f7', name: 'Otra categoría', department: 'general', categoryId: 'c2', parentId: null });
+  let reads = 0;
+  for (const folder of folders) {
+    let parent = folder.parentId;
+    Object.defineProperty(folder, 'parentId', { get() { reads++; return parent; }, set(value) { parent = value; } });
+  }
+  assert.equal(app.libraryFolderOptionsHTML('general', 'c1', 'f4', 'Raíz'),
+    '<option value="">Raíz</option><option value="f2">Guias</option><option value="f1">Operaciones</option><option value="f3">— A &amp; B</option><option value="f4" selected>— — Zeta</option>');
+  assert.equal(reads, 5);
+  assert.equal(counters.getLibraryFolders, 1);
+  folders[2].parentId = null;
+  folders[2].name = 'Renombrada';
+  reads = 0;
+  const updated = app.libraryFolderOptionsHTML('general', 'c1', 'f3', 'Raíz');
+  assert.ok(updated.includes('<option value="f3" selected>Renombrada</option><option value="f4">— Zeta</option>'));
+  assert.equal(reads, 5);
+  assert.equal(app.libraryFolderOptionsHTML('hr', 'c1', null, 'Raíz'), '<option value="">Raíz</option>');
 });
