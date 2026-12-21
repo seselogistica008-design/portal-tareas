@@ -652,45 +652,47 @@ end $$;
 
 reset role;
 
-\echo 'ESP-10: cualquiera de las dos personas puede eliminar entradas'
+\echo 'ESP-10: cada persona elimina solo lo propio, incluso con respuestas'
 select tests.act_as('1eb0a42a-e1b2-4c40-9be9-fc1c0320f780');
 set local role authenticated;
-
-delete from public.private_space_entries
- where id = 'cccccccc-0000-4000-8000-000000000002';
-
 do $$
 begin
-  if exists (
-    select 1
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000002'
-  ) then
-    raise exception 'ESP-10: Berenice no pudo eliminar la entrada del propietario';
-  end if;
+  delete from public.private_space_entries where id = 'cccccccc-0000-4000-8000-000000000002';
+  if found then raise exception 'ESP-10: se borró una entrada ajena'; end if;
+  insert into public.private_space_replies (entry_id, author_id, body)
+    values ('cccccccc-0000-4000-8000-000000000002', auth.uid(), 'Respuesta de prueba');
 end $$;
-
 reset role;
 
 select tests.act_as('c9881ce9-c55c-40fa-9cf0-12adcb67f62d');
 set local role authenticated;
-
-delete from public.private_space_entries
- where id = 'cccccccc-0000-4000-8000-000000000001';
-
 do $$
 begin
-  if exists (
-    select 1
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000001'
-  ) then
-    raise exception 'ESP-10: el propietario no pudo eliminar la entrada de Berenice';
-  end if;
-
-  raise notice 'ESP-10 OK';
+  delete from public.private_space_replies where entry_id = 'cccccccc-0000-4000-8000-000000000002';
+  if found then raise exception 'ESP-10: se borró una respuesta ajena'; end if;
+  delete from public.private_space_entries where id = 'cccccccc-0000-4000-8000-000000000002';
+  if found then raise exception 'ESP-10: se borró una respuesta ajena en cascada'; end if;
 end $$;
+reset role;
 
+select tests.act_as('1eb0a42a-e1b2-4c40-9be9-fc1c0320f780');
+set local role authenticated;
+do $$
+begin
+  delete from public.private_space_replies where entry_id = 'cccccccc-0000-4000-8000-000000000002';
+  if not found then raise exception 'ESP-10: no se borró la respuesta propia'; end if;
+  delete from public.private_space_entries where id = 'cccccccc-0000-4000-8000-000000000001';
+  if not found then raise exception 'ESP-10: no se borró la entrada propia'; end if;
+end $$;
+reset role;
+
+select tests.act_as('c9881ce9-c55c-40fa-9cf0-12adcb67f62d');
+set local role authenticated;
+do $$
+begin
+  delete from public.private_space_entries where id = 'cccccccc-0000-4000-8000-000000000002';
+  if not found then raise exception 'ESP-10: no se borró la entrada sin respuestas ajenas'; end if;
+end $$;
 reset role;
 
 \echo 'ESP-11: anon no tiene acceso ni privilegios de tabla'

@@ -2935,7 +2935,9 @@ function authLayout(cardHTML) {
           return '<div class="comment">' +
             profileTrigger(author, 'sm') +
             '<div class="comment-body">' +
-              '<div class="comment-head"><strong>' + profileTrigger(author,null,author ? author.name : 'Usuario eliminado') + '</strong><time datetime="' + esc(comment.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(comment.createdAt)) + '</time></div>' +
+              '<div class="comment-head"><strong>' + profileTrigger(author,null,author ? author.name : 'Usuario eliminado') + '</strong><time datetime="' + esc(comment.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(comment.createdAt)) + '</time>' +
+                (me.id && comment.userId === me.id ? '<button type="button" class="icon-btn btn-danger-text" data-action="delete-comment" data-task-id="' + esc(task.id) + '" data-id="' + esc(comment.id) + '" aria-label="Eliminar mi comentario" title="Eliminar mi comentario">' + icon('trash', 14) + '</button>' : '') +
+              '</div>' +
               '<div class="rich-content">' + RichText.render(comment.body) + '</div>' +
             '</div>' +
           '</div>';
@@ -2987,7 +2989,7 @@ function authLayout(cardHTML) {
               avatar(me, 'sm') +
               '<div class="comment-entry">' +
                 '<div class="rich-editor comment-rich-editor">' + RichText.toolbarHTML() + '<div class="input-wrap emoji-field"><textarea id="comment-body-' + task.id + '" name="body" data-comment-input rows="2" maxlength="3000" required>' + esc(state.commentDrafts[task.id] || '') + '</textarea>' + emojiButtonHTML('comment-body-' + task.id) + '</div></div>' +
-                '<div class="comment-actions"><span class="hint">Enter para enviar · Shift + Enter para nueva línea</span>' +
+                '<div class="comment-actions"><span class="hint">Enter para enviar · En listas, Enter continúa y doble Enter sale · Shift + Enter para nueva línea</span>' +
                 '<button type="submit" class="btn btn-primary btn-sm">' + icon('send', 15) + ' Comentar</button></div>' +
               '</div>' +
             '</form>' +
@@ -3591,7 +3593,7 @@ function authLayout(cardHTML) {
   }
 
   function askDeletePrivateSpaceReply(reply) {
-    if (!isPrivateSpaceUser(state.user)) return;
+    if (!isPrivateSpaceUser(state.user) || reply.authorId !== state.user.id) return;
     const author = reply.authorId ? userById(reply.authorId) : null;
     confirmDialog({
       title: 'Eliminar respuesta',
@@ -3625,11 +3627,11 @@ function authLayout(cardHTML) {
       (opts.url
         ? '<img src="' + esc(opts.url) + '" alt="' + esc(opts.alt || 'Foto') + '">'
         : '<span class="private-photo-placeholder">' + icon('image', 20) + '</span>') +
-      '<button type="button" class="private-photo-remove" data-action="remove-space-photo" data-photo-kind="' + opts.kind + '"' +
+      (opts.kind === 'pending' || opts.uploadedBy === state.user.id ? '<button type="button" class="private-photo-remove" data-action="remove-space-photo" data-photo-kind="' + opts.kind + '"' +
         (opts.kind === 'pending'
           ? ' data-photo-index="' + opts.index + '"'
           : ' data-photo-id="' + esc(opts.id) + '"') +
-        ' title="Quitar foto" aria-label="Quitar foto">' + icon('x', 13) + '</button>' +
+        ' title="Quitar foto" aria-label="Quitar foto">' + icon('x', 13) + '</button>' : '') +
     '</div>';
   }
 
@@ -3643,6 +3645,7 @@ function authLayout(cardHTML) {
     const items = existing.map(function (image) {
       return privateSpacePhotoEditTileHTML({
         kind: 'existing',
+        uploadedBy: image.uploadedBy,
         id: image.id,
         url: image.signedUrl,
         alt: 'Foto guardada'
@@ -3732,7 +3735,8 @@ function authLayout(cardHTML) {
   }
 
   function markPrivateSpacePhotoForRemoval(id) {
-    if (!id) return;
+    const photo = DB.getPrivateSpaceImage(id);
+    if (!photo || !state.user || photo.uploadedBy !== state.user.id) return;
     if (privateSpacePhotosToRemove.indexOf(id) === -1) privateSpacePhotosToRemove.push(id);
     renderPrivateSpacePhotoGrid();
   }
@@ -4528,7 +4532,7 @@ function authLayout(cardHTML) {
           (edited ? '<span class="private-reply-edited">Editada</span>' : '') +
           '<div class="private-reply-actions">' +
             '<button type="button" class="icon-btn" data-action="edit-space-reply" data-id="' + esc(reply.id) + '" title="Editar respuesta" aria-label="Editar respuesta">' + icon('edit', 14) + '</button>' +
-            '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-reply" data-id="' + esc(reply.id) + '" title="Eliminar respuesta" aria-label="Eliminar respuesta">' + icon('trash', 14) + '</button>' +
+            (own ? '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-reply" data-id="' + esc(reply.id) + '" title="Eliminar respuesta" aria-label="Eliminar respuesta">' + icon('trash', 14) + '</button>' : '') +
           '</div>' +
         '</div>' +
         '<div class="private-reply-body rich-content">' + RichText.render(reply.body) + '</div>' +
@@ -4631,7 +4635,7 @@ function authLayout(cardHTML) {
         '</div>' +
         '<div class="private-entry-actions">' +
           '<button type="button" class="icon-btn" data-action="edit-space-entry" data-id="' + esc(entry.id) + '" title="Editar entrada" aria-label="Editar entrada">' + icon('edit', 16) + '</button>' +
-          '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-entry" data-id="' + esc(entry.id) + '" title="Eliminar entrada" aria-label="Eliminar entrada">' + icon('trash', 16) + '</button>' +
+          (entry.authorId === state.user.id ? '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-entry" data-id="' + esc(entry.id) + '" title="Eliminar entrada" aria-label="Eliminar entrada">' + icon('trash', 16) + '</button>' : '') +
         '</div>' +
       '</div>' +
       (entry.body
@@ -6531,19 +6535,24 @@ function authLayout(cardHTML) {
   }
 
   function askDeletePrivateSpaceEntry(entry) {
-    if (!isPrivateSpaceUser(state.user)) return;
+    if (!isPrivateSpaceUser(state.user) || entry.authorId !== state.user.id) return;
+    if (DB.getPrivateSpaceReplies(entry.id).some(function (reply) { return reply.authorId !== state.user.id; }) ||
+        DB.getPrivateSpaceImages(entry.id).some(function (photo) { return photo.uploadedBy !== state.user.id; })) {
+      toast('No puedes borrar una entrada con respuestas o fotos de otra persona.', 'error');
+      return;
+    }
     confirmDialog({
       title: 'Eliminar entrada',
-      message: 'Se eliminará <strong>«' + esc(entry.title) + '»</strong> de Mi espacio. Esta acción no se puede deshacer.',
+      message: 'Se eliminará <strong>«' + esc(entry.title) + '»</strong> de Mi espacio junto con tus respuestas y fotos. Esta acción no se puede deshacer.',
       confirmLabel: 'Eliminar entrada',
       busyLabel: 'Eliminando entrada…',
       onConfirm: async function () {
         try {
-          await DB.deletePrivateSpaceEntry(entry.id);
+          const cleaned = await DB.deletePrivateSpaceEntry(entry.id);
           delete state.privateReplyDrafts[entry.id];
           delete state.privateRepliesOpen[entry.id];
           closeModal();
-          toast('Entrada eliminada', 'info');
+          toast(cleaned ? 'Entrada eliminada' : 'Entrada eliminada. No se pudieron limpiar todas las fotos del almacenamiento.', cleaned ? 'info' : 'error');
           render();
         } catch (err) {
           toast(err.message, 'error');
@@ -7953,6 +7962,26 @@ function authLayout(cardHTML) {
         await downloadLibraryVersion(target.dataset.id);
         break;
 
+      case 'delete-comment': {
+        const task = DB.getTask(target.dataset.taskId);
+        const comment = task && task.comments.find(function (item) { return item.id === target.dataset.id; });
+        if (!comment || !state.user || !state.user.id || comment.userId !== state.user.id) break;
+        confirmDialog({
+          title: 'Eliminar mi comentario',
+          message: 'Este comentario se eliminará de la tarea. Esta acción no se puede deshacer.',
+          confirmLabel: 'Eliminar comentario',
+          onConfirm: async function () {
+            try {
+              await DB.deleteComment(task.id, comment.id);
+              closeModal();
+              toast('Comentario eliminado', 'info');
+              render();
+            } catch (err) { toast(err.message, 'error'); }
+          }
+        });
+        break;
+      }
+
       case 'new-space-entry':
         openPrivateSpaceModal(null);
         break;
@@ -9234,7 +9263,8 @@ function authLayout(cardHTML) {
     }
 
     const richSource = RichText.sourceFor(event.target);
-    if (richSource && richSource.matches('textarea[data-comment-input]') && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (!event.defaultPrevented && richSource && richSource.matches('textarea[data-comment-input]') && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      if (RichText.inList(richSource)) return;
       event.preventDefault();
       const form = event.target.closest('form');
       if (form) form.requestSubmit();
