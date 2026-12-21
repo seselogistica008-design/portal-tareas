@@ -1227,6 +1227,8 @@ select {
 }
 
 .results-hint { margin: 0 0 8px 2px; color: var(--faint); font-size: 11.5px; }
+.load-more-row { display: flex; justify-content: center; margin: 10px 0 2px; }
+.board-col .load-more-row { margin: 8px 0 0; }
 
 /* Tablero */
 
