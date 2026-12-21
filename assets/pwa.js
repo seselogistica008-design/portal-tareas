@@ -6,6 +6,21 @@
 
   if (!('serviceWorker' in navigator)) return;
 
+  function readVersion() {
+    const controller = navigator.serviceWorker.controller;
+    if (controller) controller.postMessage({ type: 'PORTAL_VERSION' });
+  }
+  navigator.serviceWorker.addEventListener('message', function (event) {
+    if (!event.source || event.source !== navigator.serviceWorker.controller ||
+        !event.data || event.data.type !== 'PORTAL_VERSION') return;
+    const match = /^portal-tareas-(v[0-9]+)$/.exec(event.data.version);
+    if (!match) return;
+    window.portalWorkerVersion = match[1];
+    const label = document.querySelector('[data-worker-version]');
+    if (label) label.textContent = match[1];
+  });
+  readVersion();
+
   let registration = null;
   let updateRequested = false;
   let hadController = !!navigator.serviceWorker.controller;
@@ -32,6 +47,7 @@
   }
 
   navigator.serviceWorker.addEventListener('controllerchange', function () {
+    readVersion();
     const wasControlled = hadController;
     hadController = true;
     if (!wasControlled) return;

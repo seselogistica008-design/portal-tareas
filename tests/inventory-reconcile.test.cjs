@@ -37,7 +37,7 @@ test('exclude local-only and secret fields',()=>{
 });
 test('invalid input is rejected, inherited keys ignored',()=>{
   assert.throws(()=>check({},{},{brand:' '}),TypeError);
-  for(const state of ['in_storage','warranty','damaged'])assert.equal(compareField('operational_state',{}, {operational_state:state},{}).action,'keep');
+  for(const state of ['in_storage','warranty','damaged','return_to_puebla'])assert.equal(compareField('operational_state',{}, {operational_state:state},{}).action,'keep');
   assert.throws(()=>compareField('operational_state',{},{},{operational_state:'assigned'}),TypeError);
   assert.equal(check({},{},Object.create({brand:'A'})).reason,'source_missing');
 });
