@@ -660,3 +660,49 @@ Son llamadas a taskAssigneeIds, no tiempos ni mediciones de red. Dataset: estado
 Pruebas: 3 nuevas en tests/view-render-recalc.test.cjs: equivalencia top-7 con ordenación estable de referencia, mutación y vacío; top-5/6 con empates y prioridad desconocida; contadores, responsables duplicados/heredados y ámbitos. 192/192 en las pruebas Node locales; comprobación de sintaxis y git diff --check. La prueba de precache de 11b valida versión numérica >=199 en lugar de fijarla a v199, manteniendo las comprobaciones de entradas y carga diferida.
 
 Reversión: revertir el PR y asignar una nueva versión de caché monotónica si ya se desplegó. Sin cambios de datos, SQL, permisos ni estrategia PWA. Verificación manual: Resumen global y Mis tareas, miembro General, admin IT/RH, orden de actividades con empates, KPIs y gráficos, mutaciones y estados vacíos.
+
+## Fase 11e · Instalación y actualización de la PWA (#188)
+
+Contexto: rama `opencode/performance-phase-11e-pwa` desde `main` `02e5393` (fases 11c y 11d integradas por PR #189 y #187; `CACHE_VERSION` v201). El diagnóstico de 11e identificó 45 entradas de `APP_SHELL` (2 365 622 B normalizados), con `./` y `./index.html` apuntando al mismo documento, y una instalación/actualización que forzaba la descarga completa con `cache: 'reload'`. El issue #188 pide reducir ese coste sin perder disponibilidad offline ni coherencia de versiones; el precache completo se conserva porque no existe una decisión expresa para modificarlo.
+
+Alcance y decisiones (solo `sw.js`, pruebas, workflow y documentación):
+- **Deduplicación del shell:** se retira `./` de `APP_SHELL`. La navegación a la raíz y a `index.html` ya se sirve desde la entrada `./index.html`; el recurso deja de descargarse y almacenarse dos veces. `APP_SHELL` pasa de 45 a 44 entradas y de 2 365 622 B a 2 358 093 B (−7 529 B, el tamaño normalizado de `index.html`).
+- **Revalidación en vez de descarga forzada:** durante `precache()` la petición usa `cache: 'no-cache'` en lugar de `cache: 'reload'`. El navegador revalida cada URL con `ETag`/`Last-Modified`; GitHub Pages responde `304 Not Modified` para lo que no cambió y solo transfiere el cuerpo de los archivos modificados. Se comprobó en producción (solo inspección de cabeceras): `Cache-Control: max-age=600`, `ETag` presente y una petición condicional a `index.html` devuelve `304`. A diferencia de la caché por defecto, `no-cache` siempre revalida, por lo que no sirve versiones obsoletas.
+- **Garantías intactas:** `APP_SHELL` sigue completo para offline (incluidos `jspdf`, los nueve scripts de Inventarios y su CSS), `networkFirst`/las rutas de `fetch` no cambian, `verifyPrecache` sigue validando el shell completo al instalar y `activate` sigue negándose a borrar la versión anterior si la precarga está incompleta. `CACHE_VERSION` v201 → v202.
+- **Separación esencial/opcional no aplicada:** sería la única vía para reducir más la instalación, pero rompería offline para QR/PDF (`jspdf` 420 165 B), Inventarios (387 892 B en 11 archivos JS/CSS) o recursos de la interfaz. Requiere una decisión expresa de política offline; se documenta como alternativa, no se implementa.
+
+Medición en navegador integrado (servidor local `127.0.0.1` con `config.js`/`cloud.js`/`pwa.js` sintéticos, datos ficticios, `ETag`/`304` simulados como GitHub Pages; sin producción, credenciales ni datos reales):
+| Escenario | v201 antes | v202 después | Cambio |
+| --- | ---: | ---: | ---: |
+| Primera instalación: solicitudes | 46 (45 del shell + `sw.js`) | 45 (44 + `sw.js`) | −1 |
+| Primera instalación: bytes de cuerpo 200 | 2 372 401 B | 903 963 B | −1 468 438 B (−61,90 %) |
+| Primera instalación: respuestas 304 / 200 | 0 / 46 | 22 / 23 | +22 revalidaciones |
+| Actualización v201→v202 con un recurso cambiado: solicitudes | 46 | 45 | −1 |
+| Actualización: bytes de cuerpo 200 | 2 372 437 B | 10 999 B | −2 361 438 B (−99,54 %) |
+| Actualización: respuestas 304 / 200 | 0 / 46 | 43 / 2 | +43 revalidaciones |
+| Actualización: tiempo hasta worker en espera | 2 632,7 ms | 2 343,5 ms | −289,2 ms (−10,98 %) |
+
+Las solicitudes incluyen el propio `sw.js`; los bytes de cuerpo excluyen cabeceras y respuestas 304. En la actualización, los dos cuerpos de 200 son `sw.js` (7 355 B) y el recurso cambiado `format.js` (3 644 B); el resto revalidó. El tiempo es una sola corrida local por escenario, en loopback y sin compresión: orientativo, no una predicción de producción. La primera instalación aún descarga completos los recursos que la página no cargó (`jspdf`, scripts de Inventarios, fuentes e iconos); la ganancia crece en actualizaciones y cuando el navegador ya tiene el shell en su caché HTTP.
+
+Verificación funcional (misma infraestructura sintética):
+- Tras activar v202, la caché contiene solo `portal-tareas-v202` con 44 entradas; la v201 se conserva mientras v202 espera y se elimina al activar (una lectura inmediata puede ver ambas durante la propagación de borrado; la lectura posterior muestra solo v202).
+- Sin red: recarga de `index.html` con título y aplicación pintados; **44/44** recursos del shell se sirven con 200; `AGENTS.md` (fuera del shell) devuelve 503. Una pestaña nueva también abre offline y los 11 recursos `inventory-*` responden 200 desde el precache. La primera visita sin un service worker activo sigue requiriendo red (contrato previo); no se promete offline antes de completar la instalación.
+- Dos pestañas con v202 en espera: ambas muestran el aviso de actualización. Al pulsarlo en la primera, esta recarga a v202; la segunda **no se recarga** (marcador `window.__pwaMarker` conservado), mantiene el aviso y solo recarga al pulsarlo. El recurso cambiado servido offline contiene el cambio sintético, no la versión anterior.
+- Regresión visual: con 200 tareas sintéticas, el hash del HTML de `#content` es idéntico entre v201 y v202 en Resumen (`77d000e0:25290`, 430 elementos), Tareas (`f2fd3451:183393`, 2 825 elementos) y Tablero (`4318295:270205`, 3 311 elementos). Capturas temporales no versionadas.
+
+Pruebas automáticas: nuevo `tests/pwa-precache.test.cjs` (**6/6**: unicidad de `APP_SHELL`, existencia de archivos, revalidación sin `reload`, guarda de precarga incompleta, navegación al index precargado y formato de `CACHE_VERSION`), añadido al workflow. Suites Node del workflow: **211/211** (las 205 integradas en `main` más las 6 nuevas). `node --check` en 20 archivos JS y `git diff --check` sin errores. Las suites SQL/Deno del CI no se ejecutaron localmente; CI del PR queda pendiente.
+
+Riesgos y límites:
+- El ahorro depende de que el navegador conserve la caché HTTP y de que el servidor revalide. Si no hay entrada en caché, se descarga completo como antes: el comportamiento es correcto, solo se pierde la mejora.
+- No se reduce el tamaño del shell offline ni se retira ningún recurso: la primera instalación sigue descargando los recursos opcionales no cargados por la página.
+- No cambia la coherencia entre pestañas: una pestaña antigua conserva su documento mientras el worker nuevo sirve recursos nuevos, un compromiso ya existente que el aviso y la recarga explícita mitigan.
+- Las mediciones son locales/sintéticas; no sustituyen la validación en el portal publicado ni la aceptación del propietario.
+
+Reversión: revertir el PR (restaurar `./` en `APP_SHELL`, `cache: 'reload'`, `CACHE_VERSION` v201, retirar `tests/pwa-precache.test.cjs`, su línea del workflow y esta documentación). Si v202 ya se publicó, usar una versión nueva posterior (p. ej. v203) en lugar de reutilizarla. Sin datos, SQL/RLS, permisos ni migraciones.
+
+Checklist manual del propietario:
+1. Publicar/recargar con red (service worker v202) y comprobar que la app abre normalmente; en DevTools, al actualizar, verificar que los recursos sin cambios responden 304 y no se vuelven a descargar completos.
+2. Abrir dos pestañas, esperar el aviso de nueva versión: al pulsarlo en una, la otra no debe perder formularios ni recargarse sola; su aviso debe seguir y recargar solo al pulsarlo.
+3. Sin red, recargar el portal, abrir una pestaña nueva y entrar a Inventarios: shell, vistas y scripts precargados deben abrir; Supabase sigue necesitando red.
+4. Revisar Resumen, Tareas y Tablero en claro/oscuro y móvil; confirmar que no hay cambios visuales ni errores en consola.
+5. No iniciar otra fase ni fusionar sin revisión de ChatGPT/Luis.

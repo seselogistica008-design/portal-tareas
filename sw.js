@@ -6,12 +6,13 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v201';
+const CACHE_VERSION = 'portal-tareas-v202';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
 const APP_SHELL = [
-  './',
+  // The root URL and index.html resolve to the same document. Navigation
+  // to either one is served from index.html, so it is precached only once.
   './index.html',
   './offline.html',
   './manifest.webmanifest',
@@ -121,7 +122,10 @@ function hasCoreAssets(cache) {
 function precache() {
   return caches.open(CACHE_VERSION).then(function (cache) {
     return Promise.all(APP_SHELL.map(function (path) {
-      const request = new Request(absolute(path), { cache: 'reload' });
+      // Revalidate instead of forcing a full download: GitHub Pages sends
+      // ETag/Last-Modified, so unchanged files resolve from the HTTP cache
+      // after a 304 while changed files are fetched again.
+      const request = new Request(absolute(path), { cache: 'no-cache' });
       return fetchWithTimeout(request, PRECACHE_TIMEOUT)
         .then(function (response) {
           if (!response || !response.ok) {
