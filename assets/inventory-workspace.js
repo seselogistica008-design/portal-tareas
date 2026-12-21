@@ -947,7 +947,7 @@
       if(!actions.valid())return;
       busy=false;
       if(result?.status==='saved'&&result.revision===a.revision+1){
-        finished=true;uncertain=false;pending=null;report((notesOnly?'Observaciones':'Identificadores')+' guardados · revisión '+result.revision+'.','success');
+        finished=true;uncertain=false;pending=null;report((notesOnly?'Observaciones guardadas':'Identificadores guardados')+' · revisión '+result.revision+'.','success');
       }else if(!uncertain&&result?.status==='stale'){
         stale=true;pending=null;report('La ficha cambió desde que la abriste. Vuelve a consultarla antes de editar.','error');
       }else if(!uncertain&&['duplicate','rejected'].includes(result?.status)){

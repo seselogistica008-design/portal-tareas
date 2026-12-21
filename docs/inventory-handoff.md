@@ -213,3 +213,7 @@ El catálogo y la ficha del equipo presentan los números telefónicos de SIM vi
 ## 2026-12-21 · De regreso a Puebla (v211)
 
 Base 1916a9c, rama chatgpt/inventory-return-puebla. Estado manual en inventory-workspace, validaciones en cloud, inventory-import e inventory-reconcile, esquema y pruebas Node/SQL. Mi perfil muestra el controlador PWA y la preferencia de movimiento (app.js, pwa.js, sw.js). Pruebas sintéticas de estado, filtros, conteos y operaciones. Consultar el PR para SHA final y CI. Verificar en la interfaz el selector, el filtro y la versión activa tras recargar. Sin reasignar activos ni inferir estados desde Excel.
+
+## 2026-12-21 · Guardado de observaciones (v212)
+
+Base 4cde582, rama chatgpt/fix-inventory-notes. Se corrige la lista de campos de assets/cloud.js y la confirmación en assets/inventory-workspace.js. Versión en sw.js. La regresión en tests/inventory-workspace.test.cjs reproduce el rechazo local anterior y cubre alta, borrado y edición combinada. Ver SHA y CI en el PR. Pendiente confirmar desde la PWA actualizada. Sin cambios SQL ni de registros.
