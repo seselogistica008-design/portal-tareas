@@ -1698,8 +1698,16 @@ select {
   justify-content: center;
   padding: 20px;
   background: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(2px);
   animation: fade-in 0.15s ease;
+}
+@media (min-width: 769px) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  .modal-backdrop {
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop, .modal-backdrop > .modal { animation: none !important; }
 }
 .modal {
   width: 560px;

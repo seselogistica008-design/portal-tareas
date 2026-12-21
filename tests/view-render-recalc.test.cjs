@@ -1358,3 +1358,19 @@ test('La capa de datos rechaza autores ajenos y no cambia la caché si RLS no el
   assert.equal(db.getTask('task').comments.length,1);
   assert.equal(db.getTask('task').comments[0].id,'theirs');
 });
+
+test('La ampliación solo afecta al icono y respeta los estados de la campana', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'assets/nexus.css'), 'utf8');
+  const hover = css.match(/@media \(hover: hover\) and \(pointer: fine\) and \(prefers-reduced-motion: no-preference\) \{([\s\S]*?)\n\}/)[1];
+  assert.match(hover, /:is\(\.nav-item, \.sidebar-space\):hover > \.icon,\s*\.nexus-app \.portal-global-bar \.portal-notification-button:not\(\.is-sleeping\):not\(\.is-waking\):hover > \.icon \{\s*transform: scale\(1\.10\);\s*\}/);
+  assert.doesNotMatch(hover, /\.nav-item:active\s*\{[^}]*transform/);
+});
+
+test('El fondo modal conserva el contraste sin depender del desenfoque', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'assets/styles.css'), 'utf8');
+  const nexus = fs.readFileSync(path.join(ROOT, 'assets/nexus.css'), 'utf8');
+  assert.match(css, /\.modal-backdrop \{[^}]*background: rgba/);
+  assert.match(css, /@media \(min-width: 769px\).*pointer: fine.*prefers-reduced-motion: no-preference.*prefers-reduced-transparency: reduce.*\{\s*\.modal-backdrop \{\s*-webkit-backdrop-filter: blur\(2px\);\s*backdrop-filter: blur\(2px\);\s*\}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.modal-backdrop, \.modal-backdrop > \.modal \{ animation: none !important/);
+  assert.doesNotMatch(nexus, /\.modal-backdrop[^{]*\{[^}]*backdrop-filter/);
+});
