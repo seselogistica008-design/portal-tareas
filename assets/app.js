@@ -1169,7 +1169,7 @@
   // bloquear el render ni conservar el DOM anterior.
   const taskSharedDuration = 200;
   const taskSharedEasing = 'cubic-bezier(0.23, 1, 0.32, 1)';
-  const taskSharedMotion = { pending: null, animation: null, target: null, previousOrigin: null };
+  const taskSharedMotion = { back: null, pending: null, animation: null, target: null, previousOrigin: null };
 
   function taskSharedReducedMotion() {
     if (typeof window.matchMedia !== 'function') return false;
@@ -1195,6 +1195,7 @@
   }
 
   function prepareTaskSharedElement(target, taskId) {
+    taskSharedMotion.back = null;
     taskSharedMotion.pending = null;
     if (!target || typeof taskId !== 'string' || !taskId || typeof target.closest !== 'function') return false;
     if (!state.user || !state.user.active || taskSharedReducedMotion()) return false;
@@ -1214,6 +1215,7 @@
     if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
     const fontSize = taskSharedFontSize(title);
     taskSharedMotion.pending = {
+      source: card ? 'board' : 'tasks',
       taskId: taskId,
       owner: state.user.id,
       role: state.user.role,
@@ -1243,31 +1245,53 @@
   }
 
   function resetTaskSharedMotion() {
+    taskSharedMotion.back = null;
     taskSharedMotion.pending = null;
     cancelTaskSharedElementAnimation();
   }
 
   function playTaskSharedElement(route) {
-    const pending = taskSharedMotion.pending;
+    const returning = !!taskSharedMotion.back;
+    const pending = taskSharedMotion.back || taskSharedMotion.pending;
     taskSharedMotion.pending = null;
-    if (!pending) return false;
-    if (!route || route.name !== 'task' || route.id !== pending.taskId ||
+    taskSharedMotion.back = null;
+    if (!pending || !route ||
         !state.user || !state.user.active || state.user.id !== pending.owner ||
         state.user.role !== pending.role || state.user.department !== pending.department ||
         isSuperAdmin(state.user) !== pending.superAdmin ||
         routeDataSession !== pending.session || taskSharedReducedMotion()) return false;
+    const sameDetail = route.name === 'task' && route.id === pending.taskId;
+    if (returning && sameDetail) {
+      taskSharedMotion.back = pending;
+      return false;
+    }
+    if (returning ? route.name !== pending.source : !sameDetail) return false;
     if (!appEl || typeof appEl.querySelector !== 'function') return false;
-    const title = appEl.querySelector('.detail-title');
+    let selector = '.detail-title';
+    if (returning) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(pending.taskId) || typeof document.elementFromPoint !== 'function') return false;
+      selector = route.name === 'board'
+        ? '.task-card:not(.dragging)[data-task-id="' + pending.taskId + '"] .task-card-title'
+        : 'a.task-row[href="#/tarea/' + pending.taskId + '"] .row-title';
+    }
+    const title = appEl.querySelector(selector);
     if (!title || typeof title.getBoundingClientRect !== 'function' || typeof title.animate !== 'function') return false;
     const targetRect = title.getBoundingClientRect();
     if (!targetRect || !(targetRect.width > 0) || !(targetRect.height > 0)) return false;
-    const targetFontSize = taskSharedFontSize(title);
+    if (returning) {
+      // Skip clipped columns, offscreen rows and titles behind another surface.
+      const hit = document.elementFromPoint(targetRect.left + targetRect.width / 2, targetRect.top + targetRect.height / 2);
+      if (hit !== title && !title.contains(hit)) return false;
+    }
+    const targetFontSize = returning ? 0 : taskSharedFontSize(title);
     let scale = 1;
     if (pending.fontSize > 0 && targetFontSize > 0) {
       scale = Math.max(0.35, Math.min(1, pending.fontSize / targetFontSize));
     }
-    const dx = pending.left - targetRect.left;
-    const dy = pending.top - targetRect.top;
+    // Keep the returning title inside its row rather than crossing other cards.
+    if (returning) scale = 0.96;
+    const dx = returning ? 0 : pending.left - targetRect.left;
+    const dy = returning ? 0 : pending.top - targetRect.top;
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
     cancelTaskSharedElementAnimation();
     const previousOrigin = title.style ? title.style.transformOrigin : '';
@@ -1300,7 +1324,13 @@
         currentTarget.style.transformOrigin = origin || '';
       }
     };
-    animation.onfinish = finish;
+    animation.onfinish = function () {
+      if (!returning && taskSharedMotion.animation === animation) {
+        const { source, taskId, owner, role, department, superAdmin, session } = pending;
+        taskSharedMotion.back = { source, taskId, owner, role, department, superAdmin, session };
+      }
+      finish();
+    };
     animation.oncancel = finish;
     return true;
   }
@@ -1351,6 +1381,7 @@
   }
 
   function renderRouteDataState(route, modules) {
+    taskSharedMotion.back = null;
     const key = routeDataKey(route, modules);
     let content;
     if (route.name !== 'task') taskSharedMotion.pending = null;

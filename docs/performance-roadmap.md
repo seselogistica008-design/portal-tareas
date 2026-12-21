@@ -805,3 +805,9 @@ Sobre v207, la barra lateral aumenta solo el icono un 10 % en 150 ms y deja fija
 El fondo de los diálogos Nexus hereda el límite común de 2 px en lugar de 7 px. Se conserva la capa oscura sin filtro en pantallas de hasta 768 px, puntero grueso, movimiento o transparencia reducidos y navegadores sin soporte. No se anima el radio. Con movimiento reducido se suprime la entrada del diálogo y del fondo. Sin cambios en apertura, Escape, foco, datos ni precache salvo versión v208.
 
 Dos contratos CSS. Pendientes las pruebas visuales de teclado, ratón, táctil, temas, diálogos sucesivos y coste de pintura en navegador. Reversión mediante revert del PR con versión de caché posterior.
+
+### Fase 12b · Retorno al título de origen (#200)
+
+En v210, al terminar la apertura se conservan en memoria solo los identificadores de tarea, vista y sesión y el contexto de permisos. Volver a la misma vista destaca el título visible una vez, de escala 0.96 a 1 con opacidad en 200 ms. El efecto queda dentro de su fila o tarjeta para evitar recortes y desplazamientos sobre elementos vecinos. Se respeta el scroll y foco que determine la navegación existente. No se fuerza la aparición de una tarea filtrada o fuera del lote.
+
+El retorno se descarta al cambiar de ruta intermedia, permisos o sesión, con movimiento reducido, apertura cancelada, carga no disponible o destino oculto. Pruebas sintéticas de ambas vistas. Pendiente comprobación visual en navegador y medición de pintura en 12e. Revertir este PR con una versión de caché posterior conserva la apertura de 12b.
