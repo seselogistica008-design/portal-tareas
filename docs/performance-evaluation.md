@@ -1,6 +1,6 @@
-# Evaluación acumulada de rendimiento · Portal360 (fases 1–11g)
+# Evaluación acumulada de rendimiento · Portal360 (fases 1–11h)
 
-Fecha de corte: 2026-12-21. Base: main 7b850d6 tras PR #192 (fase 11f integrada, v203), más la fase 11g (#193, candidato v204). El diagnóstico de fase 11a (PR #182) permanece como borrador externo no fusionado. Este documento resume las fases de rendimiento realizadas, sus evidencias, límites y pendientes. Complementa `docs/performance-roadmap.md`, que conserva el detalle y la reversión de cada entrega.
+Fecha de corte: 2026-12-21. Base: main b272af1 tras PR #195 (fase 11g integrada, v204), más el diagnóstico 11h (#196, únicamente documentación). El diagnóstico de fase 11a (PR #182) permanece como borrador externo no fusionado. Este documento resume las fases de rendimiento realizadas, sus evidencias, límites y pendientes. Complementa `docs/performance-roadmap.md`, que conserva el detalle y la reversión de cada entrega.
 
 **Naturaleza de las mediciones:** los números de frontend de las fases 1–10g y 11f son conteos deterministas de llamadas/operaciones con el arnés Node (`assets/app.js` real en `vm` con DOM/DB falsos) o comparaciones de hash HTML; los de SQL provienen de `EXPLAIN (ANALYZE, BUFFERS)` y pruebas sintéticas en PostgreSQL aislado. Las fases 11b, 11c, 11e y 11g añaden medición en el navegador integrado con autorización expresa de las issues #183, #184, #188 y #193, limitada a un servidor local con datos sintéticos, `config.js`/`cloud.js`/`pwa.js` sustituidos y sin escrituras ni credenciales de producción. Ningún porcentaje de reducción de llamadas, bytes o nodos representa por sí solo una ganancia proporcional de tiempo en producción: no hay medición real del portal publicado, Lighthouse ni E2E autenticado.
 
@@ -32,6 +32,7 @@ Fecha de corte: 2026-12-21. Base: main 7b850d6 tras PR #192 (fase 11f integrada,
 | 11e | Instalación/actualización PWA | Deduplicación de `./` y revalidación HTTP (`no-cache`) en el precache, conservando el shell completo y `networkFirst` | Navegador local: primera instalación 2 372 401→903 963 B (−61.90 %); actualización 2 372 437→10 999 B (−99.54 %), 2 632.7→2 343.5 ms; 211 pruebas | v202 |
 | 11f | Recursos y Biblioteca | Lectura autorizada compartida, resolvedores de autores locales, índice de hijos para opciones | HTML idéntico en 68 escenarios; 5000 recursos/documentos: getUser 5000→3 en admin; 5000 carpetas: parentId 25 005 000→5000; 215 pruebas | v203 |
 | 11g | Modularización (OpenCode) | `library-model.js` con el modelo de Biblioteca inyectable: alcance, permisos, jerarquía y fragmentos HTML | Equivalencia byte a byte en 16 escenarios × 21 salidas (336 comparaciones); 10 vistas de navegador idénticas; app.js −3 570 B, total JS +2 717 B; 226 pruebas | v204 |
+| 11h | Escalabilidad Supabase (ChatGPT) | Diagnóstico acotado de consultas, volúmenes, índices y riesgo de truncamiento; plan futuro | 15 relaciones auditadas con menos de 100 filas cada una; sin cambios funcionales ni SQL de escritura | v204 (sin cambio) |
 
 ## 2. Mejoras consolidadas por área
 
@@ -156,3 +157,7 @@ Extracción del modelo de Biblioteca a `assets/library-model.js`: alcance por de
 Medición (LF, UTF-8): app.js 9 153→9 067 líneas y 434 237→430 667 B (−3 570 B, −0,82 %); módulo nuevo 145 líneas/6 287 B; total de JS declarado 1 094 853→1 097 570 B (+2 717 B, +0,25 %). La modularización no reduce bytes totales.
 
 Equivalencia: 336 comparaciones (16 escenarios × 21 salidas) idénticas por SHA-256 entre `main` 7b850d6 y el árbol modificado, con roles, ámbitos, categorías, carpetas, jerarquía, huérfanas, mutaciones, favoritos, usuario inactivo/ausente y conjuntos vacíos. En navegador local sintético: 10/10 vistas (admin y miembro) con hash HTML idéntico entre v203 y v204; offline con 45 entradas de precache, módulo 200 desde caché y Biblioteca renderizada. 11 pruebas nuevas, 226/226 Node, 21 checks de sintaxis y diff check limpio. Sin cambios de permisos, datos, SQL/RLS, estilos ni estrategia PWA. Reversión por PR y versión posterior a v204 si se publicó.
+
+### Fase 11h — Cierre de diagnóstico (ChatGPT)
+
+Véase [informe 11h](performance-diagnostic-phase-11h.md). Se mantiene sincronización para el volumen observado; la paginación se planifica antes de aproximarse al límite efectivo de Data API. No se cambió esquema, datos, índices ni código. Queda confirmar el límite efectivo y realizar la aceptación manual del propietario en portal publicado, no una nueva optimización automática. Fase 12 (#194) preparada, pendiente de aceptación del cierre.

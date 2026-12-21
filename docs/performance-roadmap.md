@@ -777,3 +777,9 @@ Checklist manual del propietario:
 4. Comprobar altas/bajas/renombres de carpetas y documentos, y que un cambio de usuario/ámbito refresca la vista.
 5. Sin red, recargar Biblioteca y confirmar que el shell y el módulo abren; Supabase sigue necesitando red.
 6. No iniciar la fase 11h ni fusionar sin revisión de ChatGPT/Luis.
+
+## Fase 11h · Diagnóstico de escalabilidad de Supabase (#196)
+
+Base b272af1/v204. Informe: [performance-diagnostic-phase-11h.md](performance-diagnostic-phase-11h.md). Consulta real acotada de 15 relaciones, catálogo de índices/RLS y planes estimados sin ANALYZE. Todas las relaciones observadas por separado tienen menos de 100 filas globales. Las consultas de módulos aún no tienen paginación explícita: riesgo de truncamiento al superar el límite efectivo de Data API (documentado 1000 por defecto; configuración del proyecto sin confirmar). Índices pertinentes ya existentes; no se justificó crear/eliminar índices, alterar sincronización o introducir paginación especulativa. Se define umbral de seguimiento y contrato para paginación/respaldos correctos, con pruebas por rol y mutaciones. Estadísticas históricas no son tiempos actuales ni comparación de fases.
+
+Solo documentación; v204 sin cambios. Cierre técnico de la ronda 11, aceptación manual del propietario pendiente. No se inicia fase 12 (#194) automáticamente. Sin SQL de escritura, cambios de código, Auth/RLS, datos, estilos, PWA o CI. Reversión: revertir el PR de documentos.
