@@ -193,6 +193,7 @@ function loadApp(options) {
   sandbox.window.QRTool = { mount() {} };
   sandbox.window.DB = DB;
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets/view-components.js'), 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets/library-model.js'), 'utf8'), sandbox);
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,

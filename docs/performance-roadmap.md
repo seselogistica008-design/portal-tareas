@@ -726,3 +726,54 @@ Lecturas de parentId en selectores (getter instrumentado): 100 carpetas 10 100�
 Pruebas: 4 nuevas en tests/view-render-recalc.test.cjs (27/27): roles y lectura compartida, autores ausentes/renombrados/filtrados, cambios de usuario y autor en Biblioteca, selectores con ámbito/huérfanas/orden/selección/mutación. Comparaciones y pruebas históricas sin cambios. 215 pruebas Node del workflow; 20 checks de sintaxis; diff check limpio. app.js +8 líneas/+370 B (433 867→434 237 B). Sin navegador/E2E, datos, SQL, Supabase/RLS, cloud.js, estilos, módulos Inventarios/CV ni estrategia PWA.
 
 Reversión: revertir PR y restaurar lecturas directas y filtro por cada padre, retirar las cuatro pruebas y actualizar documentación. Si v203 llegó a publicarse, usar una versión nueva posterior, no v202. Manual: actualizar con red, revisar Recursos General/IT/RH y admin, favoritos, búsqueda/categoría, autores, acciones según permisos; Biblioteca con ámbitos, rutas, versiones y selectores de carpeta en modales (jerarquía, seleccionado, renombres y movimiento). Probar modo claro/oscuro y recarga offline.
+
+## Fase 11g · Modularización progresiva de app.js (#193)
+
+Contexto: rama `opencode/performance-phase-11g-modularization` desde `main` `7b850d6` (fase 11f integrada por PR #192, `CACHE_VERSION` v203). El issue #193 pide extraer un bloque cohesivo de utilidades o modelos de vista de Recursos/Biblioteca, con dependencias explícitas, contratos estables y sin reescribir el framework. `app.js` partía de 9 153 líneas / 434 237 B (LF, UTF-8) y seguía concentrando el mayor bloque de JS propio.
+
+Diagnóstico y candidato:
+- La zona de Biblioteca mezclaba el modelo de alcance, permisos, jerarquía de carpetas y fragmentos de selectores/ruta/tarjetas con las vistas y los modales en `app.js`. Son funciones pequeñas, muy llamadas y verificables sin DOM ni red.
+- Se eligió ese bloque por cohesión y bajo riesgo: `libraryAllowedDepartments`, `libraryDepartmentLabel`, `libraryScopeLabel`, `canManageLibraryDepartment`, `libraryFolderPath`, `libraryFolderOptionsHTML`, `libraryDepartmentOptionsHTML`, `libraryScopeOptionsHTML`, `libraryCategoryOptionsHTML`, `libraryBreadcrumbHTML`, `libraryFolderCardsHTML` e `isLibraryPdfVersion`.
+- Se descartaron funciones que dependen de estado o de infraestructura compartida: `libraryDepartment` (lee `state`), `libraryCategoryChipsHTML` (estado + DB), `librarySelectFieldHTML` (`fieldSeq` compartido con otros formularios), `libraryDocumentHTML`, `libraryBrowserHTML`, `viewLibrary` y los modales.
+
+Cambio:
+- Nuevo `assets/library-model.js` (IIFE clásica, sin build) que expone `window.PortalLibrary.create(deps)`. La fábrica recibe dependencias explícitas: `escapeHtml`, `icon`, `isSuperAdmin`, `getFolders`, `getCategories`, `getDocuments` y `getFolder`. Devuelve un objeto congelado con las doce funciones; no usa `state`, DOM, Supabase, red, almacenamiento ni temporizadores, y no guarda caché propia.
+- `assets/app.js` crea una sola instancia al arrancar y conserva los nombres locales mediante alias, de modo que las llamadas de las vistas y modales no cambian. `libraryFolderOptionsHTML` mantiene su firma porque la fábrica encapsula `DB.getLibraryFolders`; `libraryFolderPath` conserva el lector por defecto `DB.getLibraryFolder` y el límite de 20 para ciclos.
+- Se conservó exactamente el comportamiento previo: orden de opciones, escape, selección estricta, huérfanas fuera del árbol, sangría máxima de ocho niveles, lectura de documentos por carpeta solo cuando faltan conteos y guardas de permisos.
+- Carga: `index.html` declara `assets/library-model.js` antes de `assets/app.js` con `defer`; `assets/test-bootstrap.js` lo incluye en el mismo orden; `sw.js` lo añade a `APP_SHELL` completo y sube `CACHE_VERSION` de v203 a v204. `assets/cloud.js` no se tocó.
+
+Medición (LF, bytes UTF-8; no implica mejora de velocidad):
+| Medición | Antes (7b850d6) | Después | Cambio |
+| --- | ---: | ---: | ---: |
+| `assets/app.js` | 9 153 l · 434 237 B | 9 067 l · 430 667 B | −86 l · −3 570 B (−0,82 %) |
+| `assets/library-model.js` | — | 145 l · 6 287 B | +6 287 B |
+| Scripts JS declarados en `index.html` | 16 | 17 | +1 |
+| Total de JS declarado | 1 094 853 B | 1 097 570 B | +2 717 B (+0,25 %) |
+| `APP_SHELL` | 44 entradas | 45 entradas | +1 (neto +2 717 B) |
+
+La modularización no reduce el peso total: `app.js` baja 3 570 B y el módulo añade 6 287 B. La ganancia es de contrato y aislamiento, no de descarga.
+
+Equivalencia HTML byte a byte (VM Node con `app.js` real, DOM/DB falsos, base `git show HEAD:assets/app.js` frente al árbol modificado, mismos datos en ambos): **16 escenarios × 21 salidas = 336 comparaciones idénticas** por SHA-256. Escenarios: superadmin, ámbito «Todos», admin IT, admin RH, miembro General, miembro IT con búsqueda, miembro RH, usuario inactivo, sin usuario, categoría + carpeta, jerarquía padre/hijo, conjunto vacío, mutaciones (renombre de carpeta, carpeta y documento nuevos, versión y categoría), favoritos de Recursos, jerarquía de 10 niveles y carpeta huérfana. Salidas comparadas: vista y navegador de Biblioteca, chips, tarjeta de documento, opciones de carpeta/departamento/ámbito/categoría, breadcrumb, tarjetas de carpeta con y sin conteos, ámbito y permisos calculados, ruta, PDF y las vistas de Recursos con filtros y favoritos.
+
+Verificación en navegador integrado (servidor local `127.0.0.1` con `config.js`/`cloud.js`/`pwa.js` sintéticos, datos ficticios, sin producción ni credenciales):
+- Regresión visual: hash del HTML de `#content` idéntico entre v203 y v204 para Resumen, Tareas, Tablero, Recursos y Biblioteca, con rol admin y miembro (**10/10 vistas**; p. ej. Biblioteca admin `5f76d1f4:1680`, miembro `832cd7de:1758`).
+- Offline con v204: 45 entradas en caché; recarga sin red con la aplicación pintada; `assets/library-model.js` responde 200 desde el precache; la vista de Biblioteca se renderiza; `AGENTS.md` fuera del shell devuelve 503. Una pestaña nueva también abrió offline. Capturas temporales no versionadas.
+
+Pruebas automáticas: nuevo `tests/library-model.test.cjs` (**11/11**: etiquetas, alcances, permisos, ruta con ciclos y lector inyectado, opciones con escape/huérfanas/profundidad, listas y vacío, breadcrumb, tarjetas con y sin conteos conservando lecturas, PDF, contrato congelado/mutaciones e integración con carga y precache). Los tres arneses que ejecutan `app.js` (view-render, progressive-render e inventory-lazy-app) cargan el módulo. Suite Node del workflow: **226/226**. `node --check` de 21 archivos JS y `git diff --check` sin errores. CI del PR pendiente.
+
+Riesgos y límites:
+- El contrato de la fábrica debe actualizarse si cambian las firmas de `DB` que usa; las dependencias son explícitas y no hay globals ocultos, pero `app.js` sigue siendo el punto de composición.
+- `folderCardsHTML` conserva una lectura de documentos por carpeta cuando no recibe conteos; no se aprovechó esta extracción para cambiar ese comportamiento.
+- El total de JS sube 2 717 B; no se afirma ahorro de tiempo ni de transferencia.
+- La equivalencia cubre el arnés sintético y vistas con datos ficticios, no todos los modales ni la aceptación visual del propietario.
+- Sin cambios en permisos, SQL/RLS/Supabase/Auth, estilos, datos reales, vendor, Inventarios/CV ni estrategia PWA.
+
+Reversión: revertir el PR (devolver las doce funciones a `app.js`, eliminar `assets/library-model.js`, sus cargas de `index.html`/`test-bootstrap.js`/`APP_SHELL`, `tests/library-model.test.cjs`, su línea del workflow y esta documentación, y volver `CACHE_VERSION` a v203). Si v204 ya se publicó, usar una versión nueva posterior (p. ej. v205). Sin datos, SQL ni migraciones.
+
+Checklist manual del propietario:
+1. Publicar/recargar con red (service worker v204) y comprobar que Biblioteca abre en claro/oscuro y móvil sin cambios visuales.
+2. Como superadmin, admin de IT/RH y miembro: cambiar ámbito, categoría, carpeta, búsqueda y limpiar filtros; comprobar breadcrumb, tarjetas, contadores y estados vacíos.
+3. Abrir los modales de documento/carpeta/versión: selectores de carpeta con jerarquía, seleccionado, renombres y movimiento; verificar permisos de edición/borrado por rol.
+4. Comprobar altas/bajas/renombres de carpetas y documentos, y que un cambio de usuario/ámbito refresca la vista.
+5. Sin red, recargar Biblioteca y confirmar que el shell y el módulo abren; Supabase sigue necesitando red.
+6. No iniciar la fase 11h ni fusionar sin revisión de ChatGPT/Luis.

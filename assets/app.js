@@ -35,6 +35,29 @@
   const searchChanged = View.searchChanged;
   const updateHTML = View.updateHTML;
 
+  // Modelo de Biblioteca con dependencias explícitas. Las funciones se
+  // exponen con los mismos nombres locales que usaban las vistas.
+  const Library = window.PortalLibrary.create({
+    escapeHtml: esc,
+    icon: icon,
+    isSuperAdmin: isSuperAdmin,
+    getFolders: function (department, categoryId) { return DB.getLibraryFolders(department, categoryId); },
+    getCategories: function () { return DB.getLibraryCategories(); },
+    getDocuments: function () { return DB.getLibraryDocuments(); },
+    getFolder: function (id) { return DB.getLibraryFolder(id); }
+  });
+  const libraryDepartmentLabel = Library.departmentLabel;
+  const libraryAllowedDepartments = Library.allowedDepartments;
+  const canManageLibraryDepartment = Library.canManageDepartment;
+  const libraryFolderPath = Library.folderPath;
+  const libraryFolderOptionsHTML = Library.folderOptionsHTML;
+  const libraryDepartmentOptionsHTML = Library.departmentOptionsHTML;
+  const libraryScopeOptionsHTML = Library.scopeOptionsHTML;
+  const libraryCategoryOptionsHTML = Library.categoryOptionsHTML;
+  const libraryBreadcrumbHTML = Library.breadcrumbHTML;
+  const libraryFolderCardsHTML = Library.folderCardsHTML;
+  const isLibraryPdfVersion = Library.isPdfVersion;
+
   const STATUSES = DB.STATUSES;
   const PRIORITIES = DB.PRIORITIES;
   const AVATAR_COLORS = DB.AVATAR_COLORS;
@@ -3636,13 +3659,6 @@ function authLayout(cardHTML) {
 
   // Vista: Biblioteca documental
 
-  function libraryAllowedDepartments(user) {
-    if (!user) return ['general'];
-    if (isSuperAdmin(user)) return ['general', 'it', 'hr'];
-    const own = user.department === 'it' ? 'it' : user.department === 'hr' ? 'hr' : 'general';
-    return own === 'general' ? ['general'] : ['general', own];
-  }
-
   function libraryDepartment() {
     const me = state.user;
     const allowed = libraryAllowedDepartments(me);
@@ -3651,79 +3667,6 @@ function authLayout(cardHTML) {
     if (allowed.indexOf(selected) !== -1) return selected;
     if (allowed.length > 1) return 'all';
     return allowed[0] || 'general';
-  }
-
-  function libraryDepartmentLabel(department) {
-    return department === 'hr' ? 'Recursos Humanos' : department === 'it' ? 'Sistemas' : 'General';
-  }
-
-  function libraryScopeLabel(department) {
-    if (department !== 'all') return libraryDepartmentLabel(department);
-    return 'Todos';
-  }
-
-  function canManageLibraryDepartment(user, department) {
-    if (!user || !user.active) return false;
-    if (!department || department === 'all') return false;
-    if (isSuperAdmin(user)) return true;
-    return department !== 'general' && user.role === 'admin' && user.department === department;
-  }
-
-  function libraryFolderPath(folderId, findFolder) {
-    const loadFolder = findFolder || function (id) { return DB.getLibraryFolder(id); };
-    const path = [];
-    let current = folderId ? loadFolder(folderId) : null;
-    let guard = 0;
-    while (current && guard < 20) {
-      path.unshift(current);
-      current = current.parentId ? loadFolder(current.parentId) : null;
-      guard++;
-    }
-    return path;
-  }
-
-  function libraryFolderOptionsHTML(department, categoryId, selectedId, rootLabel) {
-    const options = ['<option value="">' + esc(rootLabel || 'Sin carpeta') + '</option>'];
-    const children = new Map();
-    DB.getLibraryFolders(department, categoryId).forEach(function (folder) {
-      const parentId = folder.parentId;
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(folder);
-    });
-    const walk = function (parentId, depth) {
-      (children.get(parentId) || []).forEach(function (folder) {
-        options.push(
-          '<option value="' + esc(folder.id) + '"' + (selectedId === folder.id ? ' selected' : '') + '>' +
-            '— '.repeat(Math.min(depth, 8)) + esc(folder.name) +
-          '</option>'
-        );
-        walk(folder.id, depth + 1);
-      });
-    };
-    walk(null, 0);
-    return options.join('');
-  }
-
-  function libraryDepartmentOptionsHTML(selected, allowed) {
-    const list = allowed && allowed.length ? allowed : ['general', 'it', 'hr'];
-    return list.map(function (department) {
-      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryDepartmentLabel(department)) + '</option>';
-    }).join('');
-  }
-
-  function libraryScopeOptionsHTML(selected, allowed) {
-    const list = allowed.length > 1 ? ['all'].concat(allowed) : allowed;
-    return list.map(function (department) {
-      return '<option value="' + department + '"' + (selected === department ? ' selected' : '') + '>' + esc(libraryScopeLabel(department)) + '</option>';
-    }).join('');
-  }
-
-  function libraryCategoryOptionsHTML(selected) {
-    const categories = DB.getLibraryCategories();
-    if (!categories.length) return '<option value="">Sin categorías</option>';
-    return categories.map(function (category) {
-      return '<option value="' + esc(category.id) + '"' + (selected === category.id ? ' selected' : '') + '>' + esc(category.name) + '</option>';
-    }).join('');
   }
 
   function librarySelectFieldHTML(opts) {
@@ -3765,35 +3708,6 @@ function authLayout(cardHTML) {
         return '<button type="button" class="library-chip' + (active === category.id ? ' active' : '') + '" data-action="library-category" data-category="' + esc(category.id) + '" aria-pressed="' + (active === category.id) + '">' + esc(category.name) + '</button>';
       }).join('') +
     '</div>';
-  }
-
-  function libraryBreadcrumbHTML(folderId, findFolder) {
-    const path = libraryFolderPath(folderId, findFolder);
-    return '<nav class="library-breadcrumb" aria-label="Ruta de carpetas">' +
-      '<button type="button" data-action="library-folder" data-id="">' + icon('folder', 14) + ' Biblioteca</button>' +
-      path.map(function (folder) {
-        return '<span class="library-crumb-sep">/</span><button type="button" data-action="library-folder" data-id="' + esc(folder.id) + '">' + esc(folder.name) + '</button>';
-      }).join('') +
-    '</nav>';
-  }
-
-  function libraryFolderCardsHTML(folders, folderCounts) {
-    return '<div class="library-folders">' +
-      folders.map(function (folder) {
-        const count = folderCounts
-          ? (folderCounts.get(folder.id) || 0)
-          : DB.getLibraryDocuments().filter(function (document) { return document.folderId === folder.id; }).length;
-        return '<button type="button" class="library-folder-card" data-action="library-folder" data-id="' + esc(folder.id) + '">' +
-          '<span class="library-folder-icon">' + icon('folder', 20) + '</span>' +
-          '<span class="library-folder-name">' + esc(folder.name) + '</span>' +
-          (count ? '<span class="count-pill">' + count + '</span>' : '') +
-        '</button>';
-      }).join('') +
-    '</div>';
-  }
-
-  function isLibraryPdfVersion(version) {
-    return !!version && (version.mimeType === 'application/pdf' || /\.pdf$/i.test(version.fileName || ''));
   }
 
   function libraryDocumentHTML(doc, lookup) {

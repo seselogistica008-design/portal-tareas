@@ -15,6 +15,7 @@
     'assets/color.js',
     'assets/format.js',
     'assets/view-components.js',
+    'assets/library-model.js',
     'assets/app.js'
   ];
 

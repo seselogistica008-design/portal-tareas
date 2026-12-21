@@ -51,7 +51,9 @@ jobs:
           node --check assets/format.js
           node --check assets/color.js
           node --check assets/view-components.js
+          node --check assets/library-model.js
           node --test tests/view-components.test.cjs
+          node --test tests/library-model.test.cjs
           node --test tests/view-render-recalc.test.cjs
           node --check sw.js
           node --test tests/pwa-precache.test.cjs
