@@ -602,3 +602,7 @@ PWA: `sw.js` mantiene los nueve scripts y `inventory-import-view.css` en `APP_SH
 Sobre 1916a9c se amplía el catálogo físico con return_to_puebla. La edición manual conserva la ubicación y custodia. Se excluye de disponibles y de nuevas asignaciones directas. Se mantienen las reglas de devolución, traslado y baja con auditoría del estado anterior. El resumen, la paginación, la conciliación y las validaciones aceptan el código. El importador sigue creando activos por verificar. Sin cambios de RLS ni permisos.
 
 Se amplían los dos CHECK y cinco funciones del cambio v182. Aplicar la migración incremental antes del despliegue. CI usa inventory_smoke.sql en bases temporales. Para revertir, conservar soporte de lectura si ya hay activos o auditorías con este código. Pruebas visuales pendientes y resultados de integración en el PR de chatgpt/inventory-return-puebla.
+
+## Observaciones de activos · v212
+
+El adaptador saveIdentifiers en assets/cloud.js admite notes como texto o null, igual que el editor y la RPC inventory_save_identifiers. Se mantiene el control por revisión, solicitud y sesión. La prueba de tests/inventory-workspace.test.cjs conecta el constructor de campos con el cliente real y una RPC simulada. No requiere migración.

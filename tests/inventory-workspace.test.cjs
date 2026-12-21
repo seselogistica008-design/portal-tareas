@@ -822,3 +822,36 @@ test('linked phone numbers are displayed as exact textual values without duplica
   assert.deepEqual(visiblePhoneNumbers(['0012345678','+520000000000','0012345678',1234567890,null,'123','<invalid>']),['0012345678','+520000000000']);
   assert.deepEqual(visiblePhoneNumbers(undefined),[]);
 });
+
+test('Observaciones llegan a la RPC con revisión, permiten borrado y conservan la lista de campos permitidos',async()=>{
+  const fs=require('node:fs'), vm=require('node:vm');
+  const calls=[];
+  const client={
+    auth:{getUser:async()=>({data:{user:{id:'demo'}}})},
+    rpc:async(name,payload)=>{calls.push({name,payload});return {data:payload.p_expected+1};}
+  };
+  const sandbox={window:{APP_CONFIG:{supabaseUrl:'https://example.invalid',supabaseKey:'fixture'},
+    supabase:{createClient:()=>client}}};
+  const src=fs.readFileSync(require.resolve('../assets/cloud.js'),'utf8').replace('  window.DB = {',`
+    profile={id:'demo',active:true,role:'member',department:'it'};
+    session={user:{id:'demo'}};
+    window.DB = {`);
+  vm.runInNewContext(src,sandbox);
+  const api=sandbox.window.DB.inventoryAccess('demo');
+  const {buildIdentifierFields}=require('../assets/inventory-workspace.js');
+  const id='00000000-0000-4000-8000-000000000001';
+  let expected=2;
+  for(const fields of [buildIdentifierFields('computer',[],{notes:'Texto de prueba'}),{notes:null},{part_number:'ABC',notes:'Revisión'}]){
+    const requestId='00000000-0000-4000-8000-00000000000'+expected;
+    const result=await api.saveIdentifiers({id,requestId,expected,fields});
+    assert.equal(result.status,'saved');
+    assert.equal(result.revision,expected+1);
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),{name:'inventory_save_identifiers',
+      payload:{p_request:requestId,p_asset:id,p_expected:expected,p_fields:fields}});
+    expected++;
+  }
+  for(const fields of [{notes:123},{other:'x'}]){
+    await assert.rejects(api.saveIdentifiers({id,requestId:id,expected,fields}),/inválida/);
+  }
+  assert.equal(calls.length,3);
+});
