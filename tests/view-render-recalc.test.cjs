@@ -1431,3 +1431,28 @@ test('Retorno de tarea solo una vez al título visible de origen, tras una apert
     }
   }
 });
+
+test('Reflejo de bienvenida al entrar en Resumen para cada perfil, sin repetir en refrescos',()=>{
+  for(const [role,department,isSuperAdmin] of [['admin','general',true],['member','general',false],['admin','hr',false],['member','it',false]]){
+    const {app,elements,state}=loadApp();
+    Object.assign(state.user,{role,department,isSuperAdmin});
+    const render=(name,options)=>{app.renderShell({name},options);return elements.app.innerHTML;};
+    assert.doesNotMatch(render('dashboard',{content:'Cargando'}),/welcome-enter/);
+    const html=render('dashboard');
+    assert.match(html,/nexus-dashboard welcome-enter/);
+    assert.match(html,department==='general'&&!isSuperAdmin?/class="view-head"/:/class="hr-hero[ "]/);
+    assert.match(html,/Hola, /);
+    assert.doesNotMatch(render('dashboard'),/welcome-enter/);
+    assert.doesNotMatch(render('tasks'),/welcome-enter/);
+    assert.match(render('dashboard'),/welcome-enter/);
+  }
+});
+
+test('Brillo decorativo con movimiento opcional y lupas separadas del campo de búsqueda',()=>{
+  const css=fs.readFileSync(path.join(ROOT,'assets/nexus.css'),'utf8');
+  assert.match(css,/\.search-box > \.icon \{ position: static; transform: none; flex: none;/);
+  assert.match(css,/\.search-box \{ display: flex; align-items: center; gap: 8px;/);
+  assert.match(css,/\.nexus-dashboard :is\(\.hr-hero, \.dash-nexus > \.view-head\)::after \{[^}]*pointer-events: none; z-index: -1;/);
+  assert.match(css,/@media \(prefers-reduced-motion: no-preference\) \{\s*[^{}]*\.welcome-enter [^{}]*\{\s*animation: welcome-glint/);
+  assert.match(css,/@media \(hover: hover\) and \(pointer: fine\) and \(prefers-reduced-motion: no-preference\) \{\s*[^{}]*:hover::after \{[^}]*transition: transform 850ms/);
+});
