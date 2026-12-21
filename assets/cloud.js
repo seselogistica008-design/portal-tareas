@@ -1286,6 +1286,29 @@
     attachments = attachments.filter(function (entry) { return entry.taskId !== id; });
   }
 
+  function requireOwner(authorId) {
+    if (!profile || !profile.id || authorId !== profile.id) throw new Error('Solo puedes eliminar tu propio contenido.');
+    return profile.id;
+  }
+
+  async function deleteOwned(query, column, owner) {
+    requireOwner(owner);
+    const result = await query.eq(column, owner).select('id').maybeSingle();
+    if (result.error) fail(result.error);
+    if (!result.data) throw new Error('No se pudo eliminar. Comprueba los permisos y si hay respuestas o fotos de otra persona.');
+    requireOwner(owner);
+  }
+
+  async function deleteComment(taskId, id) {
+    const task = getTask(taskId);
+    const comment = task && task.comments.find(function (item) { return item.id === id; });
+    const owner = requireOwner(comment && comment.userId);
+    await deleteOwned(client.from('comments').delete().eq('id', id).eq('task_id', taskId), 'user_id', owner);
+    comments = comments.filter(function (item) { return item.id !== id; });
+    const current = getTask(taskId);
+    if (current) current.comments = current.comments.filter(function (item) { return item.id !== id; });
+  }
+
   async function addComment(taskId, userId, body) {
     const text = String(body || '').trim();
     if (!text) throw new Error('Escribe un comentario antes de enviarlo.');
@@ -1815,6 +1838,8 @@
   }
 
   async function deletePrivateSpaceEntry(id) {
+    const entry = getPrivateSpaceEntry(id);
+    const owner = requireOwner(entry && entry.authorId);
     // Se consulta Storage desde la base y no solo desde la copia local:
     // asi se limpian tambien fotos que no se hayan refrescado en pantalla.
     const images = await client
@@ -1824,19 +1849,16 @@
 
     if (images.error && images.error.code !== 'PGRST205') fail(images.error);
 
-    await removePrivateSpaceImageObjects(
-      (images.data || []).map(function (image) { return image.storage_path; })
-    );
-
-    // Primero se limpia Storage: si falla, la entrada y sus registros siguen
-    // disponibles para reintentar la limpieza.
-    const result = await client.from('private_space_entries').delete().eq('id', id);
-    if (result.error) fail(result.error);
-
+    // RLS may reject a cascade. Keep the photos intact until the row is deleted.
+    await deleteOwned(client.from('private_space_entries').delete().eq('id', id), 'author_id', owner);
     privateSpaceEntries = privateSpaceEntries.filter(function (entry) { return entry.id !== id; });
     privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.entryId !== id; });
     privateSpaceReplies = privateSpaceReplies.filter(function (reply) { return reply.entryId !== id; });
     privateSpaceReactions = privateSpaceReactions.filter(function (reaction) { return reaction.entryId !== id; });
+    try {
+      await removePrivateSpaceImageObjects((images.data || []).map(function (image) { return image.storage_path; }));
+      return true;
+    } catch (_) { return false; }
   }
 
   function getPrivateSpaceReplies(entryId) {
@@ -1893,8 +1915,9 @@
   }
 
   async function deletePrivateSpaceReply(id) {
-    const result = await client.from('private_space_replies').delete().eq('id', id);
-    if (result.error) fail(result.error);
+    const reply = getPrivateSpaceReply(id);
+    const owner = requireOwner(reply && reply.authorId);
+    await deleteOwned(client.from('private_space_replies').delete().eq('id', id), 'author_id', owner);
     privateSpaceReplies = privateSpaceReplies.filter(function (reply) { return reply.id !== id; });
   }
 
@@ -2124,11 +2147,11 @@
     const image = getPrivateSpaceImage(id);
     if (!image) throw new Error('Foto no encontrada.');
 
+    const owner = requireOwner(image.uploadedBy);
     // Si Storage falla, el registro queda para poder reintentar.
     await removePrivateSpaceImageObjects([image.storagePath]);
 
-    const result = await client.from('private_space_images').delete().eq('id', id);
-    if (result.error) fail(result.error);
+    await deleteOwned(client.from('private_space_images').delete().eq('id', id), 'uploaded_by', owner);
 
     privateSpaceImages = privateSpaceImages.filter(function (entry) { return entry.id !== id; });
   }
@@ -4312,6 +4335,7 @@
     updateTask: updateTask,
     deleteTask: deleteTask,
     addComment: addComment,
+    deleteComment: deleteComment,
 
     updateUser: updateUser,
     updatePreferences: updatePreferences,

@@ -203,7 +203,9 @@ Array.from(node.childNodes).forEach(function(child){visit(child,next);});
 }
 nodes.forEach(function(node){visit(node,inherited||{});});
 // Chromium and other browsers leave a final BR as a caret placeholder.
-if(nodes.length&&nodes[nodes.length-1].nodeType===1&&nodes[nodes.length-1].tagName==='BR'&&lines.length>1&&!lines[lines.length-1].length)lines.pop();
+var tail=nodes[nodes.length-1];
+while(tail&&tail.lastChild)tail=tail.lastChild;
+if(tail&&tail.nodeType===1&&tail.tagName==='BR'&&lines.length>1&&!lines[lines.length-1].length)lines.pop();
 return lines;
 }
 function plainRuns(runs){return runs.map(function(run){return run.text;}).join('');}
@@ -331,23 +333,29 @@ var expected=start.number;
 while(index<lines.length){
 var item=richListMatch(lines[index]);
 if(!item||item.indent!==indent||item.ordered!==ordered)break;
-html+='<li'+(ordered&&item.number!==expected?' value="'+item.number+'"':'')+'>'+markup(item.text);
+var empty=!item.text;
+html+='<li'+(ordered&&item.number!==expected?' value="'+item.number+'"':'')+'>'+cvInline(item.text,0,true);
 expected=item.number+1;index++;
 while(index<lines.length){
 var nested=richListMatch(lines[index]);
 if(nested&&nested.indent>indent){
+if(html.endsWith('<br>'))html+='<br>';
+empty=false;
 var child=listAt(index,nested.indent,nested.ordered,depth+1);
 html+=child.html;index=child.index;continue;
 }
 if(!nested){
 var spaces=/^[ \t]+/.exec(lines[index]);
 if(spaces&&spaces[0].replace(/\t/g,'  ').length>=indent+2){
+empty=false;
 html+='<br>'+cvInline(lines[index].slice(Math.min(spaces[0].length,indent+2)),0,true);
 index++;continue;
 }
 }
 break;
 }
+// A trailing soft break needs its own caret placeholder on reconstruction.
+if(empty||html.endsWith('<br>'))html+='<br>';
 html+='</li>';
 }
 return {html:html+'</'+tag+'>',index:index};
@@ -542,6 +550,50 @@ try{
 }finally{state.replacingEmoji=false;}
 return match.emoji;
 }
+// Leave list Enter to the native editor (split item, or exit an empty item).
+function inList(source){
+var state=sources.get(source),sel=window.getSelection();
+if(!state||!sel||!sel.rangeCount)return false;
+var range=sel.getRangeAt(0);
+return rangeInside(state,range)&&selectedAncestor(range,'li',state.editor);
+}
+function listMarker(text){
+return /^(?:[-*+•]|1[.)])$/.test(text)?(/^1/.test(text)?'ol':'ul'):'';
+}
+function startList(state,ev){
+if(!ev.cancelable||ev.isComposing||state.composing||ev.inputType!=='insertText'||ev.data!==' ')return;
+var sel=window.getSelection();
+if(!sel||!sel.isCollapsed||!sel.rangeCount)return;
+var range=sel.getRangeAt(0),node=range.startContainer;
+if(!rangeInside(state,range)||node.nodeType!==3||node.parentElement.closest('li,a,code,pre,blockquote,h1,h2,h3,h4,h5,h6'))return;
+var tag=listMarker(node.data.slice(0,range.startOffset));
+if(!tag)return;
+var block=node.parentElement.closest('div,p');
+if(!block||!state.editor.contains(block))return;
+// Convert only a standalone marker at the start of this logical line.
+if(range.startOffset!==node.length)return;
+var top=node;
+while(top.parentNode!==block){
+  if(top.previousSibling||top.nextSibling)return;
+  top=top.parentNode;
+}
+var prev=top.previousSibling,next=top.nextSibling;
+if(prev&&prev.nodeName!=='BR'&&!(block===state.editor&&/^(DIV|P|OL|UL|HR|BLOCKQUOTE|H[1-6])$/.test(prev.nodeName)))return;
+if(next&&(next.nodeName!=='BR'||next.nextSibling))return;
+ev.preventDefault();
+var list=document.createElement(tag),item=document.createElement('li');
+item.appendChild(document.createElement('br'));list.appendChild(item);
+if(block===state.editor){
+  if(next)next.remove();
+  top.replaceWith(list);
+}else if(prev){
+  if(next)next.remove();
+  top.remove();
+  block.after(list);
+}else block.replaceWith(list);
+range.setStart(item,0);range.collapse(true);sel.removeAllRanges();sel.addRange(range);
+sync(state);saveSelection(state);
+}
 function enhanceSource(source){
 if(sources.has(source))return sources.get(source);
 if(!source.closest('.rich-editor')||source.readOnly||source.disabled||typeof document.execCommand!=='function')return null;
@@ -560,6 +612,7 @@ source.classList.add('rich-source');source.tabIndex=-1;source.setAttribute('aria
 var state={source:source,editor:editor,status:status,range:null,lastGoodHTML:editor.innerHTML,composing:false};
 sources.set(source,state);surfaces.set(editor,state);
 labels.forEach(function(item){item.addEventListener('click',function(ev){if(ev.target===item){ev.preventDefault();focusState(state,false);}});});
+editor.addEventListener('beforeinput',function(ev){startList(state,ev);});
 editor.addEventListener('compositionstart',function(){state.composing=true;});
 editor.addEventListener('compositionend',function(){state.composing=false;sync(state);saveSelection(state);});
 editor.addEventListener('input',function(ev){
@@ -661,5 +714,5 @@ node.querySelectorAll('div,p,h1,h2,h3,h4,h5,h6,li,blockquote,hr').forEach(functi
 return (node.textContent||'').replace(/\s+/g,' ').trim();
 }
 root.RichText={render:renderRich,renderCvSummary:renderCvSummary,preview:preview,toolbarHTML:toolbarHTML,
-sourceFor:sourceFor,focusField:focusField,insertText:insertText,validateForm:validateForm};
+inList:inList,sourceFor:sourceFor,focusField:focusField,insertText:insertText,validateForm:validateForm};
 })(window);

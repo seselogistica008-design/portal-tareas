@@ -1285,13 +1285,7 @@ create policy "comments_delete_visible"
   for delete
   to authenticated
   using (
-    public.is_active()
-    and (
-      public.is_super_admin()
-      or user_id = auth.uid()
-      or (public.is_area_admin() and public.can_view_task(task_id))
-    )
-    and public.can_view_task(task_id)
+    public.is_active() and user_id = (select auth.uid()) and public.can_view_task(task_id)
   );
 
 -- Recursos / enlaces útiles
@@ -2173,7 +2167,18 @@ create policy "private_space_entries_delete_members"
   on public.private_space_entries
   for delete
   to authenticated
-  using (public.is_private_space_member());
+  using (
+    public.is_private_space_member()
+    and author_id = (select auth.uid())
+    and not exists (
+      select 1 from public.private_space_replies r
+      where r.entry_id = private_space_entries.id and r.author_id is distinct from (select auth.uid())
+    )
+    and not exists (
+      select 1 from public.private_space_images i
+      where i.entry_id = private_space_entries.id and i.uploaded_by is distinct from (select auth.uid())
+    )
+  );
 
 drop policy if exists "private_space_replies_select_members" on public.private_space_replies;
 create policy "private_space_replies_select_members"
@@ -2205,7 +2210,9 @@ create policy "private_space_replies_delete_members"
   on public.private_space_replies
   for delete
   to authenticated
-  using (public.is_private_space_member());
+  using (
+    public.is_private_space_member() and author_id = (select auth.uid())
+  );
 
 -- Las reacciones no se editan: se crean y se quitan. Cada persona solo
 -- puede crear y borrar la suya, aunque ambas se ven en Mi espacio.
@@ -2260,7 +2267,9 @@ create policy "private_space_images_delete_members"
   on public.private_space_images
   for delete
   to authenticated
-  using (public.is_private_space_member());
+  using (
+    public.is_private_space_member() and uploaded_by = (select auth.uid())
+  );
 
 drop policy if exists "private_space_images_storage_read" on storage.objects;
 create policy "private_space_images_storage_read"
@@ -2296,6 +2305,7 @@ create policy "private_space_images_storage_delete"
   using (
     bucket_id = 'private-space-images'
     and public.is_private_space_member()
+    and coalesce(owner_id, owner::text) = (select auth.uid())::text
   );
 
 revoke all on public.private_space_entries from public;

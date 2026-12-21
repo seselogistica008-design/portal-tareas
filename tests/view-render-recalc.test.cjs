@@ -207,7 +207,7 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, renderShell, routeMotionFor, advanceMotionSession: () => { routeDataSession += 1; }, prepareTaskSharedElement, playTaskSharedElement, cancelTaskSharedElementAnimation, resetTaskSharedMotion, taskSharedMotion, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, renderShell, routeMotionFor, advanceMotionSession: () => { routeDataSession += 1; }, prepareTaskSharedElement, playTaskSharedElement, cancelTaskSharedElementAnimation, resetTaskSharedMotion, taskSharedMotion, viewTaskDetail, privateSpaceReplyHTML, privateSpaceEntryHTML, onKeyDown, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
@@ -1273,4 +1273,88 @@ test('shared task element wiring stays limited to board cards and task rows', ()
   assert.match(source, /if \(location\.hash !== lastRenderedHash\) \{\s*lastRenderedHash = location\.hash;\s*window\.scrollTo\(0, 0\);\s*\}\s*playTaskSharedElement\(route\);/);
   assert.match(source, /prefers-reduced-motion: reduce/);
   assert.doesNotMatch(source, /const motionRoutes = new Set\(\[[^\]]*'task'/);
+});
+
+test('Solo el autor ve la papelera de comentarios, entradas y respuestas, incluso como superadmin', () => {
+  const { app, window, tasks } = loadApp();
+  const task = tasks[1];
+  task.comments[0].userId = 'u1';
+  task.comments.push({ ...task.comments[0], id: 'other', userId: 'u2' });
+  Object.assign(window.DB, { getTask: () => task, getTaskHistory: () => [], getAttachments: () => [],
+    getPrivateSpaceUser: () => null, getPrivateSpaceImages: () => [], getPrivateSpaceReactions: () => [],
+    hasPrivateSpaceReaction: () => false, getPrivateSpaceReplies: () => [] });
+  window.RichText.render = () => '';
+  window.RichText.toolbarHTML = () => '';
+  const detail = app.viewTaskDetail(task.id);
+  assert.equal((detail.match(/data-action="delete-comment"/g) || []).length, 1);
+  assert.match(detail, /data-action="delete-comment" data-task-id="t2" data-id="ct2"/);
+  for (const authorId of ['u1','u2',null]) {
+    const item = { id: 'item', authorId, title: 'Nota', body: 'Texto', createdAt: task.createdAt };
+    assert.equal(app.privateSpaceEntryHTML(item).includes('delete-space-entry'), authorId === 'u1');
+    assert.equal(app.privateSpaceReplyHTML(item).includes('delete-space-reply'), authorId === 'u1');
+  }
+});
+
+test('Enter en lista y Shift+Enter no envían el comentario', () => {
+  const { app, window } = loadApp();
+  let list = true, sent = 0;
+  window.RichText.sourceFor = () => ({ matches: () => true });
+  window.RichText.inList = () => list;
+  const target = { closest: s => s === 'form' ? { requestSubmit() { sent++; } } : null, matches: () => false };
+  const key = { target, key: 'Enter', preventDefault() {} };
+  app.onKeyDown(key);
+  list = false;
+  app.onKeyDown({ ...key, shiftKey: true });
+  app.onKeyDown({ ...key, isComposing: true });
+  assert.equal(sent, 0);
+  app.onKeyDown(key);
+  assert.equal(sent, 1);
+});
+
+test('Editor conserva los saltos internos y el siguiente elemento vacío con texto en negrita', () => {
+  const sandbox = { window: {}, document: { readyState: 'loading', addEventListener() {} } };
+  const source = fs.readFileSync(path.join(ROOT,'assets/rich-text.js'),'utf8')
+    .replace('root.RichText={', 'root.RichText={listMarker,documentModel,serializeModel,');
+  vm.runInNewContext(source, sandbox);
+  const rich = sandbox.window.RichText;
+  for (const token of ['1.', '1)']) assert.equal(rich.listMarker(token), 'ol');
+  for (const token of ['-', '*', '+', '•']) assert.equal(rich.listMarker(token), 'ul');
+  for (const token of ['a-', '1.2', 'a 1.', '']) assert.equal(rich.listMarker(token), '');
+  const node = (tagName, ...childNodes) => ({ tagName, nodeType: 1, childNodes, lastChild: childNodes.at(-1),
+    getAttribute: () => null, hasAttribute: () => false });
+  const text = {nodeType: 3, nodeValue: 'Primero'};
+  const br = node('BR');
+  const editor = node('DIV', node('OL', node('LI', node('B', text, br, br)), node('LI', br)));
+  const value = rich.serializeModel(rich.documentModel(editor));
+  assert.equal(value, '1. __Primero__\n  \n2. ');
+  assert.equal(rich.render(value), '<ol start="1"><li><strong>Primero</strong><br><br></li><li><br></li></ol>');
+  assert.equal(rich.render('- Uno\n  Dos\n- Tres\nFin'), '<ul><li>Uno<br>Dos</li><li>Tres</li></ul><div class="rich-line">Fin</div>');
+});
+
+test('La capa de datos rechaza autores ajenos y no cambia la caché si RLS no elimina la fila', async () => {
+  let count = 0, accepted = false;
+  const client = { from() { count++; return this; }, delete() { return this; }, eq() { return this; },
+    select() { return this; }, maybeSingle() { return { data: accepted ? { id: 'mine' } : null }; } };
+  const sandbox = { window: { APP_CONFIG: { supabaseUrl: 'https://example.invalid', supabaseKey: 'fixture' },
+    supabase: { createClient: () => client } } };
+  const src = fs.readFileSync(path.join(ROOT,'assets/cloud.js'),'utf8').replace('  window.DB = {', `
+    profile = {id:'a',active:true,role:'admin',isSuperAdmin:true};
+    comments = [{id:'mine',userId:'a'}, {id:'theirs',userId:'b'}];
+    tasks = [{id:'task',comments:comments.slice()}];
+    privateSpaceEntries = privateSpaceReplies = [{id:'theirs',authorId:'b'}];
+    privateSpaceImages = [{id:'theirs',uploadedBy:'b'}];
+    window.DB = {`);
+  vm.runInNewContext(src, sandbox);
+  const db = sandbox.window.DB;
+  await assert.rejects(db.deleteComment('task','theirs'), /propio/);
+  for (const fn of [db.deletePrivateSpaceEntry,db.deletePrivateSpaceReply,db.deletePrivateSpaceImage]) {
+    await assert.rejects(fn('theirs'), /propio/);
+  }
+  assert.equal(count,0);
+  await assert.rejects(db.deleteComment('task','mine'), /No se pudo/);
+  assert.equal(db.getTask('task').comments.length,2);
+  accepted = true;
+  await db.deleteComment('task','mine');
+  assert.equal(db.getTask('task').comments.length,1);
+  assert.equal(db.getTask('task').comments[0].id,'theirs');
 });
