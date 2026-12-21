@@ -856,9 +856,9 @@ test('Observaciones llegan a la RPC con revisión, permiten borrado y conservan 
   assert.equal(calls.length,3);
 });
 
-function assetCatalogFixture(options={}){
+function assetCatalogFixture(options={},route='assets',role='member'){
   const doc={createElement(tag){return {
-    tag,ownerDocument:doc,children:[],events:{},
+    tag,ownerDocument:doc,children:[],events:{},value:'',
     append(...items){for(const item of items)item.parentElement=this;this.children.push(...items);},
     prepend(item){this.children.unshift(item);},
     replaceChildren(...items){this.children=items;},remove(){},
@@ -869,7 +869,9 @@ function assetCatalogFixture(options={}){
   const calls=[],pending=[];
   const api={onInvalidated(){},assetPage(filters){calls.push(filters);return new Promise(resolve=>pending.push(resolve));},
     dashboard(){calls.push('editor');return new Promise(()=>{});}};
-  const view=require('../assets/inventory-workspace.js').mount(host,user('member','it'),'assets',api,options);
+  const record=(...args)=>{calls.push(args);return new Promise(resolve=>pending.push(resolve));};
+  Object.assign(api,{stockPage:record,personPage:record,referencePage:record,locationFilterOptions:async()=>[]});
+  const view=require('../assets/inventory-workspace.js').mount(host,user(role,'it'),route,api,options);
   const [heading,form,content]=host.children[0].children[1].children;
   const [query,category,state,order,clear]=form.children[0].children.map(n=>n.tag==='button'?n:n.children[0]);
   return {heading,form,content,query,category,state,order,clear,calls,pending,view};
@@ -927,4 +929,56 @@ test('Limpiar un filtro de Resumen vuelve al catálogo general',()=>{
   const {clear}=assetCatalogFixture({assetFilter:{kind:'estado',value:'operational'},openCatalog(){opened=true;}});
   clear.events.click();
   assert.ok(opened);
+});
+
+test('Altas independientes y búsqueda automática en existencias, empleados y productos',async()=>{
+  const cases=[['stock','Registrar existencia'],['people','Registrar empleado'],['catalogs','Registrar producto']];
+  const fixtures=cases.map(([route,label])=>{
+    const f=assetCatalogFixture({},route,'admin');
+    const action=f.heading.children[1];
+    assert.equal(action.textContent,label);
+    assert.equal(action.type,'button');
+    assert.equal(action.children[0].className,'inv-register-plus');
+    assert.equal(action.children[0]['aria-hidden'],'true');
+    assert.equal(f.form.children[0].children.some(n=>n.textContent==='Buscar'||n.textContent===label),false);
+    f.query.value='a';f.query.events.input({});
+    f.query.value='abc';f.query.events.input({});
+    assert.equal(f.calls.length,1);
+    return f;
+  });
+  await new Promise(resolve=>setTimeout(resolve,350));
+  const [stock,people,products]=fixtures;
+  assert.deepEqual(stock.calls[1],['abc',null,null]);
+  assert.equal(people.calls[1][0].query,'abc');
+  assert.deepEqual(products.calls[1],['product','abc',null]);
+  const location=stock.category.children[0];
+  location.value='00000000-0000-4000-8000-000000000001';
+  location.events.change();
+  assert.deepEqual(stock.calls[2],['abc',null,location.value]);
+  people.category.value='false';people.category.events.change();
+  assert.deepEqual(people.calls[2],[{query:'abc',active:false,after:null}]);
+  for(const f of fixtures){
+    f.form.children[0].children.find(n=>n.textContent==='Limpiar filtros').events.click();
+    assert.equal(f.query.value,'');
+    f.view.destroy();
+  }
+});
+
+test('Existencias conserva permisos y la navegación a ubicaciones cancela la búsqueda',async()=>{
+  const reader=assetCatalogFixture({},'stock');
+  assert.equal(reader.heading.children.length,1);
+  assert.equal(reader.form.children[0].children.some(n=>n.textContent==='Ubicaciones de stock'),false);
+  reader.view.destroy();
+  const f=assetCatalogFixture({},'stock','admin');
+  f.query.value='cable';f.query.events.input({});
+  f.form.children[0].children.find(n=>n.textContent==='Ubicaciones de stock').events.click();
+  assert.ok(f.heading.hidden&&f.form.hidden);
+  const [header,form]=f.content.children[0].children;
+  assert.equal(header.children[1].textContent,'Registrar ubicación de stock');
+  await new Promise(resolve=>setTimeout(resolve,350));
+  assert.equal(f.calls.length,2);
+  form.children[0].children.find(n=>n.textContent==='Volver a existencias').events.click();
+  assert.ok(!f.heading.hidden&&!f.form.hidden);
+  assert.equal(f.calls[2][0],'cable');
+  f.view.destroy();
 });

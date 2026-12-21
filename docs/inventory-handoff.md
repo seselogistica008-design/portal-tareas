@@ -223,3 +223,7 @@ Base 4cde582, rama chatgpt/fix-inventory-notes. Se corrige la lista de campos de
 Base eb5e192, rama chatgpt/inventory-register-action. En assets/inventory-workspace.js, Registrar activo pasa al encabezado y conserva el editor, permisos y filtros. assets/inventory-import-view.css usa la paleta del usuario y apila la acción hasta 720 px. sw.js actualiza la caché. Prueba de apertura sin búsqueda en tests/inventory-workspace.test.cjs. Consultar commit y CI en el PR. Pendiente revisar visualmente en móvil y escritorio con ambas apariencias. Sin SQL.
 
 Categoría, estado y orden se aplican al cambiar. El buscador consulta el catálogo tras 300 ms de pausa o inmediatamente con Enter y al vaciarlo. Se descartan respuestas antiguas y se cancela la espera al abrir ficha, registrar, limpiar o salir. El selector de opciones ya no oculta los parámetros de navegación del catálogo. Sin datos persistentes ni servicios de predicción externos.
+
+## Altas y búsqueda en Inventarios · v214
+
+Base 18ee9ef, rama chatgpt/inventory-unified-search. assets/inventory-workspace.js comparte encabezado y búsqueda entre Activos, Existencias, Empleados, Productos y Ubicaciones. Se mantienen los permisos y las acciones de ubicación. assets/inventory-import-view.css centra el símbolo mediante dos trazos CSS y adapta los controles de ubicación. sw.js actualiza la caché. Pruebas de filtros, navegación y permisos en tests/inventory-workspace.test.cjs. Sin SQL ni cambios de registros. Ver SHA y CI en el PR. Pendiente revisión visual en escritorio y móvil.
