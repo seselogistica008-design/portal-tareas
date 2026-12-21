@@ -3446,6 +3446,7 @@ function authLayout(cardHTML) {
     if (!isPrivateSpaceUser(state.user)) return;
     const wasEditing = !!form.dataset.id;
     let entryId = form.dataset.id;
+    if (entryId && DB.getPrivateSpaceEntry(entryId)?.authorId !== state.user.id) return;
     const data = new FormData(form);
     const title = String(data.get('title') || '').trim();
     const body = String(data.get('body') || '').trim();
@@ -3547,7 +3548,7 @@ function authLayout(cardHTML) {
   }
 
   function openPrivateSpaceReplyModal(reply) {
-    if (!isPrivateSpaceUser(state.user)) return;
+    if (!isPrivateSpaceUser(state.user) || (!reply || reply.authorId !== state.user.id)) return;
     openModal(
       '<div class="modal-head">' +
         '<div><h2>Editar respuesta</h2><p class="modal-sub">El autor original y la fecha de creación se conservan.</p></div>' +
@@ -3570,6 +3571,7 @@ function authLayout(cardHTML) {
   async function handlePrivateSpaceReplyEdit(form) {
     if (!isPrivateSpaceUser(state.user)) return;
     const id = form.dataset.id;
+    if (DB.getPrivateSpaceReply(id)?.authorId !== state.user.id) return;
     const entryId = form.dataset.entryId;
     const data = new FormData(form);
     const body = String(data.get('body') || '').trim();
@@ -4531,7 +4533,7 @@ function authLayout(cardHTML) {
           '<time class="private-reply-time" datetime="' + esc(reply.createdAt || '') + '" title="Fecha y hora de creación">' + esc(formatCreatedAt(reply.createdAt)) + '</time>' +
           (edited ? '<span class="private-reply-edited">Editada</span>' : '') +
           '<div class="private-reply-actions">' +
-            '<button type="button" class="icon-btn" data-action="edit-space-reply" data-id="' + esc(reply.id) + '" title="Editar respuesta" aria-label="Editar respuesta">' + icon('edit', 14) + '</button>' +
+            (own ? '<button type="button" class="icon-btn" data-action="edit-space-reply" data-id="' + esc(reply.id) + '" title="Editar respuesta" aria-label="Editar respuesta">' + icon('edit', 14) + '</button>' : '') +
             (own ? '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-reply" data-id="' + esc(reply.id) + '" title="Eliminar respuesta" aria-label="Eliminar respuesta">' + icon('trash', 14) + '</button>' : '') +
           '</div>' +
         '</div>' +
@@ -4634,7 +4636,7 @@ function authLayout(cardHTML) {
           '</p>' +
         '</div>' +
         '<div class="private-entry-actions">' +
-          '<button type="button" class="icon-btn" data-action="edit-space-entry" data-id="' + esc(entry.id) + '" title="Editar entrada" aria-label="Editar entrada">' + icon('edit', 16) + '</button>' +
+          (entry.authorId === state.user.id ? '<button type="button" class="icon-btn" data-action="edit-space-entry" data-id="' + esc(entry.id) + '" title="Editar entrada" aria-label="Editar entrada">' + icon('edit', 16) + '</button>' : '') +
           (entry.authorId === state.user.id ? '<button type="button" class="icon-btn btn-danger-text" data-action="delete-space-entry" data-id="' + esc(entry.id) + '" title="Eliminar entrada" aria-label="Eliminar entrada">' + icon('trash', 16) + '</button>' : '') +
         '</div>' +
       '</div>' +
@@ -6494,7 +6496,7 @@ function authLayout(cardHTML) {
   }
 
   function openPrivateSpaceModal(entry) {
-    if (!isPrivateSpaceUser(state.user)) return;
+    if (!isPrivateSpaceUser(state.user) || (entry && entry.authorId !== state.user.id)) return;
     clearPrivateSpacePhotoState();
     const editing = !!entry;
     const entryType = editing && entry.entryType === 'mensaje' ? 'mensaje' : 'nota';

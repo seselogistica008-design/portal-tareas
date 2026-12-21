@@ -2018,7 +2018,7 @@ $$;
 -- La RPC exclusiva de avisos externos de Teams se retiró; no recrear.
 
 -- El autor, el id y la fecha de creación no se pueden reescribir.
--- Cualquiera de las dos personas autorizadas puede editar el contenido.
+-- Solo el autor puede editar el contenido dentro de Mi espacio.
 create or replace function public.protect_private_space_entry_update()
 returns trigger
 language plpgsql
@@ -2159,8 +2159,8 @@ create policy "private_space_entries_update_members"
   on public.private_space_entries
   for update
   to authenticated
-  using (public.is_private_space_member())
-  with check (public.is_private_space_member());
+  using (public.is_private_space_member() and author_id = (select auth.uid()))
+  with check (public.is_private_space_member() and author_id = (select auth.uid()));
 
 drop policy if exists "private_space_entries_delete_members" on public.private_space_entries;
 create policy "private_space_entries_delete_members"
@@ -2202,8 +2202,8 @@ create policy "private_space_replies_update_members"
   on public.private_space_replies
   for update
   to authenticated
-  using (public.is_private_space_member())
-  with check (public.is_private_space_member());
+  using (public.is_private_space_member() and author_id = (select auth.uid()))
+  with check (public.is_private_space_member() and author_id = (select auth.uid()));
 
 drop policy if exists "private_space_replies_delete_members" on public.private_space_replies;
 create policy "private_space_replies_delete_members"
@@ -2259,7 +2259,11 @@ create policy "private_space_images_insert_members"
   to authenticated
   with check (
     public.is_private_space_member()
-    and uploaded_by = auth.uid()
+    and uploaded_by = (select auth.uid())
+    and exists (
+      select 1 from public.private_space_entries e
+      where e.id = private_space_images.entry_id and e.author_id = (select auth.uid())
+    )
   );
 
 drop policy if exists "private_space_images_delete_members" on public.private_space_images;

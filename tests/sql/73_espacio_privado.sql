@@ -312,7 +312,7 @@ end $$;
 
 reset role;
 
-\echo 'ESP-03: el propietario ve y edita la entrada de Berenice sin cambiar el autor'
+\echo 'ESP-03: lectura sin edición de entradas ajenas'
 select tests.act_as('c9881ce9-c55c-40fa-9cf0-12adcb67f62d');
 set local role authenticated;
 
@@ -327,29 +327,13 @@ begin
   end if;
 end $$;
 
-update public.private_space_entries
+do $$
+begin
+  update public.private_space_entries
    set title = 'Nota de Berenice editada',
        body = 'Contenido editado por el propietario.'
  where id = 'cccccccc-0000-4000-8000-000000000001';
-
-do $$
-begin
-  if (
-    select author_id
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000001'
-  ) <> '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780' then
-    raise exception 'ESP-03: el propietario cambio author_id';
-  end if;
-
-  if (
-    select title
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000001'
-  ) <> 'Nota de Berenice editada' then
-    raise exception 'ESP-03: el propietario no pudo editar el titulo';
-  end if;
-
+  if found then raise exception 'ESP-03: se editó una entrada ajena'; end if;
   raise notice 'ESP-03 OK';
 end $$;
 
@@ -390,7 +374,7 @@ end $$;
 
 reset role;
 
-\echo 'ESP-05: Berenice ve las dos entradas y edita la del propietario'
+\echo 'ESP-05: lectura sin edición de entradas ajenas'
 select tests.act_as('1eb0a42a-e1b2-4c40-9be9-fc1c0320f780');
 set local role authenticated;
 
@@ -401,38 +385,14 @@ begin
   end if;
 end $$;
 
-update public.private_space_entries
+do $$
+begin
+  update public.private_space_entries
    set entry_type = 'nota',
        title = 'Nota del propietario editada',
        body = 'Contenido editado por Berenice.'
  where id = 'cccccccc-0000-4000-8000-000000000002';
-
-do $$
-begin
-  if (
-    select author_id
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000002'
-  ) <> 'c9881ce9-c55c-40fa-9cf0-12adcb67f62d' then
-    raise exception 'ESP-05: Berenice cambio author_id';
-  end if;
-
-  if (
-    select entry_type
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000002'
-  ) <> 'nota' then
-    raise exception 'ESP-05: Berenice no pudo cambiar entry_type a nota';
-  end if;
-
-  if (
-    select title
-    from public.private_space_entries
-    where id = 'cccccccc-0000-4000-8000-000000000002'
-  ) <> 'Nota del propietario editada' then
-    raise exception 'ESP-05: Berenice no pudo editar el titulo';
-  end if;
-
+  if found then raise exception 'ESP-05: se editó una entrada ajena'; end if;
   raise notice 'ESP-05 OK';
 end $$;
 
@@ -668,6 +628,8 @@ select tests.act_as('c9881ce9-c55c-40fa-9cf0-12adcb67f62d');
 set local role authenticated;
 do $$
 begin
+  update public.private_space_replies set body = 'Edición ajena' where entry_id = 'cccccccc-0000-4000-8000-000000000002';
+  if found then raise exception 'ESP-10: se editó una respuesta ajena'; end if;
   delete from public.private_space_replies where entry_id = 'cccccccc-0000-4000-8000-000000000002';
   if found then raise exception 'ESP-10: se borró una respuesta ajena'; end if;
   delete from public.private_space_entries where id = 'cccccccc-0000-4000-8000-000000000002';
