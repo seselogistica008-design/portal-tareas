@@ -357,7 +357,7 @@ Medición de archivos (LF, bytes UTF-8):
 | `tests/view-components.test.cjs` | 261 líneas · 12 259 B | igual |
 | `tests/view-render-recalc.test.cjs` | 316 líneas · 13 929 B | 406 líneas · 18 290 B |
 
-Verificación: `node --check` de `assets/app.js` y `sw.js`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 9/9; CI completo. Sin pruebas de navegador ni E2E.
+Verificación: `node --check` de `assets/app.js` y `sw.js`; `node --test tests/view-components.test.cjs` 15/15; `node --test tests/view-render-recalc.test.cjs` 8/9? no; CI completo. Sin pruebas de navegador ni E2E.
 
 Reversión: revertir el PR (restaurar las llamadas a `DB.isResourceFavorite` en filtro, orden y render de `resourceResultsHTML`; retirar las 3 pruebas nuevas y la ampliación de fixtures; bajar `CACHE_VERSION` a v194). Sin cambios de datos, SQL ni permisos.
 
@@ -531,3 +531,59 @@ Checklist manual del propietario:
 5. Revisar consola y móvil; sin cambios esperados en Tablero, Tareas, Recursos, Biblioteca, inventarios ni CV.
 
 Próximos candidatos: recorridos restantes de estadísticas/orden en Resumen, doble `visibleResources()` en el render completo de Recursos, `getUser` por creador en Recursos/Biblioteca, y `libraryFolderOptionsHTML` en modales; evaluar siempre con medición previa y sin cachés persistentes. No se inicia otra fase automáticamente.
+
+## Fase 11b — Carga bajo demanda de Inventarios (#183)
+
+Contexto: tras el diagnóstico de la fase 11a (PR #182, borrador externo, no fusionado ni usado como dependencia), se difiere la ejecución de los nueve scripts de Inventarios hasta que la ruta o el panel de activos relacionados los necesita. Rama de trabajo `opencode/performance-phase-11b-inventory-lazy-load`; cambios locales sin commit/PR desde esta sesión, CI y revisión de ChatGPT/Luis pendientes al publicar el borrador.
+
+Alcance y contrato:
+- `assets/inventory-loader.js` (UMD/IIFE, `window.InventoryLoader`) declara orden explícito y globals esperados: `inventory-reconcile.js` → `InventoryReconcile`; `inventory-source-map.js` → `InventorySourceMap`; `inventory-preview.js` → `InventoryPreview`; `inventory-workbook.js` → `InventoryWorkbook`; `inventory-import.js` → `InventoryImport`; `inventory-import-view.js` → `InventoryImportView`; `inventory-responsiva.js` → `InventoryResponsiva`; `inventory-responsiva-docx.js` → `InventoryResponsivaDocx`; `inventory-workspace.js` → `InventoryWorkspace`. Dependencias conservadas: vista previa usa Reconcile/SourceMap; workbook usa SourceMap; import usa Workbook/Preview; responsiva usa Workbook; responsiva-docx usa Workbook/Responsiva; workspace usa `InventoryImportView.mount`; `cloud.js` sigue resolviendo `window.InventoryImport` al llamar a `importFlow()`.
+- Carga secuencial con una sola promesa activa y un mapa de pendientes por script; comprueba el global tras `onload`, impone timeout de 15 s, retira el `<script>` fallido y limpia pendientes para que el reintento continúe desde la primera dependencia no cargada usando los globals ya presentes. No hay caché persistente de datos ni peticiones externas.
+- `assets/app.js`: predicado de permisos de UI que replica `InventoryWorkspace.access` (usuario activo admin/member; `department==='it'` o admin superadmin; administrar solo admin). Se usa para visibilidad del enlace, guardas de ruta antes de cargar, tarjeta de activos relacionados y estado de carga; tras cargar se revalida con `InventoryWorkspace.contextKey`/`decodeAssetFilter`. RLS sigue siendo la fuente de verdad; no se cambian permisos, auth, SQL, Supabase ni `cloud.js`.
+- Rutas: `parseRoute` conserva el filtro pendiente sin cargar el módulo; al resolver el módulo se decodifica y un filtro inválido redirige a `#/`. El estado de carga (`role=status`, `aria-live=polite`, `aria-busy=true`) y el error (`role=alert` + botón `Reintentar` con `data-action="retry-inventory-module"`) reutilizan clases existentes de `.inventory-workspace`, `.inv-dashboard-content` y `.inv-status`; no se añadió CSS.
+- Protección asíncrona: cada solicitud registra propietario y `routeDataSession`; al resolver o fallar se descarta si cambió la ruta, la sesión o el usuario, y solo se monta el host actual. Los fallos se conservan por ruta hasta reintento manual. `refreshPortalData` no fuerza renders repetidos mientras el módulo espera y conserva el bloqueo «No se pudo verificar el acceso a inventarios…» ante un refresco fallido; un refresco válido posterior recupera el montaje. El panel de activos relacionados se monta en el host vigente sin re-renderizar el detalle (conserva comentarios y foco).
+- `index.html`: se retiran los nueve scripts de Inventarios y se declara `assets/inventory-loader.js`; se conserva `inventory-import-view.css`. `assets/test-bootstrap.js` incluye el cargador. `sw.js`: se añade el cargador a `APP_SHELL`, se conservan los nueve scripts y el CSS para offline, y `CACHE_VERSION` pasa de v198 a v199; estrategia `networkFirst`/precache sin cambios.
+- Quedaron fuera de alcance `assets/cloud.js`, CV, QR, Splan, estilos, vendor, funciones cloud, SQL/Supabase/RLS y pruebas SQL. No se instalaron dependencias.
+
+Medición estática reproducible (bytes LF UTF-8; `HEAD` = `856d316`, antes; no incluye CSS, fuentes ni HTML salvo indicación):
+| Medición | Antes (`HEAD`) | Después | Cambio |
+| --- | ---: | ---: | ---: |
+| Scripts JS declarados en `index.html` | 24 | 16 | −8 |
+| Bytes JS iniciales declarados | 1 432 735 B | 1 087 153 B | −345 582 B (−24.12 %) |
+| Scripts de Inventarios al inicio | 9 / 359 801 B | 0 | −359 801 B |
+| Cargador inicial | 0 | 1 / 5 065 B | +5 065 B |
+| `assets/app.js` | 417 383 B | 426 537 B | +9 154 B |
+| `APP_SHELL` de `sw.js` | 44 entradas / 2 344 953 B | 45 entradas / 2 358 166 B | +13 213 B |
+| JS en precache PWA | 25 archivos / 1 852 900 B | 26 archivos / 1 867 119 B | +14 219 B |
+| JS de Inventarios en precache | 9 / 359 801 B | 10 / 364 866 B (nueve + cargador) | +5 065 B |
+
+El ahorro neto inicial es 345 582 B porque el cargador (5 065 B) y el código de integración en `app.js` (9 154 B) se suman a los 359 801 B retirados. La precarga PWA sigue descargando los nueve scripts y el CSS durante instalación/actualización (más el cargador); es un costo de precache distinto de la ejecución al arrancar.
+
+Verificación en navegador integrado (autorización expresa de #183; servidor local en `127.0.0.1` con `config.js`/`cloud.js`/`pwa.js` sintéticos, relleno al mismo tamaño normalizado, datos ficticios exclusivamente locales, sin escrituras en producción, credenciales ni datos reales):
+| Escenario local sintético | Antes | Después |
+| --- | ---: | ---: |
+| Arranque frío en `#/tareas`: scripts | 24 / 1 432 735 B codificados (1 439 935 B de transferencia local) | 16 / 1 087 153 B (1 091 953 B de transferencia local) |
+| Recarga caliente: scripts / transferencia | 24 / 0 B | 16 / 0 B |
+| Módulo de Inventarios al arrancar | `InventoryWorkspace` presente | `InventoryWorkspace`/`InventoryImportView` ausentes; solo cargador |
+| SW activo (candidato v199) | — | 45 entradas en caché / 2 358 166 B; 26 JS / 1 867 119 B; 10 JS de Inventarios / 364 866 B |
+
+La medición fría/caliente se hizo sin service worker activo para aislar el arranque; la prueba offline usó `pwa.js` y `sw.js` reales en `localhost`. Comprobaciones visuales/funcionales: carga accesible durante retardo simulado y navegación rápida sin montaje obsoleto; error de red simulado (503), alerta visible y reintento manual que carga los nueve scripts en orden; enlace directo filtrado (`#/inventarios/activos/estado/operational`) con recarga y atrás/adelante; reingreso sin repetir peticiones; miembro IT autorizado y miembro general/importación denegada redirigidos sin cargar el módulo; detalle de tarea IT con error/reintento y panel de activos relacionados sin perder el formulario de comentarios; con servidor simulado sin conexión (503), navegación y recarga en `#/inventarios` sirvieron el shell y los scripts desde el precache v199 (transferencia 0 en los scripts diferidos) y pintaron el resumen. No se guardaron capturas ni HAR en Git; las capturas temporales solo mostraron datos sintéticos.
+
+Pruebas automáticas: `tests/inventory-loader.test.cjs` (4/4: orden/globals, concurrencia, fallo y reintento parcial, global ausente/timeout) y `tests/inventory-lazy-app.test.cjs` (9/9: navegación sin carga, enlace directo/filtro, error/reintento, navegación rápida y cambio/cierre de sesión, permisos y filtros inválidos, activos relacionados, refresco bloqueado en inventario y activos relacionados, contrato de precache). Suites existentes ejecutadas desde la raíz del repo: 189 pruebas pasan y 0 fallan (emoji 5, splan 2, reconcile 9, source-map 16, preview 13, workbook 8, import 23, import-view 12, responsiva 3, responsiva-docx 3, workspace 47, loader 4, lazy-app 9, view-components 15, view-render-recalc 20). `node --check` sobre 20 archivos JS y `git diff --check` sin errores. CI del PR en borrador queda pendiente al publicar la rama.
+
+Riesgos, límites y decisiones:
+- El primer acceso a Inventarios espera la carga secuencial de hasta nueve scripts (con servidor local se observó la pantalla de carga); no se afirma mejora de tiempo real ni de red de producción sin medición allí.
+- La precarga PWA conserva los scripts para offline; no se redujo el peso de instalación/actualización del service worker y no se cambió `networkFirst`. Un refresco fallido mantiene el bloqueo también si se vuelve a renderizar la ruta; solo un refresco válido o un cambio de usuario/sesión lo levanta.
+- La guarda previa de permisos replica la política de UI; cualquier cambio futuro en `InventoryWorkspace.access` debe actualizar el predicado y sus pruebas. RLS y las RPC siguen validando en servidor.
+- Una navegación fuera de Inventarios durante la carga puede dejar que los scripts terminen de descargarse en segundo plano, pero el resultado se descarta y no se monta ni se consultan datos; el error solo se reintenta manualmente.
+- La verificación de navegador fue local y sintética; no se inspeccionó ni escribió el portal publicado con cuenta real. Medición real de tiempos/pintura y aceptación del propietario quedan pendientes.
+
+Reversión: revertir el PR restaurando los nueve `<script defer>` en `index.html`, eliminando el cargador y sus pruebas, retirando la integración de `app.js` y las entradas de `test-bootstrap.js`/workflow, y devolviendo `sw.js` a v198 con el cargador fuera de `APP_SHELL`. Si ya se publicó v199, usar una `CACHE_VERSION` nueva (p. ej. v200) para que los clientes detecten la vuelta atrás sin reutilizar versiones. Sin cambios de SQL, Supabase/RLS, auth, permisos, datos ni estilos.
+
+Checklist manual del propietario:
+1. Publicar/recargar con red (service worker v199) y en DevTools comprobar en Resumen/Tareas/Recursos/Biblioteca/Perfil que no se solicitan los nueve `assets/inventory-*.js`; el enlace Inventarios sigue visible solo para perfiles autorizados.
+2. Abrir Inventarios desde el menú, por enlace directo `#/inventarios`, con filtro `#/inventarios/activos/estado/...`, recargar, reentrar y usar atrás/adelante; comprobar carga inicial, resumen/catálogo y que no se repiten descargas al reentrar.
+3. Probar roles: admin/superadmin y miembro IT autorizados; miembro general y miembro IT en catálogos/importar redirigidos sin cargar el módulo; comprobar que RLS y las acciones existentes siguen igual.
+4. Simular error de red al entrar (DevTools/offline) y comprobar alerta accesible y reintento; navegar rápido a otra vista durante la carga y confirmar que no aparece una vista obsoleta; cerrar sesión o cambiar de usuario durante la carga.
+5. Abrir una tarea IT y comprobar «Activos relacionados» (error/reintento, consulta y apertura de ficha); verificar que comentarios/foco no se pierden.
+6. Con service worker activo, recargar sin red en Inventarios y en otras vistas; comprobar que el shell y el módulo precargado abren como antes y que instalar/actualizar sigue descargando el precache completo. No iniciar otra fase ni fusionar sin revisión de ChatGPT/Luis.

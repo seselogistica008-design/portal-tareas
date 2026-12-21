@@ -11,6 +11,7 @@
     'assets/emoji-data.js',
     'assets/qr-tool.js',
     'assets/splan.js',
+    'assets/inventory-loader.js',
     'assets/color.js',
     'assets/format.js',
     'assets/view-components.js',

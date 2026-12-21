@@ -138,7 +138,149 @@
   let lastRenderedHash = null;
   let inventoryMount = null;
   let taskAssetsMount = null;
+  let inventoryModuleRequest = null;
+  let inventoryModuleScripts = null;
+  let inventoryModuleFailure = null;
+  let inventoryAccessBlockedOwner = null;
   const inventoryRouteUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const INVENTORY_LOAD_ERROR = 'No se pudo cargar el módulo de inventarios. Revisa tu conexión e inténtalo de nuevo.';
+  const TASK_ASSETS_LOAD_ERROR = 'No se pudieron cargar los activos relacionados. Revisa tu conexión e inténtalo de nuevo.';
+  const INVENTORY_ACCESS_BLOCKED = 'No se pudo verificar el acceso a inventarios. Actualiza el portal.';
+  const TASK_ASSETS_ACCESS_BLOCKED = 'No se pudo verificar la sesión. Actualiza el portal.';
+
+  function resetInventoryLoadUi() {
+    inventoryModuleFailure = null;
+    inventoryAccessBlockedOwner = null;
+  }
+  function inventoryReadAllowed(user) {
+    return !!(user && user.active === true && (user.role === 'admin' || user.role === 'member') &&
+      (user.department === 'it' || (user.role === 'admin' && user.isSuperAdmin === true)));
+  }
+  function inventoryManageAllowed(user) {
+    return inventoryReadAllowed(user) && user.role === 'admin';
+  }
+  function inventoryModuleReady() {
+    return !!(window.InventoryWorkspace &&
+      typeof window.InventoryWorkspace.mount === 'function' &&
+      typeof window.InventoryWorkspace.contextKey === 'function' &&
+      typeof window.InventoryWorkspace.decodeAssetFilter === 'function' &&
+      typeof window.InventoryWorkspace.mountTaskAssetPanel === 'function');
+  }
+  function inventoryRoutePermitted(route, user) {
+    if (!route || route.name !== 'inventory' || !inventoryReadAllowed(user) || !user.id) return false;
+    if (['dashboard', 'assets', 'people', 'stock', 'catalogs', 'import'].indexOf(route.section) === -1) return false;
+    if ((route.section === 'catalogs' || route.section === 'import') && !inventoryManageAllowed(user)) return false;
+    if (route.assetId && !inventoryRouteUuid.test(route.assetId)) return false;
+    return true;
+  }
+  function inventoryEntryKey(route) {
+    if (!route) return null;
+    if (route.name === 'inventory') return 'inventory:' + String(location.hash || '');
+    if (route.name === 'task' && route.id) return 'task:' + route.id;
+    return null;
+  }
+  function inventoryFailureMatches(user, route) {
+    return !!(inventoryModuleFailure && user && user.id === inventoryModuleFailure.owner &&
+      routeDataSession === inventoryModuleFailure.session && inventoryEntryKey(route) === inventoryModuleFailure.key);
+  }
+  function inventoryLoadingMarkup() {
+    return '<section class="inventory-workspace inventory-import-view" aria-busy="true"><div class="inv-dashboard-content"><p class="inv-status" role="status" aria-live="polite">Cargando módulo de inventarios…</p></div></section>';
+  }
+  function inventoryErrorMarkup() {
+    return '<section class="inventory-workspace inventory-import-view"><div class="inv-dashboard-content"><p class="inv-status" data-tone="error" role="alert">' + INVENTORY_LOAD_ERROR + '</p><button type="button" class="btn btn-primary btn-sm" data-action="retry-inventory-module">Reintentar</button></div></section>';
+  }
+  function taskAssetsLoadingMarkup() {
+    return '<div class="inv-dashboard-content" aria-busy="true"><p class="inv-status" role="status" aria-live="polite">Cargando activos relacionados…</p></div>';
+  }
+  function taskAssetsErrorMarkup() {
+    return '<div class="inv-dashboard-content"><p class="inv-status" data-tone="error" role="alert">' + TASK_ASSETS_LOAD_ERROR + '</p><button type="button" class="btn btn-primary btn-sm" data-action="retry-inventory-module">Reintentar</button></div>';
+  }
+  function loadInventoryScripts() {
+    if (inventoryModuleReady()) return Promise.resolve(window.InventoryWorkspace);
+    if (inventoryModuleScripts) return inventoryModuleScripts;
+    if (!window.InventoryLoader || typeof window.InventoryLoader.load !== 'function') {
+      return Promise.reject(new Error('No se pudo cargar el módulo de inventarios.'));
+    }
+    let started;
+    try {
+      started = window.InventoryLoader.load();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const task = Promise.resolve(started).then(function () {
+      if (!inventoryModuleReady()) throw new Error('No se pudo cargar el módulo de inventarios.');
+      return window.InventoryWorkspace;
+    });
+    inventoryModuleScripts = task;
+    task.then(function () {
+      if (inventoryModuleScripts === task) inventoryModuleScripts = null;
+    }, function () {
+      if (inventoryModuleScripts === task) inventoryModuleScripts = null;
+    });
+    return task;
+  }
+  function inventorySessionUser() {
+    const user = DB.getSessionUser ? DB.getSessionUser() : null;
+    return user && user.active === true ? user : null;
+  }
+  function handleInventoryModuleLoaded(owner, session) {
+    const user = inventorySessionUser();
+    if (!user || user.id !== owner || session !== routeDataSession) return;
+    if (inventoryAccessBlockedOwner === user.id) return;
+    inventoryModuleFailure = null;
+    const route = parseRoute();
+    if (route.name === 'inventory') {
+      if (!inventoryRouteKey(route, user)) {
+        if (location.hash !== '#/' && location.hash !== '#') location.hash = '#/';
+        return;
+      }
+      mountInventory(route, user);
+      return;
+    }
+    if (route.name === 'task') {
+      const task = DB.getTask(route.id);
+      if (task && canShowTaskAssets(task, user)) mountTaskAssets(route, user);
+    }
+  }
+  function handleInventoryModuleFailed(owner, session) {
+    const user = inventorySessionUser();
+    if (!user || user.id !== owner || session !== routeDataSession) return;
+    if (inventoryAccessBlockedOwner === owner) return;
+    const route = parseRoute();
+    if (route.name === 'inventory' && inventoryRoutePermitted(route, user)) {
+      inventoryModuleFailure = { owner: owner, session: session, key: inventoryEntryKey(route) };
+      const host = document.getElementById('inventory-workspace-root');
+      if (host) host.innerHTML = inventoryErrorMarkup();
+      return;
+    }
+    if (route.name === 'task') {
+      const task = DB.getTask(route.id);
+      if (task && canShowTaskAssets(task, user)) {
+        inventoryModuleFailure = { owner: owner, session: session, key: inventoryEntryKey(route) };
+        const host = document.getElementById('task-asset-links-root');
+        if (host) host.innerHTML = taskAssetsErrorMarkup();
+      }
+    }
+  }
+  function startInventoryModuleLoad(user) {
+    if (!user || !user.id || inventoryModuleReady()) return;
+    const session = routeDataSession;
+    if (inventoryModuleRequest && inventoryModuleRequest.owner === user.id && inventoryModuleRequest.session === session) return;
+    const request = { owner: user.id, session: session };
+    inventoryModuleRequest = request;
+    const promise = loadInventoryScripts();
+    promise.then(function () {
+      if (inventoryModuleRequest === request) inventoryModuleRequest = null;
+      handleInventoryModuleLoaded(request.owner, request.session);
+    }, function () {
+      if (inventoryModuleRequest === request) inventoryModuleRequest = null;
+      handleInventoryModuleFailed(request.owner, request.session);
+    });
+  }
+  function retryInventoryModule() {
+    resetInventoryLoadUi();
+    render();
+  }
   function destroyTaskAssetsMount() {
     if (taskAssetsMount) taskAssetsMount.view.destroy();
     taskAssetsMount = null;
@@ -150,12 +292,27 @@
   }
   function canShowTaskAssets(task, user) {
     return !!(task && task.department === 'it' && typeof task.id === 'string' && inventoryRouteUuid.test(task.id) &&
-      window.InventoryWorkspace && window.InventoryWorkspace.access(user).read);
+      inventoryReadAllowed(user));
   }
   function mountTaskAssets(route, user) {
     const host = document.getElementById('task-asset-links-root');
     const task = DB.getTask(route.id);
     if (!host || !canShowTaskAssets(task, user)) { destroyTaskAssetsMount(); return; }
+    if (inventoryAccessBlockedOwner === user.id) {
+      destroyTaskAssetsMount();
+      host.textContent = TASK_ASSETS_ACCESS_BLOCKED;
+      return;
+    }
+    if (!inventoryModuleReady()) {
+      destroyTaskAssetsMount();
+      if (inventoryFailureMatches(user, route)) {
+        host.innerHTML = taskAssetsErrorMarkup();
+        return;
+      }
+      host.innerHTML = taskAssetsLoadingMarkup();
+      startInventoryModuleLoad(user);
+      return;
+    }
     destroyTaskAssetsMount();
     try {
       const key = window.InventoryWorkspace.contextKey(user, 'assets');
@@ -175,13 +332,29 @@
     }
   }
   function inventoryRouteKey(route, user) {
-    return route.name === 'inventory' && window.InventoryWorkspace
+    return route.name === 'inventory' && inventoryModuleReady()
       ? window.InventoryWorkspace.contextKey(user, route.section, route.assetId || null, route.assetFilter || null) : null;
   }
   function mountInventory(route, user) {
     const host = document.getElementById('inventory-workspace-root');
+    if (!host) { destroyInventoryMount(); return; }
+    if (inventoryAccessBlockedOwner === user.id) {
+      destroyInventoryMount();
+      host.textContent = INVENTORY_ACCESS_BLOCKED;
+      return;
+    }
+    if (!inventoryModuleReady()) {
+      destroyInventoryMount();
+      if (inventoryFailureMatches(user, route)) {
+        host.innerHTML = inventoryErrorMarkup();
+        return;
+      }
+      host.innerHTML = inventoryLoadingMarkup();
+      startInventoryModuleLoad(user);
+      return;
+    }
     const key = inventoryRouteKey(route, user);
-    if (!host || !key) { destroyInventoryMount(); return; }
+    if (!key) { destroyInventoryMount(); return; }
     if (inventoryMount && inventoryMount.key === key) {
       // Preserve selection, pending request and DOM across ordinary shell refreshes.
       host.replaceWith(inventoryMount.host);
@@ -454,6 +627,7 @@
       const previousUser = state.user;
       state.user = DB.getSessionUser() || state.user;
       applyUserPreferences(state.user);
+      inventoryAccessBlockedOwner = null;
       const userChanged = !previousUser || !state.user || previousUser.id !== state.user.id;
       const permissionsChanged = previousUser && state.user && (
         previousUser.role !== state.user.role ||
@@ -474,7 +648,9 @@
         render();
         return;
       }
-      if ((result.changed && routeName !== 'qr' && routeName !== 'splan') || (routeName === 'inventory' && !inventoryMount)) render();
+      const inventoryWaiting = routeName === 'inventory' && !inventoryModuleReady();
+      if ((result.changed && routeName !== 'qr' && routeName !== 'splan' && !inventoryWaiting) ||
+          (routeName === 'inventory' && !inventoryMount && inventoryModuleReady())) render();
       else if (routeName === 'inventory' && inventoryMount) inventoryMount.view.refresh?.();
       else if (routeName === 'task') {
         if (taskAssetsMount) taskAssetsMount.view.refresh();
@@ -483,12 +659,16 @@
     } else if (parseRoute().name === 'task') {
       destroyTaskAssetsMount();
       const host = document.getElementById('task-asset-links-root');
-      if (host) host.textContent = 'No se pudo verificar la sesión. Actualiza el portal.';
+      if (host) host.textContent = TASK_ASSETS_ACCESS_BLOCKED;
+      const owner = inventorySessionUser();
+      if (owner) inventoryAccessBlockedOwner = owner.id;
     } else if (parseRoute().name === 'inventory') {
       // A failed refresh must not leave a potentially revoked profile's data on screen.
       destroyInventoryMount();
       const host = document.getElementById('inventory-workspace-root');
-      if (host) host.textContent = 'No se pudo verificar el acceso a inventarios. Actualiza el portal.';
+      if (host) host.textContent = INVENTORY_ACCESS_BLOCKED;
+      const owner = inventorySessionUser();
+      if (owner) inventoryAccessBlockedOwner = owner.id;
     }
   }
 
@@ -500,7 +680,8 @@
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'empleados') return { name: 'inventory', section: 'people' };
     if (parts[0] === 'inventarios' && parts.length === 2 && parts[1] === 'activos') return { name: 'inventory', section: 'assets' };
     if (parts[0] === 'inventarios' && parts.length === 4 && parts[1] === 'activos') {
-      const filter = window.InventoryWorkspace?.decodeAssetFilter(parts[2], parts[3]);
+      if (!inventoryModuleReady()) return { name: 'inventory', section: 'assets', assetFilterPending: { kind: parts[2], value: parts[3] } };
+      const filter = window.InventoryWorkspace.decodeAssetFilter(parts[2], parts[3]);
       return filter ? { name: 'inventory', section: 'assets', assetFilter: filter } : { name: 'inventory', section: 'invalid' };
     }
     if (parts[0] === 'inventarios' && parts.length === 3 && parts[1] === 'activos' && inventoryRouteUuid.test(parts[2])) return { name: 'inventory', section: 'assets', assetId: parts[2].toLowerCase() };
@@ -986,7 +1167,12 @@
     }
 
     const route = parseRoute();
-    if (route.name === 'inventory' && !inventoryRouteKey(route, state.user)) {
+    if (inventoryModuleFailure && (inventoryModuleFailure.owner !== state.user.id ||
+        inventoryModuleFailure.session !== routeDataSession || inventoryModuleFailure.key !== inventoryEntryKey(route))) {
+      inventoryModuleFailure = null;
+    }
+    if (inventoryAccessBlockedOwner && inventoryAccessBlockedOwner !== state.user.id) inventoryAccessBlockedOwner = null;
+    if (route.name === 'inventory' && !(inventoryModuleReady() ? inventoryRouteKey(route, state.user) : inventoryRoutePermitted(route, state.user))) {
       location.hash = '#/';
       return;
     }
@@ -1125,6 +1311,7 @@ function authLayout(cardHTML) {
     routeDataSession += 1;
     routeDataRequest = null;
     routeDataError = null;
+    resetInventoryLoadUi();
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     const mode = state.authMode || 'login';
@@ -1220,6 +1407,7 @@ function authLayout(cardHTML) {
     routeDataSession += 1;
     routeDataRequest = null;
     routeDataError = null;
+    resetInventoryLoadUi();
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     const me = state.user || DB.getSessionUser();
@@ -1245,6 +1433,7 @@ function authLayout(cardHTML) {
     routeDataSession += 1;
     routeDataRequest = null;
     routeDataError = null;
+    resetInventoryLoadUi();
     destroyInventoryMount();
     document.title = 'Conectando · Portal360';
     if (bootPlaceholder) appEl.replaceChildren(bootPlaceholder.cloneNode(true));
@@ -1255,6 +1444,7 @@ function authLayout(cardHTML) {
     routeDataSession += 1;
     routeDataRequest = null;
     routeDataError = null;
+    resetInventoryLoadUi();
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
     document.title = 'Sin conexión · Portal360';
@@ -1315,7 +1505,7 @@ function authLayout(cardHTML) {
           navItem('#/tareas', 'Tareas', 'list', 'tasks') +
           navItem('#/recursos', 'Recursos', 'link', 'resources') +
           navItem('#/biblioteca', 'Biblioteca', 'folder', 'library') +
-          (window.InventoryWorkspace && window.InventoryWorkspace.access(me).read ? navItem('#/inventarios', 'Inventarios', 'database', 'inventory') : '') +
+          (inventoryReadAllowed(me) ? navItem('#/inventarios', 'Inventarios', 'database', 'inventory') : '') +
           (CvCore.canAccessCv(me) ? navItem('#/cvs', 'Resumir CVs', 'fileText', 'cvs') : '') +
           (isHrUser(me) ? navItem('#/qr', 'QR a PDF', 'qr', 'qr') : '') +
           ((isHrUser(me) || isSuperAdmin(me)) ? navItem('#/splan', 'Splan', 'mail', 'splan') : '') +
@@ -7822,6 +8012,10 @@ function authLayout(cardHTML) {
         routeDataError = null;
         routeDataRequest = null;
         render();
+        break;
+
+      case 'retry-inventory-module':
+        retryInventoryModule();
         break;
 
       case 'retry-pending':
