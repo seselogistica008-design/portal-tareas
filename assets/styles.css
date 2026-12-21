@@ -868,6 +868,11 @@ select {
   margin: 0 auto;
   padding: 34px 36px 64px;
 }
+/* Only the incoming content changes opacity; navigation remains usable. */
+@media (prefers-reduced-motion: no-preference) {
+  .content.portal-route-enter { animation: portal-route-enter 150ms ease-out; }
+  @keyframes portal-route-enter { from { opacity: .9; } to { opacity: 1; } }
+}
 .mobile-bar { display: none; }
 .scrim { display: none; }
 
@@ -5373,11 +5378,6 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 
 /* Aurora dashboard · ámbito exclusivo del Resumen principal. */
 .dash-aurora { display: grid; gap: clamp(14px, 1.6vw, 22px); }
-.dash-aurora > * { animation: aurora-rise .5s var(--ease, cubic-bezier(.23, 1, .32, 1)) both; }
-.dash-aurora > :nth-child(2) { animation-delay: 40ms; }
-.dash-aurora > :nth-child(3) { animation-delay: 80ms; }
-.dash-aurora > :nth-child(4) { animation-delay: 120ms; }
-.dash-aurora > :nth-child(5) { animation-delay: 160ms; }
 .dash-aurora .view-head,
 .dash-aurora .hr-hero { position: relative; overflow: hidden; border-radius: 20px; border: 1px solid var(--line); background: radial-gradient(520px 240px at 100% 0%, rgba(var(--primary-rgb), .12), transparent 62%), var(--surface); box-shadow: 0 24px 55px -45px rgba(var(--primary-rgb), .5); }
 .dash-aurora .view-head { padding: clamp(20px, 2.6vw, 30px); }
@@ -5405,7 +5405,6 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 .dash-aurora .team-mini-name { color: var(--text-2); }
 .dash-aurora .bar { background: rgba(var(--primary-rgb), .10); }
 .dash-aurora .check-round:hover { border-color: var(--primary); background: rgba(var(--primary-rgb), .10); color: var(--primary); }
-@keyframes aurora-rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
 @media (min-width: 1100px) {
   .dash-aurora .stats-grid { grid-template-columns: 1.35fr 1fr 1fr 1fr; }
   .dash-aurora .dashboard-charts { grid-template-columns: 1.3fr 1fr 1fr; }
@@ -5413,7 +5412,7 @@ html[data-sidebar="compact"] .portal-sk-sidebar { flex-basis:214px; }
 @media (max-width: 1000px) { .dash-aurora .dash-grid { grid-template-columns: 1fr; } }
 @media (max-width: 860px) { .dash-aurora .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .dash-aurora .stats-grid { grid-template-columns: 1fr; } .dash-aurora .view-head { border-radius: 16px; } }
-@media (prefers-reduced-motion: reduce) { .dash-aurora > * { animation: none !important; } .dash-aurora .stat-card { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .dash-aurora .stat-card { transition: none; } }
 
 
 /* Aurora: the hero now uses a theme surface, not a dark banner. */

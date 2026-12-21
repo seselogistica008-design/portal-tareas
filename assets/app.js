@@ -1144,6 +1144,26 @@
   let routeDataError = null;
   let routeDataSession = 0;
 
+  // Motion is a visual hint for ready-to-ready navigation only.
+  const motionRoutes = new Set(['dashboard', 'board', 'tasks', 'resources', 'library',
+    'team', 'admin', 'profile', 'privateSpace']);
+  let lastMotionView = null;
+
+  function routeMotionFor(route, user, ready) {
+    const previous = lastMotionView;
+    if (!ready || !user || !user.active || !motionRoutes.has(route.name)) {
+      lastMotionView = null;
+      return false;
+    }
+    const current = { name: route.name, owner: user.id, role: user.role,
+      department: user.department, superAdmin: isSuperAdmin(user), session: routeDataSession };
+    lastMotionView = current;
+    return !!previous && previous.name !== current.name &&
+      previous.owner === current.owner && previous.role === current.role &&
+      previous.department === current.department && previous.superAdmin === current.superAdmin &&
+      previous.session === current.session;
+  }
+
   function routeDataKey(route, modules) {
     return route.name + ':' + (route.id || '') + ':' + (route.section || '') + '|' + modules.join(',');
   }
@@ -1382,6 +1402,7 @@ function authLayout(cardHTML) {
 
   function renderAuth() {
     routeDataSession += 1;
+    lastMotionView = null;
     routeDataRequest = null;
     routeDataError = null;
     resetTaskViewState();
@@ -1479,6 +1500,7 @@ function authLayout(cardHTML) {
 
   function renderPending() {
     routeDataSession += 1;
+    lastMotionView = null;
     routeDataRequest = null;
     routeDataError = null;
     resetInventoryLoadUi();
@@ -1505,6 +1527,7 @@ function authLayout(cardHTML) {
 
   function renderBoot() {
     routeDataSession += 1;
+    lastMotionView = null;
     routeDataRequest = null;
     routeDataError = null;
     resetInventoryLoadUi();
@@ -1516,6 +1539,7 @@ function authLayout(cardHTML) {
 
   function renderBootError(message) {
     routeDataSession += 1;
+    lastMotionView = null;
     routeDataRequest = null;
     routeDataError = null;
     resetInventoryLoadUi();
@@ -1629,13 +1653,14 @@ function authLayout(cardHTML) {
     const isNexusRoute = nexusRoutes.indexOf(route.name) !== -1;
     const moduleRoutes = ['inventory','cvs','splan'];
     const isModuleRoute = moduleRoutes.indexOf(route.name) !== -1;
+    const enterMotion = routeMotionFor(route, me, !customContent);
     appEl.innerHTML =
       '<div class="app nexus-app" id="app-shell">' +
         sidebar +
         '<div class="scrim" data-action="close-nav"></div>' +
         '<div class="main-wrap">' +
           mobileBar +
-          '<main class="content' + (isNexusRoute ? ' nexus-workspace nexus-' + route.name : isModuleRoute ? ' nexus-module nexus-' + route.name : '') + '" id="content">' + content + '</main>' +
+          '<main class="content' + (isNexusRoute ? ' nexus-workspace nexus-' + route.name : isModuleRoute ? ' nexus-module nexus-' + route.name : '') + (enterMotion ? ' portal-route-enter' : '') + '" id="content">' + content + '</main>' +
         '</div>' +
       '</div>';
 
