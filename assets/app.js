@@ -98,6 +98,55 @@
   ];
   const EMOJI_GROUPS = window.EMOJI_GROUPS || [];
   const EmojiShortcuts = window.EmojiShortcuts;
+  const LIST_BATCH_SIZE = 100;
+  const BOARD_BATCH_SIZE = 50;
+
+  function freshBoardLimits() {
+    const limits = {};
+    STATUSES.forEach(function (status) { limits[status.id] = BOARD_BATCH_SIZE; });
+    return limits;
+  }
+  function freshListState(overrides) {
+    return Object.assign({ q: '', status: 'active', assignee: 'all', priority: 'all', sort: 'newest', limit: LIST_BATCH_SIZE }, overrides || {});
+  }
+  function freshBoardState(overrides) {
+    return Object.assign({ q: '', assignee: 'all', priority: 'all', limits: freshBoardLimits() }, overrides || {});
+  }
+  function listRenderLimit() {
+    const value = state.list && state.list.limit;
+    return Number.isSafeInteger(value) && value > 0 ? value : LIST_BATCH_SIZE;
+  }
+  function boardColumnRenderLimit(status) {
+    const value = state.board && state.board.limits && state.board.limits[status];
+    return Number.isSafeInteger(value) && value > 0 ? value : BOARD_BATCH_SIZE;
+  }
+  function resetListLimit() {
+    state.list.limit = LIST_BATCH_SIZE;
+  }
+  function resetBoardLimits() {
+    state.board.limits = freshBoardLimits();
+  }
+  function ensureBoardLimits() {
+    if (!state.board.limits || typeof state.board.limits !== 'object') state.board.limits = freshBoardLimits();
+    return state.board.limits;
+  }
+  function resetTaskViewState() {
+    state.list = freshListState();
+    state.board = freshBoardState();
+  }
+  function focusElement(element, reveal) {
+    if (!element || typeof element.focus !== 'function') return;
+    try {
+      element.focus({ preventScroll: true });
+    } catch (error) {
+      element.focus();
+    }
+    if (reveal && typeof element.scrollIntoView === 'function') {
+      try {
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch (error) { /* Navegadores antiguos: el foco ya se movió. */ }
+    }
+  }
 
   const state = {
     user: null,
@@ -105,8 +154,8 @@
     authNotice: null,
     dashboardScope: 'mine',
     commentDrafts: {},
-    board: { q: '', assignee: 'all', priority: 'all' },
-    list: { q: '', status: 'active', assignee: 'all', priority: 'all', sort: 'newest' },
+    board: freshBoardState(),
+    list: freshListState(),
     resources: { q: '', category: 'all', favoritesOnly: false },
     library: { q: '', category: 'all', department: '', folderId: null },
     preferences: {},
@@ -638,6 +687,7 @@
       if (userChanged || permissionsChanged) {
         routeDataRequest = null;
         routeDataError = null;
+        resetTaskViewState();
         if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
         render();
         return;
@@ -1311,6 +1361,7 @@ function authLayout(cardHTML) {
     routeDataSession += 1;
     routeDataRequest = null;
     routeDataError = null;
+    resetTaskViewState();
     resetInventoryLoadUi();
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyInventoryMount();
@@ -2186,6 +2237,14 @@ function authLayout(cardHTML) {
     '</div>';
   }
 
+  function boardMoreHTML(status, remaining) {
+    const next = Math.min(BOARD_BATCH_SIZE, remaining);
+    const nextLabel = next === 1 ? '1 tarea más' : next + ' tareas más';
+    const remainingLabel = remaining === 1 ? '1 restante' : remaining + ' restantes';
+    const remainingText = remaining === 1 ? 'queda 1' : 'quedan ' + remaining;
+    return '<div class="load-more-row"><button type="button" class="btn btn-ghost btn-sm" data-action="load-more-board" data-status="' + status.id + '" aria-label="Mostrar ' + nextLabel + ' en ' + esc(status.name) + '; ' + remainingText + '">Mostrar ' + next + ' más (' + remainingLabel + ')</button></div>';
+  }
+
   function boardResultsHTML() {
     const all = DB.getTasks();
     if (!all.length) {
@@ -2201,6 +2260,8 @@ function authLayout(cardHTML) {
     const hasFilters = !!(state.board.q.trim() || state.board.assignee !== 'all' || state.board.priority !== 'all');
     return '<div class="nexus-board-summary"><span><strong>' + tasks.length + '</strong> de ' + all.length + ' tareas visibles</span><span>' + (hasFilters ? 'Filtros activos' : 'Todos los estados') + '</span></div>' + '<div class="board">' + STATUSES.map(function (status) {
       const column = sortForView(tasks.filter(function (t) { return t.status === status.id; }));
+      const visible = column.slice(0, boardColumnRenderLimit(status.id));
+      const remaining = column.length - visible.length;
       return '<section class="board-col" data-status="' + status.id + '">' +
         '<header class="board-col-head">' +
           '<span class="status-dot" style="background:' + status.color + '"></span>' +
@@ -2209,8 +2270,9 @@ function authLayout(cardHTML) {
           (status.id === 'done' ? '' : '<button type="button" class="icon-btn board-add" data-action="new-task" data-status="' + status.id + '" title="Nueva tarea en ' + status.name + '" aria-label="Nueva tarea en ' + status.name + '">' + icon('plus', 16) + '</button>') +
         '</header>' +
         '<div class="board-col-body" data-status="' + status.id + '" role="region" tabindex="0" aria-label="Tareas en ' + esc(status.name) + '">' +
-          (column.length ? column.map(function (task) { return taskCardHTML(task, resolveUser); }).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
+          (visible.length ? visible.map(function (task) { return taskCardHTML(task, resolveUser); }).join('') : '<div class="column-empty">' + (hasFilters ? 'Sin tareas con estos filtros' : 'Suelta una tarea aquí') + '</div>') +
         '</div>' +
+        (remaining ? boardMoreHTML(status, remaining) : '') +
       '</section>';
     }).join('') + '</div>';
   }
@@ -2250,14 +2312,48 @@ function authLayout(cardHTML) {
     });
   }
 
-  function refreshBoard() {
+  function refreshBoard(options) {
     const el = document.getElementById('board-results');
     if (!el) return;
-    // Search/filter changes deliberately start each column from the top.
-    if (updateHTML(el, boardResultsHTML())) return;
+    const preserveScroll = !!(options && options.preserveScroll);
+    const positions = preserveScroll ? captureBoardScroll() : null;
+    if (updateHTML(el, boardResultsHTML())) {
+      if (positions) restoreBoardScroll(positions);
+      return;
+    }
     el.querySelectorAll('.board-col-body').forEach(function (column) {
       if (column.scrollTop !== 0) column.scrollTop = 0;
     });
+  }
+
+  function ensureBoardTaskVisible(taskId, status) {
+    if (!taskId || !STATUS_MAP[status]) return;
+    const column = sortForView(getBoardTasks().filter(function (task) { return task.status === status; }));
+    const index = column.findIndex(function (task) { return task.id === taskId; });
+    if (index === -1) return;
+    const current = boardColumnRenderLimit(status);
+    if (index < current) return;
+    const limits = ensureBoardLimits();
+    state.board.limits = Object.assign({}, limits, { [status]: Math.ceil((index + 1) / BOARD_BATCH_SIZE) * BOARD_BATCH_SIZE });
+  }
+
+  function loadMoreBoard(status) {
+    const statusInfo = STATUS_MAP[status];
+    if (!statusInfo) return;
+    const columnCount = getBoardTasks().filter(function (task) { return task.status === status; }).length;
+    const current = boardColumnRenderLimit(status);
+    if (current >= columnCount) return;
+    const limits = ensureBoardLimits();
+    const nextLimit = current + BOARD_BATCH_SIZE;
+    state.board.limits = Object.assign({}, limits, { [status]: nextLimit });
+    refreshBoard({ preserveScroll: true });
+    const nextButton = document.querySelector('[data-action="load-more-board"][data-status="' + status + '"]');
+    if (nextButton) {
+      focusElement(nextButton, true);
+      return;
+    }
+    const cards = document.querySelectorAll('.board-col[data-status="' + status + '"] .task-card');
+    if (cards.length) focusElement(cards[Math.min(current, cards.length - 1)], true);
   }
 
   // Vista: Lista de tareas
@@ -2295,6 +2391,13 @@ function authLayout(cardHTML) {
     '</div>';
   }
 
+  function listMoreHTML(remaining) {
+    const next = Math.min(LIST_BATCH_SIZE, remaining);
+    const nextLabel = next === 1 ? '1 tarea más' : next + ' tareas más';
+    const remainingLabel = remaining === 1 ? '1 restante' : remaining + ' restantes';
+    return '<div class="load-more-row"><button type="button" class="btn btn-ghost" data-action="load-more-list">Mostrar ' + nextLabel + ' (' + remainingLabel + ')</button></div>';
+  }
+
   function listResultsHTML() {
     const all = DB.getTasks();
     const tasks = getListTasks();
@@ -2320,12 +2423,14 @@ function authLayout(cardHTML) {
     }
 
     const resolveUser = taskUserLookup();
+    const visible = tasks.slice(0, listRenderLimit());
+    const remaining = tasks.length - visible.length;
     return '<p class="results-hint">' + tasks.length + ' de ' + all.length + ' ' + plural(all.length, 'tarea', 'tareas') + '</p>' +
       '<div class="card table-card">' +
         '<div class="task-row task-row-head">' +
           '<span>Tarea</span><span>Estado</span><span>Prioridad</span><span>Responsable</span><span class="head-comments" title="Comentarios">' + icon('message', 13) + '</span>' +
         '</div>' +
-        tasks.map(function (t) {
+        visible.map(function (t) {
           const status = STATUS_MAP[t.status] || STATUS_MAP.todo;
           const canDelete = canDeleteTask(t, state.user);
           const assignees = taskAssigneeUsers(t, resolveUser);
@@ -2346,7 +2451,8 @@ function authLayout(cardHTML) {
             (canDelete ? '<button type="button" class="row-delete" data-action="delete-task" data-id="' + t.id + '" title="Eliminar tarea" aria-label="Eliminar tarea">' + icon('trash', 15) + '</button>' : '') +
           '</div>';
         }).join('') +
-      '</div>';
+      '</div>' +
+      (remaining ? listMoreHTML(remaining) : '');
   }
 
   function getListTasks() {
@@ -2375,6 +2481,22 @@ function authLayout(cardHTML) {
   function refreshList() {
     const el = document.getElementById('list-results');
     if (el) updateHTML(el, listResultsHTML());
+  }
+
+  function loadMoreList() {
+    const total = getListTasks().length;
+    const current = listRenderLimit();
+    if (current >= total) return;
+    const nextLimit = current + LIST_BATCH_SIZE;
+    state.list.limit = nextLimit;
+    refreshList();
+    const rows = document.querySelectorAll('#list-results .task-row-wrap .task-row');
+    if (rows.length > current) {
+      focusElement(rows[current], true);
+      return;
+    }
+    const nextButton = document.querySelector('[data-action="load-more-list"]');
+    if (nextButton) focusElement(nextButton, true);
   }
 
   function matchesAssignee(task, value) {
@@ -7733,6 +7855,14 @@ function authLayout(cardHTML) {
         go('#/tarea/' + target.dataset.taskId);
         break;
 
+      case 'load-more-list':
+        loadMoreList();
+        break;
+
+      case 'load-more-board':
+        loadMoreBoard(target.dataset.status);
+        break;
+
       case 'edit-task': {
         const task = DB.getTask(target.dataset.id);
         if (task) openTaskModal({ task: task });
@@ -7879,6 +8009,7 @@ function authLayout(cardHTML) {
         state.dashboardScope = 'mine';
         state.preferences = {};
         state.reflectionIndex = null;
+        resetTaskViewState();
         state.privateRepliesOpen = {};
         state.privateReplyDrafts = {};
         state.cv.tab = 'upload';
@@ -7925,7 +8056,7 @@ function authLayout(cardHTML) {
         break;
 
       case 'go-user-tasks':
-        state.list = { q: '', status: 'active', assignee: target.dataset.id, priority: 'all', sort: 'newest' };
+        state.list = freshListState({ assignee: target.dataset.id });
         go('#/tareas');
         break;
 
@@ -8046,12 +8177,15 @@ function authLayout(cardHTML) {
         break;
 
       case 'clear-board-filters':
-        state.board = { q: '', assignee: 'all', priority: 'all' };
+        state.board = freshBoardState();
         render();
+        document.querySelectorAll('#board-results .board-col-body').forEach(function (column) {
+          column.scrollTop = 0;
+        });
         break;
 
       case 'clear-list-filters':
-        state.list = { q: '', status: 'active', assignee: 'all', priority: 'all', sort: 'newest' };
+        state.list = freshListState();
         render();
         break;
 
@@ -8683,11 +8817,17 @@ function authLayout(cardHTML) {
     if (el.matches('[data-search="board"]')) {
       const changed = searchChanged(state.board.q, el.value);
       state.board.q = el.value;
-      if (changed) refreshBoard();
+      if (changed) {
+        resetBoardLimits();
+        refreshBoard();
+      }
     } else if (el.matches('[data-search="list"]')) {
       const changed = searchChanged(state.list.q, el.value);
       state.list.q = el.value;
-      if (changed) refreshList();
+      if (changed) {
+        resetListLimit();
+        refreshList();
+      }
     } else if (el.matches('[data-search="resources"]')) {
       const changed = searchChanged(state.resources.q, el.value);
       state.resources.q = el.value;
@@ -8719,8 +8859,13 @@ function authLayout(cardHTML) {
     if (target[field] === value) return;
 
     target[field] = value;
-    if (key.indexOf('board-') === 0) refreshBoard();
-    else refreshList();
+    if (key.indexOf('board-') === 0) {
+      resetBoardLimits();
+      refreshBoard();
+    } else {
+      resetListLimit();
+      refreshList();
+    }
   }
 
   async function downloadBackup() {
@@ -8856,6 +9001,7 @@ function authLayout(cardHTML) {
     if (!task || !status || task.status === status) return;
     try {
       await DB.updateTask(task.id, { status: status });
+      ensureBoardTaskVisible(task.id, status);
       toast('Tarea movida a «' + (STATUS_MAP[status] ? STATUS_MAP[status].name : status) + '»');
       render();
     } catch (err) {

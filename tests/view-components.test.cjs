@@ -251,7 +251,7 @@ test('los refrescos de Tablero, Lista, Recursos y Biblioteca usan updateHTML', (
     refreshLibrary: 'library-browser'
   };
   for (const [name, containerId] of Object.entries(contracts)) {
-    const match = source.match(new RegExp('function ' + name + '\\(\\) \\{[\\s\\S]*?\\n  \\}'));
+    const match = source.match(new RegExp('function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}'));
     assert.ok(match, 'falta ' + name);
     const body = match[0];
     assert.ok(body.includes("getElementById('" + containerId + "')"), name + ' debe leer #' + containerId);

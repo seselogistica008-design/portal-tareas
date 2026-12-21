@@ -540,6 +540,6 @@ test('precache PWA conserva los scripts diferidos y el arranque también excluye
   }
   assert.ok(sw.includes("'./assets/inventory-loader.js'"));
   assert.ok(sw.includes("'./assets/inventory-import-view.css'"));
-  assert.ok(sw.includes("CACHE_VERSION = 'portal-tareas-v199'"));
+  assert.ok(sw.includes("CACHE_VERSION = 'portal-tareas-v200'"));
   assert.equal(index.includes('inventory-import-view.css'), true);
 });
