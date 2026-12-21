@@ -2,6 +2,12 @@
 
 **Última actualización: 2026-12-21.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
 
+## SIM · v217
+
+Alta en un formulario con marca vacía y captura opcional de ICCID, CHIP CODE, teléfono y observaciones. La serie y el código son sugerencias editables de 12 y 9 dígitos. Solo el usuario introduce la letra. La edición de registros existentes se mantiene separada.
+
+Aplicar la actualización de `inventory_private.save_record` de `supabase/schema.sql` antes del cliente. Solo el alta de SIM admite estos campos, dentro de la misma transacción y revisión. El reintento compara la solicitud completa. Cambios en `assets/inventory-workspace.js`, `assets/cloud.js` y `sw.js`. Verificar en CI `tests/sql/inventory_smoke.sql` y `tests/inventory-workspace.test.cjs`. Pendiente validación visual del propietario. Reversión del cliente con una nueva caché, manteniendo la función compatible.
+
 ## SIM · v216
 
 La ficha y el editor de SIM muestran serie, folio y marca. El alta propone TELCEL y abre la captura de identificadores después de confirmar el registro. Si se cancela el segundo paso, el activo sigue registrado. La revisión sigue protegiendo las escrituras. El editor omite modelo, número de modelo, nombre y número de parte sin borrar datos históricos.

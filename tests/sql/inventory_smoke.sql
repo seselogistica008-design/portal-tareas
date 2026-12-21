@@ -641,6 +641,29 @@ select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001'
 do $$
 declare a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); sim uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); page jsonb; link_id uuid;
 begin
+  declare
+    new_sim uuid:=gen_random_uuid(); attempt uuid:=gen_random_uuid(); other uuid:=gen_random_uuid();
+    payload jsonb:='{"category_code":"sim","operational_state":"unknown","iccid":"00000000000000000009","chip_code":"000000009","phone_number":"0000000009","notes":"Demo"}';
+  begin
+    if public.inventory_save_record(attempt,'asset',new_sim,0,payload)<>1 or
+       public.inventory_save_record(attempt,'asset',new_sim,0,payload)<>1 then raise exception 'SIM retry'; end if;
+    if (select count(*) from public.inventory_identifiers where asset_id=new_sim)<>4 or
+       not exists(select 1 from public.inventory_assets where id=new_sim and brand is null and revision=1)
+       then raise exception 'incomplete SIM'; end if;
+    begin
+      perform public.inventory_save_record(attempt,'asset',new_sim,0,payload||'{"notes":"Changed"}'::jsonb);
+      raise exception 'SIM retry ignored identifiers';
+    exception when invalid_parameter_value then null; end;
+    begin
+      perform public.inventory_save_record(gen_random_uuid(),'asset',other,0,payload);
+      raise exception 'duplicate ICCID allowed';
+    exception when unique_violation then null; end;
+    if exists(select 1 from public.inventory_assets where id=other) then raise exception 'partial SIM'; end if;
+    begin
+      perform public.inventory_save_record(gen_random_uuid(),'asset',other,0,payload||'{"category_code":"phone"}'::jsonb);
+      raise exception 'SIM fields accepted on phone';
+    exception when invalid_parameter_value then null; end;
+  end;
   perform public.inventory_save_record(gen_random_uuid(),'asset',a,0,'{"category_code":"scanner","operational_state":"operational"}');
   perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"phone","operational_state":"repair"}');
   perform public.inventory_save_record(gen_random_uuid(),'asset',sim,0,'{"category_code":"sim","operational_state":"operational"}');

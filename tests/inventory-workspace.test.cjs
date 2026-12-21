@@ -992,3 +992,21 @@ test('SIM conserva el CHIP CODE textual con o sin letra y solo envía cambios',(
   }
   for(const chip_code of ['123','123456789FF','1234567890','1234-56789'])assert.throws(()=>buildIdentifierFields('sim',[],{chip_code}));
 });
+
+test('ICCID sugiere serie y CHIP CODE sin letra y respeta correcciones manuales',()=>{
+  const {bindSimPredictions}=require('../assets/inventory-workspace.js');
+  const input={addEventListener(type,fn){assert.equal(type,'input');this.change=fn;}};
+  const serial={value:''},chip={value:''};
+  bindSimPredictions(input,serial,chip);
+  function type(value){input.value=value;input.change();}
+  type('000123');
+  assert.equal(serial.value,'');assert.equal(chip.value,'');
+  type('1234567000123456789');
+  assert.equal(serial.value,'000123456789');assert.equal(chip.value,'123456789');
+  chip.value+='F';
+  type('1234567000000000001');
+  assert.equal(chip.value,'000000001');assert.equal(serial.value,'000000000001');
+  serial.value='manual';chip.value='000000002A';
+  type('1234567000000000003');
+  assert.equal(serial.value,'manual');assert.equal(chip.value,'000000002A');
+});

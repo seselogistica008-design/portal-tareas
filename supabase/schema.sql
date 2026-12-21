@@ -7196,6 +7196,8 @@ declare
   v_changes text[];
   v_columns text;
   v_values text;
+  v_sim_ids jsonb:='{}'::jsonb;
+  v_payload jsonb:=p_fields;
 begin
   if v_actor is null or not (public.is_super_admin() or public.is_it()) then
     raise exception using errcode='42501',message='Acceso a inventarios denegado';
@@ -7221,6 +7223,24 @@ begin
      or octet_length(p_fields::text)>8192 then
     raise exception using errcode='22023',message='Solicitud inválida';
   end if;
+  -- SIM creation only. Keep the full payload for idempotent retries and
+  -- exclude identifiers from the dynamic inventory_assets column list.
+  if p_entity='asset' and p_expected=0 and p_fields->>'category_code'='sim' then
+    foreach v_key in array array['iccid','chip_code','phone_number','notes'] loop
+      if not (p_fields ? v_key) then continue; end if;
+      v_val:=p_fields->v_key;
+      if jsonb_typeof(v_val)<>'string' or btrim(p_fields->>v_key)=''
+         or btrim(p_fields->>v_key)<>p_fields->>v_key or (p_fields->>v_key) ~ '[[:cntrl:]]'
+         or (v_key='phone_number' and (p_fields->>v_key) !~ '^[+]?[0-9]{7,15}$')
+         or (v_key='notes' and char_length(p_fields->>v_key)>500)
+         or (v_key='iccid' and (p_fields->>v_key) !~ '^[0-9]{18,22}$')
+         or (v_key='chip_code' and (p_fields->>v_key) !~ '^[0-9]{9}[A-Za-z]?$') then
+        raise exception using errcode='22023',message='Identificador de SIM inválido';
+      end if;
+      v_sim_ids:=v_sim_ids||jsonb_build_object(v_key,v_val);
+      p_fields:=p_fields-v_key;
+    end loop;
+  end if;
   for v_key,v_val in select key,value from pg_catalog.jsonb_each(p_fields) loop
     if not (v_key=any(v_allowed)) or jsonb_typeof(v_val) not in ('string','null')
        or (jsonb_typeof(v_val)='string' and (v_val#>>'{}'='' or v_val#>>'{}'<>btrim(v_val#>>'{}')))
@@ -7239,7 +7259,7 @@ begin
   elsif p_entity='product' then
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-product-import-v1',0));
   end if;
-  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_fields::text,'UTF8')),'hex');
+  v_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_payload::text,'UTF8')),'hex');
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('inventory-record:'||p_request::text,0));
   select * into v_audit from public.inventory_record_audit where request_id=p_request;
   if found then
@@ -7295,6 +7315,11 @@ begin
       into v_columns from pg_catalog.jsonb_each(p_fields);
     execute format('update public.%I t set revision=$2,%s from pg_catalog.jsonb_populate_record(null::public.%I,$3) r where t.id=$1',
       v_table,v_columns,v_table) using p_id,v_revision,p_fields;
+  end if;
+  if v_sim_ids<>'{}'::jsonb then
+    insert into public.inventory_identifiers(asset_id,kind,value)
+      select p_id,key,value from pg_catalog.jsonb_each_text(v_sim_ids);
+    v_changes:=v_changes||array(select 'identifier.'||key from pg_catalog.jsonb_each(v_sim_ids) order by key);
   end if;
   insert into public.inventory_record_audit(request_id,actor_id,entity,record_id,previous_revision,new_revision,changed_fields,payload_hash)
     values(p_request,v_actor,p_entity,p_id,p_expected,v_revision,v_changes,v_hash);
