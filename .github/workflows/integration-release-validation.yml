@@ -54,6 +54,7 @@ jobs:
           node --test tests/view-components.test.cjs
           node --test tests/view-render-recalc.test.cjs
           node --check sw.js
+          node --test tests/pwa-precache.test.cjs
       - name: Typecheck Edge Functions
         run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
       - name: Synthetic unit tests (no real provider requests)
