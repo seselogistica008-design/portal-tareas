@@ -113,3 +113,9 @@ Las pruebas permanentes añaden mantenimiento en el repositorio, no peso de desc
 4. En Recursos: favoritos (orden/estrella), búsqueda/categoría y botones de administración; en Biblioteca: versiones, carpetas anidadas, breadcrumbs, conteos, búsqueda y permisos por área.
 5. Comprobar que el aviso de actualización del service worker no interrumpe ediciones, que el shell abre sin conexión cuando corresponde y que no hay errores en consola; validar en móvil.
 6. Fase 11b: en DevTools confirmar que las vistas distintas de Inventarios no solicitan los nueve `assets/inventory-*.js`; entrar a Inventarios por menú, enlace directo, filtro, recarga, reentrada y atrás/adelante; probar error de red y reintento, navegación rápida, cierre/cambio de sesión, roles autorizados/no autorizados, activos relacionados en tarea IT y recarga offline con v199. No fusionar ni desplegar sin revisión de ChatGPT/Luis.
+
+### Fase 11d — Resumen (candidato de ChatGPT)
+
+Selección estable acotada: top-7 de actividad, top-6 de tareas abiertas y top-5 sin responsable. Los eventos se recorren una vez, pero no se conservan todos. KPIs calculados en una pasada y resolución de IDs de responsables compartida para ámbito, equipo y sin asignar. A 5 000 tareas sintéticas: admin Todo 12 509→3 759 llamadas a taskAssigneeIds; admin Mis tareas 12 509→5 009; miembro General 13 759→5 009. Los 20 escenarios (0/100/1 000/5 000 × 5 roles/ámbitos) conservaron el mismo hash HTML. 192 pruebas Node aprobadas. No son tiempos del navegador. Sin cambios de consultas, permisos, UI ni estrategia PWA.
+
+Desarrollo sobre 11b, con integración condicionada a 11c (v200); v201 provisional. Véase la hoja de ruta para límites, pruebas y reversión.
