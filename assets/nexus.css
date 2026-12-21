@@ -152,6 +152,7 @@
 .nexus-app .nexus-workspace .toolbar-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .nexus-app .nexus-workspace .toolbar select { height: 36px; padding: 0 10px; font-size: 12px; }
 .nexus-app .nexus-workspace .search-box { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--muted); }
+.nexus-app .nexus-workspace .search-box > .icon { position: static; transform: none; flex: none; color: var(--muted); }
 .nexus-app .nexus-workspace .search-box input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; background: transparent; font-size: 12.5px; }
 .nexus-app .nexus-workspace .search-box input:focus { box-shadow: none; }
 .nexus-app .nexus-workspace .search-box:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(var(--primary-rgb), .13); background: var(--surface); }
@@ -212,34 +213,72 @@
 
 /* ---------- Dashboard Nexus ---------- */
 .nexus-app .dash-nexus { gap: 16px; }
-.nexus-app .dash-nexus .view-head, .nexus-app .dash-nexus .hr-hero {
-  position: relative; overflow: hidden; min-height: 156px; padding: clamp(20px, 2.4vw, 30px);
-  border: 1px solid var(--line); border-radius: var(--nx-radius-lg);
+/* All welcome variants share a static orbital pattern and one moving highlight. */
+.nexus-app .nexus-dashboard :is(.hr-hero, .dash-nexus > .view-head) {
+  position: relative; isolation: isolate; overflow: hidden; align-items: center;
+  min-height: 166px; padding: clamp(22px, 2.7vw, 36px); gap: 22px;
+  color: var(--ink); border: 1px solid var(--primary-line); border-radius: 22px;
   background:
-    radial-gradient(ellipse at 88% 36%, rgba(var(--primary-rgb), .18), transparent 46%),
-    linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%);
-  box-shadow: var(--nx-shadow-md);
-  align-items: center;
+    radial-gradient(ellipse 44% 150% at 90% -20%, rgba(var(--accent-rgb), .23), transparent 85%),
+    radial-gradient(ellipse 60% 130% at 100% 95%, rgba(var(--primary-rgb), .28), transparent 90%),
+    linear-gradient(115deg, var(--surface) 12%, var(--surface-2) 90%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), var(--nx-shadow-md);
 }
-.nexus-app .dash-nexus .view-head::before, .nexus-app .dash-nexus .hr-hero::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background-image: linear-gradient(rgba(var(--primary-rgb), .07) 1px, transparent 1px), linear-gradient(90deg, rgba(var(--primary-rgb), .07) 1px, transparent 1px);
-  background-size: 34px 34px;
-  -webkit-mask-image: radial-gradient(72% 110% at 100% 0%, #000, transparent 72%);
-  mask-image: radial-gradient(72% 110% at 100% 0%, #000, transparent 72%);
-  opacity: .6;
+.nexus-app .nexus-dashboard :is(.hr-hero, .dash-nexus > .view-head)::before {
+  content: ""; position: absolute; pointer-events: none; z-index: -1;
+  inset: 0 0 0 auto; width: 64%; height: 100%; opacity: 1;
+  background:
+    radial-gradient(ellipse 57% 152% at 84% 117%, transparent 56%, rgba(var(--primary-rgb),.18) 56.4%, transparent 57%),
+    radial-gradient(ellipse 57% 152% at 84% 117%, transparent 70%, rgba(255,255,255,.36) 70.35%, rgba(var(--accent-rgb),.13) 71%, transparent 78%),
+    radial-gradient(ellipse 57% 152% at 84% 117%, transparent 84%, rgba(var(--primary-rgb),.23) 84.4%, transparent 85%),
+    linear-gradient(119deg, transparent 44%, rgba(255,255,255,.08) 55%, transparent 55.3%);
 }
-.nexus-app .dash-nexus .hr-hero > *, .nexus-app .dash-nexus .view-head > * { position: relative; z-index: 1; }
-.nexus-app .dash-nexus .hr-hero::after {
-  width: 170px; height: 170px; right: 34px; top: 50%; opacity: .7;
-  border: 1px solid rgba(var(--primary-rgb), .28); border-radius: 28px;
-  background: linear-gradient(135deg, rgba(var(--primary-rgb), .10), transparent 62%);
-  box-shadow: 24px 24px 0 -22px rgba(var(--primary-rgb), .22), 0 26px 60px -34px rgba(var(--primary-rgb), .55);
+.nexus-app .nexus-dashboard :is(.hr-hero, .dash-nexus > .view-head)::after {
+  content: ""; position: absolute; pointer-events: none; z-index: -1;
+  inset: 0 auto 0 0; width: 40%; height: 100%; border: 0; border-radius: 0; box-shadow: none;
+  background: linear-gradient(110deg, transparent 18%, rgba(255,255,255,.11) 42%,
+    rgba(255,255,255,.42) 51%, rgba(255,255,255,.06) 52%, rgba(255,255,255,.17) 60%, transparent 77%);
+  transform: translateX(-105%); opacity: .65;
 }
-.nexus-app .dash-nexus .hr-hero h1 { font-size: clamp(25px, 2.5vw, 36px); letter-spacing: -.045em; color: var(--ink); }
-.nexus-app .dash-nexus .hr-hero-sub, .nexus-app .dash-nexus .hr-hero-eyebrow, .nexus-app .dash-nexus .hr-hero-sub strong { color: var(--text-2); }
-.nexus-app .dash-nexus .hr-hero-brand { min-width: 180px; color: var(--ink); }
-.nexus-app .dash-nexus .hr-hero-brand .brand-mark { background: var(--surface); border-color: var(--line); color: var(--primary); }
+@keyframes welcome-glint {
+  from { transform: translateX(-105%); }
+  to { transform: translateX(255%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nexus-app .nexus-dashboard.welcome-enter :is(.hr-hero, .dash-nexus > .view-head)::after {
+    animation: welcome-glint 1050ms cubic-bezier(.25,.55,.45,1);
+  }
+}
+.nexus-app .nexus-dashboard :is(.hr-hero-copy, .view-head-main) { min-width: 0; max-width: none; }
+.nexus-app .nexus-dashboard :is(.hr-hero, .dash-nexus > .view-head) h1 {
+  font-size: clamp(25px, 2.5vw, 36px); line-height: 1.14; letter-spacing: -.04em;
+  color: var(--ink); overflow-wrap: anywhere; margin: 9px 0 6px;
+}
+.nexus-app .nexus-dashboard :is(.hr-hero-sub, .hr-hero-sub strong, .admin-hero-meta, .view-head .sub) { color: var(--text-2); }
+.nexus-app .nexus-dashboard :is(.hr-hero-eyebrow, .view-head .eyebrow) {
+  display: flex; align-items: center; gap: 9px; letter-spacing: .09em; color: var(--text-2); font-weight: 700;
+}
+.nexus-app .nexus-dashboard :is(.hr-hero-eyebrow, .view-head .eyebrow)::before {
+  content: ""; width: 24px; height: 3px; flex: none; border-radius: 3px;
+  background: linear-gradient(90deg, var(--primary), var(--accent));
+}
+.nexus-app .nexus-dashboard .hr-hero-brand {
+  min-width: 158px; align-items: center; gap: 9px; text-align: center; color: var(--ink);
+}
+.nexus-app .nexus-dashboard .hr-hero-brand .brand-mark {
+  width: 46px; height: 46px; border-radius: 15px; background: var(--surface); color: var(--primary);
+  border: 1px solid var(--primary-line); box-shadow: 0 0 0 6px rgba(var(--primary-rgb), .09);
+}
+.nexus-app .nexus-dashboard :is(.hr-hero-tag, .hr-hero-btn) {
+  color: var(--on-primary); background: var(--primary); border-color: transparent;
+}
+.nexus-app .nexus-dashboard .hr-hero-btn:hover { box-shadow: 0 0 0 4px var(--primary-line); }
+.nexus-app .nexus-dashboard .view-actions { flex-shrink: 1; }
+@media (max-width: 840px) {
+  .nexus-app .nexus-dashboard :is(.hr-hero, .dash-nexus > .view-head) { flex-direction: column; align-items: flex-start; gap: 18px; padding: 20px; }
+  .nexus-app .nexus-dashboard .hr-hero-brand { flex-direction: row; flex-wrap: wrap; min-width: 0; gap: 12px; }
+  .nexus-app .nexus-dashboard .hr-hero-brand .brand-mark { width: 34px; height: 34px; border-radius: 11px; }
+}
 .nexus-app .dash-nexus .admin-hero-actions .segmented { background: var(--surface); border-color: var(--line); }
 .nexus-app .dash-nexus .admin-hero-actions .segment.active { background: var(--primary-soft); color: var(--primary); }
 .nexus-app .dash-nexus .btn-admin-hero { background: var(--surface); border-color: var(--line); color: var(--ink); }
@@ -643,6 +682,9 @@
 @keyframes nx-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes nx-pop { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .nexus-app .nexus-dashboard :is(.hr-hero, .dash-nexus > .view-head):hover::after {
+    transform: translateX(255%); transition: transform 850ms ease-out;
+  }
   .nexus-app .nexus-resources .resource-card:hover, .nexus-app .nexus-team .team-card:hover, .nexus-app .nexus-board .task-card:not(.dragging):hover { transition: transform .18s var(--nx-ease), border-color .18s ease, box-shadow .18s ease; }
   .nexus-app .nexus-board .task-card:not(.dragging):hover { transform: translateY(-2px); border-color: rgba(var(--primary-rgb), .38); box-shadow: 0 16px 32px -24px rgba(var(--primary-rgb), .55); }
   .nexus-app .sidebar :is(.nav-item, .sidebar-space) > .icon {
@@ -662,7 +704,6 @@
 }
 @media (max-width: 1000px) {
   .nexus-app .dash-nexus .dash-grid { grid-template-columns: 1fr; }
-  .nexus-app .dash-nexus .hr-hero::after { width: 120px; height: 120px; right: 18px; opacity: .4; }
   .nexus-app .nexus-task .side-card { position: static; }
 }
 @media (max-width: 640px) {
@@ -670,8 +711,6 @@
   .nexus-app .nexus-workspace .view-head { align-items: flex-start; flex-direction: column; gap: 12px; }
   .nexus-app .nexus-workspace .view-head h1 { font-size: 24px; }
   .nexus-app .dash-nexus .stats-grid, .nexus-app .dash-nexus .dashboard-charts { grid-template-columns: 1fr; }
-  .nexus-app .dash-nexus .hr-hero { flex-direction: column; align-items: flex-start; gap: 14px; }
-  .nexus-app .dash-nexus .hr-hero-brand { min-width: 0; }
   .nexus-app .nexus-resources .resources-grid, .nexus-app .nexus-team .team-grid { grid-template-columns: 1fr; }
   .nexus-app .nexus-task .detail-head { flex-direction: column; align-items: flex-start; }
   .nexus-app .nexus-task .detail-head .view-actions { width: 100%; }

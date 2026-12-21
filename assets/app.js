@@ -1834,6 +1834,8 @@ function authLayout(cardHTML) {
     const isNexusRoute = nexusRoutes.indexOf(route.name) !== -1;
     const moduleRoutes = ['inventory','cvs','splan'];
     const isModuleRoute = moduleRoutes.indexOf(route.name) !== -1;
+    const welcome = route.name === 'dashboard' && !customContent && me.active &&
+      (!lastMotionView || lastMotionView.name !== 'dashboard');
     const enterMotion = routeMotionFor(route, me, !customContent);
     appEl.innerHTML =
       '<div class="app nexus-app" id="app-shell">' +
@@ -1841,7 +1843,7 @@ function authLayout(cardHTML) {
         '<div class="scrim" data-action="close-nav"></div>' +
         '<div class="main-wrap">' +
           mobileBar +
-          '<main class="content' + (isNexusRoute ? ' nexus-workspace nexus-' + route.name : isModuleRoute ? ' nexus-module nexus-' + route.name : '') + (enterMotion ? ' portal-route-enter' : '') + '" id="content">' + content + '</main>' +
+          '<main class="content' + (isNexusRoute ? ' nexus-workspace nexus-' + route.name : isModuleRoute ? ' nexus-module nexus-' + route.name : '') + (welcome ? ' welcome-enter' : '') + (enterMotion ? ' portal-route-enter' : '') + '" id="content">' + content + '</main>' +
         '</div>' +
       '</div>';
 
