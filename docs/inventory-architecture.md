@@ -606,3 +606,9 @@ Se amplían los dos CHECK y cinco funciones del cambio v182. Aplicar la migraci�
 ## Observaciones de activos · v212
 
 El adaptador saveIdentifiers en assets/cloud.js admite notes como texto o null, igual que el editor y la RPC inventory_save_identifiers. Se mantiene el control por revisión, solicitud y sesión. La prueba de tests/inventory-workspace.test.cjs conecta el constructor de campos con el cliente real y una RPC simulada. No requiere migración.
+
+## Catálogo de activos · v213
+
+Base eb5e192, rama chatgpt/inventory-register-action. En assets/inventory-workspace.js, Registrar activo pasa al encabezado y conserva el editor, permisos y filtros. assets/inventory-import-view.css usa la paleta del usuario y apila la acción hasta 720 px. sw.js actualiza la caché. Prueba de apertura sin búsqueda en tests/inventory-workspace.test.cjs. Consultar commit y CI en el PR. Pendiente revisar visualmente en móvil y escritorio con ambas apariencias. Sin SQL.
+
+Categoría, estado y orden se aplican al cambiar. El buscador consulta el catálogo tras 300 ms de pausa o inmediatamente con Enter y al vaciarlo. Se descartan respuestas antiguas y se cancela la espera al abrir ficha, registrar, limpiar o salir. El selector de opciones ya no oculta los parámetros de navegación del catálogo. Sin datos persistentes ni servicios de predicción externos.
