@@ -172,7 +172,7 @@
 .nexus-app .nexus-workspace .hint, .nexus-app .nexus-workspace .field-help, .nexus-app .nexus-workspace .muted-text { color: var(--muted); }
 
 /* Modales Nexus */
-.modal-backdrop:has(> .nexus-modal) { padding: clamp(12px, 3vw, 28px); background: rgba(8, 12, 22, .58); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); }
+.modal-backdrop:has(> .nexus-modal) { padding: clamp(12px, 3vw, 28px); background: rgba(8, 12, 22, .58); }
 .nexus-modal.nexus-modal {
   width: min(620px, 100%); max-height: calc(100vh - 48px); overflow: auto;
   border-radius: 20px; border-color: rgba(var(--primary-rgb), .16);
@@ -645,7 +645,16 @@
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .nexus-app .nexus-resources .resource-card:hover, .nexus-app .nexus-team .team-card:hover, .nexus-app .nexus-board .task-card:not(.dragging):hover { transition: transform .18s var(--nx-ease), border-color .18s ease, box-shadow .18s ease; }
   .nexus-app .nexus-board .task-card:not(.dragging):hover { transform: translateY(-2px); border-color: rgba(var(--primary-rgb), .38); box-shadow: 0 16px 32px -24px rgba(var(--primary-rgb), .55); }
-  .nexus-app .sidebar .nav-item:active { transform: scale(.985); }
+  .nexus-app .sidebar :is(.nav-item, .sidebar-space) > .icon {
+    transition: color .16s ease, transform 150ms ease-out;
+  }
+  .nexus-app .portal-global-bar .portal-notification-button:not(.is-sleeping):not(.is-waking) > .icon {
+    transition: transform 150ms ease-out;
+  }
+  .nexus-app .sidebar :is(.nav-item, .sidebar-space):hover > .icon,
+  .nexus-app .portal-global-bar .portal-notification-button:not(.is-sleeping):not(.is-waking):hover > .icon {
+    transform: scale(1.10);
+  }
 }
 @media (max-width: 1280px) {
   .nexus-app .dash-nexus .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
