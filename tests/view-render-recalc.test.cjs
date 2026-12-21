@@ -207,7 +207,7 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, renderShell, routeMotionFor, advanceMotionSession: () => { routeDataSession += 1; }, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
@@ -1031,4 +1031,61 @@ test('Opciones de Biblioteca indexan parentId una vez, preservan orden, selecci�
   assert.ok(updated.includes('<option value="f3" selected>Renombrada</option><option value="f4">— Zeta</option>'));
   assert.equal(reads, 5);
   assert.equal(app.libraryFolderOptionsHTML('hr', 'c1', null, 'Raíz'), '<option value="">Raíz</option>');
+});
+
+test('route motion only marks changes between ready main views', () => {
+  const { app, state } = loadApp();
+  const enter = (name, ready = true) => app.routeMotionFor({ name }, state.user, ready);
+  assert.equal(enter('dashboard'), false);
+  assert.equal(enter('board'), true);
+  assert.equal(enter('board'), false);
+  assert.equal(enter('tasks'), true);
+  assert.equal(enter('library', false), false);
+  assert.equal(enter('library'), false);
+  assert.equal(enter('resources'), true);
+  assert.equal(enter('task'), false);
+  assert.equal(enter('tasks'), false);
+  assert.equal(enter('inventory'), false);
+  assert.equal(enter('dashboard'), false);
+});
+
+test('route motion never crosses owner, permission or session changes', () => {
+  const { app, state } = loadApp();
+  const enter = (name, user = state.user) => app.routeMotionFor({ name }, user, true);
+  assert.equal(enter('dashboard'), false);
+  state.user = { ...state.user, department: 'it' };
+  assert.equal(enter('board'), false);
+  state.user = { ...state.user, isSuperAdmin: false };
+  assert.equal(enter('tasks'), false);
+  state.user = { ...state.user, role: 'member' };
+  assert.equal(enter('resources'), false);
+  state.user = { ...state.user, id: 'u3' };
+  assert.equal(enter('library'), false);
+  app.advanceMotionSession();
+  assert.equal(enter('dashboard'), false);
+  assert.equal(enter('tasks'), true);
+  assert.equal(enter('board', null), false);
+  assert.equal(enter('dashboard'), false);
+});
+
+test('route animation is opacity-only, scoped and respects reduced motion', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'assets/styles.css'), 'utf8');
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.content\.portal-route-enter \{ animation: portal-route-enter 150ms ease-out; \}\s*@keyframes portal-route-enter \{ from \{ opacity: \.9; \} to \{ opacity: 1; \} \}/);
+  assert.doesNotMatch(css, /aurora-rise/);
+});
+
+test('renderShell marks only main content on navigation and clears it on refresh/loading', () => {
+  const { app, elements } = loadApp();
+  const render = (name, options) => {
+    app.renderShell({ name }, options);
+    return elements.app.innerHTML;
+  };
+  assert.doesNotMatch(render('dashboard'), /portal-route-enter/);
+  const board = render('board');
+  assert.equal((board.match(/portal-route-enter/g) || []).length, 1);
+  assert.match(board, /<main class="[^"]* portal-route-enter" id="content">/);
+  assert.doesNotMatch(render('board'), /portal-route-enter/);
+  assert.doesNotMatch(render('tasks', { content: '<p>Cargando</p>' }), /portal-route-enter/);
+  assert.doesNotMatch(render('tasks'), /portal-route-enter/);
+  assert.match(render('resources'), /<main class="[^"]* portal-route-enter" id="content">/);
 });
