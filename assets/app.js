@@ -1164,6 +1164,147 @@
       previous.session === current.session;
   }
 
+  // Fase 12b: un solo título compartido entre tarjeta/fila y detalle de tarea.
+  // La navegación ocurre de inmediato; la animación es un realce visual sin
+  // bloquear el render ni conservar el DOM anterior.
+  const taskSharedDuration = 200;
+  const taskSharedEasing = 'cubic-bezier(0.23, 1, 0.32, 1)';
+  const taskSharedMotion = { pending: null, animation: null, target: null, previousOrigin: null };
+
+  function taskSharedReducedMotion() {
+    if (typeof window.matchMedia !== 'function') return false;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    return !!(media && media.matches);
+  }
+
+  function taskIdFromRowLink(link) {
+    if (!link || typeof link.getAttribute !== 'function') return null;
+    const href = link.getAttribute('href') || '';
+    const match = /^#\/tarea\/([^/?#]+)$/.exec(href);
+    if (!match) return null;
+    try { return decodeURIComponent(match[1]); } catch (_) { return null; }
+  }
+
+  function taskSharedFontSize(element) {
+    if (typeof window.getComputedStyle !== 'function') return 0;
+    try {
+      const computed = window.getComputedStyle(element);
+      const size = computed ? parseFloat(computed.fontSize) : NaN;
+      return Number.isFinite(size) && size > 0 ? size : 0;
+    } catch (_) { return 0; }
+  }
+
+  function prepareTaskSharedElement(target, taskId) {
+    taskSharedMotion.pending = null;
+    if (!target || typeof taskId !== 'string' || !taskId || typeof target.closest !== 'function') return false;
+    if (!state.user || !state.user.active || taskSharedReducedMotion()) return false;
+    const card = target.closest('.task-card[data-task-id]');
+    let title = null;
+    if (card) {
+      if (!card.dataset || card.dataset.taskId !== taskId ||
+          (card.classList && typeof card.classList.contains === 'function' && card.classList.contains('dragging'))) return false;
+      title = typeof card.querySelector === 'function' ? card.querySelector('.task-card-title') : null;
+    } else {
+      const row = target.closest('a.task-row[href]');
+      if (!row || taskIdFromRowLink(row) !== taskId) return false;
+      title = typeof row.querySelector === 'function' ? row.querySelector('.row-title') : null;
+    }
+    if (!title || typeof title.getBoundingClientRect !== 'function') return false;
+    const rect = title.getBoundingClientRect();
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+    const fontSize = taskSharedFontSize(title);
+    taskSharedMotion.pending = {
+      taskId: taskId,
+      owner: state.user.id,
+      role: state.user.role,
+      department: state.user.department,
+      superAdmin: isSuperAdmin(state.user),
+      session: routeDataSession,
+      left: rect.left,
+      top: rect.top,
+      fontSize: fontSize
+    };
+    return true;
+  }
+
+  function cancelTaskSharedElementAnimation() {
+    const animation = taskSharedMotion.animation;
+    const target = taskSharedMotion.target;
+    const previousOrigin = taskSharedMotion.previousOrigin;
+    taskSharedMotion.animation = null;
+    taskSharedMotion.target = null;
+    taskSharedMotion.previousOrigin = null;
+    if (animation && typeof animation.cancel === 'function') {
+      try { animation.cancel(); } catch (_) {}
+    }
+    if (target && target.style && target.style.transformOrigin === 'left top') {
+      target.style.transformOrigin = previousOrigin || '';
+    }
+  }
+
+  function resetTaskSharedMotion() {
+    taskSharedMotion.pending = null;
+    cancelTaskSharedElementAnimation();
+  }
+
+  function playTaskSharedElement(route) {
+    const pending = taskSharedMotion.pending;
+    taskSharedMotion.pending = null;
+    if (!pending) return false;
+    if (!route || route.name !== 'task' || route.id !== pending.taskId ||
+        !state.user || !state.user.active || state.user.id !== pending.owner ||
+        state.user.role !== pending.role || state.user.department !== pending.department ||
+        isSuperAdmin(state.user) !== pending.superAdmin ||
+        routeDataSession !== pending.session || taskSharedReducedMotion()) return false;
+    if (!appEl || typeof appEl.querySelector !== 'function') return false;
+    const title = appEl.querySelector('.detail-title');
+    if (!title || typeof title.getBoundingClientRect !== 'function' || typeof title.animate !== 'function') return false;
+    const targetRect = title.getBoundingClientRect();
+    if (!targetRect || !(targetRect.width > 0) || !(targetRect.height > 0)) return false;
+    const targetFontSize = taskSharedFontSize(title);
+    let scale = 1;
+    if (pending.fontSize > 0 && targetFontSize > 0) {
+      scale = Math.max(0.35, Math.min(1, pending.fontSize / targetFontSize));
+    }
+    const dx = pending.left - targetRect.left;
+    const dy = pending.top - targetRect.top;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+    cancelTaskSharedElementAnimation();
+    const previousOrigin = title.style ? title.style.transformOrigin : '';
+    if (title.style) title.style.transformOrigin = 'left top';
+    let animation;
+    try {
+      animation = title.animate([
+        { transform: 'translate3d(' + dx.toFixed(2) + 'px, ' + dy.toFixed(2) + 'px, 0) scale(' + scale.toFixed(3) + ')', opacity: 0.7 },
+        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
+      ], { duration: taskSharedDuration, easing: taskSharedEasing, fill: 'none' });
+    } catch (_) {
+      if (title.style) title.style.transformOrigin = previousOrigin || '';
+      return false;
+    }
+    if (!animation) {
+      if (title.style) title.style.transformOrigin = previousOrigin || '';
+      return false;
+    }
+    taskSharedMotion.animation = animation;
+    taskSharedMotion.target = title;
+    taskSharedMotion.previousOrigin = previousOrigin;
+    const finish = function () {
+      if (taskSharedMotion.animation !== animation) return;
+      taskSharedMotion.animation = null;
+      const currentTarget = taskSharedMotion.target;
+      const origin = taskSharedMotion.previousOrigin;
+      taskSharedMotion.target = null;
+      taskSharedMotion.previousOrigin = null;
+      if (currentTarget && currentTarget.style && currentTarget.style.transformOrigin === 'left top') {
+        currentTarget.style.transformOrigin = origin || '';
+      }
+    };
+    animation.onfinish = finish;
+    animation.oncancel = finish;
+    return true;
+  }
+
   function routeDataKey(route, modules) {
     return route.name + ':' + (route.id || '') + ':' + (route.section || '') + '|' + modules.join(',');
   }
@@ -1212,7 +1353,9 @@
   function renderRouteDataState(route, modules) {
     const key = routeDataKey(route, modules);
     let content;
+    if (route.name !== 'task') taskSharedMotion.pending = null;
     if (routeDataError && routeDataError.key === key) {
+      taskSharedMotion.pending = null;
       content = emptyState({
         iconName: 'alert',
         title: 'No se pudieron cargar los datos',
@@ -1228,11 +1371,13 @@
   }
 
   function render() {
+    cancelTaskSharedElementAnimation();
     if(modalRoot.querySelector('.profile-preview-modal'))closeModal();
     destroyTaskAssetsMount();
     if (emojiPickerEl) closeEmojiPicker();
     const previousUserId = state.user && state.user.id;
     state.user = DB.getSessionUser();
+    if (!state.user || state.user.id !== previousUserId) resetTaskSharedMotion();
     const currentInventoryKey = inventoryRouteKey(parseRoute(), state.user);
     if (inventoryMount && inventoryMount.key !== currentInventoryKey) destroyInventoryMount();
     if (!state.user || state.user.id !== previousUserId || !CvCore.canManageCv(state.user)) {
@@ -1322,6 +1467,7 @@
       lastRenderedHash = location.hash;
       window.scrollTo(0, 0);
     }
+    playTaskSharedElement(route);
   }
 
   // Autenticación
@@ -1403,6 +1549,7 @@ function authLayout(cardHTML) {
   function renderAuth() {
     routeDataSession += 1;
     lastMotionView = null;
+    resetTaskSharedMotion();
     routeDataRequest = null;
     routeDataError = null;
     resetTaskViewState();
@@ -1501,6 +1648,7 @@ function authLayout(cardHTML) {
   function renderPending() {
     routeDataSession += 1;
     lastMotionView = null;
+    resetTaskSharedMotion();
     routeDataRequest = null;
     routeDataError = null;
     resetInventoryLoadUi();
@@ -1528,6 +1676,7 @@ function authLayout(cardHTML) {
   function renderBoot() {
     routeDataSession += 1;
     lastMotionView = null;
+    resetTaskSharedMotion();
     routeDataRequest = null;
     routeDataError = null;
     resetInventoryLoadUi();
@@ -1540,6 +1689,7 @@ function authLayout(cardHTML) {
   function renderBootError(message) {
     routeDataSession += 1;
     lastMotionView = null;
+    resetTaskSharedMotion();
     routeDataRequest = null;
     routeDataError = null;
     resetInventoryLoadUi();
@@ -7346,6 +7496,11 @@ function authLayout(cardHTML) {
   }
 
   async function onClick(event) {
+    const rowTaskLink = event.target.closest ? event.target.closest('a.task-row[href]') : null;
+    if (rowTaskLink && (event.button === 0 || event.button === undefined) && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented) {
+      const rowTaskId = taskIdFromRowLink(rowTaskLink);
+      if (rowTaskId) prepareTaskSharedElement(rowTaskLink, rowTaskId);
+    }
     if (!event.target.closest('.portal-notification-anchor')) closeNotificationPopover(false);
     if (event.target.classList && event.target.classList.contains('modal-backdrop')) {
       closeModal();
@@ -7852,6 +8007,7 @@ function authLayout(cardHTML) {
 
       case 'open-task':
         if (Date.now() < suppressOpenUntil) break;
+        prepareTaskSharedElement(target, target.dataset.taskId);
         go('#/tarea/' + target.dataset.taskId);
         break;
 
@@ -9072,6 +9228,7 @@ function authLayout(cardHTML) {
     const card = event.target.closest('.task-card');
     if (card && event.target===card && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
+      prepareTaskSharedElement(card, card.dataset.taskId);
       go('#/tarea/' + card.dataset.taskId);
       return;
     }
