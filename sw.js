@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v203';
+const CACHE_VERSION = 'portal-tareas-v204';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -45,6 +45,7 @@ const APP_SHELL = [
   './assets/color.js',
   './assets/format.js',
   './assets/view-components.js',
+  './assets/library-model.js',
   './assets/app.js',
   './assets/avatar-presets.json',
   './assets/vendor/jspdf.umd.min.js',
