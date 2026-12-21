@@ -97,20 +97,32 @@
 .inventory-workspace .inv-catalog-query { flex:1 1 240px; min-width:0; }
 .inventory-workspace .inv-catalog-query input { width:100%; }
 .inventory-workspace .inv-catalog-intro { display:grid; gap:3px; }
-.inventory-workspace .inv-catalog-heading .inv-register-asset {
+.inventory-workspace .inv-catalog-heading .inv-register-action {
   min-height:46px; padding:0 19px 0 14px; gap:10px; font-size:14px; font-weight:700;
   background:var(--primary); color:var(--on-primary);
   box-shadow:0 0 0 3px var(--primary-soft),0 6px 16px -6px rgba(var(--primary-rgb),.55);
 }
 .inventory-workspace .inv-register-plus {
-  display:grid; place-items:center; width:23px; height:23px; border-radius:50%;
-  background:var(--on-primary); color:var(--primary); font:600 20px/1 system-ui;
+  display:grid; place-items:center; width:24px; height:24px; border-radius:50%; flex:none;
+  background:var(--on-primary); color:var(--primary);
 }
-.inventory-workspace .inv-catalog-heading .inv-register-asset:hover:not(:disabled) { background:var(--primary); box-shadow:0 0 0 3px var(--primary-line),0 8px 18px -6px rgba(var(--primary-rgb),.65); }
-.inventory-workspace .inv-catalog-heading .inv-register-asset:focus-visible { outline:2px solid var(--ink); outline-offset:4px; }
+.inventory-workspace .inv-register-plus::before,
+.inventory-workspace .inv-register-plus::after {
+  content:""; grid-area:1 / 1; width:12px; height:2px; border-radius:1px; background:currentColor;
+}
+.inventory-workspace .inv-register-plus::after { width:2px; height:12px; }
+.inventory-workspace .inv-location-filter {
+  grid-template-columns:minmax(0,1fr) auto; align-items:end; flex-basis:420px; max-width:none;
+}
+.inventory-workspace .inv-location-filter .inv-muted { grid-column:1 / -1; }
+@media (max-width:600px) {
+  .inventory-workspace .inv-location-filter { grid-template-columns:minmax(0,1fr); }
+}
+.inventory-workspace .inv-catalog-heading .inv-register-action:hover:not(:disabled) { background:var(--primary); box-shadow:0 0 0 3px var(--primary-line),0 8px 18px -6px rgba(var(--primary-rgb),.65); }
+.inventory-workspace .inv-catalog-heading .inv-register-action:focus-visible { outline:2px solid var(--ink); outline-offset:4px; }
 @media (max-width:720px) {
   .inventory-workspace .inv-catalog-heading { grid-template-columns:minmax(0,1fr); }
-  .inventory-workspace .inv-register-asset { width:100%; }
+  .inventory-workspace .inv-register-action { width:100%; }
 }
 .inventory-workspace .inv-catalog-heading[hidden] { display:none; }
 .inventory-workspace .inv-record-fields { grid-template-columns:minmax(100px, min(36%,190px)) minmax(0,1fr); gap:8px 14px; }
