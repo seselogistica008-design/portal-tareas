@@ -640,3 +640,23 @@ Checklist manual del propietario:
 4. En Tablero comprobar 50 tarjetas por columna, contadores completos y botón por columna; ampliar una columna, mantener scroll de todas y foco; arrastrar una tarjeta en columnas parciales/expandidas y soltarla en una vacía; verificar contadores y que la tarjeta siga accesible.
 5. Buscar en Tablero una tarea más allá del primer lote, limpiar filtros y revisar columnas vacías/estados vacíos en móvil y escritorio, claro/oscuro.
 6. Recargar sin red con v200 y comprobar shell, Tareas/Tablero y controles de expansión; no iniciar otra fase ni fusionar sin revisión de ChatGPT/Luis.
+
+## Fase 11d · Resumen: selección acotada y agregados (ChatGPT)
+
+Base de desarrollo: 11b integrada (ce6ac20, v199); la fase 11c se desarrolla por separado. La integración conjunta se prepara sobre 11c con CACHE_VERSION v201; se vuelven a ejecutar las pruebas antes de fusionar.
+
+Cambios: top-7 estable de actividad por la misma comparación de fechas de texto, sin retener todos los eventos; top-6 de tareas abiertas y top-5 sin responsable mediante inserción acotada, preservando empates. Si hay una prioridad no reconocida, se usa la ordenación completa histórica para conservar su semántica. Una pasada de responsables para selección, sin asignar y conteos de Equipo; en alcance global se omiten responsables de tareas cerradas que no se necesitan. Los cuatro KPIs de tareas se calculan juntos. Gráficos, permisos, paneles, textos, modales y consultas permanecen intactos; los gráficos reciben todas las tareas correspondientes, no solamente las primeras. Estado exclusivamente local al render.
+
+Medición determinista (VM Node, app real, DB/DOM falsos, 4 tamaños y 5 combinaciones de rol/ámbito; hash HTML idéntico en los 20 casos):
+
+| Tareas | Admin Todo | Admin Mis tareas | Miembro General |
+| ---: | ---: | ---: | ---: |
+| 100 | 259 → 84 | 259 → 109 | 284 → 109 |
+| 1 000 | 2 509 → 759 | 2 509 → 1 009 | 2 759 → 1 009 |
+| 5 000 | 12 509 → 3 759 | 12 509 → 5 009 | 13 759 → 5 009 |
+
+Son llamadas a taskAssigneeIds, no tiempos ni mediciones de red. Dataset: estados/prioridades alternados, áreas rotativas, responsables vacíos, únicos, duplicados y múltiples, comentarios en tareas pares y completadas cada cuarta tarea. Con 5 000 tareas se recorren 8 750 eventos (como antes), reteniendo como máximo 7 al concluir cada inserción; anteriormente se almacenaban los 8 750 y se ordenaban todos. La selección de actividad pasa de O(E log E) de ordenación general a O(E) para un límite fijo; la lista acotada de tareas también es lineal en el caso de prioridades válidas. La memoria del conjunto completo de tareas y gráficos no se elimina. Sin pruebas de navegador ni E2E en esta revisión.
+
+Pruebas: 3 nuevas en tests/view-render-recalc.test.cjs: equivalencia top-7 con ordenación estable de referencia, mutación y vacío; top-5/6 con empates y prioridad desconocida; contadores, responsables duplicados/heredados y ámbitos. 192/192 en las pruebas Node locales; comprobación de sintaxis y git diff --check. La prueba de precache de 11b valida versión numérica >=199 en lugar de fijarla a v199, manteniendo las comprobaciones de entradas y carga diferida.
+
+Reversión: revertir el PR y asignar una nueva versión de caché monotónica si ya se desplegó. Sin cambios de datos, SQL, permisos ni estrategia PWA. Verificación manual: Resumen global y Mis tareas, miembro General, admin IT/RH, orden de actividades con empates, KPIs y gráficos, mutaciones y estados vacíos.

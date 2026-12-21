@@ -1817,15 +1817,74 @@ function authLayout(cardHTML) {
     return taskAssigneeIds(task).length === 0;
   }
 
+  function compareViewTasks(a, b) {
+    const weight = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+    if (weight) return weight;
+    return String(b.createdAt).localeCompare(String(a.createdAt));
+  }
+
   function sortForView(tasks) {
-    return tasks.slice().sort(function (a, b) {
-      const weight = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
-      if (weight) return weight;
-      return String(b.createdAt).localeCompare(String(a.createdAt));
-    });
+    return tasks.slice().sort(compareViewTasks);
   }
 
   // Vista: Resumen
+
+  // Inserción estable: los empates conservan el orden original, incluso en el límite.
+  function dashboardTopInsert(items, item, limit, compare) {
+    if (items.length === limit && compare(item, items[limit - 1]) >= 0) return;
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compare(item, items[mid]) < 0) hi = mid;
+      else lo = mid + 1;
+    }
+    items.splice(lo, 0, item);
+    if (items.length > limit) items.pop();
+  }
+
+  function dashboardTopTasks(tasks, limit) {
+    // Una prioridad desconocida activa el comparador histórico (puede no ser
+    // transitivo); conservar entonces el orden exacto de la ordenación completa.
+    if (tasks.some(function (t) {
+      return !Object.prototype.hasOwnProperty.call(PRIORITY_WEIGHT, t.priority);
+    })) return sortForView(tasks).slice(0, limit);
+    const top = [];
+    tasks.forEach(function (t) { dashboardTopInsert(top, t, limit, compareViewTasks); });
+    return top;
+  }
+
+  function dashboardRecentEvents(tasks) {
+    const limit = 7;
+    const top = [];
+    const compare = function (a, b) { return b.sortKey.localeCompare(a.sortKey); };
+    function offer(at, kind, actorId, task, body) {
+      const sortKey = String(at);
+      // No construir objetos de eventos que no pueden entrar en el top-7.
+      if (top.length === limit && top[limit - 1].sortKey.localeCompare(sortKey) >= 0) return;
+      dashboardTopInsert(top, { at: at, sortKey: sortKey, kind: kind, actorId: actorId, task: task, body: body }, limit, compare);
+    }
+    tasks.forEach(function (t) {
+      offer(t.createdAt, 'created', t.createdBy, t);
+      if (t.completedAt) offer(t.completedAt, 'done', null, t);
+      t.comments.forEach(function (c) { offer(c.createdAt, 'comment', c.userId, t, c.body); });
+    });
+    return top;
+  }
+
+  function dashboardTaskStats(tasks) {
+    const open = [];
+    let doing = 0;
+    let review = 0;
+    let doneWeek = 0;
+    tasks.forEach(function (t) {
+      if (t.status !== 'done') open.push(t);
+      if (t.status === 'doing') doing += 1;
+      if (t.status === 'review') review += 1;
+      if (t.status === 'done' && t.completedAt && isThisWeek(t.completedAt)) doneWeek += 1;
+    });
+    return { open: open, doing: doing, review: review, doneWeek: doneWeek };
+  }
 
   function viewGeneralAdminHero(me, actions, users) {
     const allUsers = users || DB.getUsers();
@@ -1883,15 +1942,37 @@ function authLayout(cardHTML) {
     const allUsers = isAdmin ? DB.getUsers() : null;
     const resolveTaskUser = taskUserLookup();
     const resolveUserById = userByIdLookup();
-    const mine = all.filter(function (t) { return taskHasAssignee(t, me.id); });
     const scopeAll = isAdmin && state.dashboardScope === 'all';
-    const scopeTasks = scopeAll ? all : mine;
-    const openTasks = sortForView(scopeTasks.filter(function (t) { return t.status !== 'done'; }));
-    const doing = scopeTasks.filter(function (t) { return t.status === 'doing'; }).length;
-    const review = scopeTasks.filter(function (t) { return t.status === 'review'; }).length;
-    const doneWeek = scopeTasks.filter(function (t) {
-      return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
-    }).length;
+    const scopeTasks = scopeAll ? all : [];
+    const unassigned = [];
+    const unassignedOpen = [];
+    const activeUsers = isAdmin ? (allUsers || []).filter(function (u) { return u.active; }).sort(function (a, b) {
+      return a.name.localeCompare(b.name, 'es');
+    }) : [];
+    const openCounts = new Map();
+    activeUsers.forEach(function (u) { openCounts.set(u.id, 0); });
+    all.forEach(function (t) {
+      const open = t.status !== 'done';
+      if (scopeAll && !open) return;
+      const ids = taskAssigneeIds(t);
+      if (!scopeAll && ids.indexOf(me.id) !== -1) scopeTasks.push(t);
+      if (!ids.length) {
+        if (!isAdmin) unassigned.push(t);
+        if (open) unassignedOpen.push(t);
+      } else if (isAdmin && open) {
+        const seen = new Set();
+        ids.forEach(function (id) {
+          if (seen.has(id) || !openCounts.has(id)) return;
+          seen.add(id);
+          openCounts.set(id, openCounts.get(id) + 1);
+        });
+      }
+    });
+    const summary = dashboardTaskStats(scopeTasks);
+    const openTasks = summary.open;
+    const doing = summary.doing;
+    const review = summary.review;
+    const doneWeek = summary.doneWeek;
 
     const scopeToggle = isAdmin
       ? '<div class="segmented" role="group" aria-label="Alcance del resumen">' +
@@ -1913,7 +1994,7 @@ function authLayout(cardHTML) {
 
     const listTitle = scopeAll ? 'Todas las tareas' : 'Mis tareas';
     const myTasksHTML = openTasks.length
-      ? openTasks.slice(0, 6).map(function (task) { return miniTaskRow(task, resolveTaskUser); }).join('')
+      ? dashboardTopTasks(openTasks, 6).map(function (task) { return miniTaskRow(task, resolveTaskUser); }).join('')
       : emptyState({
           compact: true,
           iconName: 'checkCircle',
@@ -1922,10 +2003,7 @@ function authLayout(cardHTML) {
           action: '<button type="button" class="btn btn-ghost btn-sm" data-action="new-task">Crear una tarea</button>'
         });
 
-    const teamTasks = sortForView(all.filter(function (t) {
-      return t.status !== 'done' && taskAssigneeIds(t).length === 0;
-    })).slice(0, 5);
-    const teamChartTasks = isAdmin ? all : all.filter(function (t) { return taskAssigneeIds(t).length === 0; });
+    const teamTasks = dashboardTopTasks(unassignedOpen, 5);
 
     const teamTasksHTML = teamTasks.length
       ? teamTasks.map(function (t) {
@@ -1941,20 +2019,6 @@ function authLayout(cardHTML) {
 
     let teamHTML = '';
     if (isAdmin) {
-      const activeUsers = (allUsers || []).filter(function (u) { return u.active; }).slice().sort(function (a, b) {
-        return a.name.localeCompare(b.name, 'es');
-      });
-      const openCounts = new Map();
-      activeUsers.forEach(function (u) { openCounts.set(u.id, 0); });
-      all.forEach(function (t) {
-        if (t.status === 'done') return;
-        const seen = new Set();
-        taskAssigneeIds(t).forEach(function (id) {
-          if (seen.has(id) || !openCounts.has(id)) return;
-          seen.add(id);
-          openCounts.set(id, openCounts.get(id) + 1);
-        });
-      });
       const teamCounts = activeUsers.map(function (u) {
         return { user: u, open: openCounts.get(u.id) || 0 };
       });
@@ -1973,20 +2037,10 @@ function authLayout(cardHTML) {
         : '<p class="panel-empty">Todavía no hay personas en el equipo.</p>';
     }
 
-    const events = [];
-    all.forEach(function (t) {
-      events.push({ at: t.createdAt, kind: 'created', actorId: t.createdBy, task: t });
-      if (t.completedAt) {
-        events.push({ at: t.completedAt, kind: 'done', task: t });
-      }
-      t.comments.forEach(function (c) {
-        events.push({ at: c.createdAt, kind: 'comment', actorId: c.userId, task: t, body: c.body });
-      });
-    });
-    events.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    const events = dashboardRecentEvents(all);
 
     const activityHTML = events.length
-      ? events.slice(0, 7).map(function (event) {
+      ? events.map(function (event) {
           const user = event.kind === 'done'
             ? (taskAssigneeUsers(event.task, resolveTaskUser)[0] || null)
             : resolveUserById(event.actorId);
@@ -2048,7 +2102,7 @@ function authLayout(cardHTML) {
       chartCardHTML(isAdmin ? (scopeAll ? 'Prioridades globales' : 'Mis prioridades') : 'Mis prioridades', 'Tareas abiertas por prioridad', priorityDonutHTML(openTasks)) +
       (isAdmin
         ? chartCardHTML('Tareas por área', 'General, Sistemas y RH', areaChartHTML(scopeTasks))
-        : chartCardHTML('Sin asignar', 'Tareas visibles sin responsable', statusBarsHTML(teamChartTasks))) +
+        : chartCardHTML('Sin asignar', 'Tareas visibles sin responsable', statusBarsHTML(unassigned))) +
     '</div>' +
     '</div>';
   }
@@ -2060,12 +2114,11 @@ function authLayout(cardHTML) {
     const areaShort = area === 'hr' ? 'RH' : 'IT';
     const areaTasks = DB.getTasks().filter(function (t) { return t.department === area; });
     const mine = admin ? areaTasks : areaTasks.filter(function (t) { return taskHasAssignee(t, me.id); });
-    const openTasks = sortForView(mine.filter(function (t) { return t.status !== 'done'; }));
-    const doing = mine.filter(function (t) { return t.status === 'doing'; }).length;
-    const review = mine.filter(function (t) { return t.status === 'review'; }).length;
-    const doneWeek = mine.filter(function (t) {
-      return t.status === 'done' && t.completedAt && isThisWeek(t.completedAt);
-    }).length;
+    const summary = dashboardTaskStats(mine);
+    const openTasks = summary.open;
+    const doing = summary.doing;
+    const review = summary.review;
+    const doneWeek = summary.doneWeek;
 
     const stats =
       '<div class="stats-grid">' +
@@ -2077,7 +2130,7 @@ function authLayout(cardHTML) {
 
     const resolveTaskUser = taskUserLookup();
     const tasksHTML = openTasks.length
-      ? openTasks.slice(0, 6).map(function (task) { return miniTaskRow(task, resolveTaskUser); }).join('')
+      ? dashboardTopTasks(openTasks, 6).map(function (task) { return miniTaskRow(task, resolveTaskUser); }).join('')
       : emptyState({
           compact: true,
           iconName: 'checkCircle',

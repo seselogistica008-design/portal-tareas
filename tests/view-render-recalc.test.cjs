@@ -206,7 +206,7 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewDashboard, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
@@ -862,4 +862,78 @@ test('Resumen general con conjuntos vacíos conserva estados y evita lecturas in
   assert.equal(counters.getUser, 0);
   assert.ok(html.includes('0 personas activas'));
   assert.ok(html.includes('Todavía no hay personas en el equipo.'));
+});
+
+test('Resumen conserva top-7 estable de actividad con fechas empatadas y datos mutados', () => {
+  const { app, tasks } = loadApp();
+  tasks.length = 0;
+  for (let i = 0; i < 5000; i += 1) {
+    const at = '2026-12-' + String((i * 17) % 28 + 1).padStart(2, '0') + 'T10:00:00.000Z';
+    tasks.push(dashboardTask('evt' + i, {
+      createdAt: at,
+      completedAt: i % 3 === 0 ? at : null,
+      comments: [{ userId: 'u2', createdAt: at, body: 'Comentario ' + i }]
+    }));
+  }
+  function reference() {
+    const events = [];
+    tasks.forEach(t => {
+      events.push({ at: t.createdAt, kind: 'created', actorId: t.createdBy, task: t });
+      if (t.completedAt) events.push({ at: t.completedAt, kind: 'done', task: t });
+      t.comments.forEach(c => events.push({ at: c.createdAt, kind: 'comment', actorId: c.userId, task: t, body: c.body }));
+    });
+    return events.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 7);
+  }
+  const signature = events => Array.from(events, e => [e.at, e.kind, e.task.id, e.actorId || null, e.body || null]);
+  assert.deepEqual(signature(app.dashboardRecentEvents(tasks)), signature(reference()));
+  tasks[4999].comments[0].createdAt = '2026-12-31T10:00:00.000Z';
+  assert.deepEqual(signature(app.dashboardRecentEvents(tasks)), signature(reference()));
+  assert.equal(app.dashboardRecentEvents(tasks)[0].task.id, 'evt4999');
+  assert.equal(app.dashboardRecentEvents([]).length, 0);
+});
+
+test('Resumen conserva orden del top de tareas, incluidos empates y prioridades desconocidas', () => {
+  const { app } = loadApp();
+  const weights = { low: 1, medium: 2, high: 3, urgent: 4 };
+  const tasks = Array.from({ length: 5000 }, (_, i) => dashboardTask('top' + i, {
+    priority: PRIORITIES[(i * 7) % 4].id,
+    createdAt: '2026-12-' + String(i % 28 + 1).padStart(2, '0')
+  }));
+  const reference = limit => tasks.slice().sort((a, b) =>
+    (weights[b.priority] - weights[a.priority]) || String(b.createdAt).localeCompare(String(a.createdAt))
+  ).slice(0, limit).map(t => t.id);
+  for (const limit of [5, 6]) {
+    assert.deepEqual(Array.from(app.dashboardTopTasks(tasks, limit), t => t.id), reference(limit));
+  }
+  tasks[1].priority = 'desconocida';
+  assert.deepEqual(Array.from(app.dashboardTopTasks(tasks, 6), t => t.id), reference(6));
+  assert.equal(app.dashboardTopTasks([], 6).length, 0);
+});
+
+test('Resumen conserva totales, prioridades y responsables heredados fuera del top inicial', () => {
+  const { app, state, tasks } = loadApp();
+  tasks.length = 0;
+  for (let i = 0; i < 100; i += 1) {
+    tasks.push(dashboardTask('bulk' + i, {
+      status: i < 40 ? 'doing' : i < 70 ? 'review' : 'done',
+      priority: i < 50 ? 'high' : 'low',
+      assigneeIds: i % 2 ? ['u1', 'u1'] : [],
+      assigneeId: i % 2 ? null : 'u2'
+    }));
+  }
+  tasks.push(dashboardTask('sin', { assigneeIds: [], assigneeId: null }));
+  state.dashboardScope = 'all';
+  let html = app.viewDashboard();
+  assert.ok(html.includes('stat-value">71</span>'));
+  assert.ok(html.includes('stat-value">40</span>'));
+  assert.ok(html.includes('stat-value">30</span>'));
+  assert.equal((html.match(/class="team-mini-count">35</g) || []).length, 2);
+  assert.ok(html.includes('count-pill">1</span>'));
+  state.dashboardScope = 'mine';
+  html = app.viewDashboard();
+  assert.ok(html.includes('stat-value">35</span>'));
+  state.user = { id: 'u2', name: 'Beto', role: 'member', department: 'general', active: true, color: '#0891b2' };
+  html = app.viewDashboard();
+  assert.ok(html.includes('stat-value">35</span>'));
+  assert.ok(!html.includes('<h2>Equipo</h2>'));
 });
