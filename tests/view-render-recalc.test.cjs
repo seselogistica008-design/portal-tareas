@@ -207,12 +207,12 @@ function loadApp() {
   const appSource = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
   const testableSource = appSource.replace(
     /\}\)\(\);\s*$/,
-    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, renderShell, routeMotionFor, advanceMotionSession: () => { routeDataSession += 1; }, state };\n})();\n'
+    '\n  window.__appTest = { onInput, applyFilter, refreshBoard, refreshList, refreshResources, refreshLibrary, viewResources, libraryFolderOptionsHTML, viewDashboard, dashboardRecentEvents, dashboardTopTasks, dashboardTaskStats, renderShell, routeMotionFor, advanceMotionSession: () => { routeDataSession += 1; }, prepareTaskSharedElement, playTaskSharedElement, cancelTaskSharedElementAnimation, resetTaskSharedMotion, taskSharedMotion, state };\n})();\n'
   );
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
   app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
-  return { app, state: app.state, counters, elements, favorites, documents, folders, categories, versions, tasks, users, resources };
+  return { app, state: app.state, window: windowObj, counters, elements, favorites, documents, folders, categories, versions, tasks, users, resources };
 }
 
 function dashboardTask(id, fields) {
@@ -1088,4 +1088,189 @@ test('renderShell marks only main content on navigation and clears it on refresh
   assert.doesNotMatch(render('tasks', { content: '<p>Cargando</p>' }), /portal-route-enter/);
   assert.doesNotMatch(render('tasks'), /portal-route-enter/);
   assert.match(render('resources'), /<main class="[^"]* portal-route-enter" id="content">/);
+});
+
+function motionRect(left, top, width, height) {
+  return { left, top, width, height };
+}
+
+function motionTitle(rect, fontSize) {
+  return {
+    style: {},
+    _fontSize: fontSize,
+    getBoundingClientRect() { return rect; }
+  };
+}
+
+function motionSourceCard(id, rect, fontSize, options = {}) {
+  const title = motionTitle(rect, fontSize);
+  const card = {
+    dataset: { taskId: id },
+    classList: { contains(name) { return options.dragging === true && name === 'dragging'; } },
+    closest(selector) { return selector === '.task-card[data-task-id]' ? card : null; },
+    querySelector(selector) { return selector === '.task-card-title' ? title : null; }
+  };
+  return card;
+}
+
+function motionSourceRow(id, rect, fontSize) {
+  const title = motionTitle(rect, fontSize);
+  const row = {
+    getAttribute(name) { return name === 'href' ? '#/tarea/' + id : null; },
+    closest(selector) { return selector === 'a.task-row[href]' ? row : null; },
+    querySelector(selector) { return selector === '.row-title' ? title : null; }
+  };
+  return row;
+}
+
+function motionTarget(rect, fontSize, supported = true) {
+  const target = {
+    style: {},
+    _fontSize: fontSize,
+    animations: [],
+    getBoundingClientRect() { return rect; },
+    animate(keyframes, options) {
+      if (!supported) throw new Error('unsupported');
+      const animation = {
+        keyframes,
+        options,
+        canceled: 0,
+        onfinish: null,
+        oncancel: null,
+        cancel() { this.canceled += 1; if (this.oncancel) this.oncancel(); }
+      };
+      this.animations.push(animation);
+      return animation;
+    }
+  };
+  return target;
+}
+
+test('shared task element captures board card and list row title geometry only', () => {
+  const h = loadApp();
+  h.window.getComputedStyle = (element) => ({ fontSize: (element._fontSize || 26) + 'px' });
+  const card = motionSourceCard('t1', motionRect(120, 240, 140, 18), 12.5);
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  const pending = h.app.taskSharedMotion.pending;
+  assert.equal(pending.taskId, 't1');
+  assert.equal(pending.owner, 'u1');
+  assert.equal(pending.role, 'admin');
+  assert.equal(pending.department, 'general');
+  assert.equal(pending.superAdmin, true);
+  assert.equal(pending.session, 0);
+  assert.equal(pending.left, 120);
+  assert.equal(pending.top, 240);
+  assert.equal(pending.fontSize, 12.5);
+
+  const row = motionSourceRow('t2', motionRect(80, 320, 180, 16), 12.5);
+  assert.equal(h.app.prepareTaskSharedElement(row, 't2'), true);
+  assert.equal(h.app.taskSharedMotion.pending.taskId, 't2');
+  assert.equal(h.app.taskSharedMotion.pending.left, 80);
+
+  assert.equal(h.app.prepareTaskSharedElement(motionSourceCard('t1', motionRect(120, 240, 140, 18), 12.5), 't2'), false);
+  assert.equal(h.app.taskSharedMotion.pending, null);
+  assert.equal(h.app.prepareTaskSharedElement(motionSourceCard('t1', motionRect(120, 240, 140, 18), 12.5, { dragging: true }), 't1'), false);
+  assert.equal(h.app.prepareTaskSharedElement(motionSourceCard('t1', motionRect(0, 0, 0, 0), 12.5), 't1'), false);
+  assert.equal(h.app.prepareTaskSharedElement({ closest() { return null; } }, 't1'), false);
+  h.state.user = { ...h.state.user, active: false };
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), false);
+  h.state.user = { ...h.state.user, active: true };
+  h.window.matchMedia = () => ({ matches: true });
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), false);
+  assert.equal(h.app.taskSharedMotion.pending, null);
+});
+
+test('shared task element morphs detail title with transform and opacity, then restores styles', () => {
+  const h = loadApp();
+  h.window.getComputedStyle = (element) => ({ fontSize: (element._fontSize || 26) + 'px' });
+  const card = motionSourceCard('t1', motionRect(120, 240, 140, 18), 12.5);
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  const target = motionTarget(motionRect(40, 100, 420, 31), 26);
+  h.elements.app.querySelector = (selector) => selector === '.detail-title' ? target : null;
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), true);
+  assert.equal(h.app.taskSharedMotion.pending, null);
+  assert.equal(target.animations.length, 1);
+  const animation = target.animations[0];
+  assert.equal(animation.options.duration, 200);
+  assert.equal(animation.options.easing, 'cubic-bezier(0.23, 1, 0.32, 1)');
+  assert.equal(animation.options.fill, 'none');
+  assert.equal(animation.keyframes.length, 2);
+  assert.equal(animation.keyframes[0].transform, 'translate3d(80.00px, 140.00px, 0) scale(0.481)');
+  assert.equal(animation.keyframes[0].opacity, 0.7);
+  assert.equal(animation.keyframes[1].transform, 'translate3d(0, 0, 0) scale(1)');
+  assert.equal(animation.keyframes[1].opacity, 1);
+  assert.equal(target.style.transformOrigin, 'left top');
+  animation.onfinish();
+  assert.equal(target.style.transformOrigin, '');
+  assert.equal(h.app.taskSharedMotion.animation, null);
+  assert.equal(h.app.taskSharedMotion.target, null);
+});
+
+test('shared task element falls back, respects reduced motion/session and cleans on rapid navigation', () => {
+  const h = loadApp();
+  h.window.getComputedStyle = (element) => ({ fontSize: (element._fontSize || 26) + 'px' });
+  const card = motionSourceCard('t1', motionRect(120, 240, 140, 18), 12.5);
+  const target = motionTarget(motionRect(40, 100, 420, 31), 26);
+  h.elements.app.querySelector = (selector) => selector === '.detail-title' ? target : null;
+
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  assert.equal(h.app.playTaskSharedElement({ name: 'board' }), false);
+  assert.equal(h.app.taskSharedMotion.pending, null);
+  assert.equal(target.animations.length, 0);
+
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  const unsupported = { style: {}, getBoundingClientRect() { return motionRect(40, 100, 420, 31); } };
+  h.elements.app.querySelector = () => unsupported;
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), false);
+  assert.equal(unsupported.style.transformOrigin, undefined);
+  assert.equal(h.app.taskSharedMotion.pending, null);
+
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  const throwing = motionTarget(motionRect(40, 100, 420, 31), 26, false);
+  h.elements.app.querySelector = () => throwing;
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), false);
+  assert.equal(throwing.style.transformOrigin, '');
+
+  h.elements.app.querySelector = () => target;
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  h.window.matchMedia = () => ({ matches: true });
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), false);
+  assert.equal(target.animations.length, 0);
+  h.window.matchMedia = () => ({ matches: false });
+
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  const originalUser = h.state.user;
+  h.state.user = { ...originalUser, role: 'member' };
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), false);
+  h.state.user = originalUser;
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  h.app.advanceMotionSession();
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), false);
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), true);
+  assert.equal(target.animations.length, 1);
+  const firstAnimation = target.animations[0];
+  assert.equal(target.style.transformOrigin, 'left top');
+
+  assert.equal(h.app.prepareTaskSharedElement(card, 't1'), true);
+  assert.equal(h.app.playTaskSharedElement({ name: 'task', id: 't1' }), true);
+  assert.equal(firstAnimation.canceled, 1);
+  assert.equal(target.animations.length, 2);
+  const secondAnimation = target.animations[1];
+  h.app.resetTaskSharedMotion();
+  assert.equal(secondAnimation.canceled, 1);
+  assert.equal(target.style.transformOrigin, '');
+  assert.equal(h.app.taskSharedMotion.pending, null);
+  assert.equal(h.app.taskSharedMotion.animation, null);
+});
+
+test('shared task element wiring stays limited to board cards and task rows', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'assets/app.js'), 'utf8');
+  assert.match(source, /const rowTaskLink = event\.target\.closest \? event\.target\.closest\('a\.task-row\[href\]'\) : null;/);
+  assert.match(source, /prepareTaskSharedElement\(rowTaskLink, rowTaskId\)/);
+  assert.match(source, /case 'open-task':\s*if \(Date\.now\(\) < suppressOpenUntil\) break;\s*prepareTaskSharedElement\(target, target\.dataset\.taskId\);\s*go\('#\/tarea\/' \+ target\.dataset\.taskId\);/);
+  assert.match(source, /const card = event\.target\.closest\('\.task-card'\);\s*if \(card && event\.target===card && \(event\.key === 'Enter' \|\| event\.key === ' '\)\) \{\s*event\.preventDefault\(\);\s*prepareTaskSharedElement\(card, card\.dataset\.taskId\);\s*go\('#\/tarea\/' \+ card\.dataset\.taskId\);/);
+  assert.match(source, /if \(location\.hash !== lastRenderedHash\) \{\s*lastRenderedHash = location\.hash;\s*window\.scrollTo\(0, 0\);\s*\}\s*playTaskSharedElement\(route\);/);
+  assert.match(source, /prefers-reduced-motion: reduce/);
+  assert.doesNotMatch(source, /const motionRoutes = new Set\(\[[^\]]*'task'/);
 });
