@@ -212,7 +212,7 @@ function loadApp() {
   vm.runInContext(testableSource, sandbox);
   const app = sandbox.window.__appTest;
   app.state.user = { id: 'u1', name: 'Ana', role: 'admin', department: 'general', isSuperAdmin: true, active: true, color: '#0066f9' };
-  return { app, state: app.state, window: windowObj, counters, elements, favorites, documents, folders, categories, versions, tasks, users, resources };
+  return { app, document, state: app.state, window: windowObj, counters, elements, favorites, documents, folders, categories, versions, tasks, users, resources };
 }
 
 function dashboardTask(id, fields) {
@@ -1402,4 +1402,32 @@ test('El autor puede guardar una nota y una respuesta propias con filtro de auto
   assert.equal((await db.updatePrivateSpaceReply('mine','Respuesta propia')).body,'Respuesta propia');
   assert.deepEqual(filters, ['private_space_entries','private_space_replies'].flatMap(table =>
     [[table,'id','mine'],[table,'author_id','a']]));
+});
+
+test('Retorno de tarea solo una vez al título visible de origen, tras una apertura completa', () => {
+  for (const name of ['board', 'tasks']) {
+    for (const mode of ['normal','hidden','session','reduced','rapid','other','role']) {
+      const h = loadApp();
+      const rect = motionRect(50, 80, 170, 18);
+      const source = (name === 'board' ? motionSourceCard : motionSourceRow)('t1', rect, 13);
+      const target = motionTarget(rect, 13);
+      const detail = motionTarget(motionRect(120, 90, 240, 26), 26);
+      target.contains = () => false;
+      h.document.elementFromPoint = () => mode === 'hidden' ? null : target;
+      h.elements.app.querySelector = selector => selector === '.detail-title' ? detail :
+        selector.includes(name === 'board' ? '[data-task-id="t1"] .task-card-title' : '[href="#/tarea/t1"] .row-title') ? target : null;
+      assert.ok(h.app.prepareTaskSharedElement(source,'t1'));
+      assert.ok(h.app.playTaskSharedElement({name:'task',id:'t1'}));
+      if (mode === 'rapid') h.app.cancelTaskSharedElementAnimation();
+      else detail.animations[0].onfinish();
+      if (mode === 'session') h.app.advanceMotionSession();
+      if (mode === 'role') h.state.user.role = 'member';
+      if (mode === 'reduced') h.window.matchMedia = () => ({matches:true});
+      if (mode === 'other') h.app.playTaskSharedElement({name:'dashboard'});
+      assert.equal(h.app.playTaskSharedElement({name}),mode === 'normal',mode);
+      assert.equal(target.animations.length,mode === 'normal' ? 1 : 0);
+      assert.equal(h.app.taskSharedMotion.back,null);
+      assert.equal(h.app.playTaskSharedElement({name}),false);
+    }
+  }
 });
