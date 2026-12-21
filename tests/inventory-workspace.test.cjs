@@ -855,3 +855,76 @@ test('Observaciones llegan a la RPC con revisión, permiten borrado y conservan 
   }
   assert.equal(calls.length,3);
 });
+
+function assetCatalogFixture(options={}){
+  const doc={createElement(tag){return {
+    tag,ownerDocument:doc,children:[],events:{},
+    append(...items){for(const item of items)item.parentElement=this;this.children.push(...items);},
+    prepend(item){this.children.unshift(item);},
+    replaceChildren(...items){this.children=items;},remove(){},
+    addEventListener(name,fn){this.events[name]=fn;},
+    setAttribute(key,value){this[key]=value;}
+  };}};
+  const host=doc.createElement('div');
+  const calls=[],pending=[];
+  const api={onInvalidated(){},assetPage(filters){calls.push(filters);return new Promise(resolve=>pending.push(resolve));},
+    dashboard(){calls.push('editor');return new Promise(()=>{});}};
+  const view=require('../assets/inventory-workspace.js').mount(host,user('member','it'),'assets',api,options);
+  const [heading,form,content]=host.children[0].children[1].children;
+  const [query,category,state,order,clear]=form.children[0].children.map(n=>n.tag==='button'?n:n.children[0]);
+  return {heading,form,content,query,category,state,order,clear,calls,pending,view};
+}
+
+test('Registrar activo se abre desde el encabezado y no envía los filtros',()=>{
+  const {heading,form,calls}=assetCatalogFixture();
+  const [intro,register]=heading.children;
+  assert.equal(intro.children[0].textContent,'Catálogo de activos');
+  assert.equal(register.textContent,'Registrar activo');
+  assert.equal(register.type,'button');
+  assert.equal(register.children[0]['aria-hidden'],'true');
+  assert.deepEqual(form.children[0].children.filter(n=>n.tag==='button').map(n=>n.textContent),['Limpiar filtros']);
+  register.events.click();
+  assert.equal(calls.length,2);
+  assert.equal(calls[1],'editor');
+  assert.ok(heading.hidden&&form.hidden);
+});
+
+test('El catálogo aplica filtros al cambiar, agrupa escritura y descarta respuestas anteriores',async()=>{
+  const {query,category,state,order,clear,calls,pending,form,view}=assetCatalogFixture();
+  query.value='';category.value='tablet';category.events.change();
+  assert.equal(calls[1].category,'tablet');
+  state.value='operational';state.events.change();
+  assert.equal(calls[2].state,'operational');
+  order.value='folio';order.events.change();
+  assert.equal(calls[3].sort,'folio');
+  query.value='S';query.events.input({});
+  query.value='SM-X';query.events.input({});
+  pending[3]({rows:[],categories:[{code:'phone',label:'Anterior'}],more:false});
+  await Promise.resolve();
+  assert.equal(category.children.length,1);
+  assert.equal(calls.length,4);
+  await new Promise(resolve=>setTimeout(resolve,350));
+  assert.equal(calls.length,5);
+  assert.equal(calls[4].query,'SM-X');
+  assert.equal(calls[4].cursor,null);
+  assert.equal(calls[4].state,'operational');
+  assert.equal(calls[4].category,'tablet');
+  query.value='SIM';query.events.input({});
+  form.events.submit({preventDefault(){}});
+  assert.equal(calls[5].query,'SIM');
+  clear.events.click();
+  assert.equal(calls[6].category,'');
+  assert.equal(calls[6].state,'');
+  assert.equal(calls[6].query,'');
+  query.value='pendiente';query.events.input({});
+  view.destroy();
+  await new Promise(resolve=>setTimeout(resolve,350));
+  assert.equal(calls.length,7);
+});
+
+test('Limpiar un filtro de Resumen vuelve al catálogo general',()=>{
+  let opened=false;
+  const {clear}=assetCatalogFixture({assetFilter:{kind:'estado',value:'operational'},openCatalog(){opened=true;}});
+  clear.events.click();
+  assert.ok(opened);
+});
