@@ -4058,6 +4058,8 @@
           ? ['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','operational_state']
           : request?.entity==='person'?['display_name','employee_code','company']:
             request?.entity==='location'?['name']:request?.entity==='product'?['category_code','label','part_number']:null;
+        const newSim=request?.entity==='asset'&&request.expected===0&&request.fields?.category_code==='sim';
+        if(newSim)allowed.push('iccid','chip_code','phone_number','notes');
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if(!allowed||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
           !Number.isSafeInteger(request.expected)||request.expected<0||request.expected>=Number.MAX_SAFE_INTEGER||
@@ -4070,6 +4072,7 @@
           });
           if(result.error){
             if(result.error.code==='40001')return {status:'stale'};
+            if(newSim&&result.error.code==='23505')return {status:'duplicate'};
             if(['22023','23502','23503','23505','23514','42501','P0001'].includes(result.error.code))return {status:'rejected'};
             return {status:'unknown'};
           }

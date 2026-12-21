@@ -2,6 +2,12 @@
 
 Estado actual: backend de Inventarios instalado y verificado; frontend v150 pendiente de integración al momento de esta actualización. Consultar PR #104 y Pages. Los estados de las fases anteriores son históricos. No reejecutar schema.sql completo.
 
+## SIM · v217
+
+Alta en un formulario con marca vacía y captura opcional de ICCID, CHIP CODE, teléfono y observaciones. La serie y el código son sugerencias editables de 12 y 9 dígitos. Solo el usuario introduce la letra. La edición de registros existentes se mantiene separada.
+
+Aplicar la actualización de `inventory_private.save_record` de `supabase/schema.sql` antes del cliente. Solo el alta de SIM admite estos campos, dentro de la misma transacción y revisión. El reintento compara la solicitud completa. Cambios en `assets/inventory-workspace.js`, `assets/cloud.js` y `sw.js`. Verificar en CI `tests/sql/inventory_smoke.sql` y `tests/inventory-workspace.test.cjs`. Pendiente validación visual del propietario. Reversión del cliente con una nueva caché, manteniendo la función compatible.
+
 ## SIM · v216
 
 La ficha y el editor de SIM muestran serie, folio y marca. El alta propone TELCEL y abre la captura de identificadores después de confirmar el registro. Si se cancela el segundo paso, el activo sigue registrado. La revisión sigue protegiendo las escrituras. El editor omite modelo, número de modelo, nombre y número de parte sin borrar datos históricos.
