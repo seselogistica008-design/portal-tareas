@@ -1,8 +1,8 @@
-# Evaluación acumulada de rendimiento · Portal360 (fases 1–11e)
+# Evaluación acumulada de rendimiento · Portal360 (fases 1–11f)
 
-Fecha de corte: 2026-12-21. Base: `main` `02e5393` tras PR #189 (fase 11c) y PR #187 (fase 11d), `CACHE_VERSION` v201, más la entrega de fase 11e (issue #188, `CACHE_VERSION` v202; cambios locales en rama, PR pendiente de publicar). El diagnóstico de fase 11a (PR #182) permanece como borrador externo no fusionado. Este documento resume las fases de rendimiento realizadas, sus evidencias, límites y pendientes. Complementa `docs/performance-roadmap.md`, que conserva el detalle y la reversión de cada entrega.
+Fecha de corte: 2026-12-21. Base: main 7e1485a tras PR #190 (fase 11e integrada, v202), más la fase 11f (#191, candidato v203). El diagnóstico de fase 11a (PR #182) permanece como borrador externo no fusionado. Este documento resume las fases de rendimiento realizadas, sus evidencias, límites y pendientes. Complementa `docs/performance-roadmap.md`, que conserva el detalle y la reversión de cada entrega.
 
-**Naturaleza de las mediciones:** los números de frontend de las fases 1–10g son conteos deterministas de llamadas/operaciones con el arnés Node (`assets/app.js` real en `vm` con DOM/DB falsos) o comparaciones de hash HTML; los de SQL provienen de `EXPLAIN (ANALYZE, BUFFERS)` y pruebas sintéticas en PostgreSQL aislado. Las fases 11b, 11c y 11e añaden medición en el navegador integrado con autorización expresa de las issues #183, #184 y #188, limitada a un servidor local con datos sintéticos, `config.js`/`cloud.js`/`pwa.js` sustituidos y sin escrituras ni credenciales de producción. Ningún porcentaje de reducción de llamadas, bytes o nodos representa por sí solo una ganancia proporcional de tiempo en producción: no hay medición real del portal publicado, Lighthouse ni E2E autenticado.
+**Naturaleza de las mediciones:** los números de frontend de las fases 1–10g y 11f son conteos deterministas de llamadas/operaciones con el arnés Node (`assets/app.js` real en `vm` con DOM/DB falsos) o comparaciones de hash HTML; los de SQL provienen de `EXPLAIN (ANALYZE, BUFFERS)` y pruebas sintéticas en PostgreSQL aislado. Las fases 11b, 11c y 11e añaden medición en el navegador integrado con autorización expresa de las issues #183, #184 y #188, limitada a un servidor local con datos sintéticos, `config.js`/`cloud.js`/`pwa.js` sustituidos y sin escrituras ni credenciales de producción. Ningún porcentaje de reducción de llamadas, bytes o nodos representa por sí solo una ganancia proporcional de tiempo en producción: no hay medición real del portal publicado, Lighthouse ni E2E autenticado.
 
 ## 1. Resumen por fases
 
@@ -30,6 +30,7 @@ Fecha de corte: 2026-12-21. Base: `main` `02e5393` tras PR #189 (fase 11c) y PR 
 | 11c | Renderizado progresivo | Lotes de 100 filas en Tareas y 50 tarjetas por columna en Tablero con ampliación explícita accesible; búsqueda/filtros sobre todo el conjunto | 5 000 tareas: Tareas 103 810→2 825 etiquetas y Tablero 80 911→3 319 (Node); navegador local 192/281 KB vs 6.78/6.68 MB (−97.17 %/−95.79 %); 202 pruebas | v200 |
 | 11d | Resumen acotado (ChatGPT) | Top-7/top-6/top-5 por inserción acotada, agregados de responsables en una pasada y KPIs juntos | Hash HTML idéntico en 20 escenarios; 5 000 tareas: admin Todo 12 509→3 759 llamadas a `taskAssigneeIds`; 192 pruebas | v201 |
 | 11e | Instalación/actualización PWA | Deduplicación de `./` y revalidación HTTP (`no-cache`) en el precache, conservando el shell completo y `networkFirst` | Navegador local: primera instalación 2 372 401→903 963 B (−61.90 %); actualización 2 372 437→10 999 B (−99.54 %), 2 632.7→2 343.5 ms; 211 pruebas | v202 |
+| 11f | Recursos y Biblioteca | Lectura autorizada compartida, resolvedores de autores locales, índice de hijos para opciones | HTML idéntico en 68 escenarios; 5000 recursos/documentos: getUser 5000→3 en admin; 5000 carpetas: parentId 25 005 000→5000; 215 pruebas | v203 |
 
 ## 2. Mejoras consolidadas por área
 
@@ -101,9 +102,9 @@ Las pruebas permanentes añaden mantenimiento en el repositorio, no peso de desc
 
 ## 5. Cuellos de botella y candidatos pendientes
 
-1. **Resumen general:** aún se recorren las tareas en varios filtros (`mine`, abiertas, por estado, sin responsable, gráficos) y se construye/ordena el arreglo completo de eventos antes de recortar a 7. Se puede evaluar una pasada de estadísticas y una selección top‑7 conservando empates y orden, solo si la medición muestra beneficio.
-2. **Recursos:** el render completo llama a `visibleResources()` dos veces (toolbar y resultados) y resuelve `getUser` por tarjeta; candidato a una instantánea local por render.
-3. **Biblioteca:** `libraryFolderOptionsHTML` filtra recursivamente en modales (`O(F²)` aproximado) y `libraryDocumentHTML` resuelve usuarios creadores por tarjeta; el resto de versiones/carpetas ya se resolvió en 10e.
+1. **Resumen general (atendido en 11d):** top-7 acotado y agregados de responsables y KPIs; quedan recorridos de tareas y gráficos que solo merecen otra intervención si se demuestra beneficio.
+2. **Recursos (atendido en 11f):** una lectura autorizada por render completo y resolvedor local de creadores. El HTML sigue creciendo con el volumen.
+3. **Biblioteca (atendido en 11f):** selector de carpetas con índice local de hijos y resolvedor de autores; versiones y carpetas optimizadas en 10e. Queda el costo de pintar todos los resultados.
 4. **Tablero/Lista:** columnas filtran las tareas cuatro veces y `getListTasks` vuelve a pedir `DB.getTasks()` (misma referencia en `cloud.js`); el costo es menor que la resolución de usuarios ya eliminada.
 5. **Detalle de tarea:** historial/comentarios/adjuntos resuelven usuarios por entrada; candidato a resolvedor local si el detalle crece.
 6. **Backend/SQL:** la paginación explícita de tareas/recursos/biblioteca y la revisión de índices se pospusieron para no truncar KPIs ni romper búsquedas; revisar cuando el volumen lo justifique, en coordinación con las auditorías de ChatGPT.
@@ -112,17 +113,17 @@ Las pruebas permanentes añaden mantenimiento en el repositorio, no peso de desc
 
 ## 6. Reversión acumulada
 
-- Cada fase frontend tiene PR independiente y su procedimiento de reversión en `docs/performance-roadmap.md`. Revertir un PR restaura el comportamiento anterior; si se publica, usar siempre una `CACHE_VERSION` **nueva** (no reutilizar valores anteriores) para que los clientes PWA detecten el cambio. No hay datos persistidos ni migraciones que revertir en las fases 10a–11e.
+- Cada fase frontend tiene PR independiente y su procedimiento de reversión en `docs/performance-roadmap.md`. Revertir un PR restaura el comportamiento anterior; si se publica, usar siempre una `CACHE_VERSION` **nueva** (no reutilizar valores anteriores) para que los clientes PWA detecten el cambio. No hay datos persistidos ni migraciones que revertir en las fases 10a–11f.
 - Las fases 2–5 revierten por PR y limpian la caché de módulos de sesión; la fase 6 (políticas SELECT) revierte con `ALTER POLICY` a las definiciones previas documentadas y no requiere cambios de datos; las fases 9a–9e son documentales/pruebas salvo la migración de privilegios de historial ya aplicada, cuya restauración exige revisión de seguridad.
 - La fase 11b revierte restaurando los nueve `<script defer>` en `index.html`, retirando `assets/inventory-loader.js`, su integración/pruebas y el cargador de `sw.js`/`test-bootstrap.js`/workflow; si v199 ya se publicó, usar una versión nueva posterior (p. ej. v201) en lugar de reutilizar v199. Sin SQL, datos ni cambios de RLS.
 - La fase 11c revierte restaurando `assets/app.js`, `styles.css`, el workflow y `sw.js` a v199, y retirando `tests/progressive-render.test.cjs` y los ajustes de pruebas; si v200 ya se publicó, usar una `CACHE_VERSION` nueva (p. ej. v201). Sin SQL, datos ni cambios de RLS.
 - La fase 11d revierte por PR; si v201 ya se publicó, usar una versión nueva. Sin cambios de datos, SQL, permisos ni estrategia PWA.
 - La fase 11e revierte restaurando `./` en `APP_SHELL`, `cache: 'reload'` y `CACHE_VERSION` v201, y retirando `tests/pwa-precache.test.cjs`, su línea del workflow y esta documentación; si v202 ya se publicó, usar una versión nueva posterior (p. ej. v203). Sin SQL, datos ni cambios de RLS.
-- Versiones de caché: v183 fase 1, v184 fase 2, v185 fase 3, v186 fase 4, v187 fases 5–6/9, v188 fase 7, v189 fase 7b, v190 fase 8a, v191 #161, v192 10a, v193 10b, v194 10c, v195 10d, v196 10e, v197 10f, v198 10g, v199 11b, v200 11c, v201 11d, v202 11e.
+- Versiones de caché: v183 fase 1, v184 fase 2, v185 fase 3, v186 fase 4, v187 fases 5–6/9, v188 fase 7, v189 fase 7b, v190 fase 8a, v191 #161, v192 10a, v193 10b, v194 10c, v195 10d, v196 10e, v197 10f, v198 10g, v199 11b, v200 11c, v201 11d, v202 11e, v203 11f.
 
 ## 7. Checklist manual acumulada (propietario)
 
-1. Recargar una vez con red (service worker v202) y revisar en claro/oscuro las vistas Resumen, Tablero, Tareas, Recursos, Biblioteca, Mi espacio, inventarios y CV.
+1. Recargar una vez con red (service worker v203) y revisar en claro/oscuro las vistas Resumen, Tablero, Tareas, Recursos, Biblioteca, Mi espacio, inventarios y CV.
 2. En Resumen (superadmin «Todo el equipo»/«Mis tareas», miembro General, admin RH, workspace IT): comprobar KPIs, gráficos, actividades de 7 eventos, equipo (usuarios activos y conteos), usuarios inactivos/ausentes y estados vacíos.
 3. En Tablero/Tareas: búsquedas inmediatas, filtros, orden, contadores, columnas, responsables múltiples y botones según permisos; reasignar/cambiar nombres y refrescar.
 4. En Recursos: favoritos (orden/estrella), búsqueda/categoría y botones de administración; en Biblioteca: versiones, carpetas anidadas, breadcrumbs, conteos, búsqueda y permisos por área.
@@ -136,3 +137,7 @@ Las pruebas permanentes añaden mantenimiento en el repositorio, no peso de desc
 Selección estable acotada: top-7 de actividad, top-6 de tareas abiertas y top-5 sin responsable. Los eventos se recorren una vez, pero no se conservan todos. KPIs calculados en una pasada y resolución de IDs de responsables compartida para ámbito, equipo y sin asignar. A 5 000 tareas sintéticas: admin Todo 12 509→3 759 llamadas a taskAssigneeIds; admin Mis tareas 12 509→5 009; miembro General 13 759→5 009. Los 20 escenarios (0/100/1 000/5 000 × 5 roles/ámbitos) conservaron el mismo hash HTML. 192 pruebas Node aprobadas. No son tiempos del navegador. Sin cambios de consultas, permisos, UI ni estrategia PWA.
 
 Desarrollo sobre 11b, integración sobre 11c (v200); versión final v201. Véase la hoja de ruta para límites, pruebas y reversión.
+
+### Fase 11f — Recursos y Biblioteca (ChatGPT)
+
+Lecturas locales y selector indexado, sin modificar permisos, HTML ni datos. A 5000 registros: admin getResources 2→1, getUser 5000→3 por vista; 5000 carpetas 25 005 000→5000 lecturas de parentId. 68 hashes HTML idénticos, 215 pruebas Node; +370 B de app.js. Sin navegador/E2E. Reversión por PR usando versión posterior a v203 si se publicó. Próxima fase propuesta: modularización progresiva a cargo de OpenCode; no iniciar automáticamente.
