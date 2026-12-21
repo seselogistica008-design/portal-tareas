@@ -1290,6 +1290,8 @@ test('Solo el autor ve la papelera de comentarios, entradas y respuestas, inclus
   assert.match(detail, /data-action="delete-comment" data-task-id="t2" data-id="ct2"/);
   for (const authorId of ['u1','u2',null]) {
     const item = { id: 'item', authorId, title: 'Nota', body: 'Texto', createdAt: task.createdAt };
+    assert.equal(app.privateSpaceEntryHTML(item).includes('edit-space-entry'), authorId === 'u1');
+    assert.equal(app.privateSpaceReplyHTML(item).includes('edit-space-reply'), authorId === 'u1');
     assert.equal(app.privateSpaceEntryHTML(item).includes('delete-space-entry'), authorId === 'u1');
     assert.equal(app.privateSpaceReplyHTML(item).includes('delete-space-reply'), authorId === 'u1');
   }
@@ -1346,6 +1348,9 @@ test('La capa de datos rechaza autores ajenos y no cambia la caché si RLS no el
     window.DB = {`);
   vm.runInNewContext(src, sandbox);
   const db = sandbox.window.DB;
+  await assert.rejects(db.updatePrivateSpaceEntry('theirs', {title:'Otro'}), /editar tu propio/);
+  await assert.rejects(db.updatePrivateSpaceReply('theirs', 'Otro'), /editar tu propio/);
+  await assert.rejects(db.uploadPrivateSpaceImage('theirs', {}), /editar tu propio/);
   await assert.rejects(db.deleteComment('task','theirs'), /propio/);
   for (const fn of [db.deletePrivateSpaceEntry,db.deletePrivateSpaceReply,db.deletePrivateSpaceImage]) {
     await assert.rejects(fn('theirs'), /propio/);
@@ -1373,4 +1378,28 @@ test('El fondo modal conserva el contraste sin depender del desenfoque', () => {
   assert.match(css, /@media \(min-width: 769px\).*pointer: fine.*prefers-reduced-motion: no-preference.*prefers-reduced-transparency: reduce.*\{\s*\.modal-backdrop \{\s*-webkit-backdrop-filter: blur\(2px\);\s*backdrop-filter: blur\(2px\);\s*\}/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.modal-backdrop, \.modal-backdrop > \.modal \{ animation: none !important/);
   assert.doesNotMatch(nexus, /\.modal-backdrop[^{]*\{[^}]*backdrop-filter/);
+});
+
+test('El autor puede guardar una nota y una respuesta propias con filtro de autoría', async () => {
+  const filters = [];
+  const client = {
+    from(table) { this.table = table; return this; },
+    update(fields) { this.fields = fields; return this; },
+    eq(key, value) { filters.push([this.table,key,value]); return this; },
+    select() { return this; },
+    single() { return {data:{id:'mine',author_id:'a',...this.fields}}; }
+  };
+  const sandbox = {window:{APP_CONFIG:{supabaseUrl:'https://example.invalid',supabaseKey:'fixture'},
+    supabase:{createClient:()=>client}}};
+  const src = fs.readFileSync(path.join(ROOT,'assets/cloud.js'),'utf8').replace('  window.DB = {', `
+    profile = {id:'a',active:true};
+    privateSpaceEntries = [{id:'mine',authorId:'a'}];
+    privateSpaceReplies = [{id:'mine',authorId:'a'}];
+    window.DB = {`);
+  vm.runInNewContext(src, sandbox);
+  const db = sandbox.window.DB;
+  assert.equal((await db.updatePrivateSpaceEntry('mine',{title:'Título nuevo'})).title,'Título nuevo');
+  assert.equal((await db.updatePrivateSpaceReply('mine','Respuesta propia')).body,'Respuesta propia');
+  assert.deepEqual(filters, ['private_space_entries','private_space_replies'].flatMap(table =>
+    [[table,'id','mine'],[table,'author_id','a']]));
 });

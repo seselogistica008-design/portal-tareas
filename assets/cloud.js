@@ -1807,9 +1807,17 @@
     return entry;
   }
 
+  function requireEditOwner(item) {
+    if (!profile || !profile.active || !profile.id || !item || item.authorId !== profile.id) {
+      throw new Error('Solo puedes editar tu propio contenido.');
+    }
+    return profile.id;
+  }
+
   async function updatePrivateSpaceEntry(id, fields) {
     const existing = getPrivateSpaceEntry(id);
     if (!existing) throw new Error('Entrada no encontrada.');
+    const owner = requireEditOwner(existing);
 
     const payload = {};
     if (fields.entryType !== undefined) payload.entry_type = normalizePrivateSpaceEntryType(fields.entryType);
@@ -1826,11 +1834,13 @@
       .from('private_space_entries')
       .update(payload)
       .eq('id', id)
+      .eq('author_id', owner)
       .select()
       .single();
     if (result.error) fail(result.error);
 
     const updated = mapPrivateSpaceEntry(result.data);
+    requireEditOwner(updated);
     const index = privateSpaceEntries.findIndex(function (entry) { return entry.id === id; });
     if (index !== -1) privateSpaceEntries[index] = updated;
     sortPrivateSpaceEntries();
@@ -1897,6 +1907,7 @@
   async function updatePrivateSpaceReply(id, body) {
     const existing = getPrivateSpaceReply(id);
     if (!existing) throw new Error('Respuesta no encontrada.');
+    const owner = requireEditOwner(existing);
     const text = String(body || '').trim();
     if (!text) throw new Error('Escribe una respuesta antes de guardarla.');
 
@@ -1904,11 +1915,13 @@
       .from('private_space_replies')
       .update({ body: text.slice(0, 4000) })
       .eq('id', id)
+      .eq('author_id', owner)
       .select()
       .single();
     if (result.error) fail(result.error);
 
     const updated = mapPrivateSpaceReply(result.data);
+    requireEditOwner(updated);
     const index = privateSpaceReplies.findIndex(function (reply) { return reply.id === id; });
     if (index !== -1) privateSpaceReplies[index] = updated;
     return updated;
@@ -2087,6 +2100,7 @@
     if (!profile) throw new Error('No hay una sesión activa.');
     const entry = getPrivateSpaceEntry(entryId);
     if (!entry) throw new Error('Entrada no encontrada.');
+    requireEditOwner(entry);
     if (getPrivateSpaceImages(entryId).length >= MAX_PRIVATE_SPACE_IMAGES) {
       throw new Error('Puedes guardar hasta 6 fotos por entrada.');
     }
