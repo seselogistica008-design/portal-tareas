@@ -2,6 +2,12 @@
 
 Estado actual: backend de Inventarios instalado y verificado; frontend v150 pendiente de integración al momento de esta actualización. Consultar PR #104 y Pages. Los estados de las fases anteriores son históricos. No reejecutar schema.sql completo.
 
+## SIM · v216
+
+La ficha y el editor de SIM muestran serie, folio y marca. El alta propone TELCEL y abre la captura de identificadores después de confirmar el registro. Si se cancela el segundo paso, el activo sigue registrado. La revisión sigue protegiendo las escrituras. El editor omite modelo, número de modelo, nombre y número de parte sin borrar datos históricos.
+
+El campo `chip_code` se guarda como texto de nueve dígitos con una letra opcional. Aplicar primero la ampliación de la restricción de identificadores y de la función privada de guardado indicada en `supabase/schema.sql`. Se mantienen los permisos y la auditoría. Implementación en `assets/inventory-workspace.js`, `assets/cloud.js` y `sw.js`. Verificar en CI `tests/inventory-workspace.test.cjs` y `tests/sql/inventory_smoke.sql`. Validación visual pendiente del propietario. Para revertir el cliente, conservar el campo y los datos en el servidor y publicar una nueva versión compatible.
+
 ## Decisiones de alcance
 
 - Portal360 es una herramienta auxiliar del equipo de Sistemas, no el inventario oficial de TI. SharePoint sigue siendo la fuente corporativa; Portal360 nunca escribe en sus Excel ni altera permisos de documentos.

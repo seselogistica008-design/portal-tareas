@@ -79,7 +79,7 @@
     return Object.hasOwn(states,state)&&asset.operational_state===state;
   }
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const nameOf=a=>[a.brand,a.model].filter(Boolean).join(' ')||a.category_label||a.category_code||'Activo';
+  const nameOf=a=>a.category_code==='sim'?['SIM',a.brand].filter(Boolean).join(' · '):[a.brand,a.model].filter(Boolean).join(' ')||a.category_label||a.category_code||'Activo';
   // Location filters refer to the asset's own registered location, not
   // an inferred location by custody, linked equipment, or a textual name.
   function decodeLocationFilter(value,includeUnlocated){
@@ -811,6 +811,31 @@
       }
       inputs.set(key,input);wrap.append(input);fieldset.append(wrap);
     }
+    const category=inputs.get('category_code');
+    const isSim=()=>isAsset&&(original?.category_code||category?.value)==='sim';
+    if(isAsset){
+      const hint=el('p','Después de guardar la SIM podrás capturar ICCID, CHIP CODE, número telefónico y observaciones.','inv-muted');
+      fieldset.append(hint);
+      const brand=inputs.get('brand');
+      let otherBrand=brand.value,simBrand=original?.brand??'TELCEL',wasSim=false;
+      function syncCategory(){
+        const sim=isSim();
+        for(const key of ['model','model_number','device_name']){
+          const input=inputs.get(key);
+          input.disabled=sim;
+          input.parentElement.hidden=sim;
+        }
+        if(sim!==wasSim){
+          if(sim){otherBrand=brand.value;brand.value=simBrand;}
+          else{simBrand=brand.value;brand.value=otherBrand;}
+          wasSim=sim;
+        }
+        hint.hidden=!!original||!sim;
+        save.textContent=sim&&!original?'Guardar y continuar':'Guardar';
+      }
+      category?.addEventListener('change',syncCategory);
+      syncCategory();
+    }
     if(!original){
       const confirm=el('label',null,'inv-editor-confirm'),check=el('input');check.type='checkbox';check.required=true;
       confirm.append(check,el('span',({asset:'Verifiqué que este equipo no esté registrado en el catálogo.',person:'Verifiqué que esta persona no esté registrada en el directorio.',location:'Verifiqué que la ubicación no esté registrada.',product:'Verifiqué que el producto no esté registrado.'})[entity]));
@@ -838,7 +863,7 @@
       e.preventDefault();if(busy||finished||stale||!actions.valid())return;
       if(!pending){
         try{
-          const values=Object.fromEntries([...inputs].map(([key,input])=>[key,input.value]));
+          const values=Object.fromEntries([...inputs].filter(([,input])=>!input.disabled).map(([key,input])=>[key,input.value]));
           const fields=buildRecordFields(entity,original,values);
           pending=Object.freeze({requestId:globalThis.crypto.randomUUID(),entity,id:recordId,expected,fields});
         }catch(error){report(error.message||'No se pudo preparar el registro.','error');return;}
@@ -852,7 +877,8 @@
       busy=false;
       if(result?.status==='saved'&&result.revision===expected+1){
         finished=true;uncertain=false;pending=null;
-        report('Guardado confirmado · revisión '+result.revision+'.','success');
+        if(isSim()&&!original&&actions.identify){actions.identify(recordId);return;}
+        report(isSim()?'SIM guardada.':'Guardado confirmado · revisión '+result.revision+'.','success');
       }else if(!uncertain&&result?.status==='stale'){
         stale=true;pending=null;report('El registro cambió desde que abriste la ficha. Vuelve a consultarlo antes de editar.','error');
       }else if(!uncertain&&result?.status==='rejected'){
@@ -866,7 +892,7 @@
     controls.append(save,cancel);
     form.append(el('h3',(original?'Editar ':'Registrar ')+noun));
     if(entity==='product')form.append(el('p','Un producto identifica existencias por cantidad; no crea activos individuales ni modifica cantidades.','inv-muted'));
-    if(original&&isAsset)form.append(el('p',original.category_label+' · Revisión '+expected+(original.operational_state==='retired'?' · Retirado':''),'inv-muted'));
+    if(original&&isAsset)form.append(el('p',original.category_label+(isSim()?'':' · Revisión '+expected)+(original.operational_state==='retired'?' · Retirado':''),'inv-muted'));
     form.append(fieldset,controls,status,reference);
     host.replaceChildren(form);
   }
@@ -876,6 +902,7 @@
   const identifierSpecs=Object.freeze({
     imei1:Object.freeze({label:'IMEI 1',max:15,mode:'numeric',hint:'15 dígitos'}),
     imei2:Object.freeze({label:'IMEI 2',max:15,mode:'numeric',hint:'15 dígitos'}),
+    chip_code:Object.freeze({label:'CHIP CODE',max:10,mode:'text',hint:'9 dígitos y una letra opcional'}),
     iccid:Object.freeze({label:'ICCID',max:22,mode:'numeric',hint:'18 a 22 dígitos'}),
     phone_number:Object.freeze({label:'Número telefónico',max:16,mode:'tel',hint:'7 a 15 dígitos, con + opcional'}),
     part_number:Object.freeze({label:'Número de parte',max:180,mode:'text',hint:'Texto, hasta 180 caracteres'}),
@@ -884,12 +911,13 @@
   function identifierKinds(category){
     if(typeof category!=='string'||!(/^[a-z][a-z0-9_]{1,39}$/).test(category))throw new Error('Categoría inválida.');
     if(category==='computer')return ['notes'];
-    return [...(['scanner','phone','tablet'].includes(category)?['imei1','imei2']:category==='sim'?['iccid','phone_number']:[]),'part_number','notes'];
+    return [...(['scanner','phone','tablet'].includes(category)?['imei1','imei2']:category==='sim'?['iccid','chip_code','phone_number']:[]),'part_number','notes'];
   }
   function validIdentifier(kind,value){
     if(!Object.hasOwn(identifierSpecs,kind)||typeof value!=='string'||value!==value.trim()||!value||
       Array.from(value).length>identifierSpecs[kind].max||/[\u0000-\u001f\u007f-\u009f]/.test(value))return false;
     if(kind==='imei1'||kind==='imei2')return /^[0-9]{15}$/.test(value);
+    if(kind==='chip_code')return /^[0-9]{9}[A-Za-z]?$/.test(value);
     if(kind==='iccid')return /^[0-9]{18,22}$/.test(value);
     if(kind==='phone_number')return /^[+]?[0-9]{7,15}$/.test(value);
     return true;
@@ -929,6 +957,7 @@
     const doc=host.ownerDocument,el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;};
     const form=el('form',null,'inv-panel'),fieldset=el('fieldset',null,'inv-editor-fields'),inputs=new Map();
     for(const kind of kinds){
+      if(a.category_code==='sim'&&kind==='part_number')continue;
       const spec=identifierSpecs[kind],wrap=el('label',spec.label),input=spec.textarea?el('textarea'):el('input');
       input.maxLength=spec.max;input.autocomplete='off';
       if(spec.textarea){input.rows=3;input.placeholder=spec.hint;input.spellcheck=true;}
@@ -991,7 +1020,7 @@
       if(!actions.valid())return;
       busy=false;
       if(result?.status==='saved'&&result.revision===a.revision+1){
-        finished=true;uncertain=false;pending=null;report((notesOnly?'Observaciones guardadas':'Identificadores guardados')+' · revisión '+result.revision+'.','success');
+        finished=true;uncertain=false;pending=null;report(a.category_code==='sim'?'Datos de la SIM guardados.':(notesOnly?'Observaciones guardadas':'Identificadores guardados')+' · revisión '+result.revision+'.','success');
       }else if(!uncertain&&result?.status==='stale'){
         stale=true;pending=null;report('La ficha cambió desde que la abriste. Vuelve a consultarla antes de editar.','error');
       }else if(!uncertain&&['duplicate','rejected'].includes(result?.status)){
@@ -1003,7 +1032,7 @@
       update();
     });
     controls.append(submit,edit,cancel);
-    form.append(el('h3',notesOnly?'Editar observaciones':'Editar identificadores y observaciones'),el('p',nameOf(a)+' · Revisión '+a.revision+(a.serial_number?' · Serie '+a.serial_number:'')+(a.asset_tag?' · Folio '+a.asset_tag:''),'inv-muted'));
+    form.append(el('h3',actions.created?'SIM registrada · Completar identificadores':notesOnly?'Editar observaciones':'Editar identificadores y observaciones'),el('p',nameOf(a)+(a.category_code==='sim'?'':' · Revisión '+a.revision)+(a.serial_number?' · Serie '+a.serial_number:'')+(a.asset_tag?' · Folio '+a.asset_tag:''),'inv-muted'));
     if(['scanner','phone','tablet'].includes(a.category_code))form.append(el('p','El ICCID y el número telefónico se registran en la ficha de la SIM vinculada, no en este equipo.','inv-muted'));
     form.append(el('p',notesOnly?
       'Agrega observaciones o notas del equipo. No registres contraseñas, PIN, PUK ni claves de licencia.':
@@ -2144,9 +2173,9 @@
       try{mountAssignmentEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)},choice);}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el movimiento.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
-    function identifierEditor(data){
+    function identifierEditor(data,created=false){
       if(!alive)return;const token=++seq;form.hidden=true;
-      try{mountIdentifierEditor(content,api,data,{valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
+      try{mountIdentifierEditor(content,api,data,{created,valid:()=>alive&&token===seq,open:()=>void detail(data.asset.id)});}
       catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el editor de identificadores.','inv-status'),btn('Volver a la ficha',()=>void detail(data.asset.id)));}
     }
     function linkEditor(data,linkId){
@@ -2162,7 +2191,7 @@
         if(!alive||token!==seq)return;
         if(!original&&!categories.length)throw new Error('Sin categorías activas');
         mountRecordEditor(content,api,'asset',original,categories,{
-          valid:()=>alive&&token===seq,cancel:()=>original?void detail(original.id):void load(),open:id=>void detail(id)
+          valid:()=>alive&&token===seq,cancel:()=>original?void detail(original.id):void load(),open:id=>void detail(id),identify:id=>void detail(id,true)
         });
       }catch(_){if(alive&&token===seq)content.replaceChildren(el('p','No se pudo preparar el formulario.','inv-status'),btn('Volver',()=>original?void detail(original.id):void load()));}
     }
@@ -2260,7 +2289,7 @@
           rejectMessage:'Baja rechazada. Verifica permisos, estado actual, custodia y vínculos; consulta de nuevo la ficha.'});
     }
     function backCatalog(){if(options.assetId&&typeof options.openCatalog==='function')options.openCatalog();else void load();}
-    async function detail(id){
+    async function detail(id,identify=false){
       if(!alive||!uuid.test(id))return;const token=++seq;live.cancel();form.hidden=true;catalogHeading.hidden=true;busy();
       try{
         const data=await api.assetDetail(id);
@@ -2268,14 +2297,19 @@
         if(!data||!data.asset||data.asset.id!==id||!Number.isSafeInteger(data.asset.revision)||data.asset.revision<1||!Object.hasOwn(states,data.asset.operational_state)||
           !['identifiers','custody','links','history'].every(k=>Array.isArray(data[k])))throw new Error('Ficha no disponible');
         const a=data.asset,retirement=normalizeRetirement(data.retirement,a);
+        if(identify===true&&a.category_code==='sim'&&a.operational_state!=='retired'){
+          identifierEditor(data,true);
+          return;
+        }
         const header=el('div',null,'inv-asset-header'),identity=el('div',null,'inv-asset-identity'),actions=el('div',null,'inv-detail-actions');
         identity.append(btn('Volver al catálogo',backCatalog),el('h2',nameOf(a)),el('p',a.category_label,'inv-muted'));
         const state=el('span',states[a.operational_state],'inv-asset-state');state.dataset.state=a.operational_state;actions.append(state);
         if(a.operational_state!=='retired'){const edit=btn('Editar activo',()=>void editor(a));edit.className='btn btn-primary';actions.append(edit);}
         header.append(identity,actions);content.replaceChildren(header);
-        const fields=section('Datos del equipo',content,'inv-asset-data'),dl=el('dl',null,'inv-asset-facts');
+        const fields=section(a.category_code==='sim'?'Datos de la SIM':'Datos del equipo',content,'inv-asset-data'),dl=el('dl',null,'inv-asset-facts');
         const isMobile=['scanner','phone','tablet'].includes(a.category_code);
         const facts=[['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Revisión',a.revision]];
+        if(a.category_code==='sim')facts.splice(3);
         if(isMobile)facts.splice(2,0,['Número telefónico (SIM)',visiblePhoneNumbers(data.phone_numbers).join(' · ')||'Sin número registrado']);
         for(const [label,value] of facts){
           const fact=el('div',null,'inv-asset-fact');fact.append(el('dt',label),el('dd',value??'—'));dl.append(fact);
@@ -2294,7 +2328,10 @@
         }
         const notesOnly=a.category_code==='computer';
         const ids=section(notesOnly?'Observaciones':'Identificadores y observaciones',cards,'inv-asset-card'),idList=el('dl',null,'inv-record-fields');
-        for(const item of data.identifiers)if(item&&Object.hasOwn(identifierSpecs,item.kind)&&typeof item.value==='string')idList.append(el('dt',identifierSpecs[item.kind].label),el('dd',item.value));
+        const visibleIds=a.category_code==='sim'
+          ?['iccid','chip_code','phone_number','notes'].map(kind=>data.identifiers.find(i=>i?.kind===kind)||{kind,value:'Sin registro'})
+          :data.identifiers;
+        for(const item of visibleIds)if(item&&Object.hasOwn(identifierSpecs,item.kind)&&typeof item.value==='string')idList.append(el('dt',identifierSpecs[item.kind].label),el('dd',item.value));
         ids.append(idList.children.length?idList:el('p',notesOnly?'Sin observaciones registradas.':'Sin identificadores visibles.','inv-muted'));
         try{
           normalizeIdentifierValues(a.category_code,data.identifiers);
@@ -2356,7 +2393,7 @@
           if(retirementEligible(data,manage))panel.append(btn('Registrar baja definitiva',()=>retirementEditor(data)));
           else panel.append(el('p',a.operational_state==='lost'?'Activo extraviado: revisa y resuelve ese estado antes de una baja.':'No se admite baja con custodia o vínculos vigentes, o información incompleta.','inv-muted'));
         }
-      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',backCatalog),el('p','Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id)));}
+      }catch(_){if(alive&&token===seq)content.replaceChildren(btn('Volver al catálogo',backCatalog),el('p',identify===true?'SIM registrada. Vuelve a consultar para completar los identificadores.':'Ficha no disponible o acceso no verificado.','inv-status'),btn('Reintentar',()=>void detail(id,identify)));}
     }
     if(options.assetId)void detail(options.assetId);else void load();return Object.freeze({destroy(){live.destroy();alive=false;seq++;page=null;cursors=[];root.remove();},refresh(){}});
   }
