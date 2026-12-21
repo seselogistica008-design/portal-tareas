@@ -1,6 +1,6 @@
 # Portal360 · Inventarios — bitácora y continuidad
 
-**Última actualización: 2026-12-20.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
+**Última actualización: 2026-12-21.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
 
 ## Punto de reanudación actual
 
@@ -209,3 +209,7 @@ Se amplía el identificador `notes` a todas las categorías sin eliminar los ide
 ## Número telefónico de la SIM en equipos (v181)
 
 El catálogo y la ficha del equipo presentan los números telefónicos de SIM vigentes como datos derivados, sin duplicarlos en el activo principal. La búsqueda exacta por número incluye la SIM y el equipo principal, respeta filtros/paginación, excluye vínculos históricos y no proyecta IMEI, ICCID ni notas adicionales en listados. El número se edita únicamente en la ficha de la SIM. Se modifican `inventory_asset_page` y `inventory_asset_detail` (mismas firmas, RLS y permisos), `assets/inventory-workspace.js`, pruebas JS/SQL y `sw.js`. Despliegue: aplicar las dos funciones de forma incremental antes de publicar; CI y aceptación manual pendientes. Reversión: restaurar las funciones anteriores y el frontend. Sin datos corporativos en Git.
+
+## 2026-12-21 · De regreso a Puebla (v211)
+
+Base 1916a9c, rama chatgpt/inventory-return-puebla. Estado manual en inventory-workspace, validaciones en cloud, inventory-import e inventory-reconcile, esquema y pruebas Node/SQL. Mi perfil muestra el controlador PWA y la preferencia de movimiento (app.js, pwa.js, sw.js). Pruebas sintéticas de estado, filtros, conteos y operaciones. Consultar el PR para SHA final y CI. Verificar en la interfaz el selector, el filtro y la versión activa tras recargar. Sin reasignar activos ni inferir estados desde Excel.

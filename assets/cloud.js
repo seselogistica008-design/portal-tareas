@@ -4262,7 +4262,7 @@
           !(result.data.retirement_reason===null&&result.data.retirement_previous_state===null||
             result.data.entity==='asset'&&result.data.new_revision>=2&&result.data.import_source_key===null&&
             ['obsolete','irreparable','lease_end','other_approved'].includes(result.data.retirement_reason)&&
-            ['unknown','operational','repair','in_storage','warranty','damaged'].includes(result.data.retirement_previous_state))))
+            ['unknown','operational','repair','in_storage','warranty','damaged','return_to_puebla'].includes(result.data.retirement_previous_state))))
           throw new Error('Respuesta de solicitud inválida.');
         return result.data;
       },

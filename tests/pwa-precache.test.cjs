@@ -71,3 +71,20 @@ test('CACHE_VERSION mantiene el prefijo y un número de versión', () => {
   assert.ok(version, 'CACHE_VERSION debe seguir el formato portal-tareas-vN');
   assert.ok(Number(version[1]) > 0);
 });
+
+test('Mi perfil recibe la versión del controlador activo e ignora otros emisores', () => {
+  const vm = require('node:vm');
+  const events = {}, label = {}, window = { addEventListener() {} };
+  const controller = { postMessage(data) { assert.equal(data.type,'PORTAL_VERSION'); } };
+  const serviceWorker = { controller, addEventListener(name,fn) { events[name] = fn; } };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT,'assets/pwa.js'),'utf8'), {
+    window, navigator:{serviceWorker}, document:{querySelector:()=>label}
+  });
+  const data = {type:'PORTAL_VERSION',version:'portal-tareas-v123'};
+  events.message({source:{},data});
+  assert.equal(label.textContent,undefined);
+  events.message({source:controller,data});
+  assert.equal(label.textContent,'v123');
+  assert.equal(window.portalWorkerVersion,'v123');
+  assert.match(sw,/type: 'PORTAL_VERSION', version: CACHE_VERSION/);
+});

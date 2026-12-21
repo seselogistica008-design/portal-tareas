@@ -2727,7 +2727,7 @@ $count_anon$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
 do $physical_states$
-declare stored uuid:=gen_random_uuid(); warranty_id uuid:=gen_random_uuid(); damaged_id uuid:=gen_random_uuid(); person uuid:=gen_random_uuid();
+declare puebla_id uuid:=gen_random_uuid(); stored uuid:=gen_random_uuid(); warranty_id uuid:=gen_random_uuid(); damaged_id uuid:=gen_random_uuid(); person uuid:=gen_random_uuid();
   req uuid:=gen_random_uuid(); movement uuid; prior_summary jsonb; summary jsonb; page jsonb;
 begin
   prior_summary:=public.inventory_dashboard();
@@ -2735,10 +2735,12 @@ begin
   perform public.inventory_save_record(gen_random_uuid(),'asset',stored,0,'{"category_code":"scanner","serial_number":"SYNTHETIC-STATES-STORAGE","operational_state":"in_storage"}');
   perform public.inventory_save_record(gen_random_uuid(),'asset',warranty_id,0,'{"category_code":"scanner","serial_number":"SYNTHETIC-STATES-WARRANTY","operational_state":"warranty"}');
   perform public.inventory_save_record(gen_random_uuid(),'asset',damaged_id,0,'{"category_code":"scanner","serial_number":"SYNTHETIC-STATES-DAMAGED","operational_state":"damaged"}');
+  perform public.inventory_save_record(gen_random_uuid(),'asset',puebla_id,0,'{"category_code":"scanner","serial_number":"SYNTHETIC-STATES-PUEBLA","operational_state":"return_to_puebla"}');
   summary:=public.inventory_dashboard();
   if (summary->>'available')::bigint is distinct from (prior_summary->>'available')::bigint+1
     or (summary->>'in_storage')::bigint is distinct from (prior_summary->>'in_storage')::bigint+1
     or (summary->>'warranty')::bigint is distinct from (prior_summary->>'warranty')::bigint+1
+    or (summary->>'return_to_puebla')::bigint is distinct from (prior_summary->>'return_to_puebla')::bigint+1
     or (summary->>'damaged')::bigint is distinct from (prior_summary->>'damaged')::bigint+1 then
     raise exception 'physical state counters incorrect';
   end if;
@@ -2750,6 +2752,8 @@ begin
   if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from warranty_id::text then raise exception 'warranty filter failed'; end if;
   page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','damaged');
   if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from damaged_id::text then raise exception 'damaged filter failed'; end if;
+  page:=public.inventory_asset_page('SYNTHETIC-STATES','scanner','return_to_puebla');
+  if jsonb_array_length(page->'rows')<>1 or page#>>'{rows,0,id}' is distinct from puebla_id::text then raise exception 'return_to_puebla filter failed'; end if;
   begin
     perform public.inventory_operation(gen_random_uuid(),'assign',warranty_id,person);
     raise exception using errcode='XX000',message='warranty assignment accepted';
@@ -2757,6 +2761,10 @@ begin
   begin
     perform public.inventory_operation(gen_random_uuid(),'assign',damaged_id,person);
     raise exception using errcode='XX000',message='damaged assignment accepted';
+  exception when raise_exception then null; end;
+  begin
+    perform public.inventory_operation(gen_random_uuid(),'assign',puebla_id,person);
+    raise exception using errcode='XX000',message='return_to_puebla assignment accepted';
   exception when raise_exception then null; end;
   movement:=public.inventory_operation(req,'assign',stored,person);
   if public.inventory_operation(req,'assign',stored,person) is distinct from movement then raise exception 'storage assignment retry failed'; end if;
@@ -2780,6 +2788,9 @@ begin
   perform public.inventory_retire_asset(gen_random_uuid(),damaged_id,1,'irreparable');
   if public.inventory_asset_detail(damaged_id)#>>'{retirement,previous_state}' is distinct from 'damaged'
     then raise exception 'damaged retirement lost previous state'; end if;
+  perform public.inventory_retire_asset(gen_random_uuid(),puebla_id,1,'irreparable');
+  if public.inventory_asset_detail(puebla_id)#>>'{retirement,previous_state}' is distinct from 'return_to_puebla'
+    then raise exception 'return_to_puebla retirement lost previous state'; end if;
 end
 $physical_states$;
 

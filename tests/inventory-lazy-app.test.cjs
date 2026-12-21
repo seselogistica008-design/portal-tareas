@@ -77,7 +77,7 @@ function makeWorkspace(events) {
     },
     decodeAssetFilter(kind, value) {
       if (typeof value !== 'string') return null;
-      if (kind === 'estado' && ['available', 'in_custody', 'unknown', 'operational', 'in_storage', 'repair', 'warranty', 'damaged', 'retired', 'lost'].includes(value)) {
+      if (kind === 'estado' && ['available', 'in_custody', 'unknown', 'operational', 'in_storage', 'repair', 'warranty', 'damaged', 'return_to_puebla', 'retired', 'lost'].includes(value)) {
         return Object.freeze({ kind, value });
       }
       if (kind === 'categoria' && /^[a-z][a-z0-9_]{1,39}$/.test(value)) return Object.freeze({ kind, value });

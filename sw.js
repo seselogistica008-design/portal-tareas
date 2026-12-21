@@ -6,7 +6,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'portal-tareas-';
-const CACHE_VERSION = 'portal-tareas-v210';
+const CACHE_VERSION = 'portal-tareas-v211';
 const NETWORK_TIMEOUT = 4000;
 const PRECACHE_TIMEOUT = 6000;
 
@@ -174,6 +174,10 @@ self.addEventListener('activate', function (event) {
 });
 
 self.addEventListener('message', function (event) {
+  if (event.data && event.data.type === 'PORTAL_VERSION' && event.source) {
+    event.source.postMessage({ type: 'PORTAL_VERSION', version: CACHE_VERSION });
+    return;
+  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     event.waitUntil(self.skipWaiting());
   }

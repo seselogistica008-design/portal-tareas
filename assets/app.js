@@ -6782,6 +6782,8 @@ function authLayout(cardHTML) {
         '<div class="profile-head">' + avatarHeader +
           '<div><h2>' + esc(me.name) + (me.department !== 'general' ? ' <span class="role-chip dept">' + (isHrUser(me) ? 'Recursos Humanos' : 'Sistemas') + '</span>' : '') + '</h2><p>' + esc(me.email) + ' · ' + roleLabel(me) + '</p></div>' +
         '</div>' +
+        '<p class="field-help">PWA activa · <span data-worker-version>' + esc(window.portalWorkerVersion || 'Versión sin confirmar') + '</span> · Movimiento reducido: ' +
+          (taskSharedReducedMotion() ? 'sí' : 'no') + '</p>' +
         '<div class="avatar-editor">' +
           '<div><strong>Foto de perfil</strong><p class="field-help">PNG, JPG o WebP. Se recorta en cuadrado y se optimiza automáticamente.</p></div>' +
           '<div class="avatar-editor-actions">' +
