@@ -275,7 +275,7 @@ test('link history rejects unrelated or ambiguous rows and preserves closed inte
 test('identifier fields are category-specific and preserve complete textual digits',()=>{
   const {identifierKinds,buildIdentifierFields}=require('../assets/inventory-workspace.js');
   for(const category of ['scanner','phone','tablet'])assert.deepEqual(identifierKinds(category),['imei1','imei2','part_number','notes']);
-  assert.deepEqual(identifierKinds('sim'),['iccid','phone_number','part_number','notes']);
+  assert.deepEqual(identifierKinds('sim'),['iccid','chip_code','phone_number','part_number','notes']);
   assert.deepEqual(identifierKinds('computer'),['notes']);
   for(const category of ['charger','battery','printer','accessory'])assert.deepEqual(identifierKinds(category),['part_number','notes']);
   assert.deepEqual(buildIdentifierFields('sim',[],{iccid:' 00000000000000000001 ',phone_number:'+520000000000',part_number:''}),
@@ -981,4 +981,14 @@ test('Existencias conserva permisos y la navegación a ubicaciones cancela la b�
   assert.ok(!f.heading.hidden&&!f.form.hidden);
   assert.equal(f.calls[2][0],'cable');
   f.view.destroy();
+});
+
+test('SIM conserva el CHIP CODE textual con o sin letra y solo envía cambios',()=>{
+  const {buildIdentifierFields}=require('../assets/inventory-workspace.js');
+  for(const chip_code of ['000000001','000000001F','000000001A']){
+    assert.deepEqual(buildIdentifierFields('sim',[],{chip_code}),{chip_code});
+    assert.deepEqual(buildIdentifierFields('sim',[{kind:'chip_code',value:chip_code}],{chip_code,notes:'Plan Medio'}),{notes:'Plan Medio'});
+    assert.throws(()=>buildIdentifierFields('phone',[],{chip_code}));
+  }
+  for(const chip_code of ['123','123456789FF','1234567890','1234-56789'])assert.throws(()=>buildIdentifierFields('sim',[],{chip_code}));
 });

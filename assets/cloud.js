@@ -4187,7 +4187,7 @@
       saveIdentifiers:async function(request){
         guard(false);
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        const allowed=['imei1','imei2','iccid','phone_number','part_number','notes'];
+        const allowed=['imei1','imei2','iccid','chip_code','phone_number','part_number','notes'];
         if(!request||typeof request.id!=='string'||!uuid.test(request.id)||typeof request.requestId!=='string'||!uuid.test(request.requestId)||
           !Number.isSafeInteger(request.expected)||request.expected<1||request.expected>=Number.MAX_SAFE_INTEGER||
           !request.fields||typeof request.fields!=='object'||Array.isArray(request.fields)||!Object.keys(request.fields).length||

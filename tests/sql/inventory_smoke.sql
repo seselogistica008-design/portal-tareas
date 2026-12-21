@@ -674,11 +674,21 @@ begin
      or public.inventory_asset_detail(b)->'phone_numbers' is distinct from '[]'::jsonb
      then raise exception 'historical SIM still visible'; end if;
   perform public.inventory_operation(gen_random_uuid(),'link',b,sim);
-  if public.inventory_save_identifiers(req,sim,2,'{"phone_number":null}')<>3 or public.inventory_save_identifiers(req,sim,2,'{"phone_number":null}')<>3 then
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),sim,2,'{"chip_code":"123"}');
+    raise exception using errcode='XX000',message='invalid chip code accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_identifiers(gen_random_uuid(),b,(select revision from public.inventory_assets where id=b),'{"chip_code":"000000001F"}');
+    raise exception using errcode='XX000',message='chip code on phone accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_save_identifiers(req,sim,2,'{"phone_number":null,"chip_code":"000000001F"}')<>3 or public.inventory_save_identifiers(req,sim,2,'{"phone_number":null,"chip_code":"000000001F"}')<>3 then
     raise exception 'identifier clear or retry failed'; end if;
   if exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='phone_number')
     or not exists(select 1 from public.inventory_identifiers where asset_id=sim and kind='iccid' and value='00000000000000000001') then
     raise exception 'partial clear lost other value'; end if;
+  if not exists(select 1 from jsonb_array_elements(public.inventory_asset_detail(sim)->'identifiers') i
+    where i->>'kind'='chip_code' and i->>'value'='000000001F') then raise exception 'chip code missing'; end if;
   page:=public.inventory_asset_page('+520000000000',null,null,null);
   if jsonb_array_length(page->'rows')<>0 or public.inventory_asset_detail(b)->'phone_numbers' is distinct from '[]'::jsonb then raise exception 'removed identifier searchable'; end if;
   begin
