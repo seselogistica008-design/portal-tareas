@@ -8,7 +8,7 @@ Rama `opencode/inventory-dynamic-asset-forms`, base `main` `0274e10` (v217, PR #
 
 SQL preparado y **no ejecutado**: `docs/inventory-dynamic-asset-forms-migration.sql` (columna + CHECK IPv4, secuencias privadas, índice único parcial de folios generados, `save_record`, `preview_folio`, `asset_detail`). `supabase/schema.sql` es la referencia canónica. No aplicar en producción hasta revisión de ChatGPT y prueba en entorno aislado.
 
-Pruebas: 266/266 Node; 22 comprobaciones de sintaxis; navegador local sintético con anchos 390/768/1280, claro/oscuro, teclado, folio automático, fallback de vista previa, IP válida/inválida y reintento idempotente; sin long tasks en apertura ni cambios de categoría; PWA v217→v218 verificada offline. Las pruebas SQL quedan para CI. Sin datos reales; no se modifican políticas RLS ni permisos de tablas y la RPC nueva reutiliza los perfiles IT/superadmin existentes.
+Pruebas: 266/266 Node; 22 comprobaciones de sintaxis; navegador local sintético con anchos 390/768/1280, claro/oscuro, teclado, folio automático, fallback de vista previa, IP válida/inválida y reintento idempotente; sin long tasks en apertura ni cambios de categoría; PWA v217→v218 verificada offline. SQL validado en CI con PostgreSQL 16/17: el job `inventory-migration` instala el esquema previo v217, siembra datos sintéticos, aplica la migración dos veces (idempotencia), comprueba que no cambian secuencias ni recuentos, preserva registros/auditoría/identificadores y vuelve a ejecutar contrato y smoke sobre una base limpia migrada. CI 6/6 en el commit funcional `1b15a58`. Sin datos reales; no se modifican políticas RLS ni permisos de tablas y la RPC nueva reutiliza los perfiles IT/superadmin existentes.
 
 ## SIM · v217
 
