@@ -1061,7 +1061,7 @@ begin;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);
 do $$
-declare p uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); duplicate uuid:=gen_random_uuid(); h uuid:=gen_random_uuid();
+declare p uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); duplicate uuid:=gen_random_uuid(); h uuid:=gen_random_uuid(); other uuid:=gen_random_uuid();
 begin
   perform public.inventory_save_record(gen_random_uuid(),'asset',p,0,'{"category_code":"scanner","operational_state":"operational","serial_number":"SYNTHETIC-SCAN"}');
   perform public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"battery","operational_state":"operational","serial_number":"SYNTHETIC-BAT","asset_tag":"TAG-BAT"}');
@@ -1079,11 +1079,13 @@ begin
     raise exception using errcode='XX000',message='ambiguous historical series accepted';
   exception when invalid_parameter_value then null; end;
   perform public.inventory_save_record(gen_random_uuid(),'asset',p,2,'{"serial_number":"SYNTHETIC-SCAN"}');
-  perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"battery","operational_state":"unknown","serial_number":"OTHER-BAT","asset_tag":"tag-bat"}');
-  begin
-    perform public.inventory_confirm_battery_link(gen_random_uuid(),3,p,b,3,1);
-    raise exception using errcode='XX000',message='ambiguous folio accepted';
-  exception when invalid_parameter_value then null; end;
+  perform public.inventory_save_record(gen_random_uuid(),'asset',other,0,'{"category_code":"battery","operational_state":"unknown","serial_number":"OTHER-BAT","asset_tag":"tag-bat"}');
+  -- El folio manual de una categoría automática se sustituye por uno generado
+  -- y distinto: la ambigüedad de folios ya no se puede crear por la RPC.
+  if (select asset_tag from public.inventory_assets where id=other) is null
+     or (select asset_tag from public.inventory_assets where id=other)=(select asset_tag from public.inventory_assets where id=b) then
+    raise exception 'automatic folio was not distinct';
+  end if;
   if exists(select 1 from public.inventory_asset_links where child_asset_id=b) then raise exception 'rejected relationship persisted'; end if;
 end; $$;
 rollback;
