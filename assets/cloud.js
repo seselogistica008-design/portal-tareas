@@ -3646,7 +3646,7 @@
         name==='inventory_responsiva_reference'||name==='inventory_register_responsiva_reference'||name==='inventory_change_responsiva_reference'||name==='inventory_task_candidates'||name==='inventory_change_task_link'||name==='inventory_change_maintenance'||
         name==='inventory_save_record'&&['location','product'].includes(payload?.p_entity)||name==='inventory_create_stock'||name==='inventory_transfer_stock'||name==='inventory_stock_transfer_candidates'||name==='inventory_group_transfer_preview'||name==='inventory_transfer_group'||name==='inventory_record_stock_count'||
         name==='inventory_operation'&&payload?.p_action==='stock'&&payload?.p_reason==='adjustment';
-      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_stock_count_history','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
+      if(!['inventory_dashboard','inventory_asset_page','inventory_asset_detail','inventory_person_page','inventory_person_detail','inventory_save_record','inventory_save_identifiers','inventory_folio_preview','inventory_operation','inventory_stock_page','inventory_stock_detail','inventory_stock_count_history','inventory_create_stock','inventory_transfer_asset','inventory_transfer_history','inventory_linked_custody_history','inventory_responsiva_events','inventory_create_responsiva_draft','inventory_responsiva_context','inventory_asset_task_history','inventory_task_asset_history','inventory_maintenance_history','inventory_maintenance_alerts'].includes(name)&&!requireAdmin)throw new Error('Operación de inventario no permitida.');
       guard(requireAdmin);await who();guard(requireAdmin);
       const result=await client.rpc(name,payload);
       await who();guard(requireAdmin);
@@ -4052,10 +4052,22 @@
         if(result.error||!Array.isArray(result.data)||result.data.length>26)throw new Error('No se pudo consultar el catálogo.');
         return {rows:result.data.slice(0,25),more:result.data.length===26};
       },
+      previewFolio:async function(category){
+        guard(false);
+        if(typeof category!=='string'||!['accessory','battery','charger'].includes(category))
+          throw new Error('Categoría de folio inválida.');
+        await who();guard(false);
+        const result=await rpc('inventory_folio_preview',{p_category:category});
+        await who();guard(false);
+        if(result.error)throw new Error('No se pudo consultar el folio.');
+        if(typeof result.data!=='string'||!/^[A-Z]{3}-[0-9]{6,10}$/.test(result.data))
+          throw new Error('Folio previsto inválido.');
+        return result.data;
+      },
       saveRecord:async function(request){
         guard(['location','product'].includes(request?.entity));
         const allowed=request?.entity==='asset'
-          ? ['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','operational_state']
+          ? ['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','ip_address','operational_state']
           : request?.entity==='person'?['display_name','employee_code','company']:
             request?.entity==='location'?['name']:request?.entity==='product'?['category_code','label','part_number']:null;
         const newSim=request?.entity==='asset'&&request.expected===0&&request.fields?.category_code==='sim';

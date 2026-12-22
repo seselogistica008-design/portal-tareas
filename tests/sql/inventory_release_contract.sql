@@ -44,6 +44,7 @@ declare
     'public.inventory_create_stock',
     'public.inventory_dashboard',
     'public.inventory_delete_catalog_record',
+    'public.inventory_folio_preview',
     'public.inventory_group_transfer_preview',
     'public.inventory_import_snapshot',
     'public.inventory_linked_custody_history',
@@ -85,6 +86,7 @@ declare
     'inventory_private.create_stock',
     'inventory_private.delete_catalog_record',
     'inventory_private.perform_operation',
+    'inventory_private.preview_folio',
     'inventory_private.record_stock_count',
     'inventory_private.register_responsiva_reference',
     'inventory_private.retire_asset',
@@ -95,6 +97,11 @@ declare
     'inventory_private.transfer_stock'
   ]::text[];
   v_seen text[];
+  v_sequences text[]:=array[
+    'inventory_private.folio_accessory_seq',
+    'inventory_private.folio_battery_seq',
+    'inventory_private.folio_charger_seq'
+  ]::text[];
   r record;
   v_role text;
   v_table text;
@@ -138,6 +145,19 @@ begin
     or has_schema_privilege('authenticated','inventory_private','CREATE')
     or not has_schema_privilege('authenticated','inventory_private','USAGE') then
     raise exception 'Unexpected private schema permissions'; end if;
+  select array_agg(n.nspname||'.'||c.relname order by n.nspname||'.'||c.relname)
+    into v_seen from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+    where c.relkind='S' and n.nspname='inventory_private';
+  if v_seen is distinct from (select array_agg(x order by x) from unnest(v_sequences) x) then
+    raise exception 'Unexpected private sequence surface: %',v_seen; end if;
+  for r in select c.oid,c.relname from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+    where c.relkind='S' and n.nspname='inventory_private' loop
+    foreach v_role in array array['anon','authenticated','service_role'] loop
+      if has_sequence_privilege(v_role,r.oid,'USAGE') or has_sequence_privilege(v_role,r.oid,'SELECT')
+        or has_sequence_privilege(v_role,r.oid,'UPDATE') then
+        raise exception 'Sequence exposed: % / %',r.relname,v_role; end if;
+    end loop;
+  end loop;
   select array_agg(n.nspname||'.'||p.proname order by n.nspname||'.'||p.proname)
     into v_seen from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname like 'inventory\_%';

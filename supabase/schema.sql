@@ -6720,6 +6720,9 @@ create table if not exists public.inventory_assets (
   model text check (model is null or char_length(btrim(model)) between 1 and 160),
   model_number text check (model_number is null or char_length(btrim(model_number)) between 1 and 160),
   device_name text check (device_name is null or char_length(btrim(device_name)) between 1 and 160),
+  ip_address text check (ip_address is null or
+    case when ip_address ~ '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$'
+      then family(ip_address::inet)=4 and host(ip_address::inet)=ip_address else false end),
   operational_state text not null default 'unknown'
     check (operational_state in ('unknown','operational','repair','in_storage','warranty','damaged','return_to_puebla','retired','lost')),
   created_at timestamptz not null default now()
@@ -6730,6 +6733,9 @@ create index if not exists inventory_assets_category_idx on public.inventory_ass
 create index if not exists inventory_assets_location_idx on public.inventory_assets(location_id);
 create index if not exists inventory_assets_serial_idx on public.inventory_assets(lower(btrim(serial_number)));
 create index if not exists inventory_assets_tag_idx on public.inventory_assets(lower(btrim(asset_tag)));
+create unique index if not exists inventory_assets_generated_folio_key
+  on public.inventory_assets(upper(btrim(asset_tag)))
+  where btrim(asset_tag) ~* '^(ACC|BAT|CAR)-[0-9]{6,10}$';
 create index if not exists inventory_people_code_idx on public.inventory_people(lower(btrim(employee_code)));
 
 -- RLS antes de cualquier permiso de API. Helpers ya existentes verifican
@@ -6948,6 +6954,14 @@ $inventory_rls$;
 create schema if not exists inventory_private;
 revoke all on schema inventory_private from public,anon,authenticated,service_role;
 grant usage on schema inventory_private to authenticated;
+
+-- Folios automáticos de accesorios, baterías y cargadores. Las secuencias no
+-- se conceden al cliente: solo las usan las funciones SECURITY DEFINER.
+create sequence if not exists inventory_private.folio_accessory_seq as bigint start 1 increment 1 no cycle;
+create sequence if not exists inventory_private.folio_battery_seq as bigint start 1 increment 1 no cycle;
+create sequence if not exists inventory_private.folio_charger_seq as bigint start 1 increment 1 no cycle;
+revoke all on sequence inventory_private.folio_accessory_seq, inventory_private.folio_battery_seq,
+  inventory_private.folio_charger_seq from public,anon,authenticated,service_role;
 
 -- Revision covers ordinary movements, transfer pairs and reconciliation.
 create or replace function inventory_private.bump_stock_revision()
@@ -7205,7 +7219,7 @@ begin
   case p_entity
     when 'asset' then
       v_table:='inventory_assets';
-      v_allowed:=array['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','operational_state'];
+      v_allowed:=array['category_code','location_id','asset_tag','serial_number','brand','model','model_number','device_name','ip_address','operational_state'];
       v_required:=array['category_code','operational_state'];
     when 'person' then
       v_table:='inventory_people';v_allowed:=array['display_name','employee_code','company'];v_required:=array['display_name'];
@@ -7247,6 +7261,11 @@ begin
        or (v_key=any(v_required) and v_val='null'::jsonb) then
       raise exception using errcode='22023',message='Campo inválido o no permitido';
     end if;
+    if v_key='ip_address' and v_val<>'null'::jsonb then
+      if (v_val#>>'{}') !~ '^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$' then
+        raise exception using errcode='22023',message='Dirección IP inválida';
+      end if;
+    end if;
   end loop;
   if p_expected=0 then
     foreach v_key in array v_required loop
@@ -7286,6 +7305,9 @@ begin
       raise exception 'Categoría no disponible';
     end if;
   end if;
+  if p_entity='asset' and p_fields ? 'ip_address' and p_fields->'ip_address' <> 'null'::jsonb and v_next->>'category_code'<>'printer' then
+    raise exception using errcode='22023',message='La dirección IP solo aplica a impresoras';
+  end if;
   if p_entity='asset' then
     if v_old is not null and p_fields ? 'location_id' then
       raise exception using errcode='22023',message='Cambia la ubicación mediante el flujo auditado';
@@ -7296,6 +7318,34 @@ begin
     if v_next->>'operational_state'='retired' or v_old->>'operational_state'='retired' then
       raise exception using errcode='22023',message='La baja requiere el flujo controlado; los activos retirados son de solo lectura';
     end if;
+  end if;
+  -- Reserva del espacio de folios automáticos: solo la categoría que lo posee
+  -- puede usar su prefijo y un folio generado no se reemplaza en ediciones.
+  if p_entity='asset' and p_fields ? 'asset_tag' then
+    if (p_fields->>'asset_tag') ~* '^(ACC|BAT|CAR)-[0-9]{6,10}$' then
+      if (upper(left(p_fields->>'asset_tag',3))='ACC' and v_next->>'category_code'<>'accessory')
+         or (upper(left(p_fields->>'asset_tag',3))='BAT' and v_next->>'category_code'<>'battery')
+         or (upper(left(p_fields->>'asset_tag',3))='CAR' and v_next->>'category_code'<>'charger') then
+        raise exception using errcode='22023',message='El prefijo del folio no corresponde a la categoría';
+      end if;
+    end if;
+    if p_expected>0 and v_next->>'category_code' in ('accessory','battery','charger')
+       and (p_fields->>'asset_tag') is distinct from (v_old->>'asset_tag') then
+      raise exception using errcode='22023',message='El folio automático no se puede modificar';
+    end if;
+  end if;
+  -- El folio definitivo de estas categorías lo asigna el servidor dentro de
+  -- la misma transacción. La vista previa del cliente nunca es autoritativa.
+  if p_entity='asset' and p_expected=0 and (p_fields->>'category_code') in ('accessory','battery','charger') then
+    p_fields:=p_fields-'asset_tag';
+    if p_fields->>'category_code'='accessory' then
+      p_fields:=p_fields||jsonb_build_object('asset_tag','ACC-'||lpad(nextval('inventory_private.folio_accessory_seq')::text,6,'0'));
+    elsif p_fields->>'category_code'='battery' then
+      p_fields:=p_fields||jsonb_build_object('asset_tag','BAT-'||lpad(nextval('inventory_private.folio_battery_seq')::text,6,'0'));
+    else
+      p_fields:=p_fields||jsonb_build_object('asset_tag','CAR-'||lpad(nextval('inventory_private.folio_charger_seq')::text,6,'0'));
+    end if;
+    v_next:=coalesce(v_old,'{}'::jsonb)||p_fields;
   end if;
   -- The dynamic table is selected only from hard-coded branches. Columns
   -- come exclusively from the whitelist validated above; values are bound.
@@ -7335,6 +7385,38 @@ create or replace function public.inventory_save_record(
 as $$ select inventory_private.save_record(p_request,p_entity,p_id,p_expected,p_fields); $$;
 revoke all on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.inventory_save_record(uuid,text,uuid,bigint,jsonb) to authenticated;
+
+-- Vista previa del folio automático. No consume la secuencia: solo informa del
+-- siguiente valor probable. La asignación definitiva ocurre en save_record.
+create or replace function inventory_private.preview_folio(p_category text)
+returns text language plpgsql security definer set search_path=''
+as $inventory_preview_folio$
+declare v_prefix text; v_last bigint; v_called boolean; v_next bigint;
+begin
+  if auth.uid() is null or not (public.is_super_admin() or public.is_it()) then
+    raise exception using errcode='42501',message='Acceso a inventarios denegado';
+  end if;
+  if p_category='accessory' then
+    v_prefix:='ACC';select last_value,is_called into v_last,v_called from inventory_private.folio_accessory_seq;
+  elsif p_category='battery' then
+    v_prefix:='BAT';select last_value,is_called into v_last,v_called from inventory_private.folio_battery_seq;
+  elsif p_category='charger' then
+    v_prefix:='CAR';select last_value,is_called into v_last,v_called from inventory_private.folio_charger_seq;
+  else
+    raise exception using errcode='22023',message='Categoría de folio inválida';
+  end if;
+  v_next:=case when v_called then v_last+1 else v_last end;
+  return v_prefix||'-'||lpad(v_next::text,6,'0');
+end
+$inventory_preview_folio$;
+revoke all on function inventory_private.preview_folio(text) from public,anon,authenticated,service_role;
+grant execute on function inventory_private.preview_folio(text) to authenticated;
+
+create or replace function public.inventory_folio_preview(p_category text)
+returns text language sql security invoker set search_path=''
+as $$ select inventory_private.preview_folio(p_category); $$;
+revoke all on function public.inventory_folio_preview(text) from public,anon,authenticated,service_role;
+grant execute on function public.inventory_folio_preview(text) to authenticated;
 
 -- Safe catalog deletion: only unused products or locations; audit row persists.
 create or replace function inventory_private.delete_catalog_record(
@@ -8415,7 +8497,7 @@ begin
   if p_asset is null then raise exception using errcode='22023',message='Activo inválido'; end if;
   with a as (
     select x.id,x.category_code,c.label as category_label,x.asset_tag,x.serial_number,x.brand,x.model,
-      x.model_number,x.device_name,x.operational_state,x.revision,x.location_id,l.name as location_name
+      x.model_number,x.device_name,x.ip_address,x.operational_state,x.revision,x.location_id,l.name as location_name
     from public.inventory_assets x join public.inventory_categories c on c.code=x.category_code
     left join public.inventory_locations l on l.id=x.location_id where x.id=p_asset
   ), custody as (

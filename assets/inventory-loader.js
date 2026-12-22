@@ -18,6 +18,7 @@
     Object.freeze({ src: 'assets/inventory-import-view.js', global: 'InventoryImportView' }),
     Object.freeze({ src: 'assets/inventory-responsiva.js', global: 'InventoryResponsiva' }),
     Object.freeze({ src: 'assets/inventory-responsiva-docx.js', global: 'InventoryResponsivaDocx' }),
+    Object.freeze({ src: 'assets/inventory-asset-form.js', global: 'InventoryAssetForm' }),
     Object.freeze({ src: 'assets/inventory-workspace.js', global: 'InventoryWorkspace' })
   ]);
   const DEFAULT_TIMEOUT = 15000;

@@ -2,6 +2,15 @@
 
 Estado actual: backend de Inventarios instalado y verificado; frontend v150 pendiente de integración al momento de esta actualización. Consultar PR #104 y Pages. Los estados de las fases anteriores son históricos. No reejecutar schema.sql completo.
 
+## Formularios dinámicos de activos · v218
+
+- **Configuración declarativa:** `assets/inventory-asset-form.js` (`window.InventoryAssetForm`) define, por código interno de categoría, los campos visibles, etiquetas, solo lectura, folio automático y validaciones. `inventory-workspace.js` construye una sola vez los campos y alterna visibilidad/deshabilitado; los campos ocultos no entran al payload.
+- **Comportamiento inicial:** al abrir el alta solo se muestra el selector de categoría. La casilla de duplicados y Guardar aparecen al elegir categoría; Cancelar sigue disponible. La cuadrícula `auto-fit` reajusta las celdas sin huecos.
+- **Categorías:** Accesorios/Baterías/Cargadores: folio, serie, marca, modelo y estado (sin nombre ni número de modelo). Equipo de cómputo conserva el formulario actual. Escáner: sin número de modelo y «Nombre SOTI». Impresora: además IP opcional. Tablet/Telefonía: sin «Nombre del equipo». SIM: flujo #213 intacto.
+- **Folio automático:** secuencias privadas `inventory_private.folio_{accessory,battery,charger}_seq`; `save_record` asigna `ACC-`/`BAT-`/`CAR-` + seis dígitos dentro de la transacción, después de validar y tras la comprobación de idempotencia. `inventory_private.preview_folio` lee `last_value`/`is_called` sin consumir y el wrapper público `inventory_folio_preview` lo expone a perfiles autorizados. Un índice único parcial protege los folios generados y el espacio de prefijos queda reservado con correspondencia estricta (`ACC↔accessory`, `BAT↔battery`, `CAR↔charger`): otra categoría no puede usar esos prefijos y un folio generado no se reemplaza en ediciones. En activos históricos de estas categorías el folio es de solo lectura y no se rellena retroactivamente. Reintentos idénticos no consumen otra secuencia; cancelar no consume. Un fallo posterior a `nextval` puede dejar un hueco, nunca reutiliza un folio. La migración inicializa cada secuencia por encima del máximo histórico con el mismo prefijo.
+- **IP:** `inventory_assets.ip_address text` con CHECK IPv4 canónica. `save_record` valida formato y limita el campo a Impresoras; `inventory_asset_detail` lo devuelve para edición y ficha. No se guarda en observaciones.
+- **Migración:** `docs/inventory-dynamic-asset-forms-migration.sql`, preparada para revisión y no ejecutada. No debilita RLS: las escrituras siguen exclusivamente por RPC `SECURITY DEFINER` y las tablas conservan solo políticas SELECT.
+
 ## SIM · v217
 
 Alta en un formulario con marca vacía y captura opcional de ICCID, CHIP CODE, teléfono y observaciones. La serie y el código son sugerencias editables de 12 y 9 dígitos. Solo el usuario introduce la letra. La edición de registros existentes se mantiene separada.
