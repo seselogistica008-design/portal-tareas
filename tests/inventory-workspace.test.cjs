@@ -340,6 +340,9 @@ test('asset creation allows an initial location; existing location changes requi
   assert.throws(()=>buildRecordFields('asset',original,{location_id:other}));
   assert.throws(()=>buildRecordFields('asset',original,{location_id:''}));
   assert.deepEqual(buildRecordFields('asset',null,{category_code:'scanner',operational_state:'unknown',location_id:other}),{category_code:'scanner',operational_state:'unknown',location_id:other});
+  assert.throws(()=>buildRecordFields('asset',null,{category_code:'battery',operational_state:'unknown',asset_tag:'ACC-000001'}),/otra categoría/);
+  assert.throws(()=>buildRecordFields('asset',null,{category_code:'computer',operational_state:'unknown',asset_tag:'CAR-000001'}),/otra categoría/);
+  assert.deepEqual(buildRecordFields('asset',null,{category_code:'accessory',operational_state:'unknown',asset_tag:'ACC-000001'}),{category_code:'accessory',operational_state:'unknown',asset_tag:'ACC-000001'});
   assert.throws(()=>buildRecordFields('asset',original,{location_id:'Synthetic'}));
   assert.deepEqual(locationOptions([loc],original),[['','Sin ubicación registrada'],[id,'Synthetic · a1000000']]);
   assert.equal(locationOptions([],original)[1][0],id);

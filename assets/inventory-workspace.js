@@ -771,6 +771,8 @@
       if(Array.from(value).length>max||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Valor inválido: '+label+'.');
       if(key==='category_code'&&(!/^[a-z][a-z0-9_]{1,39}$/.test(value)||original&&original[key]!==value))
         throw new Error('No se permite cambiar la categoría.');
+      if(key==='asset_tag'&&value&&!AssetForm.validateFolioCategory(values.category_code||original?.category_code,value))
+        throw new Error('El folio corresponde a otra categoría.');
       if(key==='location_id'){
         if(original)throw new Error('Cambia la ubicación mediante el flujo auditado.');
         if(value&&!uuid.test(value))throw new Error('Ubicación inválida.');
@@ -920,14 +922,15 @@
           }
           wasSim=sim;
         }
-        const auto=!original&&AssetForm.isAutoFolio(code);
+        const autoCategory=AssetForm.isAutoFolio(code),auto=!original&&autoCategory;
         if(assetTag){
-          assetTag.readOnly=auto;
-          if(auto)assetTag.dataset.autoFolio='true';else delete assetTag.dataset.autoFolio;
+          assetTag.readOnly=autoCategory;
+          if(autoCategory)assetTag.dataset.autoFolio='true';else delete assetTag.dataset.autoFolio;
           if(auto){void previewFolio(code);}
           else{folioToken++;assetTag.placeholder='';}
         }
-        folioHint.hidden=!auto;
+        folioHint.hidden=!autoCategory;
+        folioHint.textContent=original?'Folio histórico; no editable.':'El folio definitivo se asigna al guardar.';
         if(confirmLabel)confirmLabel.hidden=!shown;
         if(confirmCheck)confirmCheck.disabled=!shown;
         save.hidden=!shown;

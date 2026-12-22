@@ -185,3 +185,63 @@ jobs:
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 --single-transaction -f - < /tmp/inventory-reference.sql
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
           docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d inventory_test -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql
+
+  inventory-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: synthetic-local-only
+          POSTGRES_DB: migration_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d migration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate incremental migration and idempotency
+        env:
+          TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          psql_db() { docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres "$@"; }
+          psql_db -d migration_test -v ON_ERROR_STOP=1 < tests/sql/inventory_fixture.sql
+          git show "$BASE_SHA:supabase/schema.sql" | sed -n '/^-- Inventarios · fase 1A:/,$p' > /tmp/inventory-base.sql
+          test -s /tmp/inventory-base.sql
+          psql_db -d migration_test -v ON_ERROR_STOP=1 --single-transaction -f - < /tmp/inventory-base.sql
+          psql_db -d migration_test -v ON_ERROR_STOP=1 < tests/sql/inventory_migration_seed.sql
+          psql_db -d migration_test -v ON_ERROR_STOP=1 < docs/inventory-dynamic-asset-forms-migration.sql
+          {
+            for s in accessory battery charger; do
+              docker exec "$TEST_DB_CONTAINER" psql -At -U postgres -d migration_test -c "select last_value||','||is_called from inventory_private.folio_${s}_seq"
+            done
+            docker exec "$TEST_DB_CONTAINER" psql -At -U postgres -d migration_test -c "select count(*) from public.inventory_assets"
+          } > /tmp/migration-before
+          psql_db -d migration_test -v ON_ERROR_STOP=1 < docs/inventory-dynamic-asset-forms-migration.sql
+          {
+            for s in accessory battery charger; do
+              docker exec "$TEST_DB_CONTAINER" psql -At -U postgres -d migration_test -c "select last_value||','||is_called from inventory_private.folio_${s}_seq"
+            done
+            docker exec "$TEST_DB_CONTAINER" psql -At -U postgres -d migration_test -c "select count(*) from public.inventory_assets"
+          } > /tmp/migration-after
+          diff -u /tmp/migration-before /tmp/migration-after
+          psql_db -d migration_test -v ON_ERROR_STOP=1 < tests/sql/inventory_migration_assert.sql
+
+          docker exec "$TEST_DB_CONTAINER" createdb -U postgres migration_clean
+          psql_db -d migration_clean -v ON_ERROR_STOP=1 < tests/sql/inventory_fixture.sql
+          psql_db -d migration_clean -v ON_ERROR_STOP=1 --single-transaction -f - < /tmp/inventory-base.sql
+          psql_db -d migration_clean -v ON_ERROR_STOP=1 < docs/inventory-dynamic-asset-forms-migration.sql
+          psql_db -d migration_clean -v ON_ERROR_STOP=1 < docs/inventory-dynamic-asset-forms-migration.sql
+          psql_db -d migration_clean -v ON_ERROR_STOP=1 < tests/sql/inventory_release_contract.sql
+          psql_db -d migration_clean -v ON_ERROR_STOP=1 < tests/sql/inventory_smoke.sql

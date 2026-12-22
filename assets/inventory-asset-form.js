@@ -11,6 +11,7 @@
   const fields = (...list) => Object.freeze(list);
   const config = (value) => Object.freeze(value);
   const AUTO_FOLIO_PREFIXES = Object.freeze({ accessory: 'ACC', battery: 'BAT', charger: 'CAR' });
+  const FOLIO_CATEGORIES = Object.freeze({ ACC: 'accessory', BAT: 'battery', CAR: 'charger' });
 
   const CATEGORY_CONFIG = Object.freeze({
     computer: config({
@@ -76,6 +77,16 @@
     return Object.hasOwn(AUTO_FOLIO_PREFIXES, category) ? AUTO_FOLIO_PREFIXES[category] : null;
   }
 
+  function categoryForFolio(tag) {
+    const match = /^(ACC|BAT|CAR)-[0-9]{6,10}$/i.exec(String(tag || ''));
+    return match ? FOLIO_CATEGORIES[match[1].toUpperCase()] : null;
+  }
+
+  function validateFolioCategory(category, tag) {
+    const owner = categoryForFolio(tag);
+    return !owner || owner === category;
+  }
+
   function payloadExcluded(category, key) {
     return key === 'asset_tag' && isAutoFolio(category);
   }
@@ -93,12 +104,15 @@
   return Object.freeze({
     CATEGORY_CONFIG,
     AUTO_FOLIO_PREFIXES,
+    FOLIO_CATEGORIES,
     configFor,
     isFieldVisible,
     labelFor,
     isAutoFolio,
     isSpecial,
     folioPrefix,
+    categoryForFolio,
+    validateFolioCategory,
     payloadExcluded,
     validateIPv4
   });

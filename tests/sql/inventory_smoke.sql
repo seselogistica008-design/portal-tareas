@@ -217,6 +217,14 @@ begin
     raise exception 'reserved prefix outside its category accepted';
   exception when invalid_parameter_value then null; end;
   begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"battery","operational_state":"operational","asset_tag":"ACC-999999"}');
+    raise exception 'ACC prefix accepted for battery';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"accessory","operational_state":"operational","asset_tag":"BAT-999999"}');
+    raise exception 'BAT prefix accepted for accessory';
+  exception when invalid_parameter_value then null; end;
+  begin
     perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"asset_tag":"ACC-999999"}');
     raise exception 'generated folio was replaced';
   exception when invalid_parameter_value then null; end;
@@ -257,6 +265,26 @@ do $$ begin
     raise exception 'invalid ip column accepted';
   exception when check_violation then null; end;
 end; $$;
+rollback;
+
+-- Un cargador histórico sin folio conserva el nulo; otros campos se pueden
+-- editar y el folio automático no se asigna retroactivamente.
+begin;
+insert into public.inventory_assets(id,category_code,serial_number,brand,operational_state)
+  values ('92000000-0000-4000-8000-000000000001','charger','HIST-CHG','Marca histórica','operational');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare a constant uuid:='92000000-0000-4000-8000-000000000001';
+begin
+  if public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"brand":"Marca nueva"}')<>2 then raise exception 'historical edit failed'; end if;
+  if (select asset_tag from public.inventory_assets where id=a) is not null then raise exception 'historical folio changed'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,2,'{"asset_tag":"CAR-000001"}');
+    raise exception 'historical folio assigned';
+  exception when invalid_parameter_value then null; end;
+end;
+$$;
 rollback;
 
 begin;

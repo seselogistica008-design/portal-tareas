@@ -7322,9 +7322,12 @@ begin
   -- Reserva del espacio de folios automáticos: solo la categoría que lo posee
   -- puede usar su prefijo y un folio generado no se reemplaza en ediciones.
   if p_entity='asset' and p_fields ? 'asset_tag' then
-    if (p_fields->>'asset_tag') ~* '^(ACC|BAT|CAR)-[0-9]{6,10}$'
-       and v_next->>'category_code' not in ('accessory','battery','charger') then
-      raise exception using errcode='22023',message='Folio reservado para folio automático';
+    if (p_fields->>'asset_tag') ~* '^(ACC|BAT|CAR)-[0-9]{6,10}$' then
+      if (upper(left(p_fields->>'asset_tag',3))='ACC' and v_next->>'category_code'<>'accessory')
+         or (upper(left(p_fields->>'asset_tag',3))='BAT' and v_next->>'category_code'<>'battery')
+         or (upper(left(p_fields->>'asset_tag',3))='CAR' and v_next->>'category_code'<>'charger') then
+        raise exception using errcode='22023',message='El prefijo del folio no corresponde a la categoría';
+      end if;
     end if;
     if p_expected>0 and v_next->>'category_code' in ('accessory','battery','charger')
        and (p_fields->>'asset_tag') is distinct from (v_old->>'asset_tag') then

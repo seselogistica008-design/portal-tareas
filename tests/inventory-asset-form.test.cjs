@@ -73,3 +73,17 @@ test('validateIPv4 acepta solo IPv4 canónica de cuatro octetos', () => {
     assert.equal(AssetForm.validateIPv4(value), false, String(value));
   }
 });
+
+test('cada prefijo reservado pertenece estrictamente a su categoría', () => {
+  assert.equal(AssetForm.categoryForFolio('ACC-000001'), 'accessory');
+  assert.equal(AssetForm.categoryForFolio('bat-000001'), 'battery');
+  assert.equal(AssetForm.categoryForFolio('CAR-000001'), 'charger');
+  assert.equal(AssetForm.categoryForFolio('TAG-1'), null);
+  assert.equal(AssetForm.categoryForFolio('ACC-1'), null);
+  assert.equal(AssetForm.validateFolioCategory('accessory', 'ACC-000001'), true);
+  assert.equal(AssetForm.validateFolioCategory('battery', 'ACC-000001'), false);
+  assert.equal(AssetForm.validateFolioCategory('battery', 'BAT-000001'), true);
+  assert.equal(AssetForm.validateFolioCategory('computer', 'CAR-000001'), false);
+  assert.equal(AssetForm.validateFolioCategory('computer', 'MANUAL-1'), true);
+  assert.equal(AssetForm.validateFolioCategory('computer', null), true);
+});
