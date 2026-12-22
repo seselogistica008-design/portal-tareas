@@ -2,6 +2,14 @@
 
 **Última actualización: 2026-12-21.** Este documento registra entregas y sirve como punto de partida para nuevos chats. No contiene información corporativa real. Leer junto con [AGENTS.md](../AGENTS.md), [arquitectura](inventory-architecture.md), SECURITY.md y el diff actual del PR. Las secciones de arquitectura antiguas describen el estado de su entrega, no necesariamente el actual.
 
+## Formularios dinámicos de activo · v218
+
+Rama `opencode/inventory-dynamic-asset-forms`, base `main` `0274e10` (v217, PR #213 de SIM integrado). `assets/inventory-asset-form.js` centraliza la configuración declarativa por categoría; `inventory-workspace.js` muestra solo el selector de categoría al abrir «Registrar activo», oculta duplicados/Guardar hasta elegir y reajusta la cuadrícula. Accesorios, Baterías y Cargadores muestran folio automático de solo lectura (prefijos `ACC`/`BAT`/`CAR`; vista previa no consumible); Impresoras admiten IPv4 opcional en `inventory_assets.ip_address`; Escáner/Impresora rotulan «Nombre SOTI»; Tablet/Telefonía ocultan «Nombre del equipo»; SIM conserva el flujo de #213 (marca vacía, predicciones editables, guardado atómico, duplicados e idempotencia).
+
+SQL preparado y **no ejecutado**: `docs/inventory-dynamic-asset-forms-migration.sql` (columna + CHECK IPv4, secuencias privadas, índice único parcial de folios generados, `save_record`, `preview_folio`, `asset_detail`). `supabase/schema.sql` es la referencia canónica. No aplicar en producción hasta revisión de ChatGPT y prueba en entorno aislado.
+
+Pruebas: 265/265 Node; 22 comprobaciones de sintaxis; navegador local sintético con anchos 390/768/1280, claro/oscuro, teclado, folio automático, fallback de vista previa, IP válida/inválida y reintento idempotente; sin long tasks en apertura ni cambios de categoría; PWA v217→v218 verificada offline. Las pruebas SQL quedan para CI. Sin datos reales; no se modifican políticas RLS ni permisos de tablas y la RPC nueva reutiliza los perfiles IT/superadmin existentes.
+
 ## SIM · v217
 
 Alta en un formulario con marca vacía y captura opcional de ICCID, CHIP CODE, teléfono y observaciones. La serie y el código son sugerencias editables de 12 y 9 dígitos. Solo el usuario introduce la letra. La edición de registros existentes se mantiene separada.

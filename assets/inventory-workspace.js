@@ -36,6 +36,7 @@
     return out;
   }
   const states=Object.freeze({unknown:'Por verificar',operational:'Operativo',in_storage:'Resguardo',repair:'En reparación',warranty:'En garantía',damaged:'Dañado',return_to_puebla:'De regreso a Puebla',retired:'Retirado',lost:'Extraviado'});
+  const AssetForm=globalThis.InventoryAssetForm;
   const categoryCode=/^[a-z][a-z0-9_]{1,39}$/;
   const assetListStates=Object.freeze({available:'Disponibles',in_custody:'En custodia',...states});
   const dashboardMetrics=Object.freeze([
@@ -751,7 +752,8 @@
     product:[['category_code','Categoría',40,true],['label','Nombre del producto',160,true],['part_number','Número de parte',180,false]],
     asset:[['category_code','Categoría',40,true],['asset_tag','Folio',120,false],['serial_number','Número de serie',180,false],
       ['brand','Marca',120,false],['model','Modelo',160,false],['model_number','Número de modelo',160,false],
-      ['device_name','Nombre del equipo',160,false],['operational_state','Estado físico',20,true],['location_id','Ubicación registrada',36,false]]
+      ['device_name','Nombre del equipo',160,false],['ip_address','Dirección IP',15,false],
+      ['operational_state','Estado físico',20,true],['location_id','Ubicación registrada',36,false]]
   });
   function buildRecordFields(entity,original,values){
     if(!Object.hasOwn(recordSpecs,entity)||!values||typeof values!=='object'||Array.isArray(values))throw new Error('Datos inválidos.');
@@ -773,6 +775,7 @@
         if(original)throw new Error('Cambia la ubicación mediante el flujo auditado.');
         if(value&&!uuid.test(value))throw new Error('Ubicación inválida.');
       }
+      if(key==='ip_address'&&value&&!AssetForm.validateIPv4(value))throw new Error('Dirección IP inválida.');
       if(key==='operational_state'&&(!Object.hasOwn(states,value)||
         ((value==='retired'||original?.operational_state==='retired')&&original?.operational_state!==value)))
         throw new Error('Utiliza el flujo de baja controlada.');
@@ -796,11 +799,12 @@
     });
   }
   function mountRecordEditor(host,api,entity,original,categories,actions){
+    if(entity==='asset'&&!AssetForm)throw new Error('Formulario de activo no disponible');
     const doc=host.ownerDocument,el=(tag,text,cls)=>{
       const n=doc.createElement(tag);if(text!==null&&text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n;
     };
     const form=el('form',null,'inv-panel inv-record-editor'),fieldset=el('fieldset',null,'inv-editor-fields');
-    const isAsset=entity==='asset',noun={asset:'activo',person:'empleado',location:'ubicación',product:'producto'}[entity],inputs=new Map();
+    const isAsset=entity==='asset',noun={asset:'activo',person:'empleado',location:'ubicación',product:'producto'}[entity],inputs=new Map(),fieldCaptions=new Map(),fieldDefaults=new Map();
     const recordId=original?.id||globalThis.crypto.randomUUID(),expected=original?.revision||0;
     const status=el('p',null,'inv-status');status.setAttribute('role','status');
     const reference=el('p',null,'inv-muted inv-record-reference');
@@ -811,7 +815,9 @@
     for(const [key,label,max,required] of recordSpecs[entity]){
       if(isAsset&&key==='location_id')continue; // Asset locations retired from UI; never clear existing values.
       if(original&&(key==='category_code'||key==='operational_state'&&original.operational_state==='retired'))continue;
-      const wrap=el('label',label),selected=['category_code','operational_state'].includes(key);
+      const wrap=el('label'),caption=isAsset?el('span',label,'inv-field-label'):null;
+      if(caption)wrap.append(caption);
+      const selected=['category_code','operational_state'].includes(key);
       const input=el(selected?'select':'input');
       input.required=required;
       if(selected){
@@ -823,12 +829,22 @@
         input.type='text';input.maxLength=max;input.autocomplete='off';input.value=original?.[key]??'';
       }
       inputs.set(key,input);wrap.append(input);fieldset.append(wrap);
+      if(caption)fieldCaptions.set(input,caption);
+      if(caption)fieldDefaults.set(input,label);
     }
     const category=inputs.get('category_code');
     const isSim=()=>isAsset&&(original?.category_code||category?.value)==='sim';
     const simInputs=new Map();
+    let confirmLabel=null,confirmCheck=null,folioToken=0,previousCategory=original?.category_code||'',syncCategory=null;
+    function currentCategory(){return original?.category_code||category?.value||'';}
+    function currentConfig(){return AssetForm.configFor(currentCategory());}
+    function hasCategory(){return !isAsset||!!currentConfig();}
+    function setFieldLabel(input,text){
+      const caption=fieldCaptions.get(input);
+      if(caption&&text)caption.textContent=text;
+    }
     if(isAsset){
-      const brand=inputs.get('brand'),serial=inputs.get('serial_number');
+      const brand=inputs.get('brand'),serial=inputs.get('serial_number'),assetTag=inputs.get('asset_tag');
       let otherBrand=brand.value,otherSerial=serial.value,simBrand='',simSerial='',wasSim=false;
       if(!original){
         for(const kind of ['iccid','chip_code','phone_number','notes']){
@@ -846,12 +862,49 @@
         }
         bindSimPredictions(simInputs.get('iccid'),serial,simInputs.get('chip_code'));
       }
-      function syncCategory(){
-        const sim=isSim();
-        for(const key of ['model','model_number','device_name']){
-          const input=inputs.get(key);
-          input.disabled=sim;
-          input.parentElement.hidden=sim;
+      const folioHint=el('span','El folio definitivo se asigna al guardar.','inv-muted');
+      folioHint.setAttribute('aria-hidden','true');
+      if(assetTag&&assetTag.parentElement)assetTag.parentElement.append(folioHint);
+      async function previewFolio(code){
+        const token=++folioToken;
+        if(!assetTag)return;
+        assetTag.value='';assetTag.placeholder='Calculando folio…';
+        if(typeof api.previewFolio!=='function'){assetTag.placeholder='Se asignará al guardar';return;}
+        try{
+          const folio=await api.previewFolio(code);
+          if(token!==folioToken||currentCategory()!==code)return;
+          assetTag.value=typeof folio==='string'?folio:'';
+          assetTag.placeholder=assetTag.value?'Vista previa; se confirma al guardar':'Se asignará al guardar';
+        }catch(_){
+          if(token===folioToken)assetTag.placeholder='Se asignará al guardar';
+        }
+      }
+      function clearIncompatible(previous,next){
+        if(!previous||!next||previous===next)return;
+        if(AssetForm.isAutoFolio(previous)){
+          const tag=inputs.get('asset_tag');
+          if(tag)tag.value='';
+        }
+        if(previous==='sim'||next==='sim')return;
+        const config=AssetForm.configFor(next);
+        if(!config)return;
+        for(const [key,input] of inputs){
+          if(key==='category_code'||config.fields.includes(key))continue;
+          if(input.value)input.value='';
+        }
+      }
+      syncCategory=function(){
+        const code=currentCategory(),config=AssetForm.configFor(code),sim=AssetForm.isSpecial(code,'sim');
+        // Una categoría histórica desconocida conserva la edición de sus campos básicos.
+        const legacy=!config&&!!original&&!!code;
+        const shown=config||(legacy?{fields:Array.from(inputs.keys()).filter(k=>k!=='category_code'&&k!=='ip_address')}:null);
+        for(const [key,input] of inputs){
+          if(key==='category_code')continue;
+          const visible=!!shown&&shown.fields.includes(key)&&!(sim&&['model','model_number','device_name'].includes(key));
+          input.parentElement.hidden=!visible;
+          input.disabled=!visible;
+          const label=AssetForm.labelFor(code,key,fieldDefaults.get(input));
+          if(label)setFieldLabel(input,label);
         }
         for(const input of simInputs.values()){
           input.disabled=!sim;
@@ -867,19 +920,37 @@
           }
           wasSim=sim;
         }
-      }
-      category?.addEventListener('change',syncCategory);
-      syncCategory();
+        const auto=!original&&AssetForm.isAutoFolio(code);
+        if(assetTag){
+          assetTag.readOnly=auto;
+          if(auto)assetTag.dataset.autoFolio='true';else delete assetTag.dataset.autoFolio;
+          if(auto){void previewFolio(code);}
+          else{folioToken++;assetTag.placeholder='';}
+        }
+        folioHint.hidden=!auto;
+        if(confirmLabel)confirmLabel.hidden=!shown;
+        if(confirmCheck)confirmCheck.disabled=!shown;
+        save.hidden=!shown;
+      };
+      category?.addEventListener('change',()=>{
+        const next=category.value;
+        clearIncompatible(previousCategory,next);
+        previousCategory=next;
+        syncCategory();
+        update();
+      });
     }
     if(!original){
-      const confirm=el('label',null,'inv-editor-confirm'),check=el('input');check.type='checkbox';check.required=true;
-      confirm.append(check,el('span',({asset:'Verifiqué que este equipo no esté registrado en el catálogo.',person:'Verifiqué que esta persona no esté registrada en el directorio.',location:'Verifiqué que la ubicación no esté registrada.',product:'Verifiqué que el producto no esté registrado.'})[entity]));
-      fieldset.append(confirm);
+      confirmLabel=el('label',null,'inv-editor-confirm');confirmCheck=el('input');confirmCheck.type='checkbox';confirmCheck.required=true;
+      confirmLabel.append(confirmCheck,el('span',({asset:'Verifiqué que este equipo no esté registrado en el catálogo.',person:'Verifiqué que esta persona no esté registrada en el directorio.',location:'Verifiqué que la ubicación no esté registrada.',product:'Verifiqué que el producto no esté registrado.'})[entity]));
+      fieldset.append(confirmLabel);
     }
+    if(isAsset)syncCategory();
     function report(message,tone){status.textContent=message;status.dataset.tone=tone||'';}
     function update(){
       fieldset.disabled=busy||!!pending||finished||stale;
-      save.disabled=busy||finished||stale;
+      save.disabled=busy||finished||stale||!hasCategory();
+      save.hidden=!hasCategory();
       save.textContent=busy?'Guardando…':pending?'Reintentar misma solicitud':'Guardar';
       cancel.disabled=busy;
       cancel.textContent=finished?(entity==='location'||entity==='product'?'Volver al catálogo':'Ver ficha'):stale?'Volver a consultar':uncertain?'Salir sin verificar':'Cancelar';
@@ -897,8 +968,9 @@
     form.addEventListener('submit',async e=>{
       e.preventDefault();if(busy||finished||stale||!actions.valid())return;
       if(!pending){
+        if(isAsset&&!hasCategory()){report('Selecciona una categoría.','error');return;}
         try{
-          const values=Object.fromEntries([...inputs].filter(([,input])=>!input.disabled).map(([key,input])=>[key,input.value]));
+          const values=Object.fromEntries([...inputs].filter(([key,input])=>!input.disabled&&!(isAsset&&AssetForm.payloadExcluded(currentCategory(),key))).map(([key,input])=>[key,input.value]));
           let fields=buildRecordFields(entity,original,values);
           if(isSim()&&!original){
             const ids=Object.fromEntries([...simInputs].filter(([,input])=>input.value.trim()).map(([k,input])=>[k,input.value]));
@@ -916,7 +988,13 @@
       busy=false;
       if(result?.status==='saved'&&result.revision===expected+1){
         finished=true;uncertain=false;pending=null;
-        report(isSim()?'SIM guardada.':'Guardado confirmado · revisión '+result.revision+'.','success');
+        if(isAsset&&AssetForm.isAutoFolio(currentCategory())){
+          report('Guardado confirmado · revisión '+result.revision+'.','success');
+          try{
+            const data=await api.assetDetail(recordId),folio=data?.asset?.asset_tag;
+            if(actions.valid()&&folio)report('Guardado confirmado · folio '+folio+' · revisión '+result.revision+'.','success');
+          }catch(_){/* el alta ya está confirmada */}
+        }else report(isSim()?'SIM guardada.':'Guardado confirmado · revisión '+result.revision+'.','success');
       }else if(!uncertain&&result?.status==='stale'){
         stale=true;pending=null;report('El registro cambió desde que abriste la ficha. Vuelve a consultarlo antes de editar.','error');
       }else if(!uncertain&&result?.status==='duplicate'&&isSim()){
@@ -934,6 +1012,7 @@
     if(entity==='product')form.append(el('p','Un producto identifica existencias por cantidad; no crea activos individuales ni modifica cantidades.','inv-muted'));
     if(original&&isAsset)form.append(el('p',original.category_label+(isSim()?'':' · Revisión '+expected)+(original.operational_state==='retired'?' · Retirado':''),'inv-muted'));
     form.append(fieldset,controls,status,reference);
+    update();
     host.replaceChildren(form);
   }
 
@@ -2346,6 +2425,7 @@
         const isMobile=['scanner','phone','tablet'].includes(a.category_code);
         const facts=[['Serie',a.serial_number],['Folio',a.asset_tag],['Marca',a.brand],['Modelo',a.model],['Número de modelo',a.model_number],['Nombre del equipo',a.device_name],['Revisión',a.revision]];
         if(a.category_code==='sim')facts.splice(3);
+        if(a.category_code==='printer')facts.splice(facts.length-1,0,['Dirección IP',a.ip_address]);
         if(isMobile)facts.splice(2,0,['Número telefónico (SIM)',visiblePhoneNumbers(data.phone_numbers).join(' · ')||'Sin número registrado']);
         for(const [label,value] of facts){
           const fact=el('div',null,'inv-asset-fact');fact.append(el('dt',label),el('dd',value??'—'));dl.append(fact);

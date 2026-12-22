@@ -13,6 +13,7 @@ const EXPECTED = [
   ['assets/inventory-import-view.js', 'InventoryImportView'],
   ['assets/inventory-responsiva.js', 'InventoryResponsiva'],
   ['assets/inventory-responsiva-docx.js', 'InventoryResponsivaDocx'],
+  ['assets/inventory-asset-form.js', 'InventoryAssetForm'],
   ['assets/inventory-workspace.js', 'InventoryWorkspace']
 ];
 

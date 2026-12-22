@@ -186,6 +186,79 @@ do $$ begin
 end; $$;
 rollback;
 
+-- Folios automáticos de accesorios/baterías/cargadores y dirección IP de impresoras.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $$
+declare
+  a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); q uuid:=gen_random_uuid();
+  req uuid:=gen_random_uuid(); preview text; preview_after text; tag text;
+begin
+  preview:=public.inventory_folio_preview('accessory');
+  if preview<>public.inventory_folio_preview('accessory') then raise exception 'preview consumed a folio'; end if;
+  if preview!~'^ACC-[0-9]{6,10}$' then raise exception 'unexpected preview %',preview; end if;
+  if public.inventory_save_record(req,'asset',a,0,'{"category_code":"accessory","operational_state":"operational","serial_number":"SYN-ACC"}')<>1 then raise exception 'accessory create'; end if;
+  select asset_tag into tag from public.inventory_assets where id=a;
+  if tag<>preview then raise exception 'preview % differs from assigned %',preview,tag; end if;
+  preview_after:=public.inventory_folio_preview('accessory');
+  if substring(preview_after from '[0-9]+$')::bigint<>substring(tag from '[0-9]+$')::bigint+1 then raise exception 'preview after is not the next value: % / %',preview_after,tag; end if;
+  if public.inventory_save_record(req,'asset',a,0,'{"category_code":"accessory","operational_state":"operational","serial_number":"SYN-ACC"}')<>1 then raise exception 'accessory retry'; end if;
+  if public.inventory_folio_preview('accessory')<>preview_after then raise exception 'retry consumed a folio'; end if;
+  if (select count(*) from public.inventory_assets where id=a)<>1 then raise exception 'retry duplicated asset'; end if;
+  if public.inventory_save_record(gen_random_uuid(),'asset',b,0,'{"category_code":"battery","operational_state":"operational","asset_tag":"MANUAL"}')<>1 then raise exception 'battery create'; end if;
+  select asset_tag into tag from public.inventory_assets where id=b;
+  if tag!~'^BAT-[0-9]{6,10}$' then raise exception 'client folio was not replaced: %',tag; end if;
+  if public.inventory_save_record(gen_random_uuid(),'asset',c,0,'{"category_code":"charger","operational_state":"operational"}')<>1 then raise exception 'charger create'; end if;
+  if (select asset_tag from public.inventory_assets where id=c)!~'^CAR-[0-9]{6,10}$' then raise exception 'charger folio'; end if;
+  if (select count(distinct asset_tag) from public.inventory_assets where id in (a,b,c))<>3 then raise exception 'duplicate generated folio'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"computer","operational_state":"operational","asset_tag":"ACC-999999"}');
+    raise exception 'reserved prefix outside its category accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',a,1,'{"asset_tag":"ACC-999999"}');
+    raise exception 'generated folio was replaced';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform nextval('inventory_private.folio_accessory_seq');
+    raise exception 'sequence exposed to client';
+  exception when insufficient_privilege then null; end;
+  if public.inventory_save_record(gen_random_uuid(),'asset',p,0,'{"category_code":"printer","operational_state":"operational","ip_address":"192.168.1.10"}')<>1 then raise exception 'printer ip'; end if;
+  if (select ip_address from public.inventory_assets where id=p)<>'192.168.1.10' then raise exception 'ip lost'; end if;
+  if public.inventory_asset_detail(p)->'asset'->>'ip_address'<>'192.168.1.10' then raise exception 'ip missing in detail'; end if;
+  if public.inventory_save_record(gen_random_uuid(),'asset',p,1,'{"ip_address":null}')<>2 then raise exception 'ip clear'; end if;
+  if (select ip_address from public.inventory_assets where id=p) is not null then raise exception 'ip not cleared'; end if;
+  if public.inventory_save_record(gen_random_uuid(),'asset',p,2,'{"ip_address":"0.0.0.0"}')<>3 then raise exception 'ip zero'; end if;
+  if public.inventory_save_record(gen_random_uuid(),'asset',p,3,'{"ip_address":"255.255.255.255"}')<>4 then raise exception 'ip max'; end if;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',p,4,'{"ip_address":"01.2.3.4"}');
+    raise exception 'leading zero ip accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"printer","operational_state":"operational","ip_address":"999.1.1.1"}');
+    raise exception 'invalid ip accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.inventory_save_record(gen_random_uuid(),'asset',gen_random_uuid(),0,'{"category_code":"computer","operational_state":"operational","ip_address":"192.168.1.10"}');
+    raise exception 'ip outside printer accepted';
+  exception when invalid_parameter_value then null; end;
+  if public.inventory_save_record(gen_random_uuid(),'asset',q,0,'{"category_code":"computer","operational_state":"operational","ip_address":null}')<>1 then raise exception 'null ip on computer'; end if;
+end;
+$$;
+rollback;
+
+-- El CHECK de la columna también rechaza una IP inválida por inserción directa.
+begin;
+do $$ begin
+  begin
+    insert into public.inventory_assets(id,category_code,operational_state,ip_address)
+      values (gen_random_uuid(),'printer','operational','999.1.1.1');
+    raise exception 'invalid ip column accepted';
+  exception when check_violation then null; end;
+end; $$;
+rollback;
+
 begin;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000005',true);

@@ -1,5 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
+globalThis.InventoryAssetForm=require('../assets/inventory-asset-form.js');
 const {access,contextKey,normalizeDashboard}=require('../assets/inventory-workspace.js');
 const user=(role,department,isSuperAdmin=false,active=true)=>({id:'demo',role,department,isSuperAdmin,active});
 test('active IT and global admins can read, only authorized admins import',()=>{
@@ -858,9 +859,10 @@ test('Observaciones llegan a la RPC con revisión, permiten borrado y conservan 
 
 function assetCatalogFixture(options={},route='assets',role='member'){
   const doc={createElement(tag){return {
-    tag,ownerDocument:doc,children:[],events:{},value:'',
+    tag,ownerDocument:doc,children:[],events:{},value:'',dataset:{},
     append(...items){for(const item of items)item.parentElement=this;this.children.push(...items);},
-    prepend(item){this.children.unshift(item);},
+    prepend(item){item.parentElement=this;this.children.unshift(item);},
+    insertBefore(item,reference){const index=this.children.indexOf(reference);if(index<0)throw new Error('referencia ausente');item.parentElement=this;this.children.splice(index,0,item);return item;},
     replaceChildren(...items){this.children=items;},remove(){},
     addEventListener(name,fn){this.events[name]=fn;},
     setAttribute(key,value){this[key]=value;}
@@ -868,7 +870,10 @@ function assetCatalogFixture(options={},route='assets',role='member'){
   const host=doc.createElement('div');
   const calls=[],pending=[];
   const api={onInvalidated(){},assetPage(filters){calls.push(filters);return new Promise(resolve=>pending.push(resolve));},
-    dashboard(){calls.push('editor');return new Promise(()=>{});}};
+    dashboard(){calls.push('editor');return options.dashboard?Promise.resolve(options.dashboard):new Promise(()=>{});},
+    previewFolio(category){calls.push(['preview',category]);return Promise.resolve(options.folio||'ACC-000001');},
+    saveRecord(request){calls.push(['save',request]);return Promise.resolve(options.saveResult||{status:'saved',revision:1});},
+    assetDetail(id){calls.push(['detail',id]);return Promise.resolve(options.assetDetail||{asset:{id,asset_tag:options.assignedFolio||'ACC-000007'}});}};
   const record=(...args)=>{calls.push(args);return new Promise(resolve=>pending.push(resolve));};
   Object.assign(api,{stockPage:record,personPage:record,referencePage:record,locationFilterOptions:async()=>[]});
   const view=require('../assets/inventory-workspace.js').mount(host,user(role,'it'),route,api,options);
@@ -1009,4 +1014,146 @@ test('ICCID sugiere serie y CHIP CODE sin letra y respeta correcciones manuales'
   serial.value='manual';chip.value='000000002A';
   type('1234567000000000003');
   assert.equal(serial.value,'manual');assert.equal(chip.value,'000000002A');
+});
+
+function inventoryDashboard(){
+  const labels={accessory:'Accesorio',battery:'Batería',charger:'Cargador',computer:'Equipo de cómputo',scanner:'Escáner',printer:'Impresora',tablet:'Tablet',sim:'SIM',phone:'Telefonía'};
+  return {total:0,in_custody:0,available:0,repair:0,in_storage:0,warranty:0,damaged:0,return_to_puebla:0,unknown:0,retired:0,lost:0,stock_units:0,
+    categories:Object.entries(labels).map(([code,label])=>({code,label,active:true,total:0}))};
+}
+async function openAssetEditor(options={}){
+  const fixture=assetCatalogFixture({dashboard:inventoryDashboard(),...options});
+  const register=fixture.heading.children[1];
+  register.events.click();
+  await new Promise(setImmediate);
+  const form=fixture.content.children[0];
+  assert.ok(form&&form.children&&form.children.length>=4,'editor de activo montado');
+  const fieldset=form.children[1],controls=form.children[2],status=form.children[3];
+  const field=(text)=>fieldset.children.find(n=>n.textContent===text||(n.children[0]&&n.children[0].textContent===text));
+  const input=(text)=>{const wrap=field(text);return wrap&&wrap.children.find(c=>['input','select','textarea'].includes(c.tag));};
+  const confirm=fieldset.children.find(n=>n.className==='inv-editor-confirm');
+  const visible=()=>fieldset.children.filter(n=>!n.hidden&&n!==confirm).map(n=>n.children[0]&&n.children[0].className==='inv-field-label'?n.children[0].textContent:n.textContent);
+  return {...fixture,form,fieldset,controls,status,save:controls.children[0],cancel:controls.children[1],confirm,field,input,visible};
+}
+function settle(){return new Promise((resolve)=>setImmediate(resolve));}
+
+test('El alta de activo muestra solo la categoría hasta elegirla',async()=>{
+  const editor=await openAssetEditor();
+  assert.equal(editor.field('Categoría').hidden,undefined);
+  assert.equal(editor.save.hidden,true);
+  assert.equal(editor.save.disabled,true);
+  assert.equal(editor.confirm.hidden,true);
+  assert.equal(editor.confirm.children[0].disabled,true);
+  assert.ok(!editor.cancel.hidden);
+  for(const label of ['Folio','Número de serie','Marca','Modelo','Número de modelo','Nombre del equipo','Dirección IP','Estado físico','ICCID'])
+    assert.equal(editor.field(label).hidden,true,label);
+  editor.form.events.submit({preventDefault(){}});
+  assert.equal(editor.status.textContent,'Selecciona una categoría.');
+  assert.equal(editor.calls.some(c=>Array.isArray(c)&&c[0]==='save'),false);
+});
+
+test('Las nueve categorías muestran exclusivamente sus campos',async()=>{
+  const editor=await openAssetEditor();
+  const base=['Categoría','Folio','Número de serie','Marca'];
+  const expected={
+    computer:[...base,'Modelo','Número de modelo','Nombre del equipo','Estado físico'],
+    tablet:[...base,'Modelo','Número de modelo','Estado físico'],
+    phone:[...base,'Modelo','Número de modelo','Estado físico'],
+    scanner:[...base,'Modelo','Nombre SOTI','Estado físico'],
+    printer:[...base,'Modelo','Nombre SOTI','Dirección IP','Estado físico'],
+    accessory:[...base,'Modelo','Estado físico'],
+    battery:[...base,'Modelo','Estado físico'],
+    charger:[...base,'Modelo','Estado físico'],
+    sim:['Categoría','Folio','ICCID','Número de serie','Marca','Estado físico','CHIP CODE','Número telefónico','Observaciones / Notas']
+  };
+  assert.deepEqual(Object.keys(expected).sort(),['accessory','battery','charger','computer','phone','printer','scanner','sim','tablet']);
+  for(const [code,labels] of Object.entries(expected)){
+    editor.input('Categoría').value=code;
+    editor.input('Categoría').events.change();
+    await settle();
+    assert.deepEqual(editor.visible(),labels,code);
+    assert.equal(editor.save.hidden,false,code);
+    assert.equal(editor.save.disabled,false,code);
+    assert.equal(editor.confirm.hidden,false,code);
+  }
+});
+
+test('El folio automático es de solo lectura y se previsualiza solo en Accesorios, Baterías y Cargadores',async()=>{
+  const editor=await openAssetEditor();
+  const category=editor.input('Categoría'),folio=editor.input('Folio');
+  for(const code of ['accessory','battery','charger']){
+    category.value=code;category.events.change();await settle();
+    assert.equal(folio.readOnly,true,code);
+    assert.equal(folio.dataset.autoFolio,'true',code);
+    assert.equal(folio.value,'ACC-000001',code);
+    assert.deepEqual(editor.calls.filter(c=>Array.isArray(c)&&c[0]==='preview').pop(),['preview',code]);
+  }
+  category.value='computer';category.events.change();await settle();
+  assert.equal(folio.readOnly,false);
+  assert.equal(folio.dataset.autoFolio,undefined);
+});
+
+test('Cambiar de categoría limpia campos incompatibles y conserva los compatibles',async()=>{
+  const editor=await openAssetEditor();
+  const category=editor.input('Categoría');
+  category.value='computer';category.events.change();await settle();
+  editor.input('Número de modelo').value='MN-1';
+  editor.input('Nombre del equipo').value='Equipo 1';
+  category.value='scanner';category.events.change();await settle();
+  assert.equal(editor.input('Número de modelo').value,'');
+  assert.equal(editor.input('Nombre SOTI').value,'Equipo 1');
+  editor.input('Nombre SOTI').value='SOTI 1';
+  category.value='tablet';category.events.change();await settle();
+  assert.equal(editor.input('Nombre del equipo').value,'');
+  category.value='printer';category.events.change();await settle();
+  editor.input('Dirección IP').value='192.168.1.10';
+  category.value='accessory';category.events.change();await settle();
+  assert.equal(editor.input('Folio').value,'ACC-000001');
+  category.value='computer';category.events.change();await settle();
+  assert.equal(editor.input('Dirección IP').value,'');
+  assert.equal(editor.input('Folio').value,'');
+});
+
+test('SIM conserva el intercambio de marca y serie del alta existente',async()=>{
+  const editor=await openAssetEditor();
+  const category=editor.input('Categoría');
+  category.value='computer';category.events.change();await settle();
+  editor.input('Marca').value='Marca equipo';
+  editor.input('Número de serie').value='SERIE-EQUIPO';
+  category.value='sim';category.events.change();await settle();
+  assert.equal(editor.input('Marca').value,'');
+  assert.equal(editor.input('Número de serie').value,'');
+  category.value='computer';category.events.change();await settle();
+  assert.equal(editor.input('Marca').value,'Marca equipo');
+  assert.equal(editor.input('Número de serie').value,'SERIE-EQUIPO');
+});
+
+test('El payload omite campos ocultos y folios automáticos, valida IP e informa el folio definitivo',async()=>{
+  const editor=await openAssetEditor();
+  const category=editor.input('Categoría');
+  category.value='accessory';category.events.change();await settle();
+  editor.form.events.submit({preventDefault(){}});
+  await settle();await settle();
+  const saved=editor.calls.filter(c=>Array.isArray(c)&&c[0]==='save').pop()[1];
+  assert.equal(saved.fields.category_code,'accessory');
+  assert.equal(saved.fields.operational_state,'unknown');
+  assert.equal(Object.hasOwn(saved.fields,'asset_tag'),false);
+  assert.equal(Object.hasOwn(saved.fields,'model_number'),false);
+  assert.equal(Object.hasOwn(saved.fields,'device_name'),false);
+  assert.equal(Object.hasOwn(saved.fields,'ip_address'),false);
+  assert.deepEqual(editor.calls.filter(c=>Array.isArray(c)&&c[0]==='detail').pop(),['detail',saved.id]);
+  assert.match(editor.status.textContent,/ACC-000007/);
+
+  const printer=await openAssetEditor();
+  printer.input('Categoría').value='printer';printer.input('Categoría').events.change();await settle();
+  printer.input('Dirección IP').value='999.1.1.1';
+  printer.form.events.submit({preventDefault(){}});
+  assert.equal(printer.status.textContent,'Dirección IP inválida.');
+  assert.equal(printer.calls.some(c=>Array.isArray(c)&&c[0]==='save'),false);
+  printer.input('Dirección IP').value='192.168.1.10';
+  printer.form.events.submit({preventDefault(){}});
+  await settle();
+  const printerSaved=printer.calls.filter(c=>Array.isArray(c)&&c[0]==='save').pop()[1];
+  assert.equal(printerSaved.fields.ip_address,'192.168.1.10');
+  assert.equal(Object.hasOwn(printerSaved.fields,'model_number'),false);
 });
