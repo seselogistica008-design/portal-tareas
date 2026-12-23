@@ -894,7 +894,10 @@
       '<div class="splan-filters" data-splan-filters role="group" aria-label="Filtrar correos" hidden>' + filterButtonsHTML() + '</div>' +
       '<form class="splan-bulk-host" data-splan-bulk-host hidden>' +
         '<label for="splan-bulk-host-input">Anfitrión para todos los QR' +
-          '<input id="splan-bulk-host-input" type="text" maxlength="180" autocomplete="off" data-splan-bulk-host-input>' +
+          '<input id="splan-bulk-host-input" type="text" maxlength="180" autocomplete="off" placeholder="Conservar cada nombre" data-splan-bulk-host-input>' +
+        '</label>' +
+        '<label for="splan-bulk-host-email">Correo del anfitrión para todos los QR' +
+          '<input id="splan-bulk-host-email" type="email" maxlength="254" autocomplete="off" placeholder="Conservar cada correo" data-splan-bulk-host-email>' +
         '</label>' +
         '<div class="splan-bulk-host-actions">' +
           '<button type="submit" class="btn btn-primary btn-sm">Aplicar a todos</button>' +
@@ -1021,32 +1024,20 @@
     if (form) form.hidden = true;
   }
 
-  function dominantHost() {
-    const counts = Object.create(null);
-    const labels = Object.create(null);
-    let best = '';
-    let bestCount = 0;
-    state.files.forEach(function (entry) {
-      const value = entry && typeof entry.host === 'string' ? entry.host.trim() : '';
-      if (!value) return;
-      const key = value.toLocaleLowerCase('es');
-      counts[key] = (counts[key] || 0) + 1;
-      labels[key] = value;
-      if (counts[key] > bestCount) {
-        best = key;
-        bestCount = counts[key];
-      }
-    });
-    return best ? labels[best] : '';
+  function commonHostValue(field) {
+    const value = state.files[0][field] || '';
+    return state.files.every(function (entry) { return entry[field] === value; }) ? value : '';
   }
 
   function openBulkHost() {
     const form = bulkHostForm();
     if (!form || !state.files.length) return;
     const input = form.querySelector('[data-splan-bulk-host-input]');
+    const emailInput = form.querySelector('[data-splan-bulk-host-email]');
     form.hidden = false;
+    if (emailInput) emailInput.value = commonHostValue('hostEmail');
     if (input) {
-      input.value = dominantHost();
+      input.value = commonHostValue('host');
       input.focus();
       if (input.select) input.select();
     }
@@ -1063,9 +1054,11 @@
     if (!form || !state.files.length) return;
     const input = form.querySelector('[data-splan-bulk-host-input]');
     const value = input ? repairText(input.value.trim()) : '';
-    if (!value) {
+    const emailInput = form.querySelector('[data-splan-bulk-host-email]');
+    const email = emailInput ? emailInput.value.trim() : '';
+    if (!value && !email) {
       if (input) input.focus();
-      setStatus('Escribe el nombre del anfitrión para todos los QR.', 'warn');
+      setStatus('Escribe el nombre o el correo del anfitrión para todos los QR.', 'warn');
       return;
     }
     if (value.length > 180 || /[\u0000-\u001f\u007f]/.test(value)) {
@@ -1076,9 +1069,12 @@
     let changed = 0;
     const newlyReady = [];
     state.files.forEach(function (entry) {
-      if (entry.host === value) return;
+      const host = value || entry.host;
+      const hostEmail = email || entry.hostEmail;
+      if (entry.host === host && entry.hostEmail === hostEmail) return;
       const wasOk = entry.status === 'ok';
-      entry.host = value;
+      entry.host = host;
+      entry.hostEmail = hostEmail;
       entry.visitKey = buildVisitKey(entry);
       changed += 1;
       if (!wasOk) newlyReady.push(entry);
@@ -1091,7 +1087,7 @@
     renderList();
     setStatus(changed
       ? 'Anfitrión actualizado en ' + changed + ' ' + (changed === 1 ? 'correo' : 'correos') + '.'
-      : 'Todos los correos ya tenían ese anfitrión.', changed ? 'ok' : 'info');
+      : 'Los datos del anfitrión ya coinciden.', changed ? 'ok' : 'info');
   }
 
   /* Carga de archivos ----------------------------------------------------- */
