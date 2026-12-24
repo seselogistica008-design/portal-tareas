@@ -88,37 +88,10 @@
     { id: 'forest', name: 'Bosque', primary: '#15803d', accent: '#0ea5e9' },
     { id: 'graphite', name: 'Grafito', primary: '#334155', accent: '#f59e0b' }
   ];
-  // Mismo UUID verificado que usa assets/splan.js para el detalle de SPLAN.
-  const SPECIAL_PROFILE_ID = '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780';
+  const PRIVATE_SPACE_MEMBER_ID = '1eb0a42a-e1b2-4c40-9be9-fc1c0320f780';
   const PRIVATE_SPACE_OWNER_ID = 'c9881ce9-c55c-40fa-9cf0-12adcb67f62d';
   // Solo controla la entrada visible; RLS valida el acceso real en Supabase.
-  const PRIVATE_SPACE_IDS = [SPECIAL_PROFILE_ID, PRIVATE_SPACE_OWNER_ID];
-  const REFLECTION_KEY = 'tareas-reflection-v1:' + SPECIAL_PROFILE_ID;
-  const REFLECTIONS = [
-    { text: 'Nunca olvides lo valiosa que eres. Tu presencia hace una diferencia muy bonita.', kind: 'Para ti' },
-    { text: 'Eres una persona muy especial. Espero que nunca dudes de lo mucho que vales.', kind: 'Para ti' },
-    { text: 'No olvides que hay alguien que te aprecia muchísimo y que desea verte feliz.', kind: 'Para ti' },
-    { text: 'Tu esfuerzo, tu corazón y tu forma de ser tienen un valor enorme.', kind: 'Para ti' },
-    { text: 'Que hoy recuerdes lo importante que eres, para Dios y para quienes te queremos.', kind: 'Para ti' },
-    { text: 'Te quiero mucho, Berita de mi corazón 💖', kind: 'Para ti' },
-    { text: 'Te quiero muchoteee 🥰💕', kind: 'Para ti' },
-    { text: 'Me importas mucho y lo sabes 💗✨', kind: 'Para ti' },
-    { text: 'Eres una personita muy especial para mí 🌷💫', kind: 'Para ti' },
-    { text: 'Gracias por estar, Berita. Te quiero un montón 🤍💐', kind: 'Para ti' },
-    { text: 'Dios te formó con cuidado y con propósito. Tu vida tiene un valor que no depende de lo que otros opinen. ❤️', kind: 'Reflexión', ref: 'Inspirada en Salmos 139:14 (NBLA)' },
-    { text: 'No estás sola: hay una presencia que te acompaña y te sostiene incluso cuando sientes miedo. 💖', kind: 'Reflexión', ref: 'Inspirada en Isaías 41:10 (NBLA)' },
-    { text: 'Su amor por ti no es pasajero. Es un amor que permanece y te invita a descansar en él. 💗', kind: 'Reflexión', ref: 'Inspirada en Jeremías 31:3 (NBLA)' },
-    { text: 'La fuerza para seguir no tiene que venir solo de ti; también puedes apoyarte en Dios. 💕', kind: 'Reflexión', ref: 'Inspirada en Filipenses 4:13 (NBLA)' },
-    { text: 'La dignidad y la fortaleza no dependen de la aprobación de otros. Puedes caminar con seguridad. 💓', kind: 'Reflexión', ref: 'Inspirada en Proverbios 31:25 (NBLA)' },
-    { text: 'Aun cuando todo se sienta inestable, hay una presencia que te da seguridad y te sostiene. 💞', kind: 'Reflexión', ref: 'Inspirada en Salmos 46:5 (NBLA)' },
-    { text: 'El amor de Dios es paciente y bondadoso; no se rinde, no guarda rencor y se alegra con la verdad. Ese amor también te sostiene a ti. 💝', kind: 'Reflexión', ref: 'Inspirada en 1 Corintios 13:4-7 (NBLA)' },
-    { text: 'Dios es el Padre que consuela. En los días difíciles, Él puede darte fuerzas y acompañarte con su ternura. 💟', kind: 'Reflexión', ref: 'Inspirada en 2 Corintios 1:3-4 (NBLA)' },
-    { text: 'No tienes que poder con todo por tu cuenta: la gracia de Dios se muestra fuerte incluso en tu debilidad. ❤️', kind: 'Reflexión', ref: 'Inspirada en 2 Corintios 12:9 (NBLA)' },
-    { text: 'A los ojos de Dios eres valiosa y honrada. Él te ama y te llama suya; tu valor no está en duda. 💖', kind: 'Reflexión', ref: 'Inspirada en Isaías 43:4 (NBLA)' },
-    { text: 'Dios se alegra por ti. Su amor te rodea y encuentra descanso en ti con alegría. 💗', kind: 'Reflexión', ref: 'Inspirada en Sofonías 3:17 (NBLA)' },
-    { text: 'Nada de lo alto ni de lo profundo, ni el pasado ni el futuro, puede separarte del amor de Dios. ❤️', kind: 'Reflexión', ref: 'Inspirada en Romanos 8:38-39 (NBLA)' },
-    { text: 'Eres una obra de Dios, creada con propósito para hacer cosas buenas que Él preparó para ti. 💕', kind: 'Reflexión', ref: 'Inspirada en Efesios 2:10 (NBLA)' }
-  ];
+  const PRIVATE_SPACE_IDS = [PRIVATE_SPACE_MEMBER_ID, PRIVATE_SPACE_OWNER_ID];
   const EMOJI_GROUPS = window.EMOJI_GROUPS || [];
   const EmojiShortcuts = window.EmojiShortcuts;
   const LIST_BATCH_SIZE = 100;
@@ -182,7 +155,6 @@
     resources: { q: '', category: 'all', favoritesOnly: false },
     library: { q: '', category: 'all', department: '', folderId: null },
     preferences: {},
-    reflectionIndex: null,
     privateRepliesOpen: {},
     privateReplyDrafts: {},
     cv: {
@@ -1925,30 +1897,6 @@ function authLayout(cardHTML) {
       '</section>';
   }
 
-  function reflectionCard() {
-    if (!state.user || state.user.id !== SPECIAL_PROFILE_ID) return '';
-    if (state.reflectionIndex === null) {
-      let index = 0;
-      try {
-        const last = parseInt(localStorage.getItem(REFLECTION_KEY), 10);
-        if (Number.isFinite(last)) index = (last + 1) % REFLECTIONS.length;
-        localStorage.setItem(REFLECTION_KEY, String(index));
-      } catch (error) {
-        /* Sin almacenamiento local: se muestra el primer mensaje. */
-      }
-      state.reflectionIndex = index;
-    }
-    const item = REFLECTIONS[state.reflectionIndex] || REFLECTIONS[0];
-    return '<section class="reflection-card" aria-label="Mensaje para ti">' +
-      '<span class="reflection-icon">' + icon('sparkles', 20) + '</span>' +
-      '<div>' +
-        '<p class="reflection-kind">' + esc(item.kind) + '</p>' +
-        '<p class="reflection-text">' + esc(item.text) + '</p>' +
-        (item.ref ? '<p class="reflection-ref">' + esc(item.ref) + '</p>' : '') +
-      '</div>' +
-    '</section>';
-  }
-
   function viewDashboard() {
     const me = state.user;
     const isAdmin = isSuperAdmin(me);
@@ -2087,7 +2035,6 @@ function authLayout(cardHTML) {
         });
 
     return '<div class="dash-aurora dash-nexus">' + head +
-    reflectionCard() +
     stats +
     '<div class="nexus-section-label">Tu jornada</div>' + '<div class="dash-grid">' +
       '<div class="stack">' +
@@ -2187,7 +2134,6 @@ function authLayout(cardHTML) {
           '<span class="hr-hero-tag">' + areaLabel + '</span>' +
         '</div>' +
       '</section>' +
-      reflectionCard() +
       stats +
       '<div class="dashboard-charts">' +
         chartCardHTML(admin ? 'Tareas del área' : 'Mis tareas', 'Por estado', statusBarsHTML(mine)) +
@@ -7917,7 +7863,6 @@ function authLayout(cardHTML) {
         state.authNotice = null;
         state.dashboardScope = 'mine';
         state.preferences = {};
-        state.reflectionIndex = null;
         resetTaskViewState();
         state.privateRepliesOpen = {};
         state.privateReplyDrafts = {};
