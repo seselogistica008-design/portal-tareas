@@ -1,30 +1,9 @@
-import { validSpecialImage } from '../../supabase/functions/_shared/special-image.ts';
 import { runNarrativeCv } from '../../supabase/functions/_shared/cv/narrative-analysis.ts';
 import type { StructuredProvider, StructuredRequest } from '../../supabase/functions/_shared/cv/ai/types.ts';
 
 function check(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
 }
-const bytes = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-
-Deno.test('special photo: structural format, dimensions and invalid input', () => {
-  const png = bytes('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=');
-  const webp = bytes('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA');
-  const corrupt = png.slice(); corrupt[0] = 0;
-  const large = png.slice(); new DataView(large.buffer).setUint32(16,1601);
-  const cases: [Uint8Array,string,boolean][] = [
-    [png,'image/png',true], [webp,'image/webp',true], [png,'image/webp',false],
-    [corrupt,'image/png',false], [png.slice(0,-1),'image/png',false],
-    [large,'image/png',false], [Uint8Array.from([...png,1]),'image/png',false],
-    [png,'image/jpeg',false], [png,'application/octet-stream',true],
-    [webp,'application/octet-stream',true], [png,'',true],
-    [webp,'IMAGE/WEBP; charset=binary',true], [corrupt,'application/octet-stream',false],
-    [png.slice(0,-1),'application/octet-stream',false],
-    [png,'image/svg+xml',false], [large,'application/octet-stream',false]
-  ];
-  for (const [data,mime,expected] of cases) check(validSpecialImage(data,mime)===expected, 'photo '+mime+' '+expected);
-});
-
 function provider(json: unknown) {
   const calls: StructuredRequest[] = [];
   const mock: StructuredProvider = {

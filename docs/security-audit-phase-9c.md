@@ -11,7 +11,7 @@ Continuación de `docs/security-audit-phase-9b.md`. Se inspeccionaron **metadato
 - Hay **28** funciones `SECURITY DEFINER` en `public` ejecutables por `authenticated`; **0** ejecutables por `anon` (verificación por `has_function_privilege`).
 - Todas las 28 fueron creadas por `postgres` y tienen `SET search_path TO ''` en `proconfig`. Esto reduce riesgos de resolución por `search_path`, pero **no reemplaza** la autorización de cada operación.
 - Las 28 presentan una referencia textual a `auth.uid()`, `auth.jwt()`, `current_setting` o una función auxiliar de autorización/identidad (`public.is_*`, `public.can_*`, `public.current_department`). Es una **comprobación sintáctica**, no prueba formal de corrección.
-- Cinco funciones tienen marcadores de escrituras SQL en sus cuerpos: `admin_delete_user`, `delete_library_document`, `merge_cv_candidates`, `special_message_mutate`, `update_cv_candidate_profile`. La detección es textual; no garantiza inventario exhaustivo de efectos indirectos o disparadores. `preview_cv_candidate_merge` es `VOLATILE`, aunque no fue clasificada como mutadora mediante este patrón.
+- Entre las funciones que tienen marcadores de escrituras SQL en sus cuerpos se encuentran `admin_delete_user`, `delete_library_document`, `merge_cv_candidates` y `update_cv_candidate_profile`. La detección es textual; no garantiza inventario exhaustivo de efectos indirectos o disparadores. `preview_cv_candidate_merge` es `VOLATILE`, aunque no fue clasificada como mutadora mediante este patrón.
 
 ## Comprobaciones reales de denegación (solo lectura)
 

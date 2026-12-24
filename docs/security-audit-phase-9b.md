@@ -31,7 +31,6 @@ Consultas de catálogo:
   - `admin_delete_user` verifica administrador general, impide autoeliminación y protege la existencia de al menos otro administrador general.
   - `delete_library_document` requiere sesión y autorización de gestión del departamento del documento.
   - `merge_cv_candidates`, `preview_cv_candidate_merge`, `update_cv_candidate_profile` comprueban rol administrador de CV/RH.
-  - `special_message_mutate` valida sesión activa y pertenencia a pareja autorizada; delimita acciones por emisor/receptor.
   - `can_view_library_storage_path`, `library_version_exists`, `get_visible_task_profiles` delegan restricciones a helpers y predicados de visibilidad; no son operaciones de escritura.
 - **Pendiente:** matriz de pruebas aisladas de autorización para las 28 funciones (administrador general/área, RH, miembro activo/inactivo y sin sesión), entradas inválidas y límites; no declarar seguridad funcional completa únicamente por observar un predicado. No revocar `EXECUTE` indiscriminadamente: algunas RPC se usan directamente y otras desde RLS.
 

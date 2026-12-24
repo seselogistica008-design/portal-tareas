@@ -775,218 +775,6 @@
     }
   }
 
-
-  // Private message UI. Authenticated data and photo blobs only live in memory.
-  let specialSession = { owner: null, role: null, loaded: false, busy: false, popupChecked: false };
-  let specialPhotoUrls = [];
-  function clearSpecialPhotoUrls() {
-    specialPhotoUrls.forEach(function (url) { URL.revokeObjectURL(url); });
-    specialPhotoUrls = [];
-  }
-  function specialCurrent(context) {
-    const me = DB.getSessionUser();
-    return context === specialSession && !!me && me.active && me.id === context.owner;
-  }
-  function resetSpecialSession(owner) {
-    specialSession = { owner: owner || null, role: null, loaded: false, busy: false, popupChecked: false };
-    if (modalRoot.querySelector('.special-message-modal')) closeModal();
-    clearSpecialPhotoUrls();
-  }
-  function specialHeader(title) {
-    return '<div class="modal-head"><div><h2>' + icon('heart', 19) + ' ' + esc(title) + '</h2></div>' +
-      '<button type="button" class="icon-btn" data-action="close-modal" aria-label="Cerrar">' + icon('x',18) + '</button></div>';
-  }
-  function specialDeliveryDisplay(iso) {
-    const d = new Date(iso);
-    return Number.isFinite(d.getTime()) ? d.toLocaleString('es-MX',{timeZone:'America/Monterrey',dateStyle:'medium',timeStyle:'short'}) : '—';
-  }
-  function specialLocalParts(d) {
-    const parts = new Intl.DateTimeFormat('en-CA',{
-      timeZone:'America/Monterrey',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
-    }).formatToParts(d);
-    const p = {};
-    parts.forEach(function (part) { p[part.type] = part.value; });
-    return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute;
-  }
-  function specialScheduleIso(value) {
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error('Selecciona fecha y hora en Monterrey.');
-    const desired = Date.parse(value + ':00Z');
-    if (!Number.isFinite(desired)) throw new Error('Fecha inválida.');
-    let instant = desired;
-    for (let n=0;n<3;n++) {
-      const displayed = Date.parse(specialLocalParts(new Date(instant)) + ':00Z');
-      instant += desired - displayed;
-    }
-    if (specialLocalParts(new Date(instant)) !== value || instant <= Date.now()) throw new Error('Elige una fecha futura válida.');
-    return new Date(instant).toISOString();
-  }
-  async function loadSpecialLogin() {
-    const me = state.user;
-    if (!me || !me.active || !isPrivateSpaceUser(me)) return;
-    const context = specialSession;
-    if (!specialCurrent(context) || context.busy) return;
-    context.busy = true;
-    try {
-      if (!context.loaded) {
-        const pair = await DB.specialMessagePair();
-        if (!specialCurrent(context)) return;
-        context.loaded = true;
-        context.role = pair ? pair.role : null;
-        render();
-      }
-      if (context.role !== 'recipient' || context.popupChecked || modalRoot.firstElementChild) return;
-      const item = await DB.specialMessagePending();
-      if (!specialCurrent(context)) return;
-      if (modalRoot.firstElementChild) return;
-      context.popupChecked = true;
-      if (item) await showSpecialMessage(item, true, context);
-    } catch (error) {
-      // Missing/unavailable feature must not interrupt the ordinary portal.
-      if (specialCurrent(context)) { context.loaded = true; context.popupChecked = true; }
-    } finally { context.busy = false; }
-  }
-
-  async function showSpecialMessage(item, popup, context) {
-    if (!specialCurrent(context)) return;
-    openModal(specialHeader(popup ? 'Un detalle especial para ti' : 'Detalle especial') +
-      '<div class="modal-body special-message-body"' + (popup ? ' data-special-popup="' + esc(item.id) + '"' : '') + '>' +
-      '<div class="special-message-heart">' + icon('heart',32) + '</div>' +
-      '<h2>' + esc(item.title) + '</h2><div class="rich-content">' + RichText.render(item.body) + '</div>' +
-      '<div class="special-message-photos" data-special-photos></div>' +
-      '<p class="muted">' + esc(specialDeliveryDisplay(item.deliver_at)) + '</p></div>' +
-      '<div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="special-history">Ver historial</button>' +
-      '<button type="button" class="btn btn-primary" data-action="close-modal">Continuar</button></div>',
-      {className:'special-message-modal'});
-    const generation = modalGeneration;
-    const closeButton = modalRoot.querySelector('[data-action="close-modal"]');
-    if (closeButton) closeButton.focus();
-    try {
-      const photos = await DB.specialMessagePhotos(item.id);
-      if (!specialCurrent(context) || generation !== modalGeneration) return;
-      const container = modalRoot.querySelector('[data-special-photos]');
-      if (!container) return;
-      photos.forEach(function (blob) {
-        if (!/^image\/(png|jpeg|webp)$/i.test(blob.type || '')) return;
-        const url = URL.createObjectURL(blob);
-        specialPhotoUrls.push(url);
-        const img = document.createElement('img');
-        img.src = url; img.alt = 'Foto del detalle';
-        container.appendChild(img);
-      });
-    } catch (error) {
-      if (specialCurrent(context) && generation === modalGeneration) {
-        const container = modalRoot.querySelector('[data-special-photos]');
-        if (container) container.textContent = 'No se pudieron cargar las fotos.';
-      }
-    }
-  }
-
-  async function openSpecialHistory(page) {
-    const context = specialSession;
-    if (!specialCurrent(context) || !context.role) return;
-    closeModal();
-    openModal(specialHeader('Detalles especiales') + '<div class="modal-body"><p>Cargando…</p></div>',
-      {className:'special-message-modal'});
-    const generation = modalGeneration;
-    try {
-      const data = await DB.specialMessageHistory(page);
-      if (!specialCurrent(context) || generation !== modalGeneration) return;
-      const sender = context.role === 'sender';
-      const cards = data.rows.map(function (item) {
-        const scheduled = item.state === 'published' && new Date(item.deliver_at).getTime() > Date.now();
-        const editable = sender && (item.state === 'draft' || scheduled);
-        const resendable = sender && item.state === 'published' && !scheduled;
-        const status = item.state === 'draft' ? 'Borrador' : item.state === 'cancelled' ? 'Cancelado' : scheduled ? 'Programado' : 'Disponible';
-        return '<article class="card special-history-item"><strong>' + esc(item.title) + '</strong>' +
-          '<p class="muted">' + esc(specialDeliveryDisplay(item.deliver_at)) + (sender ? ' · ' + esc(status) : '') + '</p>' +
-          '<div class="special-history-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="special-view" data-id="' + esc(item.id) + '">Ver</button>' +
-          (editable ? '<button type="button" class="btn btn-ghost btn-sm" data-action="special-edit" data-id="' + esc(item.id) + '">Editar</button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-action="special-cancel" data-id="' + esc(item.id) + '">Cancelar</button>' : '') +
-          (resendable ? '<button type="button" class="btn btn-ghost btn-sm" data-action="special-resend" data-id="' + esc(item.id) + '">Reenviar</button>' : '') +
-          (sender ? '<button type="button" class="btn btn-danger btn-sm" data-action="special-delete" data-id="' + esc(item.id) + '">Eliminar</button>' : '') + '</div></article>';
-      }).join('');
-      openModal(specialHeader('Detalles especiales') + '<div class="modal-body">' +
-        (sender ? '<button type="button" class="btn btn-primary" data-action="special-compose">Nuevo detalle</button>' :
-          '<div class="special-history-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="special-preference" data-enabled="false">Desactivar sorpresas emergentes</button><button type="button" class="btn btn-ghost btn-sm" data-action="special-preference" data-enabled="true">Activar sorpresas</button></div>') +
-        (cards || '<p class="muted">Todavía no hay mensajes.</p>') + '</div><div class="modal-foot">' +
-        (page > 0 ? '<button type="button" class="btn btn-ghost" data-action="special-history" data-page="' + (page-1) + '">Anterior</button>' : '') +
-        (data.more ? '<button type="button" class="btn btn-ghost" data-action="special-history" data-page="' + (page+1) + '">Siguiente</button>' : '') +
-        '<button type="button" class="btn btn-primary" data-action="close-modal">Cerrar</button></div>',{className:'special-message-modal'});
-    } catch (error) {
-      if (specialCurrent(context) && generation === modalGeneration) { closeModal(); toast('No se pudieron cargar los detalles.', 'error'); }
-    }
-  }
-
-  function openSpecialCompose(item) {
-    const context = specialSession;
-    if (!specialCurrent(context) || context.role !== 'sender') return;
-    const scheduled = item && new Date(item.deliver_at).getTime() > Date.now();
-    openModal(specialHeader(item ? 'Editar detalle' : 'Nuevo detalle especial') +
-      '<form data-form="special-message" data-id="' + esc(item ? item.id : '') + '" data-state="' + esc(item ? item.state : '') + '" novalidate><div class="modal-body">' +
-      fieldHTML({label:'Título',name:'title',value:item ? item.title : '',required:true,maxlength:160}) +
-      textareaFieldHTML({label:'Mensaje',name:'body',value:item ? item.body : '',rows:8,maxlength:20000,emoji:true,rich:true}) +
-      selectFieldHTML({label:'Envío',name:'delivery',value:scheduled ? 'scheduled' : 'now',options:[{value:'now',label:'Inmediato'},{value:'scheduled',label:'Programado'}]}) +
-      '<div class="field" data-special-schedule' + (scheduled ? '' : ' hidden') + '><label for="special-deliver-at">Fecha y hora programada (Monterrey)</label><input id="special-deliver-at" type="datetime-local" name="deliverAt" value="' + esc(scheduled ? specialLocalParts(new Date(item.deliver_at)) : '') + '"' + (scheduled ? ' required' : ' disabled') + '><p class="field-help">El detalle estará disponible a partir de esta fecha y hora.</p></div>' +
-      (!item ? '<div class="field"><label for="special-images">Fotografías (máximo 6)</label><input type="file" id="special-images" name="photos" accept="image/png,image/jpeg,image/webp" multiple></div>' :
-        '<p class="field-help">Las fotografías ya reservadas no se reemplazan. Si un borrador quedó incompleto, cancélalo y crea otro.</p>') +
-      formErrorHTML() + '</div><div class="modal-foot"><button type="button" class="btn btn-ghost" data-action="special-history">Volver</button>' +
-      '<button type="submit" class="btn btn-primary">' + (item && item.state === 'published' ? 'Guardar cambios' : 'Publicar detalle') + '</button></div></form>',
-      {className:'special-message-modal'});
-  }
-
-  async function handleSpecialMessageForm(form) {
-    const context = specialSession;
-    if (!specialCurrent(context) || context.role !== 'sender') {
-      showFormError(form, 'La sesión ya no permite publicar detalles. Vuelve a iniciar sesión.');
-      return;
-    }
-    // onSubmit owns the busy flag and double-submit protection for every form.
-    const generation = modalGeneration;
-    const stillCurrent = function () { return specialCurrent(context) && generation === modalGeneration && form.isConnected; };
-    try {
-      const data = new FormData(form);
-      const title = String(data.get('title') || '').trim(), body = String(data.get('body') || '').trim();
-      if (!title || title.length > 160 || !body || body.length > 20000) throw new Error('Escribe un título y un mensaje válidos.');
-      const delivery = data.get('delivery') === 'scheduled' ? specialScheduleIso(String(data.get('deliverAt') || '')) : null;
-      const photos = form.querySelector('input[type="file"]');
-      const files = photos ? Array.from(photos.files || []) : [];
-      if (files.length > 6) throw new Error('Puedes agregar hasta seis fotos.');
-      // Normalize and size-check the entire gallery before creating a draft.
-      const prepared = [];
-      for (const file of files) {
-        if (!stillCurrent()) return;
-        prepared.push(await DB.prepareSpecialMessagePhoto(file));
-      }
-      if (!stillCurrent()) return;
-      const fields = {p_title:title,p_body:body,p_deliver_at:delivery};
-      let id = form.dataset.id;
-      if (id) {
-        await DB.specialMessageAction(Object.assign({p_action:'edit',p_message_id:id},fields));
-      } else {
-        const draft = await DB.specialMessageAction(Object.assign({p_action:'create'},fields));
-        id = draft && draft.id;
-        if (!id) throw new Error('No se pudo crear el borrador.');
-      }
-      if (!stillCurrent()) return;
-      form.dataset.id = id;
-      for (let i=0;i<files.length;i++) {
-        if (!stillCurrent()) return;
-        await DB.uploadSpecialMessagePhoto(id,i+1,prepared[i]);
-      }
-      if (!stillCurrent()) return;
-      if (form.dataset.state !== 'published') await DB.specialMessageAction({p_action:'publish',p_message_id:id});
-      if (!stillCurrent()) return;
-      closeModal(); toast(delivery ? 'Detalle programado.' : 'Detalle disponible.', 'success');
-      await openSpecialHistory(0);
-    } catch (error) {
-      if (stillCurrent()) {
-        const message = error && error.specialPhotoMessage ? error.specialPhotoMessage : (!form.dataset.id ? (error.message || 'No se pudo guardar.') : 'No se pudo completar la operación.');
-        showFormError(form, message + (form.dataset.id ? ' Revisa el borrador en el historial antes de reintentar. Si hay fotos reservadas, elimínalo y crea uno nuevo.' : ''));
-      }
-    }
-  }
-
-
   // A session-scoped count; no notification content is saved in localStorage.
   let notificationState = {owner:null,available:false,count:0,last:0,loading:false};
   function notificationCurrent(context) {
@@ -1415,8 +1203,6 @@
       state.cv.selectedDeleteIds = [];
       state.cv.deletingBatch = null;
     }
-    const specialOwner = state.user && state.user.active ? state.user.id : null;
-    if (specialSession.owner !== specialOwner) resetSpecialSession(specialOwner);
     const notificationOwner=state.user&&state.user.active?state.user.id:null;
     if(notificationState.owner!==notificationOwner) resetNotifications(notificationOwner);
 
@@ -1490,7 +1276,6 @@
       ? captureBoardScroll() : null;
     renderShell(route);
     if(route.name==='cvs'&&state.cv.tab==='results')paintCvDeleteSelection();
-    void loadSpecialLogin();
     void refreshNotificationCount(false);
     if (boardScroll) restoreBoardScroll(boardScroll);
 
@@ -4773,8 +4558,7 @@ function authLayout(cardHTML) {
       eyebrow: 'Privado',
       title: 'Mi espacio',
       sub: 'Un rincón reservado para las dos personitas especiales.',
-      actions: actions + (specialCurrent(specialSession) && specialSession.role
-        ? '<button type="button" class="btn btn-ghost" data-action="special-history">' + icon('heart',17) + ' Detalles especiales</button>' : '')
+      actions: actions
     }) +
     privateSpaceQuickNoteHTML() +
     list;
@@ -7080,7 +6864,6 @@ function authLayout(cardHTML) {
   }
 
   function openModal(html, opts) {
-    clearSpecialPhotoUrls();
     modalGeneration += 1;
     const wide = opts && opts.wide;
     const extraClass = opts && opts.className ? ' ' + String(opts.className) : '';
@@ -7104,11 +6887,6 @@ function authLayout(cardHTML) {
   function closeModal() {
     const returnProfileFocus=modalRoot.querySelector('.profile-preview-modal')?profilePreviewTrigger:null;
     profilePreviewTrigger=null;
-    const specialPopup = modalRoot.querySelector('[data-special-popup]');
-    if (specialPopup && specialCurrent(specialSession) && specialSession.role === 'recipient') {
-      void DB.specialMessageAction({p_action:'dismiss',p_message_id:specialPopup.dataset.specialPopup}).catch(function () {});
-    }
-    clearSpecialPhotoUrls();
     modalGeneration += 1;
     modalRoot.innerHTML = '';
     imageGallery = null;
@@ -7588,96 +7366,6 @@ function authLayout(cardHTML) {
     const action = target.dataset.action;
 
     switch (action) {
-      case 'special-history':
-        await openSpecialHistory(Math.max(0,Number(target.dataset.page)||0));
-        break;
-      case 'special-compose':
-        openSpecialCompose(null);
-        break;
-      case 'special-view':
-      case 'special-edit': {
-        const context = specialSession, generation = modalGeneration;
-        try {
-          const item = await DB.specialMessageGet(target.dataset.id);
-          if (!specialCurrent(context) || generation !== modalGeneration) break;
-          if (action === 'special-edit') openSpecialCompose(item);
-          else await showSpecialMessage(item,false,context);
-        } catch (err) { if (specialCurrent(context)) toast('Detalle no disponible.','error'); }
-        break;
-      }
-      case 'special-cancel': {
-        const context = specialSession, id = target.dataset.id;
-        if (!specialCurrent(context) || context.role !== 'sender') break;
-        confirmDialog({title:'Cancelar detalle',message:'El detalle dejará de estar disponible para entrega.',confirmLabel:'Cancelar detalle',onConfirm:async function () {
-          try {
-            if (!specialCurrent(context)) return;
-            await DB.specialMessageAction({p_action:'cancel',p_message_id:id});
-            if (specialCurrent(context)) await openSpecialHistory(0);
-          } catch (err) { if (specialCurrent(context)) toast('No se pudo cancelar.','error'); }
-        }});
-        break;
-      }
-      case 'special-resend': {
-        const context = specialSession, id = target.dataset.id;
-        if (!specialCurrent(context) || context.role !== 'sender') break;
-        confirmDialog({
-          title:'Reenviar detalle',
-          message:'El mismo detalle quedará pendiente para el próximo inicio de sesión de la destinataria, si tiene activadas las sorpresas. El contenido, las fotos y el historial se conservarán.',
-          confirmLabel:'Reenviar',
-          busyLabel:'Reenviando…',
-          danger:false,
-          onConfirm:async function () {
-            const generation = modalGeneration;
-            try {
-              if (!specialCurrent(context) || context.role !== 'sender') return;
-              const result = await DB.specialMessageAction({p_action:'resend',p_message_id:id});
-              if (!result || result.ok !== true) throw new Error('Reenvío no confirmado.');
-              if (specialCurrent(context) && generation === modalGeneration) {
-                toast('Detalle listo para volver a mostrarse.','success');
-                await openSpecialHistory(0);
-              }
-            } catch (err) {
-              if (specialCurrent(context) && generation === modalGeneration) toast('No se pudo reenviar el detalle.','error');
-            }
-          }
-        });
-        break;
-      }
-      case 'special-delete': {
-        const context = specialSession, id = target.dataset.id;
-        if (!specialCurrent(context) || context.role !== 'sender') break;
-        confirmDialog({
-          title:'Eliminar detalle',
-          message:'El detalle y sus fotos desaparecerán de ambos historiales. Si ya fue visto, no es posible deshacer lo que la destinataria haya leído o guardado. Esta acción no se puede deshacer.',
-          confirmLabel:'Eliminar definitivamente',
-          busyLabel:'Eliminando…',
-          onConfirm:async function () {
-            try {
-              if (!specialCurrent(context)) return;
-              await DB.deleteSpecialMessage(id);
-              if (specialCurrent(context)) {
-                toast('Detalle eliminado.','success');
-                await openSpecialHistory(0);
-              }
-            } catch (err) {
-              if (specialCurrent(context)) {
-                toast('No se completó la eliminación. Reintenta desde el historial.','error');
-                await openSpecialHistory(0);
-              }
-            }
-          }
-        });
-        break;
-      }
-      case 'special-preference': {
-        const context = specialSession;
-        if (!specialCurrent(context) || context.role !== 'recipient') break;
-        try {
-          await DB.specialMessageAction({p_action:'preference',p_popup_enabled:target.dataset.enabled === 'true'});
-          if (specialCurrent(context)) toast('Preferencia guardada.','success');
-        } catch (err) { if (specialCurrent(context)) toast('No se pudo guardar la preferencia.','error'); }
-        break;
-      }
       case 'profile-preview':
         event.preventDefault();event.stopPropagation();
         await openProfilePreview(target.dataset.id,target);
@@ -8221,7 +7909,6 @@ function authLayout(cardHTML) {
 
       case 'logout':
         destroyInventoryMount();
-        resetSpecialSession(null);
         resetNotifications(null);
         await DB.logout();
         if (window.SplanTool && window.SplanTool.reset) window.SplanTool.reset();
@@ -8450,7 +8137,6 @@ function authLayout(cardHTML) {
       preferences: 'Guardando preferencias…',
       resource: form.dataset.id ? 'Guardando recurso…' : 'Creando recurso…',
       'private-space': 'Guardando…',
-      'special-message': 'Publicando detalle…',
       'private-quick-note': 'Guardando…',
       'private-space-reply': 'Enviando…',
       'private-space-reply-edit': 'Guardando…',
@@ -8472,7 +8158,6 @@ function authLayout(cardHTML) {
       preferences: handlePreferences,
       resource: handleResourceForm,
       'private-space': handlePrivateSpaceForm,
-      'special-message': handleSpecialMessageForm,
       'private-quick-note': handlePrivateQuickNote,
       'private-space-reply': handlePrivateSpaceReply,
       'private-space-reply-edit': handlePrivateSpaceReplyEdit,
@@ -8861,17 +8546,6 @@ function authLayout(cardHTML) {
   async function onChange(event) {
     const el = event.target;
 
-    if (el.matches('form[data-form="special-message"] select[name="delivery"]')) {
-      const field = el.form && el.form.querySelector('[data-special-schedule]');
-      const input = field && field.querySelector('input[name="deliverAt"]');
-      if (field && input) {
-        const scheduled = el.value === 'scheduled';
-        field.hidden = !scheduled;
-        input.disabled = !scheduled;
-        input.required = scheduled;
-      }
-      return;
-    }
 
     if (el.matches('[data-cv-delete-select], [data-cv-delete-all]')) {
       if (!CvCore.canManageCv(state.user)||state.cv.deletingBatch||state.cv.busy) {paintCvDeleteSelection();return;}
