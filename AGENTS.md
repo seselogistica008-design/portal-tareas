@@ -15,7 +15,6 @@ Portal360: plataforma modular de gestión interna para un equipo pequeño, anter
 - El primer superadmin se promueve manualmente; `handle_new_user` no autopromociona.
 - `supabase/functions/notify-teams`: integración retirada en esta rama; endpoint inerte para clientes obsoletos. No reactivar ni usar secretos de Teams.
 - `supabase/functions/cv-chat`: compatibilidad de solo lectura del historial guardado, sin inferencia ni escrituras.
-- `supabase/functions/special-message-verify`: verificación autenticada de fotografías privadas antes de publicar.
 - `tests/sql/**`: pruebas SQL locales sobre un PostgreSQL temporal; no son migraciones operativas y no se ejecutan contra Supabase.
 - No hay build ni dependencias npm. El portal se sirve tal cual.
 

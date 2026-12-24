@@ -31,7 +31,6 @@ Gracias a quienes contribuyen a construir y mejorar Portal360. Consulta [CONTRIB
 - Directorio de recursos compartidos.
 - Biblioteca documental con ámbito General, categorías, carpetas, búsqueda, versiones, ZIP y vista previa/impresión de PDF.
 - Analizador narrativo de CV para Recursos Humanos (borrador de integración): extracción conservadora de texto para PDF fiables, archivo original para PDF complejos/escaneados, texto y adjunto para DOCX. Una solicitud inicial, resumen ejecutivo guardado y revisión humana; sin consultas posteriores. Conserva documentos e historial, permite corregir únicamente el nombre. Activación sujeta a aprobación y migración.
-- Detalles especiales privados y programados, con fotos verificadas antes de publicar; pareja deshabilitada hasta revisión y configuración privada (borrador).
 - Centro de notificaciones internas según asignaciones, permisos de área y mensajes privados; lecturas individuales (borrador).
 - Herramienta local de QR a PDF y lector de correos Splan `.eml` para generar pases de visitante, sin subir archivos. Ver `SPLAN.md`.
 - Modo claro y oscuro, diseño responsive y uso sin conexión de la interfaz.

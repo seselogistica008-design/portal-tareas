@@ -1,4 +1,4 @@
--- Requires the disposable fixture and the three draft migrations, in order.
+-- Requires the disposable fixture and the two draft migrations, in order.
 -- All IDs and content below are synthetic; transaction rolls back.
 begin;
 insert into public.profiles(id,name,department,role,is_super_admin,private_member) values
@@ -6,49 +6,6 @@ insert into public.profiles(id,name,department,role,is_super_admin,private_membe
  ('00000000-0000-0000-0000-000000000002','Recipient','hr','admin',false,true),
  ('00000000-0000-0000-0000-000000000003','Other admin','it','admin',false,false),
  ('00000000-0000-0000-0000-000000000004','Member','it','member',false,false);
-insert into public.special_message_pair(sender_id,recipient_id,enabled)
- values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',true);
-insert into public.special_messages(id,sender_id,recipient_id,title,body,state,deliver_at)
- values('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','Synthetic','Test','draft',now()+interval '1 day');
-insert into public.special_message_images(id,message_id,slot,storage_path)
- values('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',1,'10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001');
-insert into storage.objects(bucket_id,name) values('special-message-images','10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001');
-
-set local role authenticated;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',true);
-do $$begin
-  if (select count(*) from public.special_messages)<>1 then raise exception 'sender access'; end if;
-  begin
-    perform public.special_message_mutate('publish','10000000-0000-0000-0000-000000000001');
-    raise exception 'unverified image accepted';
-  exception when invalid_parameter_value then null; end;
-  if has_function_privilege(current_user,'public.special_message_verify_images(uuid,uuid,uuid[])','EXECUTE') then raise exception 'client can verify'; end if;
-end$$;
-reset role;
-set local role service_role;
-select public.special_message_verify_images('00000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',array['20000000-0000-0000-0000-000000000001'::uuid]);
-reset role;
-set local role authenticated;
-select public.special_message_mutate('publish','10000000-0000-0000-0000-000000000001');
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',true);
-do $$begin
- if exists(select 1 from public.special_messages) or exists(select 1 from storage.objects) then raise exception 'early disclosure'; end if;
-end$$;
-reset role;
-update public.special_messages set deliver_at=now()-interval '1 minute',published_at=now()-interval '1 minute';
-set local role authenticated;
-do $$begin
- if (select count(*) from public.special_message_pending())<>1 or (select count(*) from storage.objects)<>1 then raise exception 'recipient delivery'; end if;
-end$$;
-select public.special_message_mutate('dismiss','10000000-0000-0000-0000-000000000001');
-do $$begin
- if exists(select 1 from public.special_message_pending()) or (select count(*) from public.special_messages)<>1 then raise exception 'dismissal erased history or popup remains'; end if;
-end$$;
-select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true);
-do $$begin
- if exists(select 1 from public.special_messages) or exists(select 1 from storage.objects) then raise exception 'unrelated admin disclosure'; end if;
-end$$;
-reset role;
 
 -- The IT admin (003) makes the assignment; other permitted viewers still see it.
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',true);
@@ -127,7 +84,6 @@ reset role;
 
 do $$begin
  if has_function_privilege('authenticated','public.complete_cv_with_initial_chat(uuid,uuid,uuid,text,jsonb,text)','EXECUTE') then raise exception 'client CV completion access'; end if;
- if has_function_privilege('anon','public.special_message_mutate(text,uuid,text,text,timestamptz,smallint,boolean)','EXECUTE') then raise exception 'anonymous mutation access'; end if;
 end$$;
 
 -- Test the real completion RPC against a synthetic second attempt.

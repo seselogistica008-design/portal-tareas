@@ -16,6 +16,3 @@ verify_jwt = true
 
 [functions.cv-chat]
 verify_jwt = true
-
-[functions.special-message-verify]
-verify_jwt = true

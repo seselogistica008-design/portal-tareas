@@ -60,7 +60,7 @@ jobs:
           node --check sw.js
           node --test tests/pwa-precache.test.cjs
       - name: Typecheck Edge Functions
-        run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/special-message-verify/index.ts supabase/functions/notify-teams/index.ts
+        run: deno check supabase/functions/cv-process/index.ts supabase/functions/cv-chat/index.ts supabase/functions/notify-teams/index.ts
       - name: Synthetic unit tests (no real provider requests)
         run: deno test --allow-env tests/integration/release_test.ts
   sql-drafts:
@@ -86,7 +86,7 @@ jobs:
           TEST_DB_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -eu
-          for sql in tests/sql/integration_release_fixture.sql docs/cv-narrative-rpc-migration-draft.sql docs/special-messages-migration-draft.sql docs/portal-notifications-migration-draft.sql docs/special-message-delete-migration-draft.sql tests/sql/integration_release_smoke.sql tests/sql/special_message_delete_smoke.sql; do
+          for sql in tests/sql/integration_release_fixture.sql docs/cv-narrative-rpc-migration-draft.sql docs/portal-notifications-migration-draft.sql tests/sql/integration_release_smoke.sql; do
             echo "Validating $sql"
             docker exec -i "$TEST_DB_CONTAINER" psql -X -U postgres -d integration_test -v ON_ERROR_STOP=1 < "$sql"
           done

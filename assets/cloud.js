@@ -2037,11 +2037,11 @@
     }
   }
 
-  function resizePrivateSpaceImage(file, specialPng) {
+  function resizePrivateSpaceImage(file) {
     return new Promise(function (resolve, reject) {
       if (!file) return reject(new Error('Selecciona una foto.'));
       const mime = String(file.type || '').toLowerCase();
-      const allowed = /^image\/(png|jpeg|webp)$/i.test(mime) || (specialPng && (mime === 'image/jpg' || ((!mime || mime === 'application/octet-stream') && /\.(png|jpe?g|webp)$/i.test(file.name || ''))));
+      const allowed = /^image\/(png|jpeg|webp)$/i.test(mime);
       if (!allowed) {
         return reject(new Error('Usa una foto PNG, JPG, JPEG o WebP.'));
       }
@@ -2064,25 +2064,11 @@
           const context = canvas.getContext('2d');
           if (!context) throw new Error('No se pudo procesar la foto.');
           context.drawImage(image, 0, 0, width, height);
-          // Special details use canonical canvas PNG to avoid browser-specific WebP
-          // encodings being rejected by the private structural verifier. Bound
-          // the output to the existing bucket limit before reserving a slot.
-          function encode(remaining) {
-            canvas.toBlob(function (blob) {
-              if (!blob) { URL.revokeObjectURL(objectUrl); return reject(new Error('No se pudo procesar la foto.')); }
-              if (specialPng && blob.size > 5 * 1024 * 1024 && remaining > 0) {
-                canvas.width = Math.max(1, Math.floor(canvas.width * .78));
-                canvas.height = Math.max(1, Math.floor(canvas.height * .78));
-                context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                encode(remaining - 1);
-                return;
-              }
-              URL.revokeObjectURL(objectUrl);
-              if (specialPng && (blob.type !== 'image/png' || blob.size > 5 * 1024 * 1024)) return reject(new Error('No se pudo optimizar la foto dentro del límite de 5 MB.'));
-              resolve(blob);
-            }, specialPng ? 'image/png' : 'image/webp', 0.84);
-          }
-          encode(3);
+          canvas.toBlob(function (blob) {
+            if (!blob) { URL.revokeObjectURL(objectUrl); return reject(new Error('No se pudo procesar la foto.')); }
+            URL.revokeObjectURL(objectUrl);
+            resolve(blob);
+          }, 'image/webp', 0.84);
         } catch (error) {
           URL.revokeObjectURL(objectUrl);
           reject(error);
@@ -3403,143 +3389,6 @@
     }, null, 2);
   }
 
-
-  // Special messages use the caller's JWT; SQL enforces the configured pair.
-  // No private message bodies, photos or signed URLs are cached in DB globals.
-  function specialActor() {
-    if (!profile || !profile.active) throw new Error('Sesión no disponible.');
-    return profile.id;
-  }
-
-  async function specialMessagePair() {
-    const actor = specialActor();
-    const result = await client.from('special_message_pair').select('sender_id,recipient_id').maybeSingle();
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (result.error) {
-      if (['PGRST205','42P01'].includes(result.error.code)) return null;
-      fail(result.error);
-    }
-    return result.data ? { role: result.data.sender_id === actor ? 'sender' : 'recipient' } : null;
-  }
-
-  async function specialMessageAction(fields) {
-    const actor = specialActor();
-    if (fields && fields.p_action === 'publish') {
-      let checked;
-      try {
-        checked = await invokeCvFunction('special-message-verify', { messageId: fields.p_message_id });
-      } catch (error) {
-        const code = error && error.code;
-        const messages = {
-          invalid_special_image:'El servidor rechazó la estructura, formato o tamaño de una fotografía.',
-          invalid_file:'El servidor no pudo verificar una fotografía.',
-          rate_limited:'Se alcanzó el límite temporal de verificaciones. Intenta después de un minuto.',
-          session_expired:'Tu sesión expiró. Vuelve a iniciar sesión.',
-          forbidden:'No tienes permiso para verificar este detalle.',
-          network_error:'No hubo conexión con el verificador de fotografías.',
-          conflict:'Las fotografías del borrador cambiaron durante la verificación.'
-        };
-        const friendly = new Error(messages[code] || 'No se pudo verificar el detalle.');
-        friendly.specialPhotoMessage = friendly.message;
-        throw friendly;
-      }
-      if (specialActor() !== actor || !checked || checked.ok !== true) throw new Error('No se pudo verificar el detalle.');
-    }
-    const result = await client.rpc('special_message_mutate', fields);
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (result.error) fail(result.error);
-    return result.data;
-  }
-
-  async function deleteSpecialMessage(id) {
-    const actor = specialActor();
-    const prepared = await specialMessageAction({p_action:'delete_prepare',p_message_id:id});
-    if (specialActor() !== actor || !prepared || prepared.ok !== true || !Array.isArray(prepared.paths)) {
-      throw new Error('No se pudo preparar la eliminación.');
-    }
-    if (prepared.paths.length > 6 || prepared.paths.some(function (path) {
-      return typeof path !== 'string' || !path.startsWith(id + '/') || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}$/i.test(path);
-    })) throw new Error('No se pudo validar la galería.');
-    if (prepared.paths.length) {
-      const removed = await client.storage.from('special-message-images').remove(prepared.paths);
-      if (specialActor() !== actor) throw new Error('La sesión cambió.');
-      if (removed.error) throw new Error('No se pudieron eliminar las fotografías. Puedes reintentar desde el historial.');
-    }
-    const finished = await specialMessageAction({p_action:'delete_finish',p_message_id:id});
-    if (!finished || finished.ok !== true) throw new Error('No se completó la eliminación.');
-  }
-
-  async function specialMessageHistory(page) {
-    const actor = specialActor();
-    const start = Math.max(0, Number(page) || 0) * 20;
-    const result = await client.from('special_messages')
-      .select('id,title,body,state,deliver_at,created_at').order('deliver_at',{ascending:false})
-      .order('id',{ascending:false}).range(start,start+20);
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (result.error) fail(result.error);
-    return { rows: result.data.slice(0,20), more: result.data.length > 20 };
-  }
-
-  async function specialMessageGet(id) {
-    const actor = specialActor();
-    const result = await client.from('special_messages')
-      .select('id,title,body,state,deliver_at,created_at').eq('id',id).maybeSingle();
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (result.error) fail(result.error);
-    if (!result.data) throw new Error('Mensaje no disponible.');
-    return result.data;
-  }
-
-  async function specialMessagePending() {
-    const actor = specialActor();
-    const result = await client.rpc('special_message_pending');
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (result.error) fail(result.error);
-    return Array.isArray(result.data) ? result.data[0] || null : null;
-  }
-
-  async function specialMessagePhotos(id) {
-    const actor = specialActor();
-    const result = await client.from('special_message_images').select('id,storage_path').eq('message_id',id).order('slot');
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (result.error) fail(result.error);
-    const photos = [];
-    for (const item of result.data) {
-      if (specialActor() !== actor) throw new Error('La sesión cambió.');
-      const downloaded = await client.storage.from('special-message-images').download(item.storage_path);
-      if (specialActor() !== actor) throw new Error('La sesión cambió.');
-      if (!downloaded.error && downloaded.data) photos.push(downloaded.data);
-    }
-    return photos;
-  }
-
-  async function prepareSpecialMessagePhoto(file) {
-    const actor = specialActor();
-    try {
-      const blob = await resizePrivateSpaceImage(file,true);
-      if (specialActor() !== actor) throw new Error('La sesión cambió.');
-      if (blob.type !== 'image/png' || blob.size > 5242880 || !blob.size) throw new Error('La foto optimizada supera el límite o no es válida.');
-      return blob;
-    } catch (error) {
-      const friendly = new Error(error.message || 'No se pudo preparar la fotografía.');
-      friendly.specialPhotoMessage = friendly.message;
-      throw friendly;
-    }
-  }
-
-  async function uploadSpecialMessagePhoto(id,slot,blob) {
-    const actor = specialActor();
-    if (!blob || blob.type !== 'image/png' || !blob.size || blob.size > 5242880) throw new Error('La foto optimizada supera el límite o no es válida.');
-    const reservation = await specialMessageAction({p_action:'reserve_image',p_message_id:id,p_slot:slot});
-    if (specialActor() !== actor || !reservation || !reservation.path) throw new Error('No se pudo reservar la foto.');
-    const upload = await client.storage.from('special-message-images').upload(reservation.path,blob,{
-      contentType:blob.type || 'image/webp',upsert:false,cacheControl:'0'
-    });
-    if (specialActor() !== actor) throw new Error('La sesión cambió.');
-    if (upload.error) fail(upload.error);
-  }
-
-
   // Notifications are queried with the caller's session, never a service key.
   function notificationActor() {
     if (!profile || !profile.active) throw new Error('Sesión no disponible.');
@@ -4309,15 +4158,6 @@
 
   window.DB = {
     inventoryAccess: inventoryAccess,
-    specialMessagePair: specialMessagePair,
-    specialMessageAction: specialMessageAction,
-    deleteSpecialMessage: deleteSpecialMessage,
-    specialMessageHistory: specialMessageHistory,
-    specialMessagePending: specialMessagePending,
-    specialMessageGet: specialMessageGet,
-    specialMessagePhotos: specialMessagePhotos,
-    prepareSpecialMessagePhoto: prepareSpecialMessagePhoto,
-    uploadSpecialMessagePhoto: uploadSpecialMessagePhoto,
     getProfilePreview: getProfilePreview,
     portalNotificationCount: portalNotificationCount,
     portalNotificationPage: portalNotificationPage,

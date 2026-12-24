@@ -129,7 +129,6 @@ function loadApp(options) {
     getTaskHistory() { return []; },
     getAttachments() { return []; },
     portalNotificationCount: async () => 0,
-    specialMessagePair: async () => null,
     getLibraryCategories: () => [],
     getLibraryFolders: () => [],
     getLibraryDocuments: () => [],
